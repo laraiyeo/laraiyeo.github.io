@@ -1503,7 +1503,11 @@ const ScoreboardSection = ({
 };
 
 // ── Main screen ─────────────────────────────────────────────────────
-const WNBAScoreboardScreen = ({ navigation }) => {
+const WNBAScoreboardScreen = ({
+  navigation,
+  embedded = false,
+  embeddedBottomInset = 0,
+}) => {
   const { colors, theme, getTeamLogoUrl, isDarkMode } = useTheme();
   const { isPro } = useBetSlip();
   const { isFavorite } = useFavorites();
@@ -1667,6 +1671,8 @@ const WNBAScoreboardScreen = ({ navigation }) => {
   };
 
   const AD_SPACE = 80;
+  const bottomPadHeight =
+    (embedded || isPro ? 40 : 40 + AD_SPACE) + embeddedBottomInset;
 
   if (loading) {
     return (
@@ -1745,11 +1751,9 @@ const WNBAScoreboardScreen = ({ navigation }) => {
           )}
         </View>
 
-        <View
-          style={[styles.bottomPadding, { height: isPro ? 40 : 40 + AD_SPACE }]}
-        />
+        <View style={[styles.bottomPadding, { height: bottomPadHeight }]} />
       </ScrollView>
-      {!isPro && (
+      {!isPro && !embedded && (
         <View
           style={{
             position: "absolute",

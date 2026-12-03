@@ -16,6 +16,7 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { Ionicons, FontAwesome } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as ExpoSplashScreen from "expo-splash-screen";
 import { Platform } from "react-native";
 import Constants from "expo-constants";
@@ -134,6 +135,7 @@ const HeaderTitle = ({ children, style }) => {
 };
 
 // Import our screens
+import AllSportsHomeScreen from "./src/screens/AllSportsHomeScreen";
 import HomeScreen from "./src/screens/HomeScreen";
 import FavoritesScreen from "./src/screens/FavoritesScreen";
 import SettingsScreen from "./src/screens/SettingsScreen";
@@ -451,6 +453,7 @@ const HomeTabNavigator = () => {
   const { theme, colors } = useTheme();
   const { isUnlocked, checkStatus } = useStreamingAccess();
   const { isPro } = useBetSlip();
+  const insets = useSafeAreaInsets();
 
   const showTab = true; //Show Tab for Picks
 
@@ -469,6 +472,8 @@ const HomeTabNavigator = () => {
 
           if (route.name === "Home") {
             iconName = "home";
+          } else if (route.name === "Sports") {
+            iconName = "grid";
           } else if (route.name === "Favorites") {
             iconName = "star";
           } else if (route.name === "Picks") {
@@ -479,21 +484,42 @@ const HomeTabNavigator = () => {
 
           return <Ionicons name={iconName} size={size} color={color} />;
         },
+        tabBarLabelStyle: {
+          fontSize: 10,
+          fontWeight: "600",
+          marginTop: -2,
+        },
+        tabBarItemStyle: {
+          paddingVertical: 4,
+        },
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: theme.textTertiary,
         headerShown: false,
         tabBarStyle: {
           backgroundColor: theme.surface,
-          borderTopWidth: 1,
+          borderTopWidth: StyleSheet.hairlineWidth,
           borderTopColor: theme.border,
+          height: 56 + insets.bottom,
+          paddingBottom: insets.bottom + 6,
+          paddingTop: 6,
         },
       })}
     >
       <Tab.Screen
         name="Home"
+        component={AllSportsHomeScreen}
+        options={{
+          title: "Scores",
+          tabBarLabel: "Scores",
+          headerShown: false,
+        }}
+      />
+      <Tab.Screen
+        name="Sports"
         component={HomeScreen}
         options={{
-          title: "Home",
+          title: "All Sports",
+          tabBarLabel: "Sports",
           headerShown: true,
           headerStyle: {
             backgroundColor: colors.primary,

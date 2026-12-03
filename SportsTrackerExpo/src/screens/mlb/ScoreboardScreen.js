@@ -2189,7 +2189,12 @@ const ScoreboardSection = ({
 
 // ─── Main screen ──────────────────────────────────────────────────────────────
 
-const MLBScoreboardScreen = ({ navigation }) => {
+const MLBScoreboardScreen = ({
+  navigation,
+  embedded = false,
+  embeddedBottomInset = 0,
+  forceMilbMode = null,
+}) => {
   const { colors, theme, isDarkMode, getTeamLogoUrl } = useTheme();
   const { isPro } = useBetSlip();
   const AD_SPACE = 80;
@@ -2219,7 +2224,9 @@ const MLBScoreboardScreen = ({ navigation }) => {
   const [isGridView, setIsGridView] = useState(false);
   const [showPitchersEnabled, setShowPitchersEnabled] = useState(false);
   const [derbyEventData, setDerbyEventData] = useState(null);
-  const [isMiLBMode, setIsMiLBMode] = useState(false);
+  const [isMiLBMode, setIsMiLBMode] = useState(
+    typeof forceMilbMode === "boolean" ? forceMilbMode : false,
+  );
   const DERBY_DATE_STR = "20260713";
   const DERBY_POLL_MS = 5 * 1000; // 5 seconds for live derby
 
@@ -2251,7 +2258,8 @@ const MLBScoreboardScreen = ({ navigation }) => {
     });
 
     AsyncStorage.getItem("isMiLBMode_mlb").then((val) => {
-      if (val === "true") setIsMiLBMode(true);
+      if (val === "true" && typeof forceMilbMode !== "boolean")
+        setIsMiLBMode(true);
     });
   }, []);
 
@@ -2263,8 +2271,15 @@ const MLBScoreboardScreen = ({ navigation }) => {
   }, [showPitchersEnabled]);
 
   useEffect(() => {
+    if (typeof forceMilbMode === "boolean") return;
     AsyncStorage.setItem("isMiLBMode_mlb", String(isMiLBMode));
-  }, [isMiLBMode]);
+  }, [isMiLBMode, forceMilbMode]);
+
+  // Home screen sport picker can drive MLB/MiLB mode from the outside.
+  useEffect(() => {
+    if (typeof forceMilbMode !== "boolean") return;
+    setIsMiLBMode(forceMilbMode);
+  }, [forceMilbMode]);
 
   const toggleViewMode = () => {
     setIsGridView((v) => {
@@ -2327,7 +2342,9 @@ const MLBScoreboardScreen = ({ navigation }) => {
   const lastLoadedFilterRef = useRef(null);
   const fetchCacheRef = useRef({});
   const inFlightRef = useRef({});
-  const isMiLBModeRef = useRef(false);
+  const isMiLBModeRef = useRef(
+    typeof forceMilbMode === "boolean" ? forceMilbMode : false,
+  );
   const fetchGenRef = useRef(0);
   const IN_MEMORY_CACHE_MS = 10 * 1000; // 10s UI-level cache to avoid rapid refetches
 
@@ -2707,10 +2724,15 @@ const MLBScoreboardScreen = ({ navigation }) => {
           )}
         </View>
 
-        <View style={[styles.bottomPadding, { height: 40 }]} />
+        <View
+          style={[
+            styles.bottomPadding,
+            { height: 40 + embeddedBottomInset },
+          ]}
+        />
       </ScrollView>
 
-      {!isPro && (
+      {!isPro && !embedded && (
         <View
           style={{
             position: "absolute",
@@ -2725,6 +2747,7 @@ const MLBScoreboardScreen = ({ navigation }) => {
       )}
 
       {/* ─── MiLB / MLB Toggle Floating Button ────────────────────────── */}
+      {!embedded && (
       <TouchableOpacity
         onPress={() => {
           console.log("[MiLB Toggle] Button pressed, current mode:", isMiLBMode ? "MiLB" : "MLB");
@@ -2761,6 +2784,7 @@ const MLBScoreboardScreen = ({ navigation }) => {
           {isMiLBMode ? "MLB" : "Triple A"}
         </Text>
       </TouchableOpacity>
+      )}
     </View>
   );
 };

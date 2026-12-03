@@ -1406,7 +1406,11 @@ const ScoreboardSection = ({
   </View>
 );
 
-const NHLScoreboardScreen = ({ navigation }) => {
+const NHLScoreboardScreen = ({
+  navigation,
+  embedded = false,
+  embeddedBottomInset = 0,
+}) => {
   const { colors, theme, isDarkMode } = useTheme();
   const { isPro } = useBetSlip();
   const { isFavorite } = useFavorites();
@@ -1683,9 +1687,9 @@ const NHLScoreboardScreen = ({ navigation }) => {
           )}
         </View>
 
-        <View style={[styles.bottomPadding, { height: 40 }]} />
+        <View style={[styles.bottomPadding, { height: 40 + embeddedBottomInset }]} />
       </ScrollView>
-      {!isPro && (
+      {!isPro && !embedded && (
         <View
           style={{
             position: "absolute",

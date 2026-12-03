@@ -1871,10 +1871,16 @@ const Top5ScoreboardSection = ({
 
 // ─── Main screen ──────────────────────────────────────────────────────────────
 
-const Top5ScoreboardScreen = ({ navigation }) => {
+const Top5ScoreboardScreen = ({
+  navigation,
+  embedded = false,
+  embeddedBottomInset = 0,
+}) => {
   const { colors, theme, isDarkMode } = useTheme();
   const { isPro } = useBetSlip();
   const AD_SPACE = 80;
+  const bottomPadHeight =
+    (embedded || isPro ? 32 : 32 + AD_SPACE) + embeddedBottomInset;
 
   const [groups, setGroups] = useState([]);
   const [collapsedGroups, setCollapsedGroups] = useState({});
@@ -2371,11 +2377,9 @@ const Top5ScoreboardScreen = ({ navigation }) => {
           )}
         </View>
 
-        <View
-          style={[styles.bottomPadding, { height: isPro ? 32 : 32 + AD_SPACE }]}
-        />
+        <View style={[styles.bottomPadding, { height: bottomPadHeight }]} />
       </ScrollView>
-      {!isPro && (
+      {!isPro && !embedded && (
         <View
           style={{
             position: "absolute",

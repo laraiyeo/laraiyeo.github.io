@@ -827,7 +827,7 @@ const DatePickerBar = ({
   );
 };
 
-const ResultsScreen = () => {
+const ResultsScreen = ({ embeddedBottomInset = 0 }) => {
   const { theme, colors } = useTheme();
   const navigation = useNavigation();
 
@@ -1240,6 +1240,9 @@ const ResultsScreen = () => {
             </View>
           )}
         </View>
+        <View
+          style={{ height: embeddedBottomInset ? 40 + embeddedBottomInset : 0 }}
+        />
       </ScrollView>
 
       <Modal transparent visible={calendarOpen} animationType="fade">

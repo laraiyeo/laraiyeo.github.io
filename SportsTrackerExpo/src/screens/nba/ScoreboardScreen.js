@@ -1480,7 +1480,11 @@ const ScoreboardSection = ({
 };
 
 // ── Main screen ─────────────────────────────────────────────────────
-const NBAScoreboardScreen = ({ navigation }) => {
+const NBAScoreboardScreen = ({
+  navigation,
+  embedded = false,
+  embeddedBottomInset = 0,
+}) => {
   const { colors, theme, isDarkMode } = useTheme();
   const { isPro } = useBetSlip();
   const { isFavorite } = useFavorites();
@@ -1644,6 +1648,8 @@ const NBAScoreboardScreen = ({ navigation }) => {
   };
 
   const AD_SPACE = 80;
+  const bottomPadHeight =
+    (embedded || isPro ? 40 : 40 + AD_SPACE) + embeddedBottomInset;
 
   if (loading) {
     return (
@@ -1720,11 +1726,9 @@ const NBAScoreboardScreen = ({ navigation }) => {
           )}
         </View>
 
-        <View
-          style={[styles.bottomPadding, { height: isPro ? 40 : 40 + AD_SPACE }]}
-        />
+        <View style={[styles.bottomPadding, { height: bottomPadHeight }]} />
       </ScrollView>
-      {!isPro && (
+      {!isPro && !embedded && (
         <View
           style={{
             position: "absolute",
