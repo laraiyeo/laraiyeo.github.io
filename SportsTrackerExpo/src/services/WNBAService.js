@@ -4,6 +4,88 @@
 import { BaseCacheService } from "./BaseCacheService";
 
 export class WNBAService extends BaseCacheService {
+  // Team colors keyed by abbreviation, full name, and nickname.
+  static TEAM_COLOR_MAP = {
+    ATL: "#e31837",
+    CHI: "#5091cd",
+    CON: "#f05023",
+    CONN: "#f05023",
+    DAL: "#002b5c",
+    GS: "#b38fcf",
+    IND: "#002d62",
+    LA: "#552583",
+    LV: "#a7a8aa",
+    MIN: "#266092",
+    NY: "#86cebc",
+    PHX: "#3c286e",
+    POR: "#cee5eb",
+    SEA: "#2c5235",
+    TOR: "#33476D",
+    WSH: "#e03a3e",
+    "Atlanta Dream": "#e31837",
+    "Chicago Sky": "#5091cd",
+    "Connecticut Sun": "#f05023",
+    "Dallas Wings": "#002b5c",
+    "Golden State Valkyries": "#b38fcf",
+    "Indiana Fever": "#002d62",
+    "Los Angeles Sparks": "#552583",
+    "Las Vegas Aces": "#a7a8aa",
+    "Minnesota Lynx": "#266092",
+    "New York Liberty": "#86cebc",
+    "Phoenix Mercury": "#3c286e",
+    "Portland Fire": "#cee5eb",
+    "Seattle Storm": "#2c5235",
+    "Toronto Tempo": "#33476D",
+    "Washington Mystics": "#e03a3e",
+  };
+
+  /**
+   * Resolve a team color from an abbreviation, full name, nickname, or team
+   * object. Falls back to `fallback` when nothing matches.
+   */
+  static getTeamColor(teamOrKey, fallback = "#888888") {
+    if (!teamOrKey) return fallback;
+
+    if (typeof teamOrKey === "object") {
+      const direct = teamOrKey.color;
+      if (direct) {
+        const hex = String(direct).replace("#", "");
+        if (/^[0-9a-fA-F]{6}$/.test(hex)) return `#${hex}`;
+      }
+      return (
+        this.getTeamColor(teamOrKey.abbreviation, null) ||
+        this.getTeamColor(teamOrKey.displayName, null) ||
+        this.getTeamColor(teamOrKey.name, null) ||
+        this.getTeamColor(teamOrKey.shortDisplayName, null) ||
+        fallback
+      );
+    }
+
+    const key = String(teamOrKey).trim();
+    if (!key) return fallback;
+
+    if (this.TEAM_COLOR_MAP[key]) return this.TEAM_COLOR_MAP[key];
+
+    const upper = key.toUpperCase();
+    if (this.TEAM_COLOR_MAP[upper]) return this.TEAM_COLOR_MAP[upper];
+
+    const lower = key.toLowerCase();
+    const match = Object.keys(this.TEAM_COLOR_MAP).find(
+      (k) => k.toLowerCase() === lower,
+    );
+    if (match) return this.TEAM_COLOR_MAP[match];
+
+    // Last resort: match on the final word (nickname), e.g. "Fever".
+    const nickname = lower.split(/\s+/).pop();
+    const nickMatch = Object.keys(this.TEAM_COLOR_MAP).find((k) => {
+      const parts = k.toLowerCase().split(/\s+/);
+      return parts[parts.length - 1] === nickname;
+    });
+    if (nickMatch) return this.TEAM_COLOR_MAP[nickMatch];
+
+    return fallback;
+  }
+
   static SCOREBOARD_API_URL =
     "https://site.api.espn.com/apis/site/v2/sports/basketball/wnba/scoreboard";
   static TEAMS_API_URL =

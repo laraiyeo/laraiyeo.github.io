@@ -1,3474 +1,2674 @@
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+﻿import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  Image,
   ActivityIndicator,
-  ScrollView,
+  Animated,
   Modal,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from "react-native";
+import { Image } from "expo-image";
+import * as Sharing from "expo-sharing";
+import ViewShot from "react-native-view-shot";
+import Svg, {
+  Defs,
+  LinearGradient as SvgLinearGradient,
+  Rect,
+  Stop,
+} from "react-native-svg";
+import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../context/ThemeContext";
 import { NFLService } from "../../services/NFLService";
 
-// NFL-specific year logic: July-December uses current year, otherwise previous year
-const getNFLYear = () => {
+const { width } = require("react-native").Dimensions.get("window");
+const TAB_BUTTON_WIDTH = Math.max(92, Math.floor(width / 4.1));
+
+const TABS = ["Player", "Game Log", "Career", "Splits", "Awards"];
+const GAME_LOG_PAGE_SIZE = 15;
+
+const ESPN_ATHLETE_BASE =
+  "https://site.api.espn.com/apis/common/v3/sports/football/nfl/athletes";
+
+const getTextOnColor = (hex) => {
+  if (!hex || typeof hex !== "string" || !hex.startsWith("#")) return "#FFFFFF";
+  const c = hex.replace("#", "").padEnd(6, "0");
+  const r = parseInt(c.substring(0, 2), 16);
+  const g = parseInt(c.substring(2, 4), 16);
+  const b = parseInt(c.substring(4, 6), 16);
+  if ([r, g, b].some((n) => Number.isNaN(n))) return "#FFFFFF";
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.5 ? "#000000" : "#FFFFFF";
+};
+
+const getCurrentDateLines = () => {
   const now = new Date();
-  const currentYear = now.getFullYear();
-  const month = now.getMonth(); // 0-based: 0=January, 6=July, 11=December
-
-  // If current month is July (6) to December (11), use current year
-  if (month >= 6) {
-    // July to December
-    return currentYear;
-  }
-
-  // Otherwise use previous year (January to June)
-  return currentYear - 1;
+  return {
+    monthDay: now.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+    }),
+    year: now.toLocaleDateString("en-US", { year: "numeric" }),
+  };
 };
 
-// Convert HTTP URLs to HTTPS to avoid mixed content issues
-const convertToHttps = (url) => {
-  if (url && url.startsWith("http://")) {
-    return url.replace("http://", "https://");
-  }
-  return url;
+const toLabel = (key) =>
+  String(key || "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+    .join(" ");
+
+const fmtPct = (v) => {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return "-";
+  return `${(n * 100).toFixed(1)}%`;
 };
 
-const NFLPlayerPageScreen = ({ route, navigation }) => {
-  const { playerId, playerName, teamId, sport } = route.params;
-  const { theme, colors, isDarkMode } = useTheme();
-  const [activeTab, setActiveTab] = useState("Stats");
-  const [playerData, setPlayerData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [playerStats, setPlayerStats] = useState(null);
-  const [loadingStats, setLoadingStats] = useState(false);
-  const [gameLogData, setGameLogData] = useState(null);
-  const [gameLog, setGameLog] = useState([]);
-  const [loadingGameLog, setLoadingGameLog] = useState(false);
-  const [selectedGameStats, setSelectedGameStats] = useState(null);
-  const [showStatsModal, setShowStatsModal] = useState(false);
-  const [selectedGameStatsDetails, setSelectedGameStatsDetails] =
-    useState(null);
-  const [loadingSelectedGameStats, setLoadingSelectedGameStats] =
-    useState(false);
-  const [careerData, setCareerData] = useState(null);
-  const [loadingCareer, setLoadingCareer] = useState(false);
-  // New: store simple eventlog teams per season for the last 6 years
-  const [eventlogTeamsBySeason, setEventlogTeamsBySeason] = useState({});
-  const [selectedSeasonStats, setSelectedSeasonStats] = useState(null);
-  const [showSeasonModal, setShowSeasonModal] = useState(false);
-  // Splits state and UI
-  const [playerSplits, setPlayerSplits] = useState(null);
-  const [selectedSplitCategory, setSelectedSplitCategory] = useState(null);
-  const [selectedSplitDetail, setSelectedSplitDetail] = useState(null);
-  const [failedLogos, setFailedLogos] = useState(new Set());
-  const [leagueNames, setLeagueNames] = useState(new Map());
-  const [headshotFailed, setHeadshotFailed] = useState(false);
+const fmtPlusMinus = (v) => {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return "-";
+  return n > 0 ? `+${n}` : String(n);
+};
 
-  const getHeadshotSource = (p) => {
-    try {
-      if (headshotFailed) return require("../../../assets/nfl.png");
-      if (!p) return require("../../../assets/nfl.png");
-      // Prefer provided headshot fields (could be string or object)
-      if (p.headshot)
-        return typeof p.headshot === "string"
-          ? { uri: convertToHttps(p.headshot) }
-          : {
-              uri: convertToHttps(
-                p.headshot.href || p.headshot.uri || p.headshot.url
-              ),
-            };
-      if (p.athlete && p.athlete.headshot)
-        return typeof p.athlete.headshot === "string"
-          ? { uri: convertToHttps(p.athlete.headshot) }
-          : {
-              uri: convertToHttps(
-                p.athlete.headshot.href ||
-                  p.athlete.headshot.uri ||
-                  p.athlete.headshot.url
-              ),
-            };
+const getNflTeamLogoUrl = (abbr, isDarkMode) => {
+  const clean = String(abbr || "")
+    .trim()
+    .toLowerCase();
+  if (!clean) return null;
+  return `https://a.espncdn.com/i/teamlogos/nfl/500${isDarkMode ? "-dark" : ""}/${clean}.png`;
+};
 
-      // Try common alternate locations
-      if (p.profile && p.profile.headshot)
-        return { uri: convertToHttps(p.profile.headshot) };
-      if (p.profile && p.profile.image)
-        return { uri: convertToHttps(p.profile.image) };
+const formatGameDate = (d) => {
+  if (!d) return "";
+  try {
+    return new Date(d).toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+    });
+  } catch {
+    return String(d);
+  }
+};
 
-      // Build combiner 88x88 ESPN headshot by id (same as TeamPage helper)
-      const id =
-        p.id ||
-        p.athlete?.id ||
-        (typeof route?.params?.playerId !== "undefined"
-          ? route.params.playerId
-          : null);
-      if (id)
-        return {
-          uri: convertToHttps(
-            `https://a.espncdn.com/combiner/i?img=/i/headshots/nfl/players/${id}.png&w=88&h=88`
-          ),
-        };
-    } catch (e) {
-      // fall through
-    }
-    return require("../../../assets/nfl.png");
-  };
+const hasValue = (value) => {
+  if (value == null) return false;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed !== "" && trimmed !== "-";
+  }
+  if (typeof value === "number") return Number.isFinite(value);
+  return true;
+};
 
-  // Convert ESPN numeric team id to NFL abbreviation (same mapping used in ScoreboardScreen)
-  const convertTeamIdToAbbr = (teamId) => {
-    if (!teamId) return null;
-    const idStr = String(teamId);
-    const teamMapping = {
-      2: "BUF",
-      15: "MIA",
-      17: "NE",
-      20: "NYJ",
-      33: "BAL",
-      4: "CIN",
-      5: "CLE",
-      23: "PIT",
-      34: "HOU",
-      11: "IND",
-      30: "JAX",
-      10: "TEN",
-      7: "DEN",
-      12: "KC",
-      13: "LV",
-      24: "LAC",
-      6: "DAL",
-      19: "NYG",
-      21: "PHI",
-      28: "WAS",
-      3: "CHI",
-      8: "DET",
-      9: "GB",
-      16: "MIN",
-      1: "ATL",
-      29: "CAR",
-      18: "NO",
-      27: "TB",
-      22: "ARI",
-      14: "LAR",
-      25: "SF",
-      26: "SEA",
-    };
-    return teamMapping[idStr] || null;
-  };
+// Position determines which stat category gets the plain (unprefixed) labels.
+const POSITION_PRIMARY_CATEGORY = {
+  QB: "passing",
+  RB: "rushing",
+  FB: "rushing",
+  HB: "rushing",
+  WR: "receiving",
+  TE: "receiving",
+  K: "kicking",
+  PK: "kicking",
+  P: "punting",
+};
 
-  // Convert ESPN numeric team id to full NFL team name
-  const convertTeamIdToFullName = (teamId) => {
-    if (!teamId) return null;
-    const idStr = String(teamId);
-    const nameMap = {
-      1: "Atlanta Falcons",
-      2: "Buffalo Bills",
-      3: "Chicago Bears",
-      4: "Cincinnati Bengals",
-      5: "Cleveland Browns",
-      6: "Dallas Cowboys",
-      7: "Denver Broncos",
-      8: "Detroit Lions",
-      9: "Green Bay Packers",
-      10: "Tennessee Titans",
-      11: "Indianapolis Colts",
-      12: "Kansas City Chiefs",
-      13: "Las Vegas Raiders",
-      14: "Los Angeles Rams",
-      15: "Miami Dolphins",
-      16: "Minnesota Vikings",
-      17: "New England Patriots",
-      18: "New Orleans Saints",
-      19: "New York Giants",
-      20: "New York Jets",
-      21: "Philadelphia Eagles",
-      22: "Arizona Cardinals",
-      23: "Pittsburgh Steelers",
-      24: "Los Angeles Chargers",
-      25: "San Francisco 49ers",
-      26: "Seattle Seahawks",
-      27: "Tampa Bay Buccaneers",
-      28: "Washington Commanders",
-      29: "Carolina Panthers",
-      30: "Jacksonville Jaguars",
-      33: "Baltimore Ravens",
-      34: "Houston Texans",
-    };
-    return nameMap[idStr] || null;
-  };
+const DEFENSIVE_POSITIONS = [
+  "DE",
+  "DT",
+  "NT",
+  "LB",
+  "OLB",
+  "MLB",
+  "ILB",
+  "CB",
+  "S",
+  "FS",
+  "SS",
+  "DB",
+  "EDGE",
+];
 
-  // Helper function to get team logo URL with fallback. Prefer abbreviation over numeric id.
-  const getTeamLogoUrl = (teamParam, useDarkMode = isDarkMode) => {
-    if (!teamParam) return null;
+const getPrimaryCategory = (position) => {
+  const pos = String(position || "").toUpperCase();
+  if (POSITION_PRIMARY_CATEGORY[pos]) return POSITION_PRIMARY_CATEGORY[pos];
+  if (DEFENSIVE_POSITIONS.includes(pos)) return "defensive";
+  return null;
+};
 
-    // Accept either a team object or a string (abbr or id)
-    let token = null;
-    if (typeof teamParam === "object") {
-      token =
-        teamParam.abbreviation ||
-        teamParam.abbr ||
-        teamParam.id ||
-        teamParam.team?.abbreviation ||
-        teamParam.team?.abbr;
-    } else {
-      token = teamParam;
-    }
+// ESPN game-log / stats category names collapse onto a canonical category.
+const CATEGORY_ALIASES = {
+  passing: "passing",
+  rushing: "rushing",
+  receiving: "receiving",
+  tackles: "defensive",
+  defensive: "defensive",
+  fumbles: "general",
+  general: "general",
+  interceptions: "interceptions",
+  kicking: "kicking",
+  punting: "punting",
+  returning: "returning",
+  scoring: "scoring",
+  miscellaneous: "miscellaneous",
+};
 
-    if (!token) return null;
+const canonicalCategory = (name) =>
+  CATEGORY_ALIASES[String(name || "").toLowerCase()] || "";
 
-    // If token appears numeric, convert to abbreviation first
-    let normalizedToken = token;
-    if (/^\d+$/.test(String(token))) {
-      const abbr = convertTeamIdToAbbr(token);
-      if (abbr) normalizedToken = abbr;
-    }
-    const normalized = String(normalizedToken).toLowerCase();
-    const primaryKey = `${normalized}-${useDarkMode ? "500-dark" : "500"}`;
-    const fallbackKey = `${normalized}-${useDarkMode ? "500" : "500-dark"}`;
-    if (failedLogos.has(primaryKey) && failedLogos.has(fallbackKey))
-      return null;
-    if (failedLogos.has(primaryKey)) {
-      return `https://a.espncdn.com/combiner/i?img=/i/teamlogos/nfl/${
-        useDarkMode ? "500" : "500-dark"
-      }/${normalized}.png&w=200&h=200`;
-    }
-    return `https://a.espncdn.com/combiner/i?img=/i/teamlogos/nfl/${
-      useDarkMode ? "500-dark" : "500"
-    }/${normalized}.png&w=200&h=200`;
-  };
+// Short labels per stat name, matching the GameDetails box score wording.
+const STAT_LABELS = {
+  passing: {
+    gamesPlayed: "GP",
+    completions: "CMP",
+    passingAttempts: "ATT",
+    passingYards: "YDS",
+    completionPct: "CMP%",
+    yardsPerPassAttempt: "AVG",
+    passingTouchdowns: "TD",
+    interceptions: "INT",
+    longPassing: "LNG",
+    sacks: "SACK",
+    QBRating: "RTG",
+    adjQBR: "QBR",
+  },
+  rushing: {
+    gamesPlayed: "GP",
+    rushingAttempts: "CAR",
+    rushingYards: "YDS",
+    yardsPerRushAttempt: "YDS/CAR",
+    rushingTouchdowns: "TD",
+    longRushing: "LNG",
+    rushingFirstDowns: "FD",
+    rushingFumbles: "FUM",
+    rushingFumblesLost: "LST",
+  },
+  receiving: {
+    gamesPlayed: "GP",
+    receptions: "REC",
+    receivingTargets: "TGTS",
+    receivingYards: "YDS",
+    yardsPerReception: "YDS/REC",
+    receivingTouchdowns: "TD",
+    longReception: "LNG",
+    receivingFirstDowns: "FD",
+    receivingFumbles: "FUM",
+    receivingFumblesLost: "LST",
+  },
+  defensive: {
+    gamesPlayed: "GP",
+    totalTackles: "TOT",
+    soloTackles: "SOLO",
+    assistTackles: "AST",
+    sacks: "SACK",
+    tacklesForLoss: "TFL",
+    stuffs: "STF",
+    stuffYards: "STFYDS",
+    passesDefended: "PD",
+    quarterbackHits: "QB HIT",
+    kicksBlocked: "KB",
+    interceptions: "INT",
+    interceptionYards: "YDS",
+    avgInterceptionYards: "AVG",
+    interceptionTouchdowns: "TD",
+    longInterception: "LNG",
+    fumblesForced: "FF",
+    fumblesRecovered: "FR",
+    fumblesRecoveredYards: "FR YDS",
+  },
+  general: {
+    gamesPlayed: "GP",
+    fumbles: "FUM",
+    fumblesLost: "LST",
+    fumblesForced: "FF",
+    fumblesRecovered: "FR",
+    fumblesRecoveredYards: "FR YDS",
+  },
+  interceptions: {
+    interceptions: "INT",
+    interceptionYards: "YDS",
+    avgInterceptionYards: "AVG",
+    interceptionTouchdowns: "TD",
+    longInterception: "LNG",
+  },
+  kicking: {
+    gamesPlayed: "GP",
+    fieldGoalsMade: "FG",
+    fieldGoalAttempts: "FG ATT",
+    fieldGoalPct: "FG%",
+    longFieldGoalMade: "LNG",
+    extraPointsMade: "XP",
+    extraPointAttempts: "XP ATT",
+    extraPointPct: "XP%",
+    totalKickingPoints: "PTS",
+  },
+  punting: {
+    gamesPlayed: "GP",
+    punts: "PUNTS",
+    puntYards: "YDS",
+    grossAvgPuntYards: "AVG",
+    netAvgPuntYards: "NET",
+    puntsInside20: "IN 20",
+    touchbacks: "TB",
+    fairCatches: "FC",
+  },
+  returning: {
+    kickReturns: "KR",
+    kickReturnYards: "KR YDS",
+    yardsPerKickReturn: "KR AVG",
+    puntReturns: "PR",
+    puntReturnYards: "PR YDS",
+    yardsPerPuntReturn: "PR AVG",
+  },
+  scoring: {
+    gamesPlayed: "GP",
+    passingTouchdowns: "PASS TD",
+    rushingTouchdowns: "RUSH TD",
+    receivingTouchdowns: "REC TD",
+    returnTouchdowns: "RET TD",
+    totalTouchdowns: "TD",
+    totalTwoPointConvs: "2PT",
+    kickExtraPoints: "PAT",
+    fieldGoals: "FG",
+    totalPoints: "PTS",
+  },
+  miscellaneous: {
+    firstDowns: "FD",
+    thirdDownConvPct: "3RD%",
+    totalTakeaways: "TA",
+    totalGiveaways: "GIVEAWAYS",
+    turnOverDifferential: "TO DIFF",
+    totalPenalties: "PEN",
+    totalPenaltyYards: "PEN YDS",
+  },
+};
 
-  const handleLogoError = useCallback((teamParam, useDarkMode) => {
-    // Derive the same normalized key as getTeamLogoUrl
-    let token = null;
-    if (typeof teamParam === "object") {
-      token =
-        teamParam.abbreviation ||
-        teamParam.abbr ||
-        teamParam.id ||
-        teamParam.team?.abbreviation ||
-        teamParam.team?.abbr;
-    } else {
-      token = teamParam;
-    }
-    if (!token) return;
-    let normalizedToken = token;
-    if (/^\d+$/.test(String(token))) {
-      const abbr = convertTeamIdToAbbr(token);
-      if (abbr) normalizedToken = abbr;
-    }
-    const normalized = String(normalizedToken).toLowerCase();
-    const logoKey = `${normalized}-${useDarkMode ? "500-dark" : "500"}`;
-    setFailedLogos((prev) => new Set([...prev, logoKey]));
-  }, []);
+// Prefix applied to a colliding label from a non-primary category.
+const CATEGORY_PREFIX = {
+  passing: "PASS",
+  rushing: "RUSH",
+  receiving: "REC",
+  defensive: "DEF",
+  general: "FUM",
+  interceptions: "INT",
+  kicking: "FG",
+  punting: "PUNT",
+  returning: "RET",
+  scoring: "SCORE",
+  miscellaneous: "MISC",
+};
 
-  const getTeamLogoFallbackUrl = (teamParam, useDarkMode = isDarkMode) => {
-    if (!teamParam) return require("../../../assets/nfl.png");
-    let token = null;
-    if (typeof teamParam === "object") {
-      token = teamParam.abbreviation || teamParam.abbr || teamParam.id;
-    } else {
-      token = teamParam;
-    }
-    if (!token) return require("../../../assets/nfl.png");
-    let normalizedToken = token;
-    if (/^\d+$/.test(String(token))) {
-      const abbr = convertTeamIdToAbbr(token);
-      if (abbr) normalizedToken = abbr;
-    }
-    const normalized = String(normalizedToken).toLowerCase();
+const getBaseLabel = (name, catKey) =>
+  STAT_LABELS[catKey]?.[name] || toLabel(name);
+
+// Build unique column metadata from parallel label/name arrays.
+// Labels follow the GameDetails box-score wording: the player's primary
+// category keeps the plain label (e.g. "YDS") while a colliding label from a
+// secondary category gets a prefix (e.g. "RUSH YDS").
+const buildColumnMeta = (labels, names, displayNames, categories, position) => {
+  const primaryCategory = getPrimaryCategory(position);
+  const catList = categories || [];
+
+  // Map each flat stat index back to its category using cumulative counts.
+  const catForIndex = [];
+  let cursor = 0;
+  catList.forEach((c) => {
+    const count = Number(c?.count) || 0;
+    for (let k = 0; k < count; k += 1) catForIndex[cursor + k] = c;
+    cursor += count;
+  });
+
+  const meta = (names || []).map((name, i) => {
+    const cat = catForIndex[i] || null;
+    const catKey = canonicalCategory(cat?.name);
     return {
-      uri: `https://a.espncdn.com/combiner/i?img=/i/teamlogos/nfl/500/${normalized}.png&w=200&h=200`,
+      index: i,
+      name,
+      label: getBaseLabel(name, catKey),
+      longLabel: displayNames?.[i] || toLabel(name),
+      category: cat?.displayName || "",
+      categoryKey: catKey,
     };
-  };
+  });
 
-  // Find per-event stats array in the gamelog/seasonTypes structure by eventId
-  const findEventStatsByEventId = (eventId) => {
-    if (!gameLogData || !Array.isArray(gameLogData.seasonTypes)) return null;
-    for (const season of gameLogData.seasonTypes) {
-      if (!season || !Array.isArray(season.categories)) continue;
-      for (const cat of season.categories) {
-        if (!cat || !Array.isArray(cat.events)) continue;
-        const ev = cat.events.find(
-          (e) => String(e.eventId) === String(eventId)
-        );
-        if (ev && Array.isArray(ev.stats)) return ev.stats;
-      }
+  // Count label collisions, then prefix the non-primary duplicates.
+  const counts = {};
+  meta.forEach((col) => {
+    counts[col.label] = (counts[col.label] || 0) + 1;
+  });
+
+  meta.forEach((col) => {
+    if (counts[col.label] < 2) return;
+    if (!primaryCategory || col.categoryKey === primaryCategory) return;
+    const prefix = CATEGORY_PREFIX[col.categoryKey];
+    if (prefix) col.label = `${prefix} ${col.label}`;
+  });
+
+  return meta;
+};
+
+// Flatten every category of a stats payload into position-aware columns.
+// The same stat name can appear in several categories (e.g. `sacks` in both
+// passing and defensive); the primary category's copy wins so labels stay
+// unique and the headline picker can look stats up by name.
+const buildStatsColumns = (statsPayload, position) => {
+  const cats = statsPayload?.categories || [];
+  const primaryCategory = getPrimaryCategory(position);
+  const all = [];
+
+  cats.forEach((cat, catIdx) => {
+    const catKey = canonicalCategory(cat?.name);
+    const names = cat?.names || [];
+    const displayNames = cat?.displayNames || [];
+    names.forEach((name, i) => {
+      all.push({
+        catIndex: catIdx,
+        index: i,
+        name,
+        label: getBaseLabel(name, catKey),
+        longLabel: displayNames[i] || toLabel(name),
+        category: cat?.displayName || "",
+        categoryKey: catKey,
+      });
+    });
+  });
+
+  const byName = {};
+  all.forEach((col) => {
+    const existing = byName[col.name];
+    if (!existing) {
+      byName[col.name] = col;
+      return;
     }
-    return null;
-  };
-
-  // Map various position display names to a simplified category
-  const positionCategoryFromDisplay = (posDisplay) => {
-    if (!posDisplay) return null;
-    const p = String(posDisplay).toLowerCase();
-    if (p.includes("quarter") || p.includes("qb")) return "QB";
-    if (p.includes("running") || p === "rb" || p.includes("running back"))
-      return "RB";
     if (
-      p.includes("wide") ||
-      p.includes("receiver") ||
-      p === "wr" ||
-      p.includes("wing")
-    )
-      return "WR";
-    if (p.includes("tight") || p === "te") return "WR";
-    if (p.includes("kicker") || p === "k" || p.includes("pk")) return "PK";
-    if (p.includes("punt") || p === "p" || p.includes("punter")) return "P";
-    if (
-      p.includes("safety") ||
-      p.includes("corner") ||
-      p.includes("db") ||
-      p.includes("defensive back")
-    )
-      return "DB";
-    if (
-      p.includes("lineback") ||
-      p.includes("lb") ||
-      p.includes("tackle") ||
-      p.includes("end") ||
-      p.includes("defensive")
-    )
-      return "DL";
-    return null;
-  };
-
-  // Format the concise stat string to show on the game card according to position rules (see c5.txt mapping)
-  const getGameCardStatsString = (game) => {
-    try {
-      if (!game || !game.id) return "";
-      const statsArr = findEventStatsByEventId(game.id);
-      if (!statsArr || !Array.isArray(statsArr) || statsArr.length === 0)
-        return "";
-      const posCat = positionCategoryFromDisplay(
-        playerData?.position?.displayName || playerData?.position?.name || ""
-      );
-      // Helper to safely read index
-      const s = (i) =>
-        typeof statsArr[i] !== "undefined" && statsArr[i] !== null
-          ? statsArr[i]
-          : "";
-      switch (posCat) {
-        case "QB":
-          // C/ATT | PYDS | PTD
-          return `${s(0)}/${s(1)} • ${s(2)} YDS • ${s(5)} TD`;
-        case "RB":
-          // CAR | YDS | TD
-          return `${s(0)} CAR • ${s(1)} YDS • ${s(3)} TD`;
-        case "WR":
-          // REC | YDS | TD
-          return `${s(0)} REC • ${s(2)} YDS • ${s(4)} TD`;
-        case "PK":
-          // FG | XP | PTS
-          return `FG: ${s(7)} • XP: ${s(9)} • PTS: ${s(10)}`;
-        case "P":
-          // PUNTS | AVG | LNG
-          return `PUNTS: ${s(0)} • AVG: ${s(1)} • LNG: ${s(2)}`;
-        case "DB":
-          // TOT | SACK | PD
-          return `${s(0)} TOT • SACK: ${s(3)} • PD: ${s(14)}`;
-        case "DL":
-          // TOT | SACK | FF
-          return `${s(0)} TOT • SACK: ${s(3)} • FF: ${s(6)}`;
-        default:
-          return "";
-      }
-    } catch (e) {
-      return "";
+      primaryCategory &&
+      col.categoryKey === primaryCategory &&
+      existing.categoryKey !== primaryCategory
+    ) {
+      byName[col.name] = col;
     }
-  };
+  });
 
-  // Normalize category/stat names: split camelCase, underscores, dashes, and title-case each word
-  const formatDisplayName = (raw) => {
-    if (!raw && raw !== 0) return "";
-    let s = String(raw);
-    // If already has spaces and uppercase letters, still normalize spacing and trim
-    s = s.replace(/[_\-]+/g, " ");
-    // Insert spaces before capital letters (camelCase -> camel Case)
-    s = s.replace(/([a-z])([A-Z])/g, "$1 $2");
-    // Collapse multiple spaces
-    s = s.replace(/\s+/g, " ").trim();
-    // Title-case each word
-    s = s
-      .split(" ")
-      .map((w) => (w.length > 0 ? w.charAt(0).toUpperCase() + w.slice(1) : ""))
-      .join(" ");
-    return s;
-  };
+  const columns = Object.values(byName);
 
-  // Choose up to 3 representative stats for a season item using position-aware rules (used by career tiles)
-  const getTileStatsForSeason = (item) => {
-    try {
-      const statsResp = item && item.raw ? item.raw : null;
-      if (
-        !statsResp ||
-        !statsResp.splits ||
-        !Array.isArray(statsResp.splits.categories)
-      )
-        return [];
+  const counts = {};
+  columns.forEach((col) => {
+    counts[col.label] = (counts[col.label] || 0) + 1;
+  });
 
-      const findStatByNames = (candidateNames = []) => {
-        const cats = statsResp.splits.categories || [];
-        for (const cat of cats) {
-          if (!cat || !Array.isArray(cat.stats)) continue;
-          for (const s of cat.stats) {
-            if (!s) continue;
-            const lname = (s.name || "").toLowerCase();
-            const labbr = (
-              s.abbreviation ||
-              s.shortDisplayName ||
-              ""
-            ).toLowerCase();
-            const ldisp = (s.displayName || "").toLowerCase();
-            for (const c of candidateNames) {
-              const cc = String(c).toLowerCase();
-              // prefer exact matches on name/abbreviation, but allow displayName contains as fallback
-              if (
-                lname === cc ||
-                labbr === cc ||
-                ldisp === cc ||
-                lname.includes(cc)
-              ) {
-                return s;
-              }
-            }
-          }
-        }
-        return null;
-      };
+  columns.forEach((col) => {
+    if (counts[col.label] < 2) return;
+    if (!primaryCategory || col.categoryKey === primaryCategory) return;
+    const prefix = CATEGORY_PREFIX[col.categoryKey];
+    if (prefix) col.label = `${prefix} ${col.label}`;
+  });
 
-      // Search for a stat within categories whose name/abbr/displayName matches any of the provided categoryNames
-      const findStatInCategories = (
-        categoryNames = [],
-        candidateNames = []
-      ) => {
-        const cats = statsResp.splits.categories || [];
-        const loweredCategoryNames = categoryNames.map((cn) =>
-          String(cn).toLowerCase()
-        );
-        for (const cat of cats) {
-          if (!cat || !Array.isArray(cat.stats)) continue;
-          const catName = (
-            cat.name ||
-            cat.displayName ||
-            cat.abbreviation ||
-            ""
-          ).toLowerCase();
-          if (!loweredCategoryNames.some((cn) => catName.includes(cn)))
-            continue;
-          // search this category first for exact/abbr matches
-          for (const s of cat.stats) {
-            if (!s) continue;
-            const lname = (s.name || "").toLowerCase();
-            const labbr = (
-              s.abbreviation ||
-              s.shortDisplayName ||
-              ""
-            ).toLowerCase();
-            const ldisp = (s.displayName || "").toLowerCase();
-            for (const c of candidateNames) {
-              const cc = String(c).toLowerCase();
-              if (
-                lname === cc ||
-                labbr === cc ||
-                ldisp === cc ||
-                lname.includes(cc)
-              )
-                return s;
-            }
-          }
-        }
-        return null;
-      };
+  return columns;
+};
 
-      const posCat = positionCategoryFromDisplay(
-        playerData?.position?.displayName || playerData?.position?.name || ""
-      );
-      const makeStatEntry = (s) => {
-        if (!s) return null;
-        const label =
-          s.displayName || s.name || s.shortDisplayName || s.abbreviation || "";
-        const value =
-          s.displayValue != null
-            ? s.displayValue
-            : s.value != null
-            ? s.value
-            : "0";
-        const rank = s.rankDisplayValue || null;
-        return { label, value, rank };
-      };
+// Merge per-season rows across all stat categories into a single map.
+// Rows are keyed by season + team so multi-team seasons stay separate.
+const buildCareerRows = (statsPayload, position) => {
+  const cats = statsPayload?.categories || [];
+  const teams = statsPayload?.teams || {};
+  const columns = buildStatsColumns(statsPayload, position);
+  const bySeason = {};
 
-      let tileStats = [];
-      switch (posCat) {
-        case "QB": {
-          const c = findStatByNames(["completions"]);
-          const y = findStatByNames(["netPassingYards"]);
-          const t = findStatByNames(["passingTouchdowns"]);
-          tileStats = [
-            makeStatEntry(c),
-            makeStatEntry(y),
-            makeStatEntry(t),
-          ].filter(Boolean);
-          break;
-        }
-        case "RB": {
-          const att = findStatByNames(["rushingAttempts"]);
-          const y = findStatByNames(["rushingYards"]);
-          const t = findStatByNames(["rushingTouchdowns"]);
-          tileStats = [
-            makeStatEntry(att),
-            makeStatEntry(y),
-            makeStatEntry(t),
-          ].filter(Boolean);
-          break;
-        }
-        case "WR": {
-          const rec = findStatByNames(["receptions"]);
-          const y = findStatByNames(["receivingYards"]);
-          const t = findStatByNames(["receivingTouchdowns"]);
-          tileStats = [
-            makeStatEntry(rec),
-            makeStatEntry(y),
-            makeStatEntry(t),
-          ].filter(Boolean);
-          break;
-        }
-        case "PK": {
-          const fg = findStatByNames(["FG"]);
-          const xp = findStatByNames(["XPM"]);
-          const pts = findStatByNames(["KB"]);
-          tileStats = [
-            makeStatEntry(fg),
-            makeStatEntry(xp),
-            makeStatEntry(pts),
-          ].filter(Boolean);
-          break;
-        }
-        case "P": {
-          const punts = findStatByNames(["punts", "punts"]);
-          const avg = findStatByNames(["avgPuntReturnYards"]);
-          const lng = findStatByNames(["longPunt"]);
-          tileStats = [
-            makeStatEntry(punts),
-            makeStatEntry(avg),
-            makeStatEntry(lng),
-          ].filter(Boolean);
-          break;
-        }
-        case "DB": {
-          const tot = findStatByNames(["totalTackles"]);
-          const sack = findStatByNames(["sacks"]);
-          const pd = findStatByNames(["passesDefended"]);
-          tileStats = [
-            makeStatEntry(tot),
-            makeStatEntry(sack),
-            makeStatEntry(pd),
-          ].filter(Boolean);
-          break;
-        }
-        case "DL": {
-          const tot = findStatByNames(["totalTackles"]);
-          const sack = findStatByNames(["sacks"]);
-          const ff = findStatByNames(["fumblesForced"]);
-          tileStats = [
-            makeStatEntry(tot),
-            makeStatEntry(sack),
-            makeStatEntry(ff),
-          ].filter(Boolean);
-          break;
-        }
-        default: {
-          // fallback: first category's first 3 stats
-          const firstCat = statsResp.splits.categories[0];
-          if (Array.isArray(firstCat.stats) && firstCat.stats.length > 0) {
-            tileStats = firstCat.stats
-              .slice(0, 3)
-              .map((s) => makeStatEntry(s))
-              .filter(Boolean);
-          }
-        }
+  cats.forEach((cat, catIdx) => {
+    const catColumns = columns.filter((c) => c.catIndex === catIdx);
+
+    (cat?.statistics || []).forEach((row) => {
+      const year = row?.season?.displayName || row?.season?.year;
+      if (!year) return;
+      const slug = row?.teamSlug || "";
+      // ESPN emits a "<year> Totals" pseudo-row for multi-team seasons; the
+      // per-team rows above already cover it.
+      if (/ totals$/i.test(slug)) return;
+      const key = `${year}|${slug}`;
+      if (!bySeason[key]) {
+        const teamMeta = slug ? teams[slug] : null;
+        bySeason[key] = {
+          key,
+          year: String(year),
+          teamId: row?.teamId,
+          teamSlug: slug,
+          teamName:
+            teamMeta?.displayName ||
+            teamMeta?.shortDisplayName ||
+            teamMeta?.name ||
+            "",
+          teamAbbrev: teamMeta?.abbreviation || "",
+          position: row?.position,
+          stats: {},
+        };
       }
+      catColumns.forEach((col) => {
+        const raw = row?.stats?.[col.index];
+        if (!hasValue(raw)) return;
+        bySeason[key].stats[col.name] = {
+          label: col.label,
+          longLabel: col.longLabel,
+          category: col.category,
+          value: raw,
+        };
+      });
+    });
+  });
 
-      return tileStats;
-    } catch (e) {
-      return [];
-    }
+  return Object.values(bySeason).sort((a, b) => {
+    const diff = Number(b.year) - Number(a.year);
+    if (diff !== 0) return diff;
+    return String(a.teamName).localeCompare(String(b.teamName));
+  });
+};
+
+// Merge career totals across all stat categories.
+const buildCareerTotals = (statsPayload, position) => {
+  const cats = statsPayload?.categories || [];
+  const columns = buildStatsColumns(statsPayload, position);
+  const totals = {};
+
+  cats.forEach((cat, catIdx) => {
+    const raw = cat?.totals;
+    if (!Array.isArray(raw)) return;
+    columns
+      .filter((c) => c.catIndex === catIdx)
+      .forEach((col) => {
+        const v = raw[col.index];
+        if (!hasValue(v)) return;
+        totals[col.name] = {
+          label: col.label,
+          longLabel: col.longLabel,
+          category: col.category,
+          value: v,
+        };
+      });
+  });
+
+  return totals;
+};
+
+// Merge game-log stat arrays across categories, keyed by eventId.
+const buildGameLog = (gamelog, position) => {
+  const labels = gamelog?.labels || [];
+  const names = gamelog?.names || [];
+  const displayNames = gamelog?.displayNames || [];
+  const categories = gamelog?.categories || [];
+  const events = gamelog?.events || {};
+  const seasonType = (gamelog?.seasonTypes || [])[0];
+  const merged = {};
+
+  (seasonType?.categories || []).forEach((cat) => {
+    (cat?.events || []).forEach((ev) => {
+      const id = ev?.eventId;
+      if (!id) return;
+      if (!merged[id]) merged[id] = [];
+      merged[id].push(...(ev?.stats || []));
+    });
+  });
+
+  const rows = Object.entries(merged).map(([eventId, stats]) => {
+    const meta = events[eventId] || {};
+    return {
+      eventId,
+      stats,
+      week: meta.week,
+      atVs: meta.atVs,
+      gameDate: meta.gameDate,
+      score: meta.score,
+      gameResult: meta.gameResult,
+      opponent: meta.opponent || null,
+    };
+  });
+
+  rows.sort((a, b) => new Date(b.gameDate || 0) - new Date(a.gameDate || 0));
+
+  return {
+    columns: buildColumnMeta(
+      labels,
+      names,
+      displayNames,
+      categories,
+      position,
+    ),
+    rows,
   };
+};
 
-  // Memoize frequently used logo URLs to prevent flickering
-  const playerTeamLogoUrl = useMemo(() => {
-    if (!playerData?.team?.id) return null;
-    return getTeamLogoUrl(playerData.team.id, isDarkMode);
-  }, [playerData?.team?.id, isDarkMode, failedLogos]);
-
-  const playerTeamFallbackUrl = useMemo(() => {
-    if (!playerData?.team?.id) return require("../../../assets/nfl.png");
-    return getTeamLogoFallbackUrl(playerData.team.id, isDarkMode);
-  }, [playerData?.team?.id, isDarkMode]);
-
-  // Helper function to get memoized logo URLs for teams to prevent flickering
-  const getStableTeamLogoUrl = useCallback(
-    (teamParam) => {
-      if (!teamParam) return null;
-      return getTeamLogoUrl(teamParam, isDarkMode);
-    },
-    [isDarkMode, failedLogos]
+// True when any of the given columns has a non-zero value in some game.
+const hasColumnActivity = (columns, rows) => {
+  if (!rows || rows.length === 0) return true;
+  return columns.some((col) =>
+    rows.some((row) => {
+      const raw = row?.stats?.[col.index];
+      if (raw == null) return false;
+      const n = Number(String(raw).replace(/,/g, ""));
+      return Number.isFinite(n) ? n !== 0 : String(raw).trim() !== "";
+    }),
   );
+};
 
-  const getStableTeamFallbackUrl = useCallback(
-    (teamParam) => {
-      if (!teamParam) return require("../../../assets/nfl.png");
-      return getTeamLogoFallbackUrl(teamParam, isDarkMode);
-    },
-    [isDarkMode]
-  );
+// Pick the 4 most meaningful game-log columns for the card headline.
+// Stats are interleaved across the player's stat categories so a dual-threat
+// player shows both (e.g. "YDS" + "RUSH YDS"), matching the box score.
+const pickGameLogColumns = (columns, position, rows) => {
+  const primary = getPrimaryCategory(position);
+  const byCategory = {
+    passing: [
+      "passingYards",
+      "passingTouchdowns",
+      "completions",
+      "passingAttempts",
+      "interceptions",
+      "QBRating",
+    ],
+    rushing: [
+      "rushingYards",
+      "rushingTouchdowns",
+      "rushingAttempts",
+      "yardsPerRushAttempt",
+      "longRushing",
+    ],
+    receiving: [
+      "receptions",
+      "receivingYards",
+      "receivingTouchdowns",
+      "receivingTargets",
+      "yardsPerReception",
+      "longReception",
+    ],
+    defensive: [
+      "totalTackles",
+      "soloTackles",
+      "sacks",
+      "interceptions",
+      "passesDefended",
+      "fumblesForced",
+    ],
+    kicking: [
+      "fieldGoalsMade",
+      "fieldGoalAttempts",
+      "extraPointsMade",
+      "totalKickingPoints",
+    ],
+    punting: ["punts", "grossAvgPuntYards", "netAvgPuntYards", "puntsInside20"],
+  };
+
+  const columnsFor = (cat) =>
+    byCategory[cat]
+      .map((name) => columns.find((c) => c.name === name))
+      .filter(Boolean);
+
+  // Categories with real production, primary first.
+  const present = [];
+  if (primary && byCategory[primary]) present.push(primary);
+  Object.keys(byCategory).forEach((cat) => {
+    if (cat === primary) return;
+    const cols = columnsFor(cat);
+    if (cols.length === 0) return;
+    if (!hasColumnActivity(cols, rows)) return;
+    present.push(cat);
+  });
+
+  const preferred = [];
+  const depth = Math.max(0, ...present.map((cat) => byCategory[cat].length));
+  for (let round = 0; round < depth; round += 1) {
+    present.forEach((cat) => {
+      const name = byCategory[cat][round];
+      if (name) preferred.push(name);
+    });
+  }
+
+  const picked = [];
+  preferred.forEach((name) => {
+    const col = columns.find((c) => c.name === name);
+    if (col && !picked.includes(col)) picked.push(col);
+  });
+
+  for (let i = 0; i < columns.length && picked.length < 4; i += 1) {
+    if (!picked.includes(columns[i])) picked.push(columns[i]);
+  }
+
+  return picked.slice(0, 4);
+};
+
+// Headline stat names per position group, in priority order.
+const HEADLINE_NAMES_BY_CATEGORY = {
+  passing: [
+    "gamesPlayed",
+    "passingYards",
+    "passingTouchdowns",
+    "completions",
+    "passingAttempts",
+    "interceptions",
+    "QBRating",
+  ],
+  rushing: [
+    "gamesPlayed",
+    "rushingYards",
+    "rushingTouchdowns",
+    "rushingAttempts",
+    "yardsPerRushAttempt",
+    "longRushing",
+  ],
+  receiving: [
+    "gamesPlayed",
+    "receptions",
+    "receivingYards",
+    "receivingTouchdowns",
+    "receivingTargets",
+    "yardsPerReception",
+    "longReception",
+  ],
+  defensive: [
+    "gamesPlayed",
+    "totalTackles",
+    "soloTackles",
+    "sacks",
+    "interceptions",
+    "passesDefended",
+    "fumblesForced",
+  ],
+  kicking: [
+    "gamesPlayed",
+    "fieldGoalsMade",
+    "fieldGoalAttempts",
+    "fieldGoalPct",
+    "extraPointsMade",
+    "totalKickingPoints",
+  ],
+  punting: [
+    "gamesPlayed",
+    "punts",
+    "grossAvgPuntYards",
+    "netAvgPuntYards",
+    "puntsInside20",
+  ],
+};
+
+const DEFAULT_HEADLINE_NAMES = [
+  "gamesPlayed",
+  "passingYards",
+  "rushingYards",
+  "receivingYards",
+  "totalTackles",
+  "sacks",
+  "interceptions",
+  "fieldGoalsMade",
+  "totalPoints",
+];
+
+// Pick up to `limit` headline stats from a career row's stat map, preferring
+// the stats that matter for the player's position.
+const pickCareerHeadline = (stats, position, limit = 5) => {
+  const primary = getPrimaryCategory(position);
+  const preferred = [
+    ...(HEADLINE_NAMES_BY_CATEGORY[primary] || []),
+    ...DEFAULT_HEADLINE_NAMES,
+  ];
+
+  const keys = [];
+  preferred.forEach((name) => {
+    if (keys.length >= limit) return;
+    if (keys.includes(name)) return;
+    if (stats?.[name] && hasValue(stats[name].value)) keys.push(name);
+  });
+
+  if (keys.length < limit) {
+    Object.keys(stats || {}).forEach((name) => {
+      if (keys.length >= limit) return;
+      if (keys.includes(name)) return;
+      if (hasValue(stats[name].value)) keys.push(name);
+    });
+  }
+
+  return keys;
+};
+
+const PlayerPageScreen = ({ route, navigation }) => {
+  const { playerId, playerName: routePlayerName } = route.params ?? {};
+  const { theme, colors, isDarkMode } = useTheme();
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [athlete, setAthlete] = useState(null);
+  const [gamelog, setGamelog] = useState(null);
+  const [statsPayload, setStatsPayload] = useState(null);
+  const [splitsPayload, setSplitsPayload] = useState(null);
+  const [bio, setBio] = useState(null);
+  const [activeTab, setActiveTab] = useState("Player");
+  const [headerHeight, setHeaderHeight] = useState(170);
+  const [gameLogPage, setGameLogPage] = useState(0);
+  const [seasonShareVisible, setSeasonShareVisible] = useState(false);
+  const [seasonSharing, setSeasonSharing] = useState(false);
+  const seasonShareRef = useRef(null);
+
+  const scrollY = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     let mounted = true;
-    // Reset headshot failure state so new player attempts their headshot URL
-    setHeadshotFailed(false);
 
-    (async () => {
-      try {
-        await fetchPlayerData();
-        // Load career after playerData/gamelog are available
-        if (mounted) {
-          await loadCareerData();
-        }
-      } catch (e) {
-        console.error("Error in mount effect:", e);
+    const load = async () => {
+      if (!playerId) {
+        setError("Missing player id.");
+        setLoading(false);
+        return;
       }
-    })();
 
+      setLoading(true);
+      setError("");
+
+      const base = `${ESPN_ATHLETE_BASE}/${encodeURIComponent(playerId)}`;
+      const safeJson = (url) =>
+        fetch(url)
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+
+      try {
+        const [athleteRes, gamelogRes, statsRes, splitsRes, bioRes] =
+          await Promise.all([
+            safeJson(base),
+            safeJson(`${base}/gamelog`),
+            safeJson(`${base}/stats`),
+            safeJson(`${base}/splits`),
+            safeJson(`${base}/bio`),
+          ]);
+
+        if (!mounted) return;
+
+        if (!athleteRes?.athlete) {
+          throw new Error("Player data unavailable.");
+        }
+
+        setAthlete(athleteRes.athlete);
+        setGamelog(gamelogRes);
+        setStatsPayload(statsRes);
+        setSplitsPayload(splitsRes);
+        setBio(bioRes);
+      } catch (e) {
+        if (!mounted) return;
+        setError(e?.message || "Failed to load player data.");
+      } finally {
+        if (mounted) setLoading(false);
+      }
+    };
+
+    load();
     return () => {
       mounted = false;
     };
   }, [playerId]);
 
-  // When the Career tab is opened, load career data if we don't have it yet
-  useEffect(() => {
-    if (activeTab === "Career" && !careerData && !loadingCareer) {
-      loadCareerData();
+  const info = athlete;
+
+  const displayName =
+    String(info?.fullName || "").trim() ||
+    `${String(info?.firstName || "").trim()} ${String(info?.lastName || "").trim()}`.trim() ||
+    routePlayerName ||
+    "Player";
+
+  const teamAbbrev = String(info?.team?.abbreviation || "NFL").toUpperCase();
+  const teamName = info?.team?.displayName || "";
+  const teamColor = NFLService.getTeamColor(teamAbbrev, colors.primary);
+  const headerTextColor = getTextOnColor(teamColor);
+  const teamLogo = getNflTeamLogoUrl(teamAbbrev, isDarkMode);
+  const headshot = info?.headshot?.href || info?.headshot || null;
+
+  const positionAbbrev = String(info?.position?.abbreviation || "").toUpperCase();
+  const positionName = info?.position?.displayName || info?.position?.name || "";
+
+  const headerBadge = [
+    positionAbbrev,
+    positionName,
+    info?.jersey ? `#${info.jersey}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const seasonStats = info?.statsSummary?.statistics || [];
+
+  const careerTotals = useMemo(
+    () => buildCareerTotals(statsPayload, positionAbbrev),
+    [statsPayload, positionAbbrev],
+  );
+
+  const careerRows = useMemo(
+    () => buildCareerRows(statsPayload, positionAbbrev),
+    [statsPayload, positionAbbrev],
+  );
+
+  // The ESPN summary only carries 4 headline stats, so top up from the
+  // current-season rows of the full stats payload to reach 8 chips.
+  const topChips = useMemo(() => {
+    const chips = [];
+    const seen = new Set();
+
+    const push = (label, value) => {
+      if (!hasValue(value)) return;
+      const key = String(label);
+      if (seen.has(key)) return;
+      seen.add(key);
+      chips.push({ label, value });
+    };
+
+    seasonStats.forEach((s) => {
+      push(s?.abbreviation || toLabel(s?.name), s?.displayValue ?? s?.value);
+    });
+
+    if (chips.length < 8) {
+      const currentYear = String(new Date().getFullYear());
+      const seasonRow =
+        careerRows.find((r) => r.year === currentYear) || careerRows[0];
+      if (seasonRow) {
+        const candidates = Object.values(seasonRow.stats);
+        // Prefer stats the player actually recorded over zeroes.
+        const isZero = (v) => Number(String(v).replace(/,/g, "")) === 0;
+        const ordered = [
+          ...candidates.filter((s) => !isZero(s.value)),
+          ...candidates.filter((s) => isZero(s.value)),
+        ];
+        ordered.forEach((s) => {
+          if (chips.length >= 8) return;
+          push(s.label, s.value);
+        });
+      }
     }
-    // Also fetch simple eventlog teams for past 6 years (non-invasive)
-    if (activeTab === "Career") {
-      fetchEventlogTeams();
-    }
-  }, [activeTab]);
 
-  // Fetch eventlog teams for the past 6 seasons (simple, limited) and store them
-  const fetchEventlogTeams = async () => {
-    try {
-      // Use NFL-specific year logic
-      const currentYear = getNFLYear();
+    return chips.slice(0, 8);
+  }, [seasonStats, careerRows]);
 
-      const seasons = [];
-      for (let i = 0; i < 6; i++) seasons.push(String(currentYear - i));
-
-      const results = {};
-      await Promise.all(
-        seasons.map(async (season) => {
-          try {
-            const url = `https://sports.core.api.espn.com/v2/sports/football/leagues/nfl/seasons/${season}/athletes/${playerId}/eventlog?lang=en&region=us&limit=1`;
-            const res = await fetch(convertToHttps(url));
-            if (!res.ok) {
-              results[season] = null;
-              return;
-            }
-            const json = await res.json();
-            if (json && json.teams && typeof json.teams === "object") {
-              const teamList = Object.values(json.teams).map((t) => ({
-                id: t.id,
-                abbreviation: convertTeamIdToAbbr(t.id) || String(t.id),
-              }));
-              results[season] = teamList;
-            } else {
-              results[season] = [];
-            }
-          } catch (e) {
-            results[season] = null;
-          }
-        })
-      );
-      setEventlogTeamsBySeason(results);
-    } catch (e) {
-      // ignore
-    }
-  };
-
-  // Load per-season career statistics using seasons discovered in gamelog or fallback years
-  const loadCareerData = async () => {
-    try {
-      setLoadingCareer(true);
-      // Determine seasons to load. Prefer seasonTypes from gamelog if available
-      let seasons = [];
-      if (
-        gameLogData &&
-        Array.isArray(gameLogData.seasonTypes) &&
-        gameLogData.seasonTypes.length > 0
-      ) {
-        seasons = gameLogData.seasonTypes
-          .map((s) => s.season || s.seasonYear || s.name || s.label)
-          .filter(Boolean);
-      }
-      // If no seasons found, generate a recent seasons list (last 6 years)
-      if (seasons.length === 0) {
-        const thisYear = getNFLYear();
-        for (let i = 0; i < 6; i++) seasons.push(String(thisYear - i));
-      }
-
-      // Limit to the most recent 8 seasons to avoid too many network calls
-      seasons = seasons.slice(0, 8);
-
-      const fetches = seasons.map((season) => {
-        const url = `https://sports.core.api.espn.com/v2/sports/football/leagues/nfl/seasons/${season}/types/2/athletes/${playerId}/statistics?lang=en&region=us`;
-        return fetch(convertToHttps(url))
-          .then((r) => (r.ok ? r.json().catch(() => null) : null))
-          .catch(() => null);
-      });
-
-      const settled = await Promise.allSettled(fetches);
-      const seasonResults = settled.map((s, idx) => ({
-        season: seasons[idx],
-        data: s.status === "fulfilled" ? s.value : null,
-      }));
-
-      const careerItems = seasonResults.map((sr) => {
-        const statsResp = sr.data;
-        // teams: try to extract from response (teams or team) or fallback to playerData.team
-        let teams = [];
-        if (statsResp) {
-          if (Array.isArray(statsResp.teams) && statsResp.teams.length > 0) {
-            teams = statsResp.teams
-              .map((t) => {
-                // t may be a $ref or object
-                let id = null;
-                let abbr = null;
-                let name = null;
-                if (typeof t === "string") {
-                  const m = t.match(/teams\/(\d+)/);
-                  if (m) id = m[1];
-                } else if (t && (t["$ref"] || t.href)) {
-                  const ref = t["$ref"] || t.href;
-                  const m = ref && ref.match(/teams\/(\d+)/);
-                  if (m) id = m[1];
-                  abbr = t.abbreviation || t.abbr || t.alias || null;
-                  name = t.displayName || t.name || null;
-                } else if (t && typeof t === "object") {
-                  id = t.id || null;
-                  abbr = t.abbreviation || t.abbr || t.alias || null;
-                  name = t.displayName || t.name || null;
-                }
-                return { id, abbreviation: abbr, displayName: name };
-              })
-              .filter(Boolean);
-          } else if (statsResp.team) {
-            const t = statsResp.team;
-            let id =
-              t && (t["$ref"] || t.href)
-                ? (String(t["$ref"] || t.href).match(/teams\/(\d+)/) || [])[1]
-                : t && t.id
-                ? t.id
-                : null;
-            const abbr =
-              t && (t.abbreviation || t.abbr || t.alias)
-                ? t.abbreviation || t.abbr || t.alias
-                : null;
-            const name =
-              t && (t.displayName || t.name) ? t.displayName || t.name : null;
-            teams = [{ id, abbreviation: abbr, displayName: name }];
-          }
-        }
-        if ((!teams || teams.length === 0) && playerData && playerData.team) {
-          teams = [
-            {
-              id: playerData.team.id,
-              abbreviation:
-                playerData.team.abbreviation || playerData.team.abbr || null,
-              displayName:
-                playerData.team.displayName || playerData.team.name || null,
-            },
-          ];
-        }
-
-        // Choose up to 3 representative stats for the tile using position-aware rules (mirror getGameCardStatsString).
-        let tileStats = [];
-        if (
-          statsResp &&
-          statsResp.splits &&
-          Array.isArray(statsResp.splits.categories) &&
-          statsResp.splits.categories.length > 0
-        ) {
-          // helper: search all categories for a stat by possible candidate names
-          const findStatByNames = (candidateNames = []) => {
-            const cats = statsResp.splits.categories || [];
-            for (const cat of cats) {
-              if (!cat || !Array.isArray(cat.stats)) continue;
-              for (const s of cat.stats) {
-                if (!s) continue;
-                const lname = (s.name || "").toLowerCase();
-                const labbr = (
-                  s.abbreviation ||
-                  s.shortDisplayName ||
-                  ""
-                ).toLowerCase();
-                const ldisp = (s.displayName || "").toLowerCase();
-                for (const c of candidateNames) {
-                  const cc = String(c).toLowerCase();
-                  if (
-                    lname === cc ||
-                    labbr === cc ||
-                    ldisp.includes(cc) ||
-                    lname.includes(cc)
-                  ) {
-                    return s;
-                  }
-                }
-              }
-            }
-            return null;
-          };
-
-          const posCat = positionCategoryFromDisplay(
-            playerData?.position?.displayName ||
-              playerData?.position?.name ||
-              ""
-          );
-
-          const makeStatEntry = (s) => {
-            if (!s) return null;
-            const label =
-              s.displayName ||
-              s.name ||
-              s.shortDisplayName ||
-              s.abbreviation ||
-              "";
-            const value =
-              s.displayValue != null
-                ? s.displayValue
-                : s.value != null
-                ? s.value
-                : "0";
-            const rank = s.rankDisplayValue || null;
-            return { label, value, rank };
-          };
-
-          // Select stats per position. Try common stat keys; fall back to first-category first 3 if nothing found.
-          switch (posCat) {
-            case "QB": {
-              // Prefer completions, passing yards, passing TDs
-              const c = findStatByNames(["completions", "completions"]);
-              const y = findStatByNames([
-                "netpassingyards",
-                "netPassingYards",
-                "passingYards",
-                "netTotalYards",
-                "netTotalYards",
-              ]);
-              const t = findStatByNames([
-                "passingtouchdowns",
-                "passingTouchdowns",
-                "passingTd",
-                "passingTd",
-              ]);
-              tileStats = [
-                makeStatEntry(c),
-                makeStatEntry(y),
-                makeStatEntry(t),
-              ].filter(Boolean);
-              break;
-            }
-            case "RB": {
-              // Prefer searching the 'rushing' category first and avoid generic 'attempts' which can match passingAttempts
-              const att = findStatInCategories(
-                ["rushing", "rush"],
-                [
-                  "rushingAttempts",
-                  "rushAttempts",
-                  "rushingAttempts",
-                  "car",
-                  "carries",
-                ]
-              );
-              const attFallback =
-                att ||
-                findStatByNames([
-                  "rushingAttempts",
-                  "rushAttempts",
-                  "car",
-                  "carries",
-                ]);
-              const y = findStatByNames([
-                "rushingyards",
-                "rushingYards",
-                "netRushingYards",
-                "netTotalYards",
-              ]);
-              const t = findStatByNames([
-                "rushingtouchdowns",
-                "rushingTouchdowns",
-                "rushingTd",
-              ]);
-              tileStats = [
-                makeStatEntry(attFallback),
-                makeStatEntry(y),
-                makeStatEntry(t),
-              ].filter(Boolean);
-              break;
-            }
-            case "WR": {
-              // Prefer 'receiving' category
-              const rec = findStatInCategories(
-                ["receiv", "rec", "receiving"],
-                ["receptions", "rec", "targets"]
-              );
-              const recFallback =
-                rec || findStatByNames(["receptions", "rec", "targets"]);
-              const y = findStatByNames([
-                "receivingyards",
-                "receivingYards",
-                "netTotalYards",
-              ]);
-              const t = findStatByNames([
-                "receivingtouchdowns",
-                "receivingTouchdowns",
-                "receivingTd",
-              ]);
-              tileStats = [
-                makeStatEntry(recFallback),
-                makeStatEntry(y),
-                makeStatEntry(t),
-              ].filter(Boolean);
-              break;
-            }
-            case "PK": {
-              const fg = findStatByNames([
-                "fieldgoals",
-                "fieldGoals",
-                "fieldGoalsMade",
-                "fgmade",
-              ]);
-              const xp = findStatByNames([
-                "extrapoints",
-                "extraPoints",
-                "extraPointsMade",
-                "pat",
-              ]);
-              const pts = findStatByNames(["points", "pts"]);
-              tileStats = [
-                makeStatEntry(fg),
-                makeStatEntry(xp),
-                makeStatEntry(pts),
-              ].filter(Boolean);
-              break;
-            }
-            case "P": {
-              const punts = findStatByNames(["punts", "punts"]);
-              const avg = findStatByNames(["puntingaverage", "avg", "average"]);
-              const lng = findStatByNames(["longestpunt", "long", "longest"]);
-              tileStats = [
-                makeStatEntry(punts),
-                makeStatEntry(avg),
-                makeStatEntry(lng),
-              ].filter(Boolean);
-              break;
-            }
-            case "DB": {
-              const tot = findStatByNames([
-                "tackles",
-                "totaltackles",
-                "totalTackles",
-              ]);
-              const sack = findStatByNames(["sacks", "sack"]);
-              const pd = findStatByNames([
-                "passdeflections",
-                "passesdefended",
-                "pd",
-                "passdefense",
-                "passDeflections",
-              ]);
-              tileStats = [
-                makeStatEntry(tot),
-                makeStatEntry(sack),
-                makeStatEntry(pd),
-              ].filter(Boolean);
-              break;
-            }
-            case "DL": {
-              const tot = findStatByNames([
-                "tackles",
-                "totaltackles",
-                "totalTackles",
-              ]);
-              const sack = findStatByNames(["sacks", "sack"]);
-              const ff = findStatByNames([
-                "fumblesforced",
-                "forcedfumbles",
-                "forcedFumbles",
-              ]);
-              tileStats = [
-                makeStatEntry(tot),
-                makeStatEntry(sack),
-                makeStatEntry(ff),
-              ].filter(Boolean);
-              break;
-            }
-            default: {
-              // Fallback: first category's first 3 stats as before
-              const firstCat = statsResp.splits.categories[0];
-              if (Array.isArray(firstCat.stats) && firstCat.stats.length > 0) {
-                tileStats = firstCat.stats
-                  .slice(0, 3)
-                  .map((s) => makeStatEntry(s))
-                  .filter(Boolean);
-              }
-            }
-          }
-        }
-
-        return {
-          season: sr.season,
-          teams,
-          stats: tileStats,
-          raw: statsResp,
-        };
-      });
-
-      // Simple approach: just show recent seasons 2020-2025 regardless of team data
-      // Let the UI handle missing data by showing "-" for missing stats
-      const currentYear = getNFLYear();
-      const fixedSeasons = [];
-      for (let year = currentYear; year >= 2020; year--) {
-        fixedSeasons.push(String(year));
-      }
-
-      const simpleCareerItems = fixedSeasons.map((season) => {
-        // Find matching season data if it exists
-        const matchingSeason = seasonResults.find((sr) => sr.season === season);
-        const statsResp = matchingSeason ? matchingSeason.data : null;
-
-        // Try to get teams from eventlog or stats response, fallback to empty
-        let teams = [];
-        if (statsResp) {
-          if (Array.isArray(statsResp.teams) && statsResp.teams.length > 0) {
-            teams = statsResp.teams
-              .map((t) => {
-                let id = null;
-                let abbr = null;
-                let name = null;
-                if (typeof t === "string") {
-                  const m = t.match(/teams\/(\d+)/);
-                  if (m) id = m[1];
-                } else if (t && (t["$ref"] || t.href)) {
-                  const ref = t["$ref"] || t.href;
-                  const m = ref && ref.match(/teams\/(\d+)/);
-                  if (m) id = m[1];
-                  abbr = t.abbreviation || t.abbr || t.alias || null;
-                  name = t.displayName || t.name || null;
-                } else if (t && typeof t === "object") {
-                  id = t.id || null;
-                  abbr = t.abbreviation || t.abbr || t.alias || null;
-                  name = t.displayName || t.name || null;
-                }
-                return { id, abbreviation: abbr, displayName: name };
-              })
-              .filter(Boolean);
-          } else if (statsResp.team) {
-            const t = statsResp.team;
-            let id =
-              t && (t["$ref"] || t.href)
-                ? (String(t["$ref"] || t.href).match(/teams\/(\d+)/) || [])[1]
-                : t && t.id
-                ? t.id
-                : null;
-            const abbr =
-              t && (t.abbreviation || t.abbr || t.alias)
-                ? t.abbreviation || t.abbr || t.alias
-                : null;
-            const name =
-              t && (t.displayName || t.name) ? t.displayName || t.name : null;
-            teams = [{ id, abbreviation: abbr, displayName: name }];
-          }
-        }
-
-        // Try eventlog teams for this season
-        const evTeams = eventlogTeamsBySeason && eventlogTeamsBySeason[season];
-        if (
-          (!teams || teams.length === 0) &&
-          Array.isArray(evTeams) &&
-          evTeams.length > 0
-        ) {
-          teams = evTeams.map((t) => ({
-            id: t.id,
-            abbreviation: t.abbreviation || convertTeamIdToAbbr(t.id),
-            displayName: t.displayName || t.name,
-          }));
-        }
-
-        // Generate stats using getTileStatsForSeason if we have raw data
-        let tileStats = [];
-        if (statsResp) {
-          const tempItem = { raw: statsResp };
-          tileStats = getTileStatsForSeason(tempItem) || [];
-        }
-
-        return {
-          season,
-          teams,
-          stats: tileStats,
-          raw: statsResp,
-        };
-      });
-
-      console.log(
-        `Career data simplified: showing seasons 2020-${currentYear}`,
-        simpleCareerItems
-      );
-      setCareerData(simpleCareerItems);
-    } catch (e) {
-      console.warn("Error loading career data:", e?.message || e);
-      setCareerData(null);
-    } finally {
-      setLoadingCareer(false);
-    }
-  };
-
-  const fetchPlayerData = async () => {
-    try {
-      setLoading(true);
-      setLoadingStats(true);
-      setLoadingGameLog(true);
-
-      const maybeAbbr =
-        typeof teamId === "string" && /^[A-Za-z]{2,5}$/.test(teamId)
-          ? teamId
-          : null;
-      const basicPlayerData = {
-        id: playerId,
-        displayName: playerName,
-        fullName: playerName,
-        jersey: "",
-        position: { displayName: "Player" },
-        team: { id: teamId, abbreviation: maybeAbbr, displayName: "" },
-        headshot: {
-          href: `https://a.espncdn.com/combiner/i?img=/i/headshots/nfl/players/full/${playerId}.png`,
-        },
-      };
-
-      // Use NFL-specific year logic for current stats
-      const seasonYear = getNFLYear();
-
-      const siteUrl = `https://site.api.espn.com/apis/site/v2/sports/football/nfl/athletes/${playerId}`;
-      const splitsUrl = `https://site.web.api.espn.com/apis/common/v3/sports/football/nfl/athletes/${playerId}/splits`;
-      const statsUrl = `https://sports.core.api.espn.com/v2/sports/football/leagues/nfl/seasons/${seasonYear}/types/2/athletes/${playerId}/statistics?lang=en&region=us`;
-      const gamelogUrl = `https://site.web.api.espn.com/apis/common/v3/sports/football/nfl/athletes/${playerId}/gamelog`;
-      const coreUrl = `https://sports.core.api.espn.com/v2/sports/football/leagues/nfl/seasons/${seasonYear}/athletes/${playerId}`;
-
-      const [siteRes, splitsRes, glRes, coreRes, statsRes] =
-        await Promise.allSettled([
-          fetch(convertToHttps(siteUrl)),
-          fetch(convertToHttps(splitsUrl)),
-          fetch(convertToHttps(gamelogUrl)),
-          fetch(convertToHttps(coreUrl)),
-          fetch(convertToHttps(statsUrl)),
-        ]);
-
-      let siteData = null;
-      if (siteRes.status === "fulfilled" && siteRes.value && siteRes.value.ok) {
-        try {
-          siteData = await siteRes.value.json();
-        } catch (e) {
-          siteData = null;
-        }
-      }
-
-      let splitsData = null;
-      if (
-        splitsRes.status === "fulfilled" &&
-        splitsRes.value &&
-        splitsRes.value.ok
-      ) {
-        try {
-          splitsData = await splitsRes.value.json();
-        } catch (e) {
-          splitsData = null;
-        }
-      }
-
-      let gamelogData = null;
-      if (glRes.status === "fulfilled" && glRes.value && glRes.value.ok) {
-        try {
-          gamelogData = await glRes.value.json();
-        } catch (e) {
-          gamelogData = null;
-        }
-      }
-
-      let coreData = null;
-      if (coreRes.status === "fulfilled" && coreRes.value && coreRes.value.ok) {
-        try {
-          coreData = await coreRes.value.json();
-        } catch (e) {
-          coreData = null;
-        }
-      }
-
-      let statsData = null;
-      if (
-        statsRes &&
-        statsRes.status === "fulfilled" &&
-        statsRes.value &&
-        statsRes.value.ok
-      ) {
-        try {
-          statsData = await statsRes.value.json();
-        } catch (e) {
-          statsData = null;
-        }
-      }
-
-      // Build player data preferring site API athlete info, then core API, then fallback
-      if (siteData && siteData.athlete) {
-        const athlete = siteData.athlete;
-        const position = athlete.position ||
-          athlete.positions?.[0] || { displayName: "N/A" };
-        const team = athlete.team
-          ? {
-              id: athlete.team.id,
-              abbreviation:
-                athlete.team.abbreviation ||
-                athlete.team.abbr ||
-                athlete.team.alias ||
-                athlete.team.shortDisplayName ||
-                convertTeamIdToAbbr(athlete.team.id),
-              displayName: athlete.team.displayName || athlete.team.name,
-            }
-          : basicPlayerData.team;
-        const enhanced = {
-          ...basicPlayerData,
-          ...athlete,
-          displayName: athlete.displayName || playerName,
-          fullName: athlete.fullName || playerName,
-          position,
-          team,
-          jersey: athlete.jersey || athlete.uniformNumber || "",
-        };
-        setPlayerData(enhanced);
-      } else if (coreData) {
-        // coreData may contain minimal athlete info and teams refs
-        const teamFromCore = coreData.team || null;
-        let teamObj = basicPlayerData.team;
-        if (teamFromCore && typeof teamFromCore === "object") {
-          // teamFromCore could be a $ref url - try to extract id
-          const ref = teamFromCore["$ref"] || teamFromCore.href || null;
-          if (ref) {
-            const m = ref.match(/teams\/(\d+)/);
-            if (m) {
-              const id = m[1];
-              teamObj = {
-                id,
-                abbreviation: convertTeamIdToAbbr(id) || undefined,
-                displayName: convertTeamIdToFullName(id) || "",
-              };
-            }
-          }
-        } else if (
-          coreData.teams &&
-          Array.isArray(coreData.teams) &&
-          coreData.teams.length > 0
-        ) {
-          // teams array of $ref objects
-          const first = coreData.teams[0];
-          const ref = first["$ref"] || first.href || null;
-          if (ref) {
-            const m = ref.match(/teams\/(\d+)/);
-            if (m) {
-              const id = m[1];
-              teamObj = {
-                id,
-                abbreviation: convertTeamIdToAbbr(id) || undefined,
-                displayName: convertTeamIdToFullName(id) || "",
-              };
-            }
-          }
-        }
-        const corePlayer = {
-          ...basicPlayerData,
-          displayName: coreData.displayName || playerName,
-          fullName: coreData.fullName || playerName,
-          position: coreData.position || basicPlayerData.position,
-          team: teamObj,
-          jersey: coreData.jersey || basicPlayerData.jersey,
-        };
-        setPlayerData(corePlayer);
-      } else {
-        setPlayerData(basicPlayerData);
-      }
-
-      // Save splits data for "Splits" tab
-      if (splitsData) {
-        try {
-          setPlayerSplits(splitsData);
-        } catch (e) {
-          console.warn("Error parsing splits data:", e?.message || e);
-          setPlayerSplits(null);
-        }
-      } else {
-        setPlayerSplits(null);
-      }
-
-      // Parse statistics endpoint into categories and take up to 6 important stats per category
-      if (
-        statsData &&
-        statsData.splits &&
-        Array.isArray(statsData.splits.categories)
-      ) {
-        try {
-          // Priority lists per category (based on c4.txt sample and common ESPN stat names).
-          // Each array lists preferred stat.name keys in order of importance for that category.
-          const preferredByCategory = {
-            passing: [
-              "completions",
-              "passingAttempts",
-              "netPassingYards",
-              "touchdowns",
-              "interceptions",
-              "completionPct",
-            ],
-            rushing: [
-              "rushingAttempts",
-              "rushAttempts",
-              "rushYards",
-              "rushingYards",
-              "rushingTouchdowns",
-              "yardsPerCarry",
-            ],
-            receiving: [
-              "receptions",
-              "targets",
-              "receivingYards",
-              "receivingTouchdowns",
-              "yardsPerReception",
-              "longReceiving",
-            ],
-            general: [
-              "gamesPlayed",
-              "fumbles",
-              "fumblesLost",
-              "snapPercent",
-              "plays",
-              "penalties",
-            ],
-            defensive: [
-              "totalTackles",
-              "sacks",
-              "stuffs",
-              "passesDefended",
-              "interceptions",
-              "forcedFumbles",
-            ],
-            scoring: [
-              "points",
-              "touchdowns",
-              "twoPointConversions",
-              "fieldGoals",
-              "extraPoints",
-              "safeties",
-            ],
-            defint: [
-              "interceptions",
-              "returnYards",
-              "returnTouchdowns",
-              "interceptionPct",
-              "longInterception",
-            ],
-            def: [
-              "totalTackles",
-              "sacks",
-              "tacklesForLoss",
-              "passesDefended",
-              "interceptions",
-              "forcedFumbles",
-            ],
-            // fallback generic order
-            default: [],
-          };
-
-          const chooseStatsForCategory = (cat) => {
-            const allStats = Array.isArray(cat.stats) ? cat.stats.slice() : [];
-            const chosen = [];
-            const usedNames = new Set();
-
-            const prefList =
-              preferredByCategory[cat.name] ||
-              preferredByCategory[cat.abbreviation] ||
-              preferredByCategory.default;
-
-            // Helper to push a stat object into chosen array transformed to { label, value, rank }
-            const pushStat = (s) => {
-              const label =
-                s.displayName || s.name || s.label || s.statName || "";
-              const value =
-                s.displayValue != null
-                  ? s.displayValue
-                  : s.perGameDisplayValue != null
-                  ? s.perGameDisplayValue
-                  : s.value != null
-                  ? s.value
-                  : "0";
-              const rank = s.rankDisplayValue || null;
-              chosen.push({ label, value, rank });
-            };
-
-            // First, pick stats that match preferred names (in order)
-            if (prefList && prefList.length > 0) {
-              for (const pname of prefList) {
-                if (chosen.length >= 6) break;
-                const found = allStats.find(
-                  (s) =>
-                    (s.name && s.name.toLowerCase() === pname.toLowerCase()) ||
-                    (s.abbreviation &&
-                      s.abbreviation.toLowerCase() === pname.toLowerCase())
-                );
-                if (found && !usedNames.has(found.name)) {
-                  pushStat(found);
-                  usedNames.add(found.name);
-                }
-              }
-            }
-
-            // If we still need more, take stats that include the keyword in their name/displayName
-            if (chosen.length < 6) {
-              for (const s of allStats) {
-                if (chosen.length >= 6) break;
-                if (!s || !s.name) continue;
-                if (usedNames.has(s.name)) continue;
-                // simple heuristic: pick stats containing category keywords or common stat words
-                const lname = s.name.toLowerCase();
-                if (
-                  lname.includes("yards") ||
-                  lname.includes("att") ||
-                  lname.includes("td") ||
-                  lname.includes("comp") ||
-                  lname.includes("rec") ||
-                  lname.includes("int") ||
-                  lname.includes("tackle") ||
-                  lname.includes("sack") ||
-                  lname.includes("points") ||
-                  lname.includes("games")
-                ) {
-                  pushStat(s);
-                  usedNames.add(s.name);
-                }
-              }
-            }
-
-            // Finally, if still short, append the remaining stats in original order
-            if (chosen.length < 6) {
-              for (const s of allStats) {
-                if (chosen.length >= 6) break;
-                if (!s) continue;
-                if (usedNames.has(s.name)) continue;
-                pushStat(s);
-                usedNames.add(s.name);
-              }
-            }
-
-            return chosen.slice(0, 6);
-          };
-
-          const categories = statsData.splits.categories.map((cat) => {
-            const mappedStats = chooseStatsForCategory(cat);
-            return {
-              name: cat.name,
-              displayName: cat.displayName || cat.shortDisplayName || cat.name,
-              stats: mappedStats,
-            };
-          });
-          setPlayerStats({ raw: statsData, categories });
-        } catch (e) {
-          console.warn("Error parsing statistics data:", e.message);
-          setPlayerStats(null);
-        }
-      } else {
-        setPlayerStats(null);
-      }
-
-      // Parse gamelog
-      if (gamelogData) {
-        const eventsObj = gamelogData.events || {};
-        const eventsArr = Object.keys(eventsObj).map((k) => eventsObj[k]);
-        // Sort by gameDate descending
-        eventsArr.sort((a, b) => new Date(b.gameDate) - new Date(a.gameDate));
-        setGameLogData(gamelogData);
-        setGameLog(eventsArr);
-      } else {
-        setGameLogData(null);
-        setGameLog([]);
-      }
-    } catch (error) {
-      console.error("Error in fetchPlayerData (NFL):", error);
-      setPlayerData({ id: playerId, displayName: playerName });
-      setPlayerStats(null);
-      setGameLog([]);
-    } finally {
-      setLoading(false);
-      setLoadingStats(false);
-      setLoadingGameLog(false);
-    }
-  };
-
-  const renderPlayerHeader = () => {
-    if (!playerData) return null;
-    const teamColor = colors.primary;
-    // derive a friendly team label with sensible fallbacks when displayName is missing
-    const teamObj = playerData.team || {};
-    const teamLabel =
-      teamObj.displayName ||
-      teamObj.display_name ||
-      teamObj.name ||
-      teamObj.shortDisplayName ||
-      teamObj.alias ||
-      teamObj.abbreviation ||
-      convertTeamIdToFullName(teamObj.id) ||
-      (teamObj.id ? String(teamObj.id) : "");
-
-    return (
-      <View style={[styles.playerHeader, { backgroundColor: theme.surface }]}>
-        <Image
-          source={getHeadshotSource(playerData)}
-          style={styles.headshotLarge}
-          onError={() => setHeadshotFailed(true)}
-          resizeMode="cover"
-        />
-        <View style={styles.playerInfo}>
-          <Text
-            allowFontScaling={false}
-            style={[styles.playerName, { color: theme.text }]}
-          >
-            {playerData.displayName || playerName}
-          </Text>
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              marginBottom: 8,
-            }}
-          >
-            <Text
-              allowFontScaling={false}
-              style={[
-                styles.playerDetails,
-                { color: theme.textSecondary, marginRight: 8 },
-              ]}
-            >
-              #{playerData.jersey || ""}
-            </Text>
-            <Text
-              allowFontScaling={false}
-              style={[styles.playerDetails, { color: theme.textSecondary }]}
-            >
-              • {playerData.position?.displayName || "N/A"}
-            </Text>
-          </View>
-          <View style={{ flexDirection: "row", alignItems: "center" }}>
-            {playerData.team &&
-              (playerData.team.abbreviation || playerData.team.id) && (
-                <View style={[styles.teamContainer, { marginRight: 8 }]}>
-                  <Image
-                    key={`nfl-player-team-logo-${playerData.team.id}`}
-                    source={
-                      playerTeamLogoUrl
-                        ? { uri: playerTeamLogoUrl }
-                        : require("../../../assets/nfl.png")
-                    }
-                    style={[styles.teamLogo, { width: 22, height: 22 }]}
-                    defaultSource={playerTeamFallbackUrl}
-                    onError={() => handleLogoError(playerData.team, isDarkMode)}
-                  />
-                </View>
-              )}
-            {teamLabel ? (
-              <Text
-                allowFontScaling={false}
-                style={[
-                  styles.teamName,
-                  { color: theme.textSecondary, fontWeight: "bold" },
-                ]}
-              >
-                {teamLabel}
-              </Text>
-            ) : (
-              <Text
-                allowFontScaling={false}
-                style={[
-                  styles.teamName,
-                  { color: theme.textSecondary, fontWeight: "bold" },
-                ]}
-              ></Text>
-            )}
-          </View>
-        </View>
-      </View>
+  const careerChips = useMemo(() => {
+    const chips = [];
+    const seen = new Set();
+    const isZero = (v) => Number(String(v).replace(/,/g, "")) === 0;
+    const candidates = Object.values(careerTotals).filter((s) =>
+      hasValue(s.value),
     );
+    const ordered = [
+      ...candidates.filter((s) => !isZero(s.value)),
+      ...candidates.filter((s) => isZero(s.value)),
+    ];
+    ordered.forEach((s) => {
+      if (chips.length >= 8) return;
+      const key = String(s.label);
+      if (seen.has(key)) return;
+      seen.add(key);
+      chips.push({ label: s.label, value: s.value });
+    });
+    return chips;
+  }, [careerTotals]);
+
+  const visibleTopChips = useMemo(
+    () => topChips.filter((chip) => hasValue(chip?.value)),
+    [topChips],
+  );
+  const visibleCareerChips = useMemo(
+    () => careerChips.filter((chip) => hasValue(chip?.value)),
+    [careerChips],
+  );
+
+  const gameLogData = useMemo(
+    () => buildGameLog(gamelog, positionAbbrev),
+    [gamelog, positionAbbrev],
+  );
+  const gameLogColumns = useMemo(
+    () => pickGameLogColumns(gameLogData.columns, positionAbbrev, gameLogData.rows),
+    [gameLogData, positionAbbrev],
+  );
+
+  const gameLogPages = Math.max(
+    1,
+    Math.ceil(gameLogData.rows.length / GAME_LOG_PAGE_SIZE),
+  );
+  const gameLogSlice = gameLogData.rows.slice(
+    gameLogPage * GAME_LOG_PAGE_SIZE,
+    gameLogPage * GAME_LOG_PAGE_SIZE + GAME_LOG_PAGE_SIZE,
+  );
+
+  const stickyThreshold = Math.max(headerHeight - 40, 90);
+  const stickyOpacity = scrollY.interpolate({
+    inputRange: [stickyThreshold, stickyThreshold + 40],
+    outputRange: [0, 1],
+    extrapolate: "clamp",
+  });
+  const stickyMiniHeight = scrollY.interpolate({
+    inputRange: [stickyThreshold, stickyThreshold + 40],
+    outputRange: [0, 56],
+    extrapolate: "clamp",
+  });
+
+  const seasonShareStats = useMemo(() => {
+    const chips = [...visibleTopChips, ...visibleCareerChips];
+    return chips.slice(0, 9).map((c) => ({
+      label: c.label,
+      value: c.value,
+    }));
+  }, [visibleTopChips, visibleCareerChips]);
+
+  const shareTopStats = useMemo(
+    () => visibleTopChips.slice(0, 3),
+    [visibleTopChips],
+  );
+
+  const handleSeasonShare = async () => {
+    if (!seasonShareRef.current || seasonSharing) return;
+    try {
+      setSeasonSharing(true);
+      await new Promise((res) => setTimeout(res, 280));
+      const uri = await seasonShareRef.current.capture();
+      await Sharing.shareAsync(uri, { mimeType: "image/png" });
+    } catch (e) {
+      console.warn("NFL player share failed", e);
+    } finally {
+      setSeasonSharing(false);
+    }
   };
 
-  const renderTabButtons = () => {
-    const tabs = ["Stats", "Game Log", "Career", "Splits"];
-    return (
-      <>
-        {tabs.map((tab) => (
+  const renderStatBubble = (title, chips, showShareButton = false) => (
+    <View
+      style={[
+        styles.bubble,
+        { backgroundColor: theme.surface, borderColor: theme.border },
+      ]}
+    >
+      <View style={styles.bubbleHeaderRow}>
+        <Text style={[styles.bubbleTitle, { color: theme.textSecondary }]}>
+          {title}
+        </Text>
+        {showShareButton ? (
           <TouchableOpacity
-            key={tab}
+            onPress={() => setSeasonShareVisible(true)}
             style={[
-              styles.tabButton,
-              activeTab === tab && styles.activeTabButton,
-              {
-                borderBottomColor:
-                  activeTab === tab ? colors.primary : "transparent",
-              },
+              styles.seasonShareBtn,
+              { borderColor: theme.border, backgroundColor: teamColor },
             ]}
-            onPress={() => setActiveTab(tab)}
+            activeOpacity={0.75}
           >
-            <Text
-              allowFontScaling={false}
-              style={[
-                styles.tabText,
-                activeTab === tab && styles.activeTabText,
-                {
-                  color:
-                    activeTab === tab ? colors.primary : theme.textSecondary,
-                },
-              ]}
-            >
-              {tab}
+            <Text style={[styles.seasonShareBtnText, { color: "#fff" }]}>
+              Share
             </Text>
           </TouchableOpacity>
-        ))}
-      </>
-    );
-  };
-
-  const renderContent = () => {
-    switch (activeTab) {
-      case "Stats":
-        return renderStatsContent();
-      case "Game Log":
-        return renderGameLogContent();
-      case "Career":
-        return renderCareerContent();
-      case "Splits":
-        return renderSplitsContent();
-      default:
-        return renderStatsContent();
-    }
-  };
-
-  const renderStatsContent = () => {
-    if (loadingStats)
-      return (
-        <View
-          style={[
-            styles.statsLoadingContainer,
-            { backgroundColor: theme.background },
-          ]}
-        >
-          <ActivityIndicator size="large" color={colors.primary} />
-          <Text
-            allowFontScaling={false}
-            style={[styles.loadingText, { color: theme.text }]}
-          >
-            Loading stats...
-          </Text>
-        </View>
-      );
-
-    // New approach: playerStats.categories -> each category shows up to 6 stats
-    if (!playerStats || !playerStats.categories)
-      return (
-        <View
-          style={[styles.statsContainer, { backgroundColor: theme.background }]}
-        >
-          <Text
-            allowFontScaling={false}
-            style={[styles.contentText, { color: theme.textSecondary }]}
-          >
-            No stats available
-          </Text>
-        </View>
-      );
-
-    const renderStatBox = (stat, idx) => (
-      <View
-        key={`${stat.label}-${idx}`}
-        style={[styles.statBoxSmall, { backgroundColor: theme.surface }]}
-      >
-        <Text
-          allowFontScaling={false}
-          style={[styles.statBoxValueSmall, { color: theme.text }]}
-        >
-          {stat.value}
-        </Text>
-        <Text
-          allowFontScaling={false}
-          style={[styles.statBoxLabelSmall, { color: theme.textSecondary }]}
-        >
-          {stat.label}
-        </Text>
-        {stat.rank ? (
-          <Text
-            allowFontScaling={false}
-            style={[styles.statRank, { color: colors.secondary }]}
-          >
-            {stat.rank}
-          </Text>
         ) : null}
       </View>
-    );
-
-    return (
-      <ScrollView
-        style={[styles.statsContainer, { backgroundColor: theme.background }]}
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.statsContent}>
-          {playerStats.categories.map((cat, cidx) => (
-            <View key={`cat-${cidx}`} style={styles.statsCategory}>
-              <Text
-                allowFontScaling={false}
-                style={[styles.statsCategoryTitle, { color: colors.primary }]}
-              >
-                {cat.displayName}
-              </Text>
-              <View style={styles.statsGridRows}>
-                {cat.stats.map((s, idx) => renderStatBox(s, idx))}
-              </View>
-            </View>
-          ))}
-        </View>
-      </ScrollView>
-    );
-  };
-
-  // Render Splits tab content: list all split categories from playerSplits
-  const openSplitCategory = (cat) => {
-    setSelectedSplitCategory(cat);
-    setSelectedSplitDetail(null); // Reset split detail when selecting new category
-  };
-
-  const openSplitDetail = (detail) => {
-    setSelectedSplitDetail(detail);
-  };
-
-  const renderSplitsContent = () => {
-    if (!playerSplits || !Array.isArray(playerSplits.splitCategories)) {
-      return (
-        <View
-          style={[styles.statsContainer, { backgroundColor: theme.background }]}
-        >
-          <Text
-            allowFontScaling={false}
-            style={[styles.contentText, { color: theme.textSecondary }]}
-          >
-            No splits available
-          </Text>
-        </View>
-      );
-    }
-
-    // If no category selected, show list of categories
-    if (!selectedSplitCategory) {
-      return (
-        <ScrollView
-          style={[styles.statsContainer, { backgroundColor: theme.background }]}
-          showsVerticalScrollIndicator={false}
-        >
-          <View style={styles.statsContent}>
-            {playerSplits.splitCategories
-              .filter((cat) => cat.splits && cat.splits.length > 0) // Only show categories with items
-              .map((cat, idx) => {
-                const displayName = cat.displayName || cat.name || "";
-                const capitalizedName =
-                  displayName.charAt(0).toUpperCase() + displayName.slice(1);
-
-                return (
-                  <TouchableOpacity
-                    key={`split-${idx}`}
-                    style={[
-                      styles.careerTile,
-                      { backgroundColor: theme.surface },
-                    ]}
-                    onPress={() => openSplitCategory(cat)}
-                  >
-                    <View style={styles.careerTileHeader}>
-                      <Text
-                        allowFontScaling={false}
-                        style={[
-                          styles.careerSeasonLabel,
-                          { color: theme.text },
-                        ]}
-                      >
-                        {capitalizedName}
-                      </Text>
-                      <Text
-                        allowFontScaling={false}
-                        style={[
-                          styles.careerTeamsText,
-                          { color: theme.textSecondary },
-                        ]}
-                      >
-                        {cat.splits.length} items
-                      </Text>
-                    </View>
-                    {cat.description ? (
-                      <Text
-                        allowFontScaling={false}
-                        style={[
-                          styles.careerTeamsText,
-                          { color: theme.textSecondary },
-                        ]}
-                      >
-                        {cat.description}
-                      </Text>
-                    ) : null}
-                  </TouchableOpacity>
-                );
-              })}
-          </View>
-        </ScrollView>
-      );
-    }
-
-    // If category selected but no detail, show splits within category
-    if (selectedSplitCategory && !selectedSplitDetail) {
-      const cat = selectedSplitCategory;
-      const items = Array.isArray(cat.splits) ? cat.splits : [];
-
-      return (
-        <ScrollView
-          style={[styles.statsContainer, { backgroundColor: theme.background }]}
-          showsVerticalScrollIndicator={false}
-        >
-          <View style={styles.statsContent}>
-            {/* Header with back button */}
-            <View
-              style={[
-                styles.careerTile,
-                { backgroundColor: theme.surface, marginBottom: 15 },
-              ]}
-            >
-              <View style={styles.careerTileHeader}>
-                <TouchableOpacity
-                  onPress={() => setSelectedSplitCategory(null)}
-                  style={[
-                    styles.changeTeamButton,
-                    { backgroundColor: colors.primary },
-                  ]}
-                >
-                  <Text
-                    allowFontScaling={false}
-                    style={[styles.changeTeamText, { color: "white" }]}
-                  >
-                    ← Back
-                  </Text>
-                </TouchableOpacity>
-                <Text
-                  allowFontScaling={false}
-                  style={[styles.careerSeasonLabel, { color: theme.text }]}
-                >
-                  {formatDisplayName(cat.displayName || cat.name)}
-                </Text>
-              </View>
-            </View>
-
-            {cat.name === "byOpponent" ? (
-              // Show team logos grid for byOpponent - styled like MLB team cards
-              <View style={styles.teamGrid}>
-                {items.map((it, idx) => {
-                  const label = it.displayName || it.abbreviation || "";
-                  const teamAbbr = label.replace("vs ", "").trim();
-                  return (
-                    <TouchableOpacity
-                      key={`opp-${idx}`}
-                      style={[
-                        styles.teamCard,
-                        { backgroundColor: theme.surface },
-                      ]}
-                      onPress={() => openSplitDetail(it)}
-                    >
-                      <Image
-                        key={`nfl-splits-team-logo-${teamAbbr}`}
-                        source={
-                          getStableTeamLogoUrl({ abbreviation: teamAbbr })
-                            ? {
-                                uri: getStableTeamLogoUrl({
-                                  abbreviation: teamAbbr,
-                                }),
-                              }
-                            : require("../../../assets/nfl.png")
-                        }
-                        style={styles.teamCardLogo}
-                        defaultSource={getStableTeamFallbackUrl({
-                          abbreviation: teamAbbr,
-                        })}
-                      />
-                      <Text
-                        allowFontScaling={false}
-                        style={[styles.teamCardName, { color: theme.text }]}
-                      >
-                        {teamAbbr}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            ) : (
-              // List of split rows for other categories
-              items.map((it, idx) => (
-                <TouchableOpacity
-                  key={`splititem-${idx}`}
-                  style={[
-                    styles.careerTile,
-                    { backgroundColor: theme.surface },
-                  ]}
-                  onPress={() => openSplitDetail(it)}
-                >
-                  <View style={styles.careerTileHeader}>
-                    <Text
-                      allowFontScaling={false}
-                      style={[styles.careerSeasonLabel, { color: theme.text }]}
-                    >
-                      {it.displayName || it.abbreviation || `Split ${idx + 1}`}
-                    </Text>
-                    <Text
-                      allowFontScaling={false}
-                      style={[
-                        styles.careerTeamsText,
-                        { color: theme.textSecondary },
-                      ]}
-                    >
-                      {Array.isArray(it.stats)
-                        ? `${it.stats.length} stats`
-                        : ""}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-              ))
-            )}
-          </View>
-        </ScrollView>
-      );
-    }
-
-    // If split detail selected, show the stats
-    if (selectedSplitDetail) {
-      const detail = selectedSplitDetail;
-      const stats = Array.isArray(detail.stats) ? detail.stats : [];
-      const labels = Array.isArray(playerSplits.labels)
-        ? playerSplits.labels
-        : [];
-
-      return (
-        <ScrollView
-          style={[styles.statsContainer, { backgroundColor: theme.background }]}
-          showsVerticalScrollIndicator={false}
-        >
-          <View style={styles.statsContent}>
-            {/* Header with back button */}
-            <View
-              style={[
-                styles.careerTile,
-                { backgroundColor: theme.surface, marginBottom: 15 },
-              ]}
-            >
-              <View style={styles.careerTileHeader}>
-                <TouchableOpacity
-                  onPress={() => setSelectedSplitDetail(null)}
-                  style={[
-                    styles.changeTeamButton,
-                    { backgroundColor: colors.primary },
-                  ]}
-                >
-                  <Text
-                    allowFontScaling={false}
-                    style={[styles.changeTeamText, { color: "white" }]}
-                  >
-                    ← Back
-                  </Text>
-                </TouchableOpacity>
-                <Text
-                  allowFontScaling={false}
-                  style={[styles.careerSeasonLabel, { color: theme.text }]}
-                >
-                  {detail.displayName || detail.abbreviation || "Split Detail"}
-                </Text>
-              </View>
-            </View>
-
-            {stats.length === 0 ? (
-              <Text
-                allowFontScaling={false}
-                style={[styles.contentText, { color: theme.textSecondary }]}
-              >
-                No stats available for this split.
-              </Text>
-            ) : (
-              <View style={styles.statsGridRows}>
-                {stats.map((statValue, idx) => (
-                  <View
-                    key={`dstat-${idx}`}
-                    style={[
-                      styles.statBoxSmall,
-                      { backgroundColor: theme.surface },
-                    ]}
-                  >
-                    <Text
-                      allowFontScaling={false}
-                      style={[styles.statBoxValueSmall, { color: theme.text }]}
-                    >
-                      {statValue}
-                    </Text>
-                    <Text
-                      allowFontScaling={false}
-                      style={[
-                        styles.statBoxLabelSmall,
-                        { color: theme.textSecondary },
-                      ]}
-                    >
-                      {labels[idx] || `Stat ${idx + 1}`}
-                    </Text>
-                  </View>
-                ))}
-              </View>
-            )}
-          </View>
-        </ScrollView>
-      );
-    }
-
-    return null;
-  };
-
-  const renderGameLogContent = () => {
-    if (loadingGameLog) {
-      return (
-        <View
-          style={[
-            styles.loadingContainer,
-            { backgroundColor: theme.background },
-          ]}
-        >
-          <ActivityIndicator size="large" color={colors.primary} />
-          <Text
-            allowFontScaling={false}
-            style={[styles.loadingText, { color: theme.textSecondary }]}
-          >
-            Loading game log...
-          </Text>
-        </View>
-      );
-    }
-
-    return (
-      <ScrollView
-        style={[styles.statsContainer, { backgroundColor: theme.background }]}
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.statsContent}>
-          {gameLog.length === 0 ? (
-            <Text
-              allowFontScaling={false}
-              style={[styles.contentText, { color: theme.textSecondary }]}
-            >
-              No recent games available
-            </Text>
-          ) : (
-            gameLog.map((game, index) => (
-              <TouchableOpacity
-                key={game.id || index}
-                style={[styles.mlbGameCard, { backgroundColor: theme.surface }]}
-                onPress={() => openGameModal(game)}
-              >
-                {/* Date Header */}
-                <View
-                  style={[
-                    styles.mlbGameHeader,
-                    { backgroundColor: theme.surfaceSecondary },
-                  ]}
-                >
-                  <Text
-                    allowFontScaling={false}
-                    style={[styles.mlbGameDate, { color: theme.text }]}
-                  >
-                    {new Date(game.gameDate).toLocaleDateString("en-US", {
-                      weekday: "short",
-                      month: "short",
-                      day: "numeric",
-                    })}
-                  </Text>
-                </View>
-
-                {/* Player Info Row */}
-                <View style={styles.mlbPlayerRow}>
-                  {/* Player Headshot */}
-                  <Image
-                    source={getHeadshotSource(playerData)}
-                    style={[
-                      styles.headshotSmall,
-                      { width: 40, height: 40, borderRadius: 20 },
-                    ]}
-                    onError={() => setHeadshotFailed(true)}
-                    resizeMode="cover"
-                  />
-
-                  {/* Player Name and Stats */}
-                  <View style={styles.mlbPlayerInfo}>
-                    <Text
-                      allowFontScaling={false}
-                      style={[styles.mlbPlayerName, { color: theme.text }]}
-                    >
-                      {playerData?.displayName ||
-                        playerData?.fullName ||
-                        "Player"}
-                    </Text>
-                    <Text
-                      allowFontScaling={false}
-                      style={[
-                        styles.mlbPlayerStats,
-                        { color: theme.textSecondary },
-                      ]}
-                    >
-                      {getGameCardStatsString(game)}
-                    </Text>
-                  </View>
-
-                  {/* Win Indicator */}
-                  <View
-                    style={[
-                      styles.mlbWinIndicator,
-                      {
-                        backgroundColor:
-                          game.gameResult === "W"
-                            ? theme.success || "#28a745"
-                            : game.gameResult === "L"
-                            ? theme.error || "#dc3545"
-                            : colors.primary,
-                      },
-                    ]}
-                  >
-                    <Text
-                      allowFontScaling={false}
-                      style={[styles.mlbWinText, { color: "white" }]}
-                    >
-                      {game.gameResult || "N/A"}
-                    </Text>
-                  </View>
-                </View>
-
-                {/* Match Info Row */}
-                <View
-                  style={[
-                    styles.mlbMatchRow,
-                    { borderTopColor: theme.surfaceSecondary },
-                  ]}
-                >
-                  <View style={styles.mlbTeamLogos}>
-                    <Image
-                      key={`nfl-game-player-team-${game.id}-${
-                        playerData?.team?.id || game.team?.id
-                      }`}
-                      source={
-                        getStableTeamLogoUrl(playerData?.team || game.team)
-                          ? {
-                              uri: getStableTeamLogoUrl(
-                                playerData?.team || game.team
-                              ),
-                            }
-                          : require("../../../assets/nfl.png")
-                      }
-                      style={styles.mlbTeamLogo}
-                      defaultSource={getStableTeamFallbackUrl(
-                        playerData?.team || game.team
-                      )}
-                      onError={() =>
-                        handleLogoError(
-                          playerData?.team || game.team,
-                          isDarkMode
-                        )
-                      }
-                    />
-                    <Text
-                      allowFontScaling={false}
-                      style={[styles.mlbVersus, { color: theme.textSecondary }]}
-                    >
-                      {game.atVs === "@" ? "@" : "vs"}
-                    </Text>
-                    <Image
-                      key={`nfl-game-opponent-${game.id}-${game.opponent?.id}`}
-                      source={
-                        getStableTeamLogoUrl(game.opponent)
-                          ? { uri: getStableTeamLogoUrl(game.opponent) }
-                          : require("../../../assets/nfl.png")
-                      }
-                      style={styles.mlbTeamLogo}
-                      defaultSource={getStableTeamFallbackUrl(game.opponent)}
-                      onError={() => handleLogoError(game.opponent, isDarkMode)}
-                    />
-                  </View>
-                  <Text
-                    allowFontScaling={false}
-                    style={[
-                      styles.mlbOpponentName,
-                      { color: theme.textTertiary },
-                    ]}
-                  >
-                    {game.leagueName || game.leagueShortName || "NFL"}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-            ))
-          )}
-        </View>
-      </ScrollView>
-    );
-  };
-
-  const openGameModal = async (game) => {
-    try {
-      setSelectedGameStats(game);
-      setShowStatsModal(true);
-      setLoadingSelectedGameStats(true);
-      setSelectedGameStatsDetails(null);
-      // game.id should be the ESPN gameId; fetch player boxscore stats
-      if (game && game.id) {
-        try {
-          const stats = await NFLService.getPlayerGameStats(game.id, playerId);
-          setSelectedGameStatsDetails(stats);
-        } catch (e) {
-          console.warn(
-            "Unable to fetch game stats for player:",
-            e?.message || e
-          );
-          setSelectedGameStatsDetails(null);
-        }
-      }
-    } finally {
-      setLoadingSelectedGameStats(false);
-    }
-  };
-
-  const renderGameStatsModal = () => {
-    if (!selectedGameStats) return null;
-
-    const g = selectedGameStats;
-    const details = selectedGameStatsDetails;
-
-    return (
-      <Modal
-        animationType="slide"
-        presentationStyle="pageSheet"
-        visible={showStatsModal}
-        onRequestClose={() => setShowStatsModal(false)}
-      >
-        <View
-          style={[styles.modalContainer, { backgroundColor: theme.background }]}
-        >
+      <View style={styles.chipsGrid}>
+        {chips.map((chip, idx) => (
           <View
-            style={[styles.modalHeader, { backgroundColor: theme.surface }]}
+            key={`${title}-${chip.label}-${idx}`}
+            style={[styles.chip, { backgroundColor: theme.background }]}
           >
-            <TouchableOpacity
-              onPress={() => setShowStatsModal(false)}
-              style={styles.modalCloseButton}
-            >
-              <Text
-                allowFontScaling={false}
-                style={[styles.modalCloseText, { color: colors.primary }]}
-              >
-                Close
-              </Text>
-            </TouchableOpacity>
-            <Text
-              allowFontScaling={false}
-              style={[styles.modalTitle, { color: theme.text }]}
-            >
-              Game Statistics
+            <Text style={[styles.chipValue, { color: theme.text }]}>
+              {chip.value ?? "-"}
             </Text>
-            <View style={styles.modalPlaceholder} />
+            <Text style={[styles.chipLabel, { color: theme.textSecondary }]}>
+              {chip.label}
+            </Text>
           </View>
+        ))}
+      </View>
+    </View>
+  );
 
-          <ScrollView
-            style={styles.modalContent}
-            showsVerticalScrollIndicator={false}
+  const renderPlayerTab = () => (
+    <View style={styles.tabWrap}>
+      {visibleTopChips.length > 0
+        ? renderStatBubble("Season", visibleTopChips, true)
+        : null}
+      {visibleCareerChips.length > 0
+        ? renderStatBubble("Career Totals", visibleCareerChips)
+        : null}
+
+      <View
+        style={[
+          styles.bubble,
+          { backgroundColor: theme.surface, borderColor: theme.border },
+        ]}
+      >
+        <Text style={[styles.bubbleTitle, { color: theme.text }]}>Bio</Text>
+        {[
+          ["Height", info?.displayHeight || "-"],
+          ["Weight", info?.displayWeight || "-"],
+          ["Age", info?.age != null ? String(info.age) : "-"],
+          ["Position", positionName || "-"],
+          ["College", info?.college?.name || info?.college || "-"],
+          ["Experience", info?.displayExperience || "-"],
+          ["Draft", info?.displayDraft || "Undrafted / N/A"],
+          ["Birth Date", info?.displayDOB || "-"],
+          ["Birth Place", info?.displayBirthPlace || "-"],
+        ].map(([k, v], idx, arr) => (
+          <View
+            key={k}
+            style={[
+              styles.bioRow,
+              idx !== arr.length - 1 && {
+                borderBottomWidth: StyleSheet.hairlineWidth,
+                borderBottomColor: theme.border,
+              },
+            ]}
           >
-            {/* Player Header */}
-            <View
-              style={[
-                styles.playerHeaderLog,
-                { backgroundColor: theme.surface, marginBottom: 15 },
-              ]}
-            >
-              <Image
-                source={getHeadshotSource(playerData)}
-                style={[
-                  styles.headshotSmall,
-                  { width: 40, height: 40, borderRadius: 20, marginRight: 12 },
-                ]}
-                onError={() => setHeadshotFailed(true)}
-                resizeMode="cover"
-              />
-              <View style={styles.playerInfo}>
-                <Text
-                  allowFontScaling={false}
-                  style={[styles.playerName, { color: theme.text }]}
+            <Text style={[styles.bioKey, { color: theme.textSecondary }]}>
+              {k}
+            </Text>
+            <Text style={[styles.bioVal, { color: theme.text }]}>{v}</Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+
+  const renderGameLogTab = () => (
+    <View style={{ paddingTop: 6, paddingBottom: 40 }}>
+      {gameLogSlice.length === 0 ? (
+        <View style={styles.emptyContainer}>
+          <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
+            No game log entries.
+          </Text>
+        </View>
+      ) : (
+        gameLogSlice.map((entry, idx) => {
+          const opponentAbbrev = String(
+            entry?.opponent?.abbreviation || "",
+          ).toUpperCase();
+          const opponentName = entry?.opponent?.displayName || "Opponent";
+          const oppLogoUrl = getNflTeamLogoUrl(opponentAbbrev, isDarkMode);
+          const playerTeamLogoUrl = getNflTeamLogoUrl(teamAbbrev, isDarkMode);
+          const oppColor = NFLService.getTeamColor(
+            opponentAbbrev,
+            "#888888",
+          );
+          const prefix = entry?.atVs === "@" ? "@" : "vs";
+          const gradId = `nfl_gl_${idx}`;
+
+          return (
+            <View key={`gamelog-${idx}-${entry.eventId}`} style={styles.cardWrap}>
+              <TouchableOpacity
+                style={[styles.card, { backgroundColor: theme.surface }]}
+                activeOpacity={0.75}
+                onPress={() =>
+                  entry.eventId != null &&
+                  navigation.navigate("GameDetails", {
+                    sport: "nfl",
+                    gameId: String(entry.eventId),
+                  })
+                }
+              >
+                <Svg
+                  style={StyleSheet.absoluteFill}
+                  width="100%"
+                  height="100%"
+                  pointerEvents="none"
                 >
-                  {playerData?.displayName || playerName}
-                </Text>
-                <View style={styles.playerDetailsRow}>
-                  {playerData?.team && playerData.team.id && (
-                    <View style={styles.teamContainer}>
-                      <Image
-                        key={`nfl-modal-player-team-logo-${playerData.team.id}`}
-                        source={
-                          playerTeamLogoUrl
-                            ? { uri: playerTeamLogoUrl }
-                            : require("../../../assets/nfl.png")
-                        }
-                        style={styles.teamLogo}
-                        defaultSource={playerTeamFallbackUrl}
-                        onError={() =>
-                          handleLogoError(playerData.team.id, isDarkMode)
-                        }
+                  <Defs>
+                    <SvgLinearGradient
+                      id={gradId}
+                      x1="0%"
+                      y1="0%"
+                      x2="100%"
+                      y2="0%"
+                    >
+                      <Stop
+                        offset="0%"
+                        stopColor={teamColor}
+                        stopOpacity="0.15"
                       />
-                      <Text
-                        allowFontScaling={false}
+                      <Stop
+                        offset="40%"
+                        stopColor={theme.surface}
+                        stopOpacity="0"
+                      />
+                      <Stop
+                        offset="60%"
+                        stopColor={theme.surface}
+                        stopOpacity="0"
+                      />
+                      <Stop
+                        offset="100%"
+                        stopColor={oppColor}
+                        stopOpacity="0.15"
+                      />
+                    </SvgLinearGradient>
+                  </Defs>
+                  <Rect width="100%" height="100%" fill={`url(#${gradId})`} />
+                </Svg>
+
+                <View style={styles.cardInner}>
+                  <View style={styles.leftCol}>
+                    <Text
+                      allowFontScaling={false}
+                      style={[styles.dateText, { color: theme.textSecondary }]}
+                      numberOfLines={2}
+                    >
+                      {formatGameDate(entry.gameDate)}
+                    </Text>
+                    {playerTeamLogoUrl ? (
+                      <Image
+                        source={{ uri: playerTeamLogoUrl }}
+                        style={styles.leftLogo}
+                        contentFit="contain"
+                      />
+                    ) : (
+                      <View
                         style={[
-                          styles.teamName,
-                          { color: theme.textSecondary, fontWeight: "bold" },
+                          styles.leftLogoFallback,
+                          { backgroundColor: `${teamColor}33` },
                         ]}
                       >
-                        {playerData.team.displayName ||
-                          playerData.team.name ||
-                          ""}
+                        <Text
+                          style={[
+                            styles.leftLogoFallbackText,
+                            { color: teamColor },
+                          ]}
+                        >
+                          {teamAbbrev}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+
+                  <View style={styles.middle}>
+                    <View style={styles.topStatGrid}>
+                      {gameLogColumns.map((col) => (
+                        <View key={col.label} style={styles.topStatCell}>
+                          <Text
+                            allowFontScaling={false}
+                            style={[
+                              styles.topStatValue,
+                              { color: theme.text },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {entry.stats?.[col.index] ?? "-"}
+                          </Text>
+                          <Text
+                            allowFontScaling={false}
+                            style={[
+                              styles.topStatLabel,
+                              { color: theme.textSecondary },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {col.label}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+                </View>
+
+                <View
+                  style={[
+                    styles.oppRow,
+                    { borderTopColor: theme.border },
+                  ]}
+                >
+                  <Text
+                    allowFontScaling={false}
+                    style={[styles.oppPrefix, { color: theme.textSecondary }]}
+                  >
+                    {prefix}
+                  </Text>
+                  {oppLogoUrl ? (
+                    <Image
+                      source={{ uri: oppLogoUrl }}
+                      style={styles.oppLogo}
+                      contentFit="contain"
+                    />
+                  ) : (
+                    <View
+                      style={[
+                        styles.oppLogoFallback,
+                        { backgroundColor: oppColor },
+                      ]}
+                    >
+                      <Text style={styles.oppLogoFallbackText}>
+                        {opponentAbbrev.charAt(0)}
                       </Text>
                     </View>
                   )}
                   <Text
                     allowFontScaling={false}
-                    style={[
-                      styles.playerDetails,
-                      { color: theme.textSecondary },
-                    ]}
+                    style={[styles.oppName, { color: theme.text }]}
+                    numberOfLines={1}
                   >
-                    • {playerData?.position?.displayName || "N/A"}
+                    {opponentName}
                   </Text>
-                </View>
-              </View>
-            </View>
-
-            {/* Game Header - Date and League Only */}
-            <View
-              style={[
-                styles.modalSeasonHeader,
-                { backgroundColor: theme.surface },
-              ]}
-            >
-              <View style={styles.modalSeasonTopRow}>
-                <View
-                  style={[
-                    styles.modalSeasonInfo,
-                    { alignItems: "center", flex: 1 },
-                  ]}
-                >
-                  <Text
-                    allowFontScaling={false}
-                    style={[styles.modalSeasonYear, { color: theme.text }]}
-                  >
-                    {new Date(g.gameDate).toLocaleDateString("en-US", {
-                      weekday: "long",
-                      month: "long",
-                      day: "numeric",
-                      year: "numeric",
-                    })}
-                  </Text>
-                  <Text
-                    allowFontScaling={false}
-                    style={[
-                      styles.modalLeagueName,
-                      { color: theme.textSecondary },
-                    ]}
-                  >
-                    {g.leagueName || g.leagueShortName || "NFL"}
-                  </Text>
-                </View>
-              </View>
-            </View>
-
-            {/* Game Statistics */}
-            <View style={styles.modalStatsSection}>
-              <Text
-                allowFontScaling={false}
-                style={[
-                  styles.modalSectionTitle,
-                  { color: colors.primary, marginBottom: 20 },
-                ]}
-              >
-                Game Statistics
-              </Text>
-
-              {loadingSelectedGameStats ? (
-                <View style={{ padding: 20, alignItems: "center" }}>
-                  <ActivityIndicator size="large" color={colors.primary} />
-                  <Text
-                    allowFontScaling={false}
-                    style={[styles.loadingText, { color: theme.textSecondary }]}
-                  >
-                    Loading game stats...
-                  </Text>
-                </View>
-              ) : details &&
-                details.splits &&
-                Array.isArray(details.splits.categories) ? (
-                details.splits.categories.map((cat, idx) => (
-                  <View key={`catmodal-${idx}`}>
-                    <Text
-                      allowFontScaling={false}
-                      style={[styles.modalCategoryTitle, { color: theme.text }]}
-                    >
-                      {formatDisplayName(cat.displayName || cat.name)}
-                    </Text>
-                    <View style={styles.modalStatsGrid}>
-                      {Array.isArray(cat.stats) && cat.stats.length > 0 ? (
-                        (() => {
-                          const isSingle = cat.stats.length === 1;
-                          return cat.stats.map((s, i) => (
-                            <View
-                              key={`${s.displayName || s.name}-${i}`}
-                              style={[
-                                styles.modalStatCard,
-                                isSingle && styles.modalStatCardFull,
-                                { backgroundColor: theme.surface },
-                              ]}
-                            >
-                              <Text
-                                allowFontScaling={false}
-                                style={[
-                                  styles.modalStatCardValue,
-                                  { color: theme.text },
-                                ]}
-                              >
-                                {typeof s.displayValue !== "undefined" &&
-                                s.displayValue !== null
-                                  ? s.displayValue
-                                  : typeof s.display !== "undefined" &&
-                                    s.display !== null
-                                  ? s.display
-                                  : typeof s.value !== "undefined" &&
-                                    s.value !== null
-                                  ? s.value
-                                  : "0"}
-                              </Text>
-                              <Text
-                                allowFontScaling={false}
-                                style={[
-                                  styles.modalStatCardLabel,
-                                  { color: theme.textSecondary },
-                                ]}
-                              >
-                                {formatDisplayName(s.displayName || s.name)}
-                              </Text>
-                            </View>
-                          ));
-                        })()
-                      ) : (
-                        <Text
-                          allowFontScaling={false}
-                          style={[
-                            styles.contentText,
-                            { color: theme.textSecondary },
-                          ]}
-                        >
-                          No stats available for this category
-                        </Text>
-                      )}
-                    </View>
-                  </View>
-                ))
-              ) : (
-                <Text
-                  allowFontScaling={false}
-                  style={[
-                    styles.contentText,
-                    { color: theme.textSecondary, marginTop: 12 },
-                  ]}
-                >
-                  No player game statistics available
-                </Text>
-              )}
-            </View>
-
-            {/* Team Matchup - Moved to bottom (clickable to open GameDetails) */}
-            <TouchableOpacity
-              onPress={() => {
-                // Close the modal first so it doesn't remain visible after navigation
-                setShowStatsModal(false);
-                // Slight delay to allow modal closing animation to start, then navigate
-                setTimeout(
-                  () =>
-                    navigation.navigate("GameDetails", {
-                      gameId: g.id || g.eventId || g.gameId,
-                      sport: "nfl",
-                    }),
-                  150
-                );
-              }}
-            >
-              <View
-                style={[
-                  styles.modalSeasonHeader,
-                  { backgroundColor: theme.surface, marginTop: -5 },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.modalSeasonTopRow,
-                    { justifyContent: "center" },
-                  ]}
-                >
-                  <View style={styles.modalTeamContainer}>
-                    <View style={styles.mlbTeamLogos}>
-                      <Image
-                        key={`nfl-modal-game-player-team-${g.id}-${
-                          playerData?.team?.id || g.team?.id
-                        }`}
-                        source={
-                          getStableTeamLogoUrl(playerData?.team || g.team)
-                            ? {
-                                uri: getStableTeamLogoUrl(
-                                  playerData?.team || g.team
-                                ),
-                              }
-                            : require("../../../assets/nfl.png")
-                        }
-                        style={styles.modalSeasonTeamLogo}
-                        defaultSource={getStableTeamFallbackUrl(
-                          playerData?.team || g.team
-                        )}
-                        onError={() =>
-                          handleLogoError(
-                            playerData?.team || g.team,
-                            isDarkMode
-                          )
-                        }
-                      />
-                      <Text
-                        allowFontScaling={false}
-                        style={[
-                          styles.mlbVersus,
-                          {
-                            color: theme.textSecondary,
-                            fontSize: 16,
-                            marginHorizontal: 12,
-                          },
-                        ]}
-                      >
-                        {g.atVs === "@" ? "@" : "vs"}
-                      </Text>
-                      <Image
-                        key={`nfl-modal-game-opponent-${g.id}-${g.opponent?.id}`}
-                        source={
-                          getStableTeamLogoUrl(g.opponent)
-                            ? { uri: getStableTeamLogoUrl(g.opponent) }
-                            : require("../../../assets/nfl.png")
-                        }
-                        style={styles.modalSeasonTeamLogo}
-                        defaultSource={getStableTeamFallbackUrl(g.opponent)}
-                        onError={() => handleLogoError(g.opponent, isDarkMode)}
-                      />
-                    </View>
+                  {!!entry.score && (
                     <Text
                       allowFontScaling={false}
                       style={[
-                        styles.modalTeamName,
-                        { color: theme.text, marginTop: 8 },
+                        styles.oppName,
+                        {
+                          color:
+                            entry.gameResult === "W"
+                              ? theme.success
+                              : entry.gameResult === "L"
+                                ? theme.error
+                                : theme.textSecondary,
+                          fontWeight: "700",
+                          flex: 0,
+                        },
                       ]}
                     >
-                      {playerData?.team?.displayName || "Team"}{" "}
-                      {g.atVs === "@" ? "@" : "vs"}{" "}
-                      {g.opponent?.displayName ||
-                        g.opponent?.abbreviation ||
-                        "Opponent"}
+                      {entry.gameResult} {entry.score}
                     </Text>
-                  </View>
-                </View>
-              </View>
-            </TouchableOpacity>
-          </ScrollView>
-        </View>
-      </Modal>
-    );
-  };
-
-  const renderCareerContent = () => {
-    if (loadingCareer)
-      return (
-        <View
-          style={[
-            styles.loadingContainer,
-            { backgroundColor: theme.background },
-          ]}
-        >
-          <ActivityIndicator size="large" color={colors.primary} />
-          <Text
-            allowFontScaling={false}
-            style={[styles.loadingText, { color: theme.textSecondary }]}
-          >
-            Loading career statistics...
-          </Text>
-        </View>
-      );
-    if (!careerData)
-      return (
-        <View
-          style={[
-            styles.contentContainer,
-            { backgroundColor: theme.background },
-          ]}
-        >
-          <Text
-            allowFontScaling={false}
-            style={[styles.contentText, { color: theme.textSecondary }]}
-          >
-            No career data available
-          </Text>
-        </View>
-      );
-    return (
-      <ScrollView
-        style={[styles.statsContainer, { backgroundColor: theme.background }]}
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.careerContainer}>
-          <Text
-            allowFontScaling={false}
-            style={[styles.careerSectionTitle, { color: colors.primary }]}
-          >
-            NFL Career
-          </Text>
-
-          {/* removed debug Year|Teams listing */}
-
-          {careerData.map((item, idx) => {
-            // Prefer eventlog-derived teams for this season if available
-            let teams = [];
-            const evTeams =
-              eventlogTeamsBySeason && eventlogTeamsBySeason[item.season];
-            if (Array.isArray(evTeams) && evTeams.length > 0) {
-              // evTeams may be simple objects with id and optional abbreviation/displayName
-              teams = evTeams.map((t) => ({
-                id: t.id,
-                abbreviation:
-                  t.abbreviation || (t.id ? convertTeamIdToAbbr(t.id) : null),
-                displayName: t.displayName || t.name || null,
-              }));
-            } else {
-              teams = Array.isArray(item.teams)
-                ? item.teams.filter(Boolean).map((t) => ({
-                    id: t.id || t,
-                    abbreviation:
-                      t.abbreviation ||
-                      t.abbr ||
-                      (t.id ? convertTeamIdToAbbr(t.id) : null),
-                    displayName: t.displayName || t.name || null,
-                  }))
-                : [];
-            }
-            // If there are no teams for this season, skip rendering the card
-            if (!teams || teams.length === 0) return null;
-            const lastFirst = teams.slice().reverse();
-            // For display: if single team, show full name; if multiple teams, show abbreviations
-            const displayLabel =
-              lastFirst.length === 1
-                ? lastFirst[0].displayName ||
-                  convertTeamIdToFullName(lastFirst[0].id) ||
-                  lastFirst[0].abbreviation ||
-                  convertTeamIdToAbbr(lastFirst[0].id) ||
-                  ""
-                : lastFirst
-                    .map(
-                      (t) => t.abbreviation || convertTeamIdToAbbr(t.id) || ""
-                    )
-                    .filter(Boolean)
-                    .join(" / ");
-            const logos = lastFirst
-              .map((t) => t.abbreviation || t.id)
-              .slice(0, 3);
-            return (
-              <TouchableOpacity
-                key={`career-${item.season}-${idx}`}
-                style={[styles.careerTile, { backgroundColor: theme.surface }]}
-                onPress={() => {
-                  setSelectedSeasonStats(item);
-                  setShowSeasonModal(true);
-                }}
-              >
-                <View style={styles.careerTileHeader}>
-                  <View style={styles.careerLogosRow}>
-                    {logos.map((l, li) => (
-                      <Image
-                        key={`nfl-career-logo-${item.season}-${li}-${l}`}
-                        source={
-                          getStableTeamLogoUrl(l)
-                            ? { uri: getStableTeamLogoUrl(l) }
-                            : require("../../../assets/nfl.png")
-                        }
-                        style={styles.careerLogo}
-                        defaultSource={getStableTeamFallbackUrl(l)}
-                        onError={() => handleLogoError(l, isDarkMode)}
-                      />
-                    ))}
-                  </View>
+                  )}
                   <Text
-                    allowFontScaling={false}
                     style={[
-                      styles.careerTeamsText,
-                      { color: theme.textSecondary },
+                      styles.oppChevron,
+                      { color: theme.textTertiary || theme.textSecondary },
                     ]}
                   >
-                    {displayLabel}
+                    ›
                   </Text>
-                  <Text
-                    allowFontScaling={false}
-                    style={[styles.careerSeasonLabel, { color: theme.text }]}
-                  >
-                    {item.season}
-                  </Text>
-                </View>
-                <View style={styles.careerTileBody}>
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      justifyContent: "space-between",
-                      marginTop: 6,
-                    }}
-                  >
-                    {/* MLB-style three columns: value (big) above label (small) */}
-                    {(() => {
-                      const computed = getTileStatsForSeason(item);
-                      const sourceStats =
-                        Array.isArray(computed) && computed.length > 0
-                          ? computed
-                          : item.stats || [];
-                      return Array.from({ length: 3 }).map((_, i) => {
-                        const s =
-                          sourceStats && sourceStats[i] ? sourceStats[i] : null;
-                        return (
-                          <View
-                            key={`statcol-${i}`}
-                            style={{ flex: 1, alignItems: "center" }}
-                          >
-                            <Text
-                              allowFontScaling={false}
-                              style={[
-                                styles.careerStatValue,
-                                { color: theme.text },
-                              ]}
-                            >
-                              {s ? s.value : "-"}
-                            </Text>
-                            <Text
-                              allowFontScaling={false}
-                              style={[
-                                styles.careerStatLabel,
-                                { color: theme.textSecondary },
-                              ]}
-                            >
-                              {s ? s.label : ""}
-                            </Text>
-                            {s && s.rank ? (
-                              <Text
-                                allowFontScaling={false}
-                                style={[
-                                  styles.statRank,
-                                  { color: colors.secondary },
-                                ]}
-                              >
-                                {s.rank}
-                              </Text>
-                            ) : null}
-                          </View>
-                        );
-                      });
-                    })()}
-                  </View>
                 </View>
               </TouchableOpacity>
-            );
-          })}
-        </View>
-      </ScrollView>
-    );
-  };
+            </View>
+          );
+        })
+      )}
 
-  const renderSeasonModal = () => {
-    if (!selectedSeasonStats) return null;
-    const item = selectedSeasonStats;
-    const details = item.raw;
-    return (
-      <Modal
-        animationType="slide"
-        presentationStyle="pageSheet"
-        visible={showSeasonModal}
-        onRequestClose={() => setShowSeasonModal(false)}
-      >
-        <View
-          style={[styles.modalContainer, { backgroundColor: theme.background }]}
-        >
-          <View
+      {gameLogPages > 1 && (
+        <View style={styles.pagination}>
+          <TouchableOpacity
+            disabled={gameLogPage === 0}
+            onPress={() => setGameLogPage((p) => Math.max(0, p - 1))}
             style={[
-              styles.modalHeader,
+              styles.pageBtnMlb,
               {
-                backgroundColor: theme.surface,
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
+                backgroundColor:
+                  gameLogPage === 0 ? theme.border : teamColor,
               },
             ]}
           >
-            <TouchableOpacity
-              onPress={() => setShowSeasonModal(false)}
-              style={styles.modalCloseButton}
+            <Text
+              style={[
+                styles.pageBtnTextMlb,
+                { color: gameLogPage === 0 ? theme.textSecondary : "#fff" },
+              ]}
+            >
+              Prev
+            </Text>
+          </TouchableOpacity>
+          <Text style={[styles.pageLabelMlb, { color: theme.textSecondary }]}>
+            {gameLogPage + 1} / {gameLogPages}
+          </Text>
+          <TouchableOpacity
+            disabled={gameLogPage >= gameLogPages - 1}
+            onPress={() =>
+              setGameLogPage((p) => Math.min(gameLogPages - 1, p + 1))
+            }
+            style={[
+              styles.pageBtnMlb,
+              {
+                backgroundColor:
+                  gameLogPage >= gameLogPages - 1 ? theme.border : teamColor,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.pageBtnTextMlb,
+                {
+                  color:
+                    gameLogPage >= gameLogPages - 1
+                      ? theme.textSecondary
+                      : "#fff",
+                },
+              ]}
+            >
+              Next
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
+    </View>
+  );
+
+  const renderCareerTab = () => {
+    if (careerRows.length === 0) {
+      return (
+        <View style={styles.emptyContainer}>
+          <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
+            No career data available.
+          </Text>
+        </View>
+      );
+    }
+
+    return (
+      <View style={styles.careerContainer}>
+        {visibleCareerChips.length > 0 ? (
+          <View
+            style={[styles.careerBubble, { backgroundColor: theme.surface }]}
+          >
+            <View
+              style={[
+                styles.careerBubbleHeader,
+                {
+                  borderBottomColor: teamColor,
+                  backgroundColor: `${teamColor}33`,
+                },
+              ]}
             >
               <Text
-                allowFontScaling={false}
-                style={[styles.modalCloseText, { color: colors.primary }]}
+                style={[
+                  styles.careerBubbleTitle,
+                  { color: theme.textSecondary },
+                ]}
               >
-                Close
+                Career Totals
               </Text>
-            </TouchableOpacity>
+            </View>
+
+            <View style={styles.careerYearRow}>
+              <View style={styles.careerRowInfo}>
+                <Text style={[styles.careerRowTeam, { color: theme.text }]}>
+                  All Games
+                </Text>
+                <Text
+                  style={[styles.careerRowYear, { color: theme.textSecondary }]}
+                >
+                  NFL Career
+                </Text>
+              </View>
+              <View style={styles.careerRowStats}>
+                {visibleCareerChips.map((chip, idx) => (
+                  <View
+                    key={`career-total-${chip.label}-${idx}`}
+                    style={styles.careerRowStatCell}
+                  >
+                    <Text
+                      style={[styles.careerRowStatVal, { color: theme.text }]}
+                    >
+                      {chip.value ?? "-"}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.careerRowStatLbl,
+                        { color: theme.textSecondary },
+                      ]}
+                    >
+                      {chip.label}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+          </View>
+        ) : null}
+
+        <View style={[styles.careerBubble, { backgroundColor: theme.surface }]}>
+          <View
+            style={[
+              styles.careerBubbleHeader,
+              {
+                borderBottomColor: teamColor,
+                backgroundColor: `${teamColor}33`,
+              },
+            ]}
+          >
             <Text
-              allowFontScaling={false}
-              style={[styles.modalTitle, { color: theme.text }]}
+              style={[styles.careerBubbleTitle, { color: theme.textSecondary }]}
             >
-              {item.season} Season
+              Season by Season
             </Text>
-            <View style={styles.modalPlaceholder} />
           </View>
 
-          {/* MLB-style team section below header */}
-          {(() => {
-            const ev =
-              eventlogTeamsBySeason && eventlogTeamsBySeason[item.season];
-            let teams = [];
-            if (Array.isArray(ev) && ev.length > 0) teams = ev;
-            else if (Array.isArray(item.teams) && item.teams.length > 0)
-              teams = item.teams;
-            if (!teams || teams.length === 0) return null;
+          {careerRows.map((row, idx) => {
+            const headlineKeys = pickCareerHeadline(
+              row.stats,
+              row.position || positionAbbrev,
+              5,
+            );
+            const rowAbbrev = row.teamAbbrev || teamAbbrev;
+            const rowColor = NFLService.getTeamColor(rowAbbrev, teamColor);
+            const rowLogo = getNflTeamLogoUrl(rowAbbrev, isDarkMode);
+            const teamLabel =
+              row.teamName || row.teamAbbrev || positionAbbrev || "Team";
 
             return (
               <View
+                key={`career-${row.key}`}
                 style={[
-                  styles.modalSeasonHeader,
-                  {
-                    backgroundColor: theme.surface,
-                    marginHorizontal: 15,
-                    marginTop: 10,
+                  styles.careerYearRow,
+                  idx < careerRows.length - 1 && {
+                    borderBottomWidth: StyleSheet.hairlineWidth,
+                    borderBottomColor: theme.border,
                   },
                 ]}
               >
-                <View style={styles.modalSeasonInfo}>
-                  <Text
-                    allowFontScaling={false}
-                    style={[styles.modalSeasonYear, { color: theme.text }]}
-                  >
-                    {item.season}
-                  </Text>
-                  <Text
-                    allowFontScaling={false}
+                {rowLogo ? (
+                  <Image
+                    source={{ uri: rowLogo }}
+                    style={styles.careerRowLogo}
+                    contentFit="contain"
+                  />
+                ) : (
+                  <View
                     style={[
-                      styles.modalLeagueName,
-                      { color: theme.textSecondary },
+                      styles.careerRowLogoFallback,
+                      { backgroundColor: `${rowColor}33` },
                     ]}
                   >
-                    NFL
+                    <Text
+                      style={[
+                        styles.careerRowLogoFallbackText,
+                        { color: rowColor },
+                      ]}
+                    >
+                      {rowAbbrev}
+                    </Text>
+                  </View>
+                )}
+
+                <View style={styles.careerRowInfo}>
+                  <Text
+                    style={[styles.careerRowTeam, { color: theme.text }]}
+                    numberOfLines={1}
+                  >
+                    {teamLabel}
+                  </Text>
+                  <Text
+                    style={[styles.careerRowYear, { color: theme.textSecondary }]}
+                  >
+                    {row.year}
                   </Text>
                 </View>
-                <View style={styles.modalTeamContainer}>
-                  <View
-                    style={{
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      marginBottom: 8,
-                    }}
-                  >
-                    {teams.map((teamObj, index) => {
-                      const token =
-                        teamObj.abbreviation ||
-                        teamObj.id ||
-                        convertTeamIdToAbbr(teamObj.id);
-                      return (
-                        <Image
-                          key={`nfl-modal-season-team-logo-${selectedSeasonStats?.season}-${index}-${token}`}
-                          source={
-                            getStableTeamLogoUrl(token)
-                              ? { uri: getStableTeamLogoUrl(token) }
-                              : require("../../../assets/nfl.png")
-                          }
-                          style={[
-                            styles.modalSeasonTeamLogo,
-                            { width: 40, height: 40, marginHorizontal: 4 },
-                          ]}
-                          defaultSource={getStableTeamFallbackUrl(token)}
-                          onError={() => handleLogoError(token, isDarkMode)}
-                        />
-                      );
-                    })}
-                  </View>
-                  <Text
-                    allowFontScaling={false}
-                    style={[
-                      styles.modalTeamName,
-                      { color: theme.text, textAlign: "center" },
-                    ]}
-                  >
-                    {teams.length === 1
-                      ? teams[0].displayName ||
-                        convertTeamIdToFullName(teams[0].id) ||
-                        teams[0].abbreviation ||
-                        teams[0].id
-                      : teams
-                          .map(
-                            (t) =>
-                              t.abbreviation ||
-                              convertTeamIdToAbbr(t.id) ||
-                              t.id
-                          )
-                          .join(" / ")}
-                  </Text>
+
+                <View style={styles.careerRowStats}>
+                  {headlineKeys.map((k) => (
+                    <View key={k} style={styles.careerRowStatCell}>
+                      <Text
+                        style={[styles.careerRowStatVal, { color: theme.text }]}
+                      >
+                        {row.stats[k].value}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.careerRowStatLbl,
+                          { color: theme.textSecondary },
+                        ]}
+                      >
+                        {row.stats[k].label}
+                      </Text>
+                    </View>
+                  ))}
                 </View>
               </View>
             );
-          })()}
-
-          <ScrollView
-            style={styles.modalContent}
-            showsVerticalScrollIndicator={false}
-          >
-            <View style={{ padding: 8 }}>
-              <Text
-                allowFontScaling={false}
-                style={[styles.modalSectionTitle, { color: colors.primary }]}
-              >
-                {item.season} Statistics
-              </Text>
-              {details &&
-              details.splits &&
-              Array.isArray(details.splits.categories) ? (
-                details.splits.categories.map((cat, cidx) => (
-                  <View key={`season-cat-${cidx}`} style={{ marginBottom: 14 }}>
-                    <Text
-                      allowFontScaling={false}
-                      style={[styles.modalCategoryTitle, { color: theme.text }]}
-                    >
-                      {formatDisplayName(cat.displayName || cat.name)}
-                    </Text>
-                    <View style={styles.modalStatsGrid}>
-                      {Array.isArray(cat.stats) && cat.stats.length > 0 ? (
-                        cat.stats.map((s, si) => (
-                          <View
-                            key={`${s.displayName || s.name}-${si}`}
-                            style={[
-                              styles.modalStatCard,
-                              { backgroundColor: theme.surface },
-                            ]}
-                          >
-                            <Text
-                              allowFontScaling={false}
-                              style={[
-                                styles.modalStatCardValue,
-                                { color: theme.text },
-                              ]}
-                            >
-                              {s.displayValue != null
-                                ? s.displayValue
-                                : s.value != null
-                                ? s.value
-                                : "0"}
-                            </Text>
-                            <Text
-                              allowFontScaling={false}
-                              style={[
-                                styles.modalStatCardLabel,
-                                { color: theme.textSecondary },
-                              ]}
-                            >
-                              {formatDisplayName(s.displayName || s.name)}
-                            </Text>
-                            {s.rankDisplayValue ? (
-                              <Text
-                                allowFontScaling={false}
-                                style={[
-                                  styles.statRank,
-                                  { color: colors.secondary },
-                                ]}
-                              >
-                                {s.rankDisplayValue}
-                              </Text>
-                            ) : null}
-                          </View>
-                        ))
-                      ) : (
-                        <Text
-                          allowFontScaling={false}
-                          style={[
-                            styles.contentText,
-                            { color: theme.textSecondary },
-                          ]}
-                        >
-                          No stats
-                        </Text>
-                      )}
-                    </View>
-                  </View>
-                ))
-              ) : (
-                <Text
-                  allowFontScaling={false}
-                  style={[styles.contentText, { color: theme.textSecondary }]}
-                >
-                  No season statistics available
-                </Text>
-              )}
-            </View>
-          </ScrollView>
+          })}
         </View>
-      </Modal>
+      </View>
     );
   };
 
-  if (loading)
+  const renderSplitsTab = () => {
+    const splitCats = splitsPayload?.splitCategories || [];
+    const labels = splitsPayload?.labels || [];
+    const names = splitsPayload?.names || [];
+    const displayNames = splitsPayload?.displayNames || [];
+    const categories = splitsPayload?.categories || [];
+
+    if (splitCats.length === 0) {
+      return (
+        <View style={styles.emptyContainer}>
+          <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
+            No split data available.
+          </Text>
+        </View>
+      );
+    }
+
+    const splitColumns = buildColumnMeta(
+      labels,
+      names,
+      displayNames,
+      categories,
+      positionAbbrev,
+    );
+    const headlineCols = pickGameLogColumns(splitColumns, positionAbbrev);
+
+    // ESPN labels the first split bucket "split"; give it a readable title.
+    const splitTitle = (cat) => {
+      const raw = String(cat?.displayName || cat?.name || "");
+      if (raw.toLowerCase() === "split") return "Overall";
+      return toLabel(raw);
+    };
+
     return (
-      <View
-        style={[styles.loadingContainer, { backgroundColor: theme.background }]}
-      >
+      <View style={styles.careerContainer}>
+        {splitCats.map((cat) => (
+          <View
+            key={`split-${cat.name}`}
+            style={[styles.careerBubble, { backgroundColor: theme.surface }]}
+          >
+            <View
+              style={[
+                styles.careerBubbleHeader,
+                {
+                  borderBottomColor: teamColor,
+                  backgroundColor: `${teamColor}33`,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.careerBubbleTitle,
+                  { color: theme.textSecondary },
+                ]}
+              >
+                {splitTitle(cat)}
+              </Text>
+            </View>
+
+            {(cat.splits || []).map((split, idx, arr) => (
+              <View
+                key={`${cat.name}-${split.displayName}-${idx}`}
+                style={[
+                  styles.careerYearRow,
+                  idx < arr.length - 1 && {
+                    borderBottomWidth: StyleSheet.hairlineWidth,
+                    borderBottomColor: theme.border,
+                  },
+                ]}
+              >
+                <View style={styles.careerRowInfo}>
+                  <Text
+                    style={[styles.careerRowTeam, { color: theme.text }]}
+                    numberOfLines={1}
+                  >
+                    {split.displayName || "-"}
+                  </Text>
+                </View>
+
+                <View style={styles.careerRowStats}>
+                  {headlineCols.map((col) => (
+                    <View key={col.label} style={styles.careerRowStatCell}>
+                      <Text
+                        style={[
+                          styles.careerRowStatVal,
+                          { color: theme.text },
+                        ]}
+                      >
+                        {split.stats?.[col.index] ?? "-"}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.careerRowStatLbl,
+                          { color: theme.textSecondary },
+                        ]}
+                      >
+                        {col.label}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            ))}
+          </View>
+        ))}
+      </View>
+    );
+  };
+
+  const renderAwardsTab = () => {
+    const awards = bio?.awards || [];
+
+    if (awards.length === 0) {
+      return (
+        <View style={styles.emptyContainer}>
+          <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
+            No awards listed.
+          </Text>
+        </View>
+      );
+    }
+
+    const grouped = {};
+    awards.forEach((award) => {
+      const seasons = Array.isArray(award?.seasons) ? award.seasons : [];
+      seasons.forEach((season) => {
+        const key = String(season);
+        if (!grouped[key]) grouped[key] = [];
+        grouped[key].push({
+          name: award?.name || "Award",
+          count: award?.displayCount || "",
+        });
+      });
+    });
+
+    const seasons = Object.keys(grouped).sort((a, b) => Number(b) - Number(a));
+
+    if (seasons.length === 0) {
+      return (
+        <View style={styles.emptyContainer}>
+          <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
+            No awards listed.
+          </Text>
+        </View>
+      );
+    }
+
+    return (
+      <View style={{ paddingBottom: 24 }}>
+        {seasons.map((seasonKey) => (
+          <View key={`awards-season-${seasonKey}`}>
+            <View
+              style={[
+                styles.awardsYearHeader,
+                { backgroundColor: `${teamColor}18` },
+              ]}
+            >
+              <Text style={[styles.awardsYearText, { color: teamColor }]}>
+                {seasonKey}
+              </Text>
+            </View>
+            {grouped[seasonKey].map((awardItem, idx) => (
+              <View
+                key={`${seasonKey}-${awardItem.name}-${idx}`}
+                style={[
+                  styles.awardRow,
+                  {
+                    backgroundColor: theme.surface,
+                    borderBottomColor: theme.border,
+                    borderBottomWidth:
+                      idx < grouped[seasonKey].length - 1
+                        ? StyleSheet.hairlineWidth
+                        : 0,
+                  },
+                ]}
+              >
+                <View
+                  style={[styles.awardDot, { backgroundColor: teamColor }]}
+                />
+                <View style={{ flex: 1 }}>
+                  <Text
+                    style={[styles.awardName, { color: theme.text }]}
+                    numberOfLines={2}
+                  >
+                    {awardItem.name}
+                  </Text>
+                  {!!awardItem.count && (
+                    <Text
+                      style={[styles.awardTeam, { color: theme.textSecondary }]}
+                      numberOfLines={1}
+                    >
+                      {awardItem.count}
+                    </Text>
+                  )}
+                </View>
+              </View>
+            ))}
+          </View>
+        ))}
+      </View>
+    );
+  };
+
+  if (loading) {
+    return (
+      <View style={[styles.centered, { backgroundColor: theme.background }]}>
         <ActivityIndicator size="large" color={colors.primary} />
-        <Text
-          allowFontScaling={false}
-          style={[styles.loadingText, { color: theme.text }]}
-        >
+        <Text style={[styles.loadingText, { color: theme.textSecondary }]}>
           Loading player...
         </Text>
       </View>
     );
+  }
+
+  if (error || !info) {
+    return (
+      <View style={[styles.centered, { backgroundColor: theme.background }]}>
+        <Text style={[styles.errorText, { color: theme.error }]}>
+          {error || "Player data unavailable."}
+        </Text>
+      </View>
+    );
+  }
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.background }]}>
-      {renderPlayerHeader()}
-      <View
-        style={[styles.fixedTabContainer, { backgroundColor: theme.surface }]}
-      >
-        {renderTabButtons()}
-      </View>
-      <ScrollView
-        style={[
-          styles.contentScrollView,
-          { backgroundColor: theme.background },
-        ]}
+    <View style={[styles.screen, { backgroundColor: theme.background }]}>
+      <Animated.ScrollView
+        onScroll={Animated.event(
+          [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+          {
+            useNativeDriver: false,
+          },
+        )}
+        scrollEventThrottle={16}
+        stickyHeaderIndices={[1]}
         showsVerticalScrollIndicator={false}
       >
-        {renderContent()}
-      </ScrollView>
-      {renderGameStatsModal()}
-      {renderSeasonModal()}
+        <View
+          style={[
+            styles.header,
+            {
+              backgroundColor: `${teamColor}33`,
+              borderBottomColor: teamColor,
+            },
+          ]}
+          onLayout={(e) => setHeaderHeight(e.nativeEvent.layout.height)}
+        >
+          <View style={styles.headerMain}>
+            {headshot ? (
+              <Image
+                source={{ uri: headshot }}
+                style={[
+                  styles.headerHeadshot,
+                  { borderColor: teamColor, backgroundColor: `${teamColor}66` },
+                ]}
+                contentFit="cover"
+              />
+            ) : (
+              <View
+                style={[
+                  styles.headerHeadshot,
+                  {
+                    borderColor: teamColor,
+                    backgroundColor: `${teamColor}66`,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: headerTextColor,
+                    fontSize: 24,
+                    fontWeight: "800",
+                  }}
+                >
+                  {displayName.charAt(0)}
+                </Text>
+              </View>
+            )}
+            <View style={styles.headerTextBlock}>
+              <Text
+                style={[styles.headerName, { color: theme.text }]}
+                numberOfLines={2}
+              >
+                {displayName}
+              </Text>
+              <Text
+                style={[styles.headerSub, { color: theme.text }]}
+                numberOfLines={1}
+              >
+                {teamName || "NFL"}
+              </Text>
+              <Text
+                style={[styles.headerSub2, { color: theme.textSecondary }]}
+                numberOfLines={1}
+              >
+                {headerBadge || "NFL Player"}
+              </Text>
+            </View>
+            {teamLogo ? (
+              <Image
+                source={{ uri: teamLogo }}
+                style={styles.headerLogo}
+                contentFit="contain"
+              />
+            ) : (
+              <View
+                style={[
+                  styles.headerLogoFallback,
+                  { backgroundColor: "rgba(255,255,255,0.2)" },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.headerLogoFallbackText,
+                    { color: headerTextColor },
+                  ]}
+                >
+                  {teamAbbrev}
+                </Text>
+              </View>
+            )}
+          </View>
+        </View>
+
+        <View
+          style={[
+            styles.stickyWrap,
+            { backgroundColor: theme.surface, borderBottomColor: theme.border },
+          ]}
+        >
+          <Animated.View
+            style={[
+              styles.stickyMini,
+              {
+                height: stickyMiniHeight,
+                opacity: stickyOpacity,
+                overflow: "hidden",
+              },
+            ]}
+          >
+            <Svg
+              style={StyleSheet.absoluteFill}
+              width="100%"
+              height={60}
+              pointerEvents="none"
+            >
+              <Defs>
+                <SvgLinearGradient
+                  id="nflPlayerGrad"
+                  x1="0%"
+                  y1="0%"
+                  x2="100%"
+                  y2="0%"
+                >
+                  <Stop
+                    offset="0%"
+                    stopColor={theme.surfaceSecondary ?? theme.surface}
+                    stopOpacity="1"
+                  />
+                  <Stop
+                    offset="55%"
+                    stopColor={theme.surfaceSecondary ?? theme.surface}
+                    stopOpacity="1"
+                  />
+                  <Stop
+                    offset="100%"
+                    stopColor={teamColor}
+                    stopOpacity="0.65"
+                  />
+                </SvgLinearGradient>
+              </Defs>
+              <Rect width="100%" height="100%" fill="url(#nflPlayerGrad)" />
+            </Svg>
+
+            <View style={styles.stickyMiniContent}>
+              <Image
+                source={{ uri: headshot || "" }}
+                style={[
+                  styles.stickyMiniLogo,
+                  { borderColor: teamColor, backgroundColor: `${teamColor}66` },
+                ]}
+                contentFit="cover"
+              />
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={[styles.stickyMiniName, { color: theme.text }]}
+                  numberOfLines={1}
+                >
+                  {displayName}
+                </Text>
+                <Text
+                  style={[
+                    styles.stickyMiniLeague,
+                    { color: theme.textSecondary },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {teamName || `${teamAbbrev}  ${headerBadge}`}
+                </Text>
+              </View>
+            </View>
+          </Animated.View>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.tabBarContent}
+            style={[styles.tabBar, { borderBottomColor: theme.border }]}
+          >
+            {TABS.map((tab) => (
+              <TouchableOpacity
+                key={tab}
+                onPress={() => {
+                  if (tab === "Game Log") setGameLogPage(0);
+                  setActiveTab(tab);
+                }}
+                style={styles.tabBarBtn}
+                activeOpacity={0.75}
+              >
+                <Text
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  style={{
+                    color: activeTab === tab ? theme.text : theme.textSecondary,
+                    fontWeight: activeTab === tab ? "700" : "500",
+                  }}
+                >
+                  {tab}
+                </Text>
+                {activeTab === tab && (
+                  <View
+                    style={[
+                      styles.tabBarIndicator,
+                      { backgroundColor: teamColor },
+                    ]}
+                  />
+                )}
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
+
+        {activeTab === "Player" && renderPlayerTab()}
+        {activeTab === "Game Log" && renderGameLogTab()}
+        {activeTab === "Career" && renderCareerTab()}
+        {activeTab === "Splits" && renderSplitsTab()}
+        {activeTab === "Awards" && renderAwardsTab()}
+      </Animated.ScrollView>
+
+      <Modal
+        visible={seasonShareVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSeasonShareVisible(false)}
+      >
+        <View style={styles.shareOverlay}>
+          <ViewShot
+            ref={seasonShareRef}
+            options={{ format: "png", quality: 1 }}
+            style={{ overflow: "hidden" }}
+          >
+            <View
+              style={[
+                styles.shareCard,
+                {
+                  backgroundColor: theme.surface,
+                  width: Math.min(width - 48, 540),
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.shareHeader,
+                  {
+                    borderBottomColor: teamColor,
+                    backgroundColor: `${teamColor}22`,
+                  },
+                ]}
+              >
+                <View style={styles.shareHeaderTop}>
+                  <View
+                    style={[styles.shareBadge, { backgroundColor: teamColor }]}
+                  >
+                    <Text
+                      style={[
+                        styles.shareBadgeText,
+                        { color: getTextOnColor(teamColor) },
+                      ]}
+                    >
+                      {positionAbbrev || "NFL"} {" · "}
+                      {positionName || "Player"}
+                    </Text>
+                  </View>
+                  <Text
+                    style={{
+                      fontWeight: "800",
+                      color: theme.text,
+                      fontSize: 10,
+                    }}
+                  >
+                    SEASON SNAPSHOT
+                  </Text>
+                </View>
+
+                <View style={styles.shareHeaderBody}>
+                  <Image
+                    source={{ uri: headshot || "" }}
+                    style={[styles.shareHeadshot, { borderColor: teamColor }]}
+                    contentFit="cover"
+                  />
+                  <View style={{ flex: 1 }}>
+                    <View style={styles.shareTopStatsRow}>
+                      {shareTopStats.map((item) => (
+                        <View
+                          key={`share-top-${item.label}`}
+                          style={styles.shareTopStatCell}
+                        >
+                          <Text
+                            style={[
+                              styles.shareTopStatValue,
+                              { color: theme.text },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {item.value}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.shareTopStatLabel,
+                              { color: theme.textSecondary },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {item.label}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+
+                    <View style={styles.shareNameDateRow}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text
+                          style={[styles.shareName, { color: theme.text }]}
+                          numberOfLines={1}
+                        >
+                          {displayName}
+                        </Text>
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 2,
+                            marginTop: 2,
+                          }}
+                        >
+                          {teamLogo ? (
+                            <Image
+                              source={{ uri: teamLogo }}
+                              style={styles.shareLogo}
+                              contentFit="contain"
+                            />
+                          ) : (
+                            <View
+                              style={[
+                                styles.shareLogoFallback,
+                                { backgroundColor: "rgba(255,255,255,0.2)" },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.shareLogoFallbackText,
+                                  { color: headerTextColor },
+                                ]}
+                              >
+                                {teamAbbrev}
+                              </Text>
+                            </View>
+                          )}
+                          <Text
+                            style={[
+                              styles.shareTeam,
+                              { color: theme.textSecondary },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {teamName || teamAbbrev}
+                          </Text>
+                        </View>
+                      </View>
+                      <View style={styles.shareDateWrap}>
+                        <Text
+                          style={[
+                            styles.shareDateLine,
+                            { color: theme.textSecondary },
+                          ]}
+                        >
+                          {getCurrentDateLines().monthDay}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.shareDateLine,
+                            { color: theme.textSecondary },
+                          ]}
+                        >
+                          {getCurrentDateLines().year}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                </View>
+              </View>
+
+              <View style={styles.shareGrid}>
+                {seasonShareStats.map((item, i) => (
+                  <View
+                    key={`share-stat-${item.label}-${i}`}
+                    style={[
+                      styles.shareStatCell,
+                      { borderColor: theme.border },
+                      i % 3 !== 2 && {
+                        borderRightWidth: StyleSheet.hairlineWidth,
+                      },
+                      i < 6 && { borderBottomWidth: StyleSheet.hairlineWidth },
+                    ]}
+                  >
+                    <Text
+                      style={[styles.shareStatValue, { color: theme.text }]}
+                      numberOfLines={1}
+                    >
+                      {item.value}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.shareStatLabel,
+                        { color: theme.textSecondary },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {item.label}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+
+              <View
+                style={[styles.shareFooter, { borderTopColor: theme.border }]}
+              >
+                <Text style={[styles.shareFooterText, { color: theme.text }]}>
+                  SportsHeart{" "}
+                  <Ionicons name="heart" size={10} color={colors.primary} />
+                </Text>
+              </View>
+            </View>
+          </ViewShot>
+
+          <View style={styles.shareActions}>
+            <TouchableOpacity
+              onPress={handleSeasonShare}
+              disabled={seasonSharing}
+              style={[styles.shareActionBtn, { backgroundColor: teamColor }]}
+            >
+              <Text style={styles.shareActionBtnTxt}>
+                {seasonSharing ? "Sharing..." : "Share"}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setSeasonShareVisible(false)}
+              style={[styles.shareActionBtn, { backgroundColor: theme.border }]}
+            >
+              <Text style={[styles.shareActionBtnTxt, { color: theme.text }]}>
+                Close
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 };
 
+const CHIP_GAP = 8;
+const CHIP_COLS = 4;
+const CHIP_W =
+  (width - 2 * 12 - 2 * 14 - CHIP_GAP * (CHIP_COLS - 1)) / CHIP_COLS;
+
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  loadingContainer: { flex: 1, justifyContent: "center", alignItems: "center" },
-  loadingText: { marginTop: 10, fontSize: 16 },
-  playerHeader: {
-    flexDirection: "row",
+  screen: { flex: 1 },
+  centered: {
+    flex: 1,
+    justifyContent: "center",
     alignItems: "center",
     padding: 20,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 3.84,
-    elevation: 5,
   },
-  playerHeaderLog: {
-    flexDirection: "row",
-    alignItems: "center",
-    padding: 15,
-    borderRadius: 10,
+  loadingText: { marginTop: 10, fontSize: 14 },
+  errorText: { fontSize: 14, textAlign: "center" },
+  header: {
+    paddingTop: 18,
+    paddingHorizontal: 14,
+    paddingBottom: 14,
+    borderBottomWidth: 2,
   },
-  playerInfo: { flex: 1, marginLeft: 10 },
-  playerDetailsRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginBottom: 8,
+  headerMain: { flexDirection: "row", alignItems: "center" },
+  headerLogo: {
+    width: 80,
+    height: 44,
+    borderRadius: 22,
+    marginLeft: 10,
+    opacity: 0.85,
   },
-  playerName: { fontSize: 24, fontWeight: "bold", marginBottom: 4 },
-  playerDetails: { fontSize: 16, marginBottom: 0, marginLeft: 5 },
-  teamContainer: { flexDirection: "row", alignItems: "center", marginLeft: -2 },
-  teamLogo: { width: 20, height: 20, marginRight: 6 },
-  teamName: { fontSize: 16, fontWeight: "500" },
-  headshotLarge: { width: 72, height: 72, borderRadius: 36, marginRight: 12 },
-  headshotSmall: { width: 40, height: 40, borderRadius: 20, marginRight: 12 },
-  fixedTabContainer: {
-    flexDirection: "row",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 3.84,
-    elevation: 5,
-    zIndex: 1000,
-  },
-  contentScrollView: { flex: 1 },
-  tabButton: {
-    flex: 1,
-    paddingVertical: 15,
-    alignItems: "center",
-    borderBottomWidth: 3,
-    borderBottomColor: "transparent",
-  },
-  activeTabButton: { borderBottomWidth: 3 },
-  tabText: { fontSize: 16, fontWeight: "500" },
-  activeTabText: { fontWeight: "bold" },
-  statsContainer: { flex: 1 },
-  statsContent: { padding: 15 },
-  statsGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  gameLogRow: { padding: 12, borderRadius: 8, marginBottom: 10 },
-  gameLogOpponent: { fontSize: 16, fontWeight: "600" },
-  gameLogDate: { fontSize: 12 },
-  gameLogScore: { fontSize: 16, fontWeight: "700" },
-  gameLogRecord: { fontSize: 12 },
-  contentText: { fontSize: 16, textAlign: "center", fontStyle: "italic" },
-  statsLoadingContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 40,
-  },
-  statsSection: { marginBottom: 25 },
-  statsSectionTitle: {
-    fontSize: 20,
-    fontWeight: "bold",
-    marginBottom: 15,
-    textAlign: "center",
-  },
-  statsRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    marginBottom: 15,
-  },
-  // Small stat boxes layout: 3 columns using space-between so items align without trailing gap
-  statsGridRows: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "space-between",
-  },
-  statBoxSmall: {
-    width: "32%",
-    marginBottom: 12,
+  headerLogoFallback: {
+    width: 80,
+    height: 44,
+    borderRadius: 22,
+    marginLeft: 10,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 8,
-    padding: 12,
-    minHeight: 80,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 3.84,
-    elevation: 3,
   },
-  statBoxValueSmall: { fontSize: 18, fontWeight: "700", marginBottom: 6 },
-  statBoxLabelSmall: { fontSize: 12, textAlign: "center", fontWeight: "600" },
-  statRank: { fontSize: 11, marginTop: 6, fontStyle: "italic" },
-  statsCategory: { marginBottom: 18 },
-  statsCategoryTitle: { fontSize: 16, fontWeight: "700", marginBottom: 8 },
-  jerseyCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    justifyContent: "center",
+  headerLogoFallbackText: { fontSize: 12, fontWeight: "800" },
+  shareLogo: {
+    width: 30,
+    height: 20,
+    borderRadius: 22,
+    marginLeft: -6,
+  },
+  shareLogoFallback: {
+    width: 30,
+    height: 20,
+    borderRadius: 22,
+    marginLeft: 10,
     alignItems: "center",
+    justifyContent: "center",
+  },
+  shareLogoFallbackText: { fontSize: 12, fontWeight: "800" },
+  headerTextBlock: { flex: 1, minWidth: 0 },
+  headerName: { fontSize: 22, fontWeight: "800" },
+  headerSub: { fontSize: 13, fontWeight: "700", marginTop: 2 },
+  headerSub2: { fontSize: 12, marginTop: 2 },
+  headerHeadshot: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    borderWidth: 2,
+    borderColor: "transparent",
+    backgroundColor: "transparent",
     marginRight: 12,
   },
-  jerseyNumber: { fontSize: 16, fontWeight: "bold" },
-  careerContainer: { padding: 15 },
-  careerSectionTitle: { fontSize: 20, fontWeight: "bold", marginBottom: 15 },
-  // England-style Game Log Styles
-  mlbGameCard: {
-    marginBottom: 12,
-    borderRadius: 8,
-    shadowColor: "#000",
-    shadowOffset: {
-      width: 0,
-      height: 2,
-    },
-    shadowOpacity: 0.1,
-    shadowRadius: 3.84,
-    elevation: 5,
+  stickyWrap: { borderBottomWidth: StyleSheet.hairlineWidth },
+  stickyMini: {
     overflow: "hidden",
   },
-  mlbGameHeader: {
-    backgroundColor: "#f8f9fa",
-    paddingVertical: 8,
-    paddingHorizontal: 15,
+  stickyMiniContent: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    flexDirection: "row",
     alignItems: "center",
+    paddingHorizontal: 16,
+    gap: 10,
   },
-  mlbGameDate: {
-    fontSize: 12,
-    fontWeight: "bold",
+  stickyMiniLogo: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    marginRight: 4,
+    borderWidth: 1.5,
+  },
+  stickyMiniName: { fontSize: 14, fontWeight: "700" },
+  stickyMiniLeague: { fontSize: 11, fontWeight: "500", marginTop: 1 },
+  tabBar: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  tabBarContent: {
+    flexGrow: 0,
+    justifyContent: "flex-start",
+    paddingHorizontal: 2,
+  },
+  tabBarBtn: {
+    alignItems: "center",
+    paddingVertical: 11,
+    minWidth: TAB_BUTTON_WIDTH,
+    position: "relative",
+  },
+  tabBarIndicator: {
+    position: "absolute",
+    bottom: 0,
+    left: 8,
+    right: 8,
+    height: 2.5,
+    borderRadius: 2,
+  },
+  tabWrap: { padding: 12, paddingBottom: 36, gap: 10 },
+  bubble: {
+    borderRadius: 16,
+    padding: 14,
+  },
+  bubbleTitle: {
+    fontSize: 13,
+    fontWeight: "800",
+    letterSpacing: 0.4,
     textTransform: "uppercase",
   },
-  mlbPlayerRow: {
+  bubbleHeaderRow: {
     flexDirection: "row",
     alignItems: "center",
-    paddingVertical: 12,
-    paddingHorizontal: 15,
+    justifyContent: "space-between",
+    marginBottom: 12,
   },
-  mlbPlayerInfo: {
-    flex: 1,
+  seasonShareBtn: {
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
   },
-  mlbPlayerName: {
-    fontSize: 16,
-    fontWeight: "bold",
-    marginBottom: 2,
+  seasonShareBtnText: {
+    fontSize: 11,
+    fontWeight: "700",
+    letterSpacing: 0.3,
   },
-  mlbPlayerStats: {
-    fontSize: 12,
-    fontWeight: "500",
-  },
-  mlbWinIndicator: {
-    width: 24,
-    height: 24,
+  chipsGrid: { flexDirection: "row", flexWrap: "wrap", gap: CHIP_GAP },
+  chip: {
+    width: CHIP_W,
     borderRadius: 12,
-    justifyContent: "center",
+    paddingVertical: 10,
+    paddingHorizontal: 6,
     alignItems: "center",
+    position: "relative",
+    overflow: "visible",
   },
-  mlbWinText: {
-    fontSize: 12,
-    fontWeight: "bold",
-  },
-  mlbMatchRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingVertical: 8,
-    paddingHorizontal: 15,
-    borderTopWidth: 1,
-    borderTopColor: "#e9ecef",
-  },
-  mlbTeamLogos: {
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  mlbTeamLogo: {
-    width: 24,
-    height: 24,
-  },
-  mlbVersus: {
-    fontSize: 12,
-    fontWeight: "bold",
-    marginHorizontal: 8,
-  },
-  mlbOpponentName: {
-    fontSize: 14,
-    fontWeight: "bold",
-  },
-  // Modal styles
-  modalContainer: {
-    flex: 1,
-  },
-  modalHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    padding: 16,
-    borderBottomWidth: 1,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: "bold",
-  },
-  modalCloseButton: {
-    padding: 8,
-  },
-  modalCloseText: {
-    fontSize: 16,
-    fontWeight: "600",
-  },
-  modalContent: {
-    flex: 1,
-    padding: 16,
-  },
-  modalPlaceholder: {
-    width: 60,
-  },
-  modalSeasonHeader: {
-    padding: 15,
-    borderRadius: 12,
-    marginBottom: 15,
-  },
-  modalSeasonTopRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  modalSeasonInfo: {
-    alignItems: "flex-start",
-  },
-  modalSeasonYear: {
-    fontSize: 24,
-    fontWeight: "bold",
-    marginBottom: 5,
-  },
-  modalLeagueName: {
-    fontSize: 14,
-  },
-  modalTeamContainer: {
-    alignItems: "center",
-  },
-  modalSeasonTeamLogo: {
-    width: 50,
-    height: 50,
-  },
-  modalTeamName: {
-    fontSize: 18,
-    fontWeight: "bold",
-  },
-  modalStatsSection: {
-    marginBottom: 24,
-  },
-  modalSectionTitle: {
-    fontSize: 20,
-    fontWeight: "bold",
+  chipValue: {
+    fontSize: 15,
+    fontWeight: "800",
+    marginBottom: 4,
     textAlign: "center",
   },
-  modalCategoryTitle: {
-    fontSize: 16,
+  chipLabel: {
+    fontSize: 10,
     fontWeight: "600",
-    marginBottom: 12,
-    marginTop: 8,
+    textAlign: "center",
+    textTransform: "uppercase",
+    letterSpacing: 0.3,
   },
-  modalStatsGrid: {
+  bioRow: {
     flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "flex-start",
-    marginBottom: 16,
-  },
-  modalStatCard: {
     alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 8,
-    padding: 12,
-    width: "30%",
-    minHeight: 70,
-    margin: 6,
-    shadowColor: "#000",
-    shadowOffset: {
-      width: 0,
-      height: 2,
-    },
-    shadowOpacity: 0.1,
-    shadowRadius: 3.84,
-    elevation: 5,
+    justifyContent: "space-between",
+    paddingVertical: 10,
+    gap: 12,
   },
-  modalStatCardValue: {
+  bioKey: { fontSize: 13, fontWeight: "500", flex: 1 },
+  bioVal: { fontSize: 13, fontWeight: "600", flex: 2, textAlign: "right" },
+  cardWrap: {
+    marginHorizontal: 12,
+    marginTop: 10,
+    position: "relative",
+    overflow: "visible",
+  },
+  card: {
+    borderRadius: 12,
+    overflow: "hidden",
+  },
+  cardInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    gap: 10,
+  },
+  leftCol: {
+    width: 52,
+    alignItems: "center",
+    gap: 6,
+  },
+  dateText: {
+    fontSize: 11,
+    textAlign: "center",
+    fontWeight: "500",
+    lineHeight: 15,
+  },
+  leftLogo: { width: 55, height: 32 },
+  leftLogoFallback: {
+    width: 55,
+    height: 32,
+    borderRadius: 16,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  leftLogoFallbackText: { fontSize: 14, fontWeight: "800" },
+  middle: { flex: 1, gap: 3 },
+  topStatGrid: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  topStatCell: {
+    flex: 1,
+    alignItems: "center",
+    minWidth: 0,
+  },
+  topStatValue: {
     fontSize: 18,
-    fontWeight: "bold",
+    fontWeight: "800",
+  },
+  topStatLabel: {
+    fontSize: 12,
+    fontWeight: "600",
+    marginTop: 2,
+    textTransform: "uppercase",
+    letterSpacing: 0.25,
+  },
+  oppRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 6,
+  },
+  oppLogo: { width: 40, height: 20, marginHorizontal: -10 },
+  oppLogoFallback: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  oppLogoFallbackText: { fontSize: 9, fontWeight: "800" },
+  oppPrefix: { fontSize: 11, fontWeight: "600", width: 18 },
+  oppName: { fontSize: 12, fontWeight: "500", flex: 1 },
+  oppChevron: { fontSize: 20, lineHeight: 24, paddingLeft: 2 },
+  pagination: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginHorizontal: 12,
+    marginTop: 16,
     marginBottom: 4,
   },
-  modalStatCardLabel: {
-    fontSize: 12,
-    fontWeight: "500",
-    textAlign: "center",
-  },
-  modalStatCardFull: {
-    width: "100%",
-    marginHorizontal: 0,
-  },
-  careerTile: {
+  pageBtnMlb: {
     borderRadius: 10,
-    padding: 12,
-    marginBottom: 12,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 3.84,
-    elevation: 3,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
   },
-  careerTileHeader: {
+  pageBtnTextMlb: { fontSize: 14, fontWeight: "700" },
+  pageLabelMlb: { fontSize: 13, fontWeight: "600" },
+  careerContainer: {
+    paddingHorizontal: 12,
+    paddingTop: 12,
+    paddingBottom: 32,
+    gap: 10,
+  },
+  careerBubble: {
+    borderRadius: 16,
+    overflow: "hidden",
+  },
+  careerBubbleHeader: {
+    borderBottomWidth: 2,
+  },
+  careerBubbleTitle: {
+    fontSize: 13,
+    fontWeight: "800",
+    letterSpacing: 0.4,
+    textTransform: "uppercase",
+    paddingHorizontal: 14,
+    paddingTop: 14,
+    paddingBottom: 10,
+  },
+  careerYearRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    gap: 10,
+  },
+  careerRowLogo: { width: 40, height: 32 },
+  careerRowLogoFallback: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  careerRowLogoFallbackText: { fontSize: 13, fontWeight: "800" },
+  careerRowInfo: { flex: 1 },
+  careerRowTeam: { fontSize: 13, fontWeight: "700", marginBottom: 2 },
+  careerRowYear: { fontSize: 11, fontWeight: "500" },
+  careerRowStats: {
+    flexDirection: "row",
+    gap: 10,
+    alignItems: "center",
+  },
+  careerRowStatCell: { alignItems: "center", minWidth: 30 },
+  careerRowStatVal: { fontSize: 13, fontWeight: "700" },
+  careerRowStatLbl: { fontSize: 10, fontWeight: "500", marginTop: 1 },
+  awardsYearHeader: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    marginTop: 12,
+  },
+  awardsYearText: {
+    fontSize: 13,
+    fontWeight: "800",
+    letterSpacing: 0.3,
+  },
+  awardRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  awardDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    flexShrink: 0,
+  },
+  awardName: { fontSize: 14, fontWeight: "600", marginBottom: 2 },
+  awardTeam: { fontSize: 12 },
+  shareOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.88)",
+    justifyContent: "center",
+    alignItems: "center",
+    gap: 18,
+    padding: 20,
+  },
+  shareCard: {
+    overflow: "hidden",
+  },
+  shareHeader: {
+    padding: 14,
+    borderBottomWidth: 2,
+  },
+  shareHeaderTop: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    marginBottom: 10,
   },
-  careerLogosRow: { flexDirection: "row", alignItems: "center" },
-  careerLogo: { width: 36, height: 36, marginRight: 6 },
-  careerSeasonLabel: { fontSize: 16, fontWeight: "700" },
-  careerTileBody: { marginTop: 6 },
-  careerTeamsText: { fontSize: 14, marginBottom: 8 },
-  careerStatsRow: {
+  shareBadge: {
+    borderRadius: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  shareBadgeText: {
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 0.5,
+  },
+  shareHeaderBody: {
     flexDirection: "row",
-    justifyContent: "flex-start",
-    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 12,
   },
-  careerStatBox: {
-    padding: 8,
-    borderRadius: 8,
-    marginRight: 8,
-    marginBottom: 8,
-    minWidth: 90,
+  shareHeadshot: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    borderWidth: 2.5,
+    backgroundColor: "rgba(128,128,128,0.1)",
+  },
+  shareTopStatsRow: {
+    flexDirection: "row",
+    gap: 12,
+    marginBottom: 4,
+  },
+  shareTopStatCell: {
     alignItems: "center",
   },
-  careerStatValue: { fontSize: 16, fontWeight: "700" },
-  careerStatLabel: { fontSize: 12, fontWeight: "600", textAlign: "center" },
-  changeTeamButton: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 6,
-    alignItems: "center",
-    justifyContent: "center",
+  shareTopStatValue: {
+    fontSize: 18,
+    fontWeight: "800",
+    lineHeight: 20,
   },
-  changeTeamText: {
-    fontSize: 14,
+  shareTopStatLabel: {
+    fontSize: 9,
+    fontWeight: "600",
+    textTransform: "uppercase",
+    letterSpacing: 0.4,
+    marginTop: 1,
+  },
+  shareNameDateRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+  },
+  shareName: {
+    fontSize: 13,
     fontWeight: "600",
   },
-  teamGrid: {
+  shareTeam: {
+    fontSize: 11,
+    fontWeight: "500",
+    marginTop: 2,
+  },
+  shareDateWrap: {
+    alignItems: "flex-end",
+    marginLeft: 6,
+    flexShrink: 0,
+  },
+  shareDateLine: {
+    fontSize: 10,
+    fontWeight: "500",
+    textAlign: "right",
+    lineHeight: 12,
+  },
+  shareGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    justifyContent: "space-between",
-    paddingHorizontal: 10,
   },
-  teamCard: {
-    width: "48%",
-    padding: 15,
-    marginBottom: 10,
-    borderRadius: 12,
+  shareStatCell: {
+    width: "33.333%",
     alignItems: "center",
-    shadowColor: "#000",
-    shadowOffset: {
-      width: 0,
-      height: 2,
-    },
-    shadowOpacity: 0.1,
-    shadowRadius: 3.84,
-    elevation: 5,
+    paddingVertical: 14,
+    paddingHorizontal: 4,
+    position: "relative",
   },
-  teamCardLogo: {
-    width: 40,
-    height: 40,
-    marginBottom: 8,
-  },
-  teamCardName: {
-    fontSize: 12,
-    fontWeight: "500",
+  shareStatValue: {
+    fontSize: 16,
+    fontWeight: "800",
     textAlign: "center",
   },
+  shareStatLabel: {
+    fontSize: 9,
+    fontWeight: "600",
+    textTransform: "uppercase",
+    letterSpacing: 0.5,
+    marginTop: 3,
+    textAlign: "center",
+  },
+  shareFooter: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    alignItems: "flex-end",
+  },
+  shareFooterText: {
+    fontSize: 9,
+    fontWeight: "800",
+    letterSpacing: 0.5,
+  },
+  shareActions: {
+    flexDirection: "row",
+    gap: 12,
+  },
+  shareActionBtn: {
+    paddingHorizontal: 28,
+    paddingVertical: 13,
+    borderRadius: 28,
+    minWidth: 120,
+    alignItems: "center",
+  },
+  shareActionBtnTxt: {
+    color: "#fff",
+    fontSize: 15,
+    fontWeight: "700",
+  },
+  emptyContainer: { alignItems: "center", paddingVertical: 56 },
+  emptyText: { textAlign: "center", marginTop: 20, fontSize: 14 },
 });
 
-export default NFLPlayerPageScreen;
+export default PlayerPageScreen;

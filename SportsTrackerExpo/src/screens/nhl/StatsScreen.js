@@ -15,6 +15,7 @@ import { useTheme } from "../../context/ThemeContext";
 import NHLService from "../../services/NHLService";
 import { useBetSlip } from "../../context/BetSlipContext";
 import { BannerAdWrapper } from "../../services/ads";
+import StatsPodium from "../../components/StatsPodium";
 
 const fmtLabel = (value) =>
   String(value || "")
@@ -535,96 +536,35 @@ const StatsScreen = ({ route }) => {
     });
   };
 
-  const renderTopRow = (leader, isAthlete) => (
-    <View style={styles.firstLeaderRow}>
-      {isAthlete ? (
-        <Image
-          source={{
-            uri:
-              leader?.headshot ||
-              `https://assets.nhle.com/mugs/nhl/20252026/${leader?.teamAbbr || "NHL"}/${leader?.playerId || ""}.png`,
-          }}
-          style={[
-            styles.playerHeadshot,
-            {
-              backgroundColor: `${leader?.teamColor || "#888888"}66`,
-              borderColor: leader?.teamColor || "#888888",
-              borderWidth: 1.5,
-            },
-          ]}
-        />
-      ) : (
-        <Image
-          source={{ uri: getNhlSvgLogoUrl(leader?.teamAbbr, isDarkMode) }}
-          style={styles.teamLogoLarge}
-        />
-      )}
-
-      <View style={styles.firstLeaderInfo}>
-        <View style={styles.playerNameRow}>
-          {isAthlete ? (
-            <Image
-              source={{ uri: getNhlSvgLogoUrl(leader?.teamAbbr, isDarkMode) }}
-              style={styles.teamLogoSmall}
-            />
-          ) : null}
-          <Text
-            allowFontScaling={false}
-            style={[styles.playerName, { color: theme.text }]}
-          >
-            {isAthlete ? leader?.playerName : leader?.teamName}
-          </Text>
-        </View>
-        <Text
-          allowFontScaling={false}
-          style={[styles.teamName, { color: theme.textSecondary }]}
-        >
-          {isAthlete ? leader?.teamName : leader?.metricLabel}
-        </Text>
-      </View>
-
+  const renderLeaderRow = (leader, index, isAthlete) => (
+    <View
+      key={`${leader?.teamAbbr || "NHL"}-${index}`}
+      style={[styles.leaderRow, { borderTopColor: theme.border }]}
+    >
       <Text
         allowFontScaling={false}
-        style={[styles.statValue, { color: colors.primary }]}
+        style={[styles.rank, { color: theme.textSecondary }]}
+      >
+        {index + 1}
+      </Text>
+      <Image
+        source={{ uri: getNhlSvgLogoUrl(leader?.teamAbbr, isDarkMode) }}
+        style={styles.teamLogoSmall}
+      />
+      <Text
+        allowFontScaling={false}
+        style={[styles.playerNameCompact, { color: theme.text }]}
+      >
+        {isAthlete ? leader?.playerName : leader?.teamName}
+      </Text>
+      <Text
+        allowFontScaling={false}
+        style={[styles.statValueCompact, { color: colors.primary }]}
       >
         {leader?.value}
       </Text>
     </View>
   );
-
-  const renderLeaderRow = (leader, index, isAthlete) => {
-    if (index === 0) return renderTopRow(leader, isAthlete);
-
-    return (
-      <View
-        key={`${leader?.teamAbbr || "NHL"}-${index}`}
-        style={[styles.leaderRow, { borderTopColor: theme.border }]}
-      >
-        <Text
-          allowFontScaling={false}
-          style={[styles.rank, { color: theme.textSecondary }]}
-        >
-          {index + 1}
-        </Text>
-        <Image
-          source={{ uri: getNhlSvgLogoUrl(leader?.teamAbbr, isDarkMode) }}
-          style={styles.teamLogoSmall}
-        />
-        <Text
-          allowFontScaling={false}
-          style={[styles.playerNameCompact, { color: theme.text }]}
-        >
-          {isAthlete ? leader?.playerName : leader?.teamName}
-        </Text>
-        <Text
-          allowFontScaling={false}
-          style={[styles.statValueCompact, { color: colors.primary }]}
-        >
-          {leader?.value}
-        </Text>
-      </View>
-    );
-  };
 
   const renderCategory = (category, type) => {
     const isAthlete = type === "ATHLETES";
@@ -677,9 +617,26 @@ const StatsScreen = ({ route }) => {
           ) : null}
         </View>
 
-        {leaders.slice(0, 5).map((leader, idx) => (
+        <StatsPodium
+          theme={theme}
+          leaders={leaders.map((leader) => ({
+            id: leader?.playerId || leader?.teamAbbr,
+            name: isAthlete ? leader?.playerName : leader?.teamName,
+            value: leader?.value,
+            teamColor: leader?.teamColor,
+            imageUrl: isAthlete
+              ? leader?.headshot ||
+                `https://assets.nhle.com/mugs/nhl/20252026/${leader?.teamAbbr || "NHL"}/${leader?.playerId || ""}.png`
+              : null,
+            teamLogoUrl: getNhlSvgLogoUrl(leader?.teamAbbr, isDarkMode),
+            onPress: () =>
+              isAthlete ? onPressAthlete(leader) : onPressTeam(leader),
+          }))}
+        />
+
+        {leaders.slice(3, 5).map((leader, idx) => (
           <View key={`${category?.id}-${idx}`}>
-            {renderLeaderRow(leader, idx, isAthlete)}
+            {renderLeaderRow(leader, idx + 3, isAthlete)}
           </View>
         ))}
 
@@ -1014,20 +971,7 @@ const StatsScreen = ({ route }) => {
 };
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  topHeader: {
-    paddingTop: 12,
-    paddingHorizontal: 16,
-    paddingBottom: 8,
-  },
-  topTitle: {
-    fontSize: 26,
-    fontWeight: "800",
-  },
-  topSubtitle: {
-    marginTop: 2,
-    fontSize: 13,
-  },
+  container: { flex: 1 },
   loadingContainer: {
     flex: 1,
     justifyContent: "center",
@@ -1128,51 +1072,12 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: "800",
     letterSpacing: 0.4,
-  },
-  firstLeaderRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingVertical: 8,
-    marginBottom: 4,
-  },
-  playerHeadshot: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    marginRight: 12,
-  },
-  teamLogoLarge: {
-    width: 50,
-    height: 50,
-    marginRight: 12,
-  },
-  firstLeaderInfo: {
-    flex: 1,
-  },
-  playerNameRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginBottom: 2,
-  },
+  },
   teamLogoSmall: {
     width: 20,
     height: 20,
     marginRight: 8,
-  },
-  playerName: {
-    fontSize: 15,
-    fontWeight: "700",
-    flexShrink: 1,
-  },
-  teamName: {
-    fontSize: 12,
-  },
-  statValue: {
-    fontSize: 19,
-    fontWeight: "800",
-    minWidth: 58,
-    textAlign: "right",
-  },
+  },
   leaderRow: {
     flexDirection: "row",
     alignItems: "center",

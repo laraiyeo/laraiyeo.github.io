@@ -5,6 +5,120 @@ import { BaseCacheService } from "./BaseCacheService";
 import { combinerUrl } from "../utils/imageUtils";
 
 export class NBAService extends BaseCacheService {
+  // Team colors keyed by abbreviation, full name, and nickname.
+  static TEAM_COLOR_MAP = {
+    ATL: "#c8102e",
+    BKN: "#000000",
+    BOS: "#008348",
+    CHA: "#008ca8",
+    CHI: "#ce1141",
+    CLE: "#860038",
+    DAL: "#0064b1",
+    DEN: "#0e2240",
+    DET: "#1d428a",
+    GS: "#fdb927",
+    HOU: "#ce0e2d",
+    IND: "#0c2340",
+    LAC: "#12173f",
+    LAL: "#552583",
+    MEM: "#5d76a9",
+    MIA: "#98002e",
+    MIL: "#00471b",
+    MIN: "#266092",
+    NO: "#0a2240",
+    NY: "#1d428a",
+    NYK: "#1d428a",
+    OKC: "#007ac1",
+    ORL: "#0150b5",
+    PHI: "#1d428a",
+    PHX: "#29127a",
+    POR: "#e03a3e",
+    SA: "#000000",
+    SAC: "#5a2d81",
+    TOR: "#d91244",
+    UTA: "#4e008e",
+    UTAH: "#4e008e",
+    WSH: "#e31837",
+    "Atlanta Hawks": "#c8102e",
+    "Brooklyn Nets": "#000000",
+    "Boston Celtics": "#008348",
+    "Charlotte Hornets": "#008ca8",
+    "Chicago Bulls": "#ce1141",
+    "Cleveland Cavaliers": "#860038",
+    "Dallas Mavericks": "#0064b1",
+    "Denver Nuggets": "#0e2240",
+    "Detroit Pistons": "#1d428a",
+    "Golden State Warriors": "#fdb927",
+    "Houston Rockets": "#ce0e2d",
+    "Indiana Pacers": "#0c2340",
+    "LA Clippers": "#12173f",
+    "Los Angeles Clippers": "#12173f",
+    "Los Angeles Lakers": "#552583",
+    "Memphis Grizzlies": "#5d76a9",
+    "Miami Heat": "#98002e",
+    "Milwaukee Bucks": "#00471b",
+    "Minnesota Timberwolves": "#266092",
+    "New Orleans Pelicans": "#0a2240",
+    "New York Knicks": "#1d428a",
+    "Oklahoma City Thunder": "#007ac1",
+    "Orlando Magic": "#0150b5",
+    "Philadelphia 76ers": "#1d428a",
+    "Phoenix Suns": "#29127a",
+    "Portland Trail Blazers": "#e03a3e",
+    "San Antonio Spurs": "#000000",
+    "Sacramento Kings": "#5a2d81",
+    "Toronto Raptors": "#d91244",
+    "Utah Jazz": "#4e008e",
+    "Washington Wizards": "#e31837",
+  };
+
+  /**
+   * Resolve a team color from an abbreviation, full name, nickname, or team
+   * object. Falls back to `fallback` when nothing matches.
+   */
+  static getTeamColor(teamOrKey, fallback = "#888888") {
+    if (!teamOrKey) return fallback;
+
+    if (typeof teamOrKey === "object") {
+      const direct = teamOrKey.color;
+      if (direct) {
+        const hex = String(direct).replace("#", "");
+        if (/^[0-9a-fA-F]{6}$/.test(hex)) return `#${hex}`;
+      }
+      return (
+        this.getTeamColor(teamOrKey.abbreviation, null) ||
+        this.getTeamColor(teamOrKey.displayName, null) ||
+        this.getTeamColor(teamOrKey.name, null) ||
+        this.getTeamColor(teamOrKey.shortDisplayName, null) ||
+        fallback
+      );
+    }
+
+    const key = String(teamOrKey).trim();
+    if (!key) return fallback;
+
+    if (this.TEAM_COLOR_MAP[key]) return this.TEAM_COLOR_MAP[key];
+
+    const upper = key.toUpperCase();
+    if (this.TEAM_COLOR_MAP[upper]) return this.TEAM_COLOR_MAP[upper];
+
+    const lower = key.toLowerCase();
+    const match = Object.keys(this.TEAM_COLOR_MAP).find(
+      (k) => k.toLowerCase() === lower,
+    );
+    if (match) return this.TEAM_COLOR_MAP[match];
+
+    // Last resort: match on the final word (nickname), e.g. "76ers".
+    const nickname = lower.split(/\s+/).pop();
+    const nickMatch = Object.keys(this.TEAM_COLOR_MAP).find((k) => {
+      const parts = k.toLowerCase().split(/\s+/);
+      return parts[parts.length - 1] === nickname;
+    });
+    if (nickMatch) return this.TEAM_COLOR_MAP[nickMatch];
+
+    return fallback;
+  }
+
   // League-aware URL templates — {{league}} is replaced at call time.
   static SCOREBOARD_URL_TPL =
     "https://site.api.espn.com/apis/site/v2/sports/basketball/{{league}}/scoreboard";

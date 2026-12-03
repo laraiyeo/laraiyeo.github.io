@@ -8,6 +8,101 @@ export class NFLService extends BaseCacheService {
     "https://site.api.espn.com/apis/site/v2/sports/football/nfl/teams";
   static SCOREBOARD_API_URL =
     "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard";
+  static TEAM_COLOR_MAP = {
+    ARI: "#97233F",
+    "Arizona Cardinals": "#97233F",
+    ATL: "#A71930",
+    "Atlanta Falcons": "#A71930",
+    BAL: "#241773",
+    "Baltimore Ravens": "#241773",
+    BUF: "#00338D",
+    "Buffalo Bills": "#00338D",
+    CAR: "#0085CA",
+    "Carolina Panthers": "#0085CA",
+    CHI: "#0B162A",
+    "Chicago Bears": "#0B162A",
+    CIN: "#FB4F14",
+    "Cincinnati Bengals": "#FB4F14",
+    CLE: "#311D00",
+    "Cleveland Browns": "#311D00",
+    DAL: "#041E42",
+    "Dallas Cowboys": "#041E42",
+    DEN: "#FB4F14",
+    "Denver Broncos": "#FB4F14",
+    DET: "#0076B6",
+    "Detroit Lions": "#0076B6",
+    GB: "#203731",
+    "Green Bay Packers": "#203731",
+    HOU: "#03202F",
+    "Houston Texans": "#03202F",
+    IND: "#002C5F",
+    "Indianapolis Colts": "#002C5F",
+    JAX: "#006778",
+    "Jacksonville Jaguars": "#006778",
+    KC: "#E31837",
+    "Kansas City Chiefs": "#E31837",
+    LV: "#000000",
+    "Las Vegas Raiders": "#000000",
+    LAC: "#0080C6",
+    "Los Angeles Chargers": "#0080C6",
+    LAR: "#003594",
+    "Los Angeles Rams": "#003594",
+    MIA: "#008E97",
+    "Miami Dolphins": "#008E97",
+    MIN: "#4F2683",
+    "Minnesota Vikings": "#4F2683",
+    NE: "#002244",
+    "New England Patriots": "#002244",
+    NO: "#D3BC8D",
+    "New Orleans Saints": "#D3BC8D",
+    NYG: "#0B2265",
+    "New York Giants": "#0B2265",
+    NYJ: "#125740",
+    "New York Jets": "#125740",
+    PHI: "#004C54",
+    "Philadelphia Eagles": "#004C54",
+    PIT: "#FFB612",
+    "Pittsburgh Steelers": "#FFB612",
+    SF: "#AA0000",
+    "San Francisco 49ers": "#AA0000",
+    SEA: "#69BE28",
+    "Seattle Seahawks": "#69BE28",
+    TB: "#D50A0A",
+    "Tampa Bay Buccaneers": "#D50A0A",
+    TEN: "#4B92DB",
+    "Tennessee Titans": "#4B92DB",
+    WAS: "#5A1414",
+    "Washington Commanders": "#5A1414",
+  };
+
+  static getTeamColor(teamOrKey, fallback = "#888888") {
+    if (!teamOrKey) return fallback;
+    if (typeof teamOrKey === "string") {
+      return (
+        this.TEAM_COLOR_MAP[teamOrKey] ||
+        this.TEAM_COLOR_MAP[teamOrKey.toUpperCase()] ||
+        fallback
+      );
+    }
+
+    const keys = [
+      teamOrKey.abbreviation,
+      teamOrKey.abbrev,
+      teamOrKey.name,
+      teamOrKey.teamName,
+      teamOrKey.displayName,
+      teamOrKey.shortDisplayName,
+    ];
+
+    for (const key of keys) {
+      if (!key) continue;
+      if (this.TEAM_COLOR_MAP[key]) return this.TEAM_COLOR_MAP[key];
+      const upper = String(key).toUpperCase();
+      if (this.TEAM_COLOR_MAP[upper]) return this.TEAM_COLOR_MAP[upper];
+    }
+
+    return fallback;
+  }
 
   // Override to detect NFL live games
   static hasLiveEvents(data) {
@@ -960,6 +1055,7 @@ export class NFLService extends BaseCacheService {
                 logo: this.convertToHttps(entry.team?.logos?.[0]?.href),
                 color: entry.team?.color,
                 alternateColor: entry.team?.alternateColor,
+                seed: entry.team?.seed,
                 clincher: entry.team?.clincher || null,
               },
               stats: Array.isArray(entry.stats)
@@ -982,6 +1078,7 @@ export class NFLService extends BaseCacheService {
               logo: this.convertToHttps(entry.team?.logos?.[0]?.href),
               color: entry.team?.color,
               alternateColor: entry.team?.alternateColor,
+              seed: entry.team?.seed,
               clincher: entry.team?.clincher || null,
             },
             stats: Array.isArray(entry.stats)

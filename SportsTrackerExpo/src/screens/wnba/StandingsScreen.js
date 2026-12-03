@@ -1,485 +1,917 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, ScrollView, ActivityIndicator, Image, TouchableOpacity, StyleSheet } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
-import { Ionicons } from '@expo/vector-icons';
-import { useTheme } from '../../context/ThemeContext';
-import { useFavorites } from '../../context/FavoritesContext';
-import { WNBAService } from '../../services/WNBAService';
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  ActivityIndicator,
+  TouchableOpacity,
+} from "react-native";
+import { Image } from "expo-image";
+import { useNavigation } from "@react-navigation/native";
+import { useTheme } from "../../context/ThemeContext";
+import { useBetSlip } from "../../context/BetSlipContext";
+import { BannerAdWrapper } from "../../services/ads";
+import { useFavorites } from "../../context/FavoritesContext";
+import { WNBAService } from "../../services/WNBAService";
+import Svg, { Defs, LinearGradient, Stop, Rect } from "react-native-svg";
 
-// Helper to normalize API team info to what UI expects
-const normalizeTeam = (entry) => {
-  const team = entry.team || {};
-  const stats = entry.stats || {};
-  
-  // Stats are already converted to object format by formatStandingsForMobile
-  const statObj = stats;
+const CONFERENCE_ORDER = ["Eastern Conference", "Western Conference"];
 
-  // WNBA has direct PPG stats in the API (avgPointsFor, avgPointsAgainst)
-  const ppg = statObj.avgPointsFor || '0.0';
-  const oppPpg = statObj.avgPointsAgainst || '0.0';
-  const diff = (parseFloat(ppg) - parseFloat(oppPpg)).toFixed(1);
-  const diffFormatted = diff > 0 ? `+${diff}` : diff;
+const SORT_OPTIONS = [
+  { label: "Home Record", key: "home" },
+  { label: "Road Record", key: "road" },
+  { label: "Conference Record", key: "conference" },
+];
 
+// WNBA team abbreviation -> id mapping for navigation
+const WNBA_TEAM_IDS = {
+  atl: "20",
+  chi: "19",
+  con: "18",
+  conn: "18",
+  dal: "3",
+  gs: "129689",
+  ind: "5",
+  la: "6",
+  lv: "17",
+  min: "8",
+  ny: "9",
+  phx: "11",
+  por: "132052",
+  sea: "14",
+  tor: "131935",
+  wsh: "16",
+};
+
+const toNum = (v, fallback = 0) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const parseRecord = (value) => {
+  const parts = String(value ?? "")
+    .split("-")
+    .map((part) => toNum(part, 0));
   return {
-    id: team.id?.toString() || undefined,
-    abbreviation: team.abbreviation,
-    displayName: team.displayName,
-    logo: team.logo,
-    seed: team.seed || statObj.rank || statObj.seed,
-    wins: statObj.wins || '0',
-    losses: statObj.losses || '0',
-    winPercentage: statObj.winPercent || statObj.winPercentage || '0.000',
-    gamesBehind: statObj.gamesBehind || statObj.gb || '0',
-    streak: statObj.streak || '',
-    pointsFor: statObj.pointsFor || statObj.pf || '0',
-    pointsAgainst: statObj.pointsAgainst || statObj.pa || '0',
-    ppg: ppg,
-    oppPpg: oppPpg,
-    diff: diffFormatted,
-    conferenceName: team.conferenceName,
-    divisionName: team.divisionName,
-    clinchIndicator: team.clincher || statObj.clinchIndicator || null,
+    wins: parts[0] ?? 0,
+    losses: parts[1] ?? 0,
   };
 };
 
-const TeamLogo = ({ teamAbbreviation, size, style, iconStyle }) => {
-  const { colors, getTeamLogoUrl } = useTheme();
-  const [imageError, setImageError] = useState(false);
-  
-  const logoUri = getTeamLogoUrl('wnba', teamAbbreviation);
-  
-  if (!logoUri || imageError) {
-    return (
-      <Ionicons 
-        name="basketball" 
-        size={size} 
-        color={colors.primary} 
-        style={iconStyle}
-      />
-    );
-  }
-  
+const recordPct = (record) => {
+  if (!record) return 0;
+  const games = record.wins + record.losses;
+  if (!games) return 0;
+  return record.wins / games;
+};
+
+const formatRecord = (record) => {
+  if (!record) return "0-0";
+  return `${record.wins}-${record.losses}`;
+};
+
+const getStandingsLogo = (teamLogo, isDarkMode) => {
+  if (!teamLogo) return null;
+  const normalized = String(teamLogo).replace("http://", "https://");
+  if (!isDarkMode) return normalized;
+  return normalized.replace(
+    /\/teamlogos\/([^/]+)\/(\d+)\//,
+    "/teamlogos/$1/$2-dark/",
+  );
+};
+
+const getTextOnColor = (hex) => {
+  const clean = String(hex || "").replace("#", "");
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return "#fff";
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.62 ? "#111" : "#fff";
+};
+
+const normalizeTeam = (entry, conferenceName) => {
+  const team = entry.team || {};
+  const stats = entry.stats || {};
+
+  const wins = toNum(stats.wins, 0);
+  const losses = toNum(stats.losses, 0);
+  const gamesPlayed = wins + losses;
+  const winPct =
+    stats.winPercent != null
+      ? toNum(stats.winPercent, 0)
+      : gamesPlayed > 0
+        ? wins / gamesPlayed
+        : 0;
+
+  return {
+    id: team.id?.toString() || undefined,
+    abbreviation: team.abbreviation || "",
+    displayName: team.displayName || team.shortDisplayName || "Team",
+    shortDisplayName: team.shortDisplayName || team.displayName || "Team",
+    logo: team.logo || null,
+    seed: toNum(team.seed, 99),
+    wins,
+    losses,
+    winPct,
+    winPercentage: stats.winPercent || winPct.toFixed(3).replace(/^0/, ""),
+    pointsFor: toNum(stats.avgPointsFor, 0),
+    pointsAgainst: toNum(stats.avgPointsAgainst, 0),
+    differential: toNum(stats.differential, 0),
+    streak: stats.streak || "",
+    home: parseRecord(stats.Home),
+    road: parseRecord(stats.Road),
+    division: parseRecord(stats["vs. Div."]),
+    conference: parseRecord(stats["vs. Conf."]),
+    conferenceName: conferenceName || "WNBA",
+    divisionName: conferenceName || "WNBA",
+    clinchIndicator: team.clincher || null,
+  };
+};
+
+const compareTeams = (a, b) => {
+  if (b.winPct !== a.winPct) return b.winPct - a.winPct;
+  if (b.wins !== a.wins) return b.wins - a.wins;
+  if (b.differential !== a.differential) return b.differential - a.differential;
+  return a.seed - b.seed;
+};
+
+const getSortPct = (team, sortBy) => {
+  if (!sortBy) return -1;
+  if (sortBy.key === "home") return recordPct(team.home);
+  if (sortBy.key === "road") return recordPct(team.road);
+  return recordPct(team.conference);
+};
+
+const getSortRecord = (team, sortBy) => {
+  if (!sortBy) return null;
+  if (sortBy.key === "home") return formatRecord(team.home);
+  if (sortBy.key === "road") return formatRecord(team.road);
+  return formatRecord(team.conference);
+};
+
+const getTeamKey = (team) => team.id || team.abbreviation || "unknown";
+
+const TeamRow = ({
+  team,
+  theme,
+  colors,
+  isFav,
+  onPress,
+  getTeamLogoUrl,
+  isDarkMode,
+  rank,
+  sortBy,
+}) => {
+  const clinchCode = team.clinchIndicator
+    ? String(team.clinchIndicator).toUpperCase()
+    : null;
+  const clinchColor =
+    clinchCode === "X"
+      ? theme.success
+      : clinchCode === "*"
+        ? colors.primary
+        : clinchCode === "Z"
+          ? theme.warning
+          : clinchCode === "E"
+            ? theme.error
+            : clinchCode === "Y"
+              ? theme.info
+              : null;
+
+  const standingsLogoUri = getStandingsLogo(team.logo, isDarkMode);
+  const cachedLogoUri =
+    getTeamLogoUrl && team.abbreviation
+      ? getTeamLogoUrl("wnba", team.abbreviation)
+      : null;
+  const logoUri = standingsLogoUri || cachedLogoUri;
+  const teamColor = WNBAService.getTeamColor(team, colors.primary);
+  const textOnTeam = getTextOnColor(teamColor);
+  const sortRecord = getSortRecord(team, sortBy);
+  const gradientId = `wnbaStandingsGrad-${getTeamKey(team)}`;
+
   return (
-    <Image
-      source={{ uri: logoUri }}
-      style={style}
-      onError={() => setImageError(true)}
-    />
+    <TouchableOpacity
+      onPress={onPress}
+      activeOpacity={0.7}
+      style={[
+        styles.teamRow,
+        { backgroundColor: theme.surface },
+        clinchColor
+          ? { borderLeftColor: clinchColor, borderLeftWidth: 3 }
+          : null,
+      ]}
+    >
+      <View style={styles.rightGradientOverlay} pointerEvents="none">
+        <Svg width="100%" height="100%" pointerEvents="none">
+          <Defs>
+            <LinearGradient
+              id={gradientId}
+              x1="0%"
+              y1="0%"
+              x2="100%"
+              y2="0%"
+            >
+              <Stop offset="0%" stopColor={teamColor} stopOpacity="0" />
+              <Stop offset="100%" stopColor={teamColor} stopOpacity="0.72" />
+            </LinearGradient>
+          </Defs>
+          <Rect width="100%" height="100%" fill={`url(#${gradientId})`} />
+        </Svg>
+      </View>
+
+      <View style={styles.rankCol}>
+        <Text style={[styles.rankText, { color: theme.textSecondary }]}>
+          {rank}
+        </Text>
+      </View>
+
+      {logoUri ? (
+        <Image
+          cachePolicy="memory-disk"
+          source={{ uri: logoUri }}
+          style={styles.teamLogo}
+          contentFit="contain"
+        />
+      ) : (
+        <View
+          style={[
+            styles.teamLogoPlaceholder,
+            { backgroundColor: theme.border },
+          ]}
+        >
+          <Text
+            style={{
+              color: theme.textSecondary,
+              fontSize: 9,
+              fontWeight: "700",
+            }}
+          >
+            {(team.abbreviation || "WNBA").slice(0, 3).toUpperCase()}
+          </Text>
+        </View>
+      )}
+
+      <View style={styles.teamInfo}>
+        <Text
+          style={[
+            styles.teamName,
+            { color: isFav ? colors.primary : theme.text },
+          ]}
+          numberOfLines={1}
+        >
+          {isFav ? "★ " : ""}
+          {clinchCode ? `${clinchCode} - ` : ""}
+          {team.displayName}
+        </Text>
+
+        {sortBy ? (
+          <Text
+            style={[
+              styles.recordText,
+              { color: theme.textSecondary, marginTop: 2 },
+            ]}
+          >
+            {sortRecord}
+          </Text>
+        ) : (
+          <>
+            <View style={styles.recordRow}>
+              <Text style={[styles.recordText, { color: theme.textSecondary }]}>
+                {formatRecord(team)}
+              </Text>
+              {!!team.streak && (
+                <Text
+                  style={[
+                    styles.streakText,
+                    {
+                      color: team.streak.startsWith("W")
+                        ? theme.success
+                        : team.streak.startsWith("L")
+                          ? theme.error
+                          : theme.textSecondary,
+                    },
+                  ]}
+                >
+                  {team.streak}
+                </Text>
+              )}
+            </View>
+
+            <View style={{ flexDirection: "row" }}>
+              <Text style={[styles.xrText, { color: theme.textSecondary }]}>
+                PPG: {team.pointsFor} | OPP: {team.pointsAgainst} |{" "}
+              </Text>
+              <Text
+                style={[
+                  styles.xrText,
+                  {
+                    color:
+                      team.differential > 0
+                        ? theme.success
+                        : team.differential < 0
+                          ? theme.error
+                          : theme.textSecondary,
+                  },
+                ]}
+              >
+                {team.differential > 0
+                  ? `+${team.differential}`
+                  : team.differential}
+              </Text>
+            </View>
+          </>
+        )}
+      </View>
+
+      {!sortBy && (
+        <View style={styles.rightCol}>
+          <Text style={[styles.pctValue, { color: textOnTeam }]}>
+            {team.winPercentage}
+          </Text>
+          <Text style={[styles.pctLabel, { color: textOnTeam }]}>PCT</Text>
+        </View>
+      )}
+    </TouchableOpacity>
   );
 };
 
 const WNBAStandingsScreen = () => {
-  const { theme, colors, getTeamLogoUrl } = useTheme();
+  const { theme, colors, getTeamLogoUrl, isDarkMode } = useTheme();
+  const { isPro } = useBetSlip();
+  const AD_SPACE = 80;
   const { isFavorite } = useFavorites();
   const navigation = useNavigation();
-  const [loading, setLoading] = useState(false);
+
+  const [loading, setLoading] = useState(true);
   const [standings, setStandings] = useState(null);
-  const [intervalId, setIntervalId] = useState(null);
+  const [message, setMessage] = useState("");
+  const [sortBy, setSortBy] = useState(null);
+  const [showMode, setShowMode] = useState("conference");
+  const [dropdownOpen, setDropdownOpen] = useState(false);
 
-  // WNBA team abbreviation -> id mapping for navigation
-  const abbrToIdMap = {
-  'dal': '3', 'ind': '5', 'la': '6', 'min': '8', 'ny': '9', 'phx': '11',
-  'sea': '14', 'wsh': '16', 'lv': '17', 'con': '18', 'chi': '19', 'atl': '20', 'gs': '129689', 'tor': '131935', 'por': '132052'
-  };
+  const load = useCallback(async () => {
+    setLoading(true);
+    setMessage("");
+    try {
+      const data = await WNBAService.getStandings();
+      const formatted = WNBAService.formatStandingsForMobile(data);
 
-  const mapAbbrToId = (abbr) => {
-    if (!abbr) return null;
-    return abbrToIdMap[String(abbr).toLowerCase()] || null;
-  };
-
-  useEffect(() => {
-    let mounted = true;
-    const load = async (silent = false) => {
-      try {
-        // Only show loading for non-silent updates
-        if (!silent && mounted) {
-          setLoading(true);
-        }
-        
-        const data = await WNBAService.getStandings();
-        console.log("Raw WNBA standings data:", data);
-        if (!mounted) return;
-        const formattedData = WNBAService.formatStandingsForMobile(data);
-        setStandings(formattedData);
-      } catch (e) {
-        console.error('Failed to load WNBA standings', e);
-      } finally {
-        if (mounted && !silent) {
-          setLoading(false);
-        }
+      if (!formatted || Object.keys(formatted).length === 0) {
+        setStandings(null);
+        setMessage("No standings available");
+        return;
       }
-    };
 
-    // Initial load only (like StatsScreen - no background updates)
-    load();
-
-    return () => { 
-      mounted = false; 
-      if (intervalId) {
-        clearInterval(intervalId);
-        setIntervalId(null);
-      }
-    };
+      setStandings(formatted);
+    } catch (e) {
+      console.error("Failed to load WNBA standings", e);
+      setStandings(null);
+      setMessage("Failed to load standings. Please try again.");
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  if (loading) return (<View style={[styles.loadingContainer, { backgroundColor: theme.background }]}><ActivityIndicator size="large" color={colors.primary} /></View>);
-  if (!standings) return (<View style={[styles.container, { backgroundColor: theme.background }]}><Text style={{ color: theme.text }}>No standings available</Text></View>);
+  useEffect(() => {
+    load();
+  }, [load]);
 
-  // Team navigation function with proper ID handling
-  const navigateToTeam = (team) => {
-    const safeId = team.id || mapAbbrToId(team.abbreviation) || team;
-    navigation.navigate('TeamPage', { teamId: safeId, sport: 'wnba' });
-  };
+  const teams = useMemo(() => {
+    if (!standings) return [];
+    const rows = [];
+    Object.entries(standings).forEach(([conferenceName, divisions]) => {
+      Object.entries(divisions || {}).forEach(([, entries]) => {
+        (entries || []).forEach((entry) => {
+          rows.push(normalizeTeam(entry, conferenceName));
+        });
+      });
+    });
+    return rows;
+  }, [standings]);
 
-  // Helper function to get WNBA team ID for favorites
-  const getWNBATeamId = (team) => {
-    return team?.id || mapAbbrToId(team?.abbreviation) || null;
-  };
+  const sortedTeams = useMemo(() => {
+    if (!sortBy) return [];
+    return [...teams].sort((a, b) => {
+      const ap = getSortPct(a, sortBy);
+      const bp = getSortPct(b, sortBy);
+      if (bp !== ap) return bp - ap;
+      return compareTeams(a, b);
+    });
+  }, [teams, sortBy]);
 
-  // Helper to render a single team row
-  const renderTeamRow = (entry, index) => {
-    const team = normalizeTeam(entry);
-    
-    // Debug: Log the first team's data to see structure
-    if (index === 0) {
-      console.log('WNBA Team Data:', JSON.stringify(team, null, 2));
-      console.log('Original Entry:', JSON.stringify(entry, null, 2));
-    }
-    
-    const teamId = getWNBATeamId(team);
-    const isFav = teamId && isFavorite(teamId, 'wnba');
-    const normalizeAbbreviation = (abbrev) => {
-      if (!abbrev) return abbrev;
-      const a = String(abbrev).toLowerCase();
-      const map = {};
-      return (map[a] || abbrev).toString();
-    };
+  const teamsByLeague = useMemo(() => [...teams].sort(compareTeams), [teams]);
 
-    // Determine clinch border color
-    const getClinchBorderColor = () => {
-      if (!team.clinchIndicator) return 'transparent';
-      const clincher = team.clinchIndicator.toLowerCase();
-      if (['z', 'y', 'x', 'xp', '*', 'cx'].includes(clincher)) return theme.success;
-      if (clincher === 'e') return theme.error;
-      return theme.textSecondary;
-    };
+  const conferenceStandings = useMemo(
+    () =>
+      CONFERENCE_ORDER.map((confKey) => {
+        const confTeams = teams.filter(
+          (team) => team.conferenceName === confKey,
+        );
+        return {
+          conferenceName: confKey,
+          teams: [...confTeams].sort(compareTeams),
+        };
+      }).filter((conf) => conf.teams.length > 0),
+    [teams],
+  );
+
+  const hasData = !loading && !message && teams.length > 0;
+
+  const renderTeamRow = (team, key, rank, activeSort = sortBy) => {
+    const teamId =
+      team.id ||
+      WNBA_TEAM_IDS[String(team.abbreviation).toLowerCase()] ||
+      null;
 
     return (
-      <TouchableOpacity
-        key={`${team.id || team.abbreviation}-${index}`}
-        style={[
-          styles.teamRow, 
-          { 
-            backgroundColor: theme.surface,
-            borderLeftWidth: team.clinchIndicator ? 4 : 0,
-            borderLeftColor: getClinchBorderColor()
-          }
-        ]}
-        onPress={() => navigateToTeam(team)}
-        activeOpacity={0.7}
+      <TeamRow
+        key={key}
+        team={team}
+        theme={theme}
+        colors={colors}
+        rank={rank}
+        sortBy={activeSort}
+        isDarkMode={isDarkMode}
+        isFav={!!teamId && isFavorite(teamId, "wnba")}
+        getTeamLogoUrl={getTeamLogoUrl}
+        onPress={() =>
+          navigation.navigate("TeamPage", {
+            teamId: teamId || team.abbreviation,
+            sport: "wnba",
+          })
+        }
+      />
+    );
+  };
+
+  const renderSortView = () => {
+    if (!sortBy) return null;
+    return (
+      <View style={styles.divisionContainer}>
+        <View
+          style={[styles.divisionHeader, { backgroundColor: colors.primary }]}
+        >
+          <Text allowFontScaling={false} style={styles.divisionTitle}>
+            {sortBy.label}
+          </Text>
+        </View>
+        {sortedTeams.map((team, i) =>
+          renderTeamRow(team, `sorted-${getTeamKey(team)}-${i}`, i + 1, sortBy),
+        )}
+      </View>
+    );
+  };
+
+  const renderByLeagueView = () => (
+    <View style={styles.divisionContainer}>
+      <View
+        style={[styles.divisionHeader, { backgroundColor: colors.primary }]}
       >
-        <View style={styles.teamRank}>
-          <Text allowFontScaling={false} style={[styles.rankText, { color: theme.textSecondary }]}>
-            {team.seed || index + 1}
-          </Text>
-        </View>
-
-        <TeamLogo 
-          teamAbbreviation={normalizeAbbreviation(team.abbreviation)}
-          size={28}
-          style={styles.teamLogo}
-          iconStyle={{ marginHorizontal: 8 }}
-        />
-
-        <View style={styles.teamInfo}>
-          <View style={styles.teamNameContainer}>
-            {isFav && <Ionicons name="star" size={16} color={colors.primary} style={styles.favoriteIcon} />}
-            <Text allowFontScaling={false} style={[styles.teamName, { color: isFav ? colors.primary : theme.text }]} numberOfLines={1}>
-              {team.displayName}
-            </Text>
-            {team.clinchIndicator && (
-              <Text allowFontScaling={false} style={[
-                styles.clinchText,
-                { 
-                  color: ['z', 'y', 'x', 'xp', '*', 'cx'].includes(team.clinchIndicator.toLowerCase()) ? theme.success :
-                         ['e'].includes(team.clinchIndicator.toLowerCase()) ? theme.error :
-                         theme.textSecondary
-                }
-              ]}>
-                - {team.clinchIndicator.toUpperCase()}
-              </Text>
-            )}
-          </View>
-          <View style={styles.recordStreakContainer}>
-            <Text allowFontScaling={false} style={[styles.teamRecord, { color: theme.textSecondary }]}>
-              {team.wins}-{team.losses} ({team.winPercentage})
-            </Text>
-            {team.streak && (
-              <Text allowFontScaling={false} style={[
-                styles.teamStreak, 
-                { 
-                  color: team.streak.charAt(0) === 'W' ? theme.success : 
-                         team.streak.charAt(0) === 'L' ? theme.error : 
-                         theme.textSecondary 
-                }
-              ]}>
-                {team.streak}
-              </Text>
-            )}
-          </View>
-          <View style={styles.ppgContainer}>
-            <Text allowFontScaling={false} style={[styles.ppgText, { color: theme.textSecondary }]}>
-              PPG: {team.ppg} | OPP: {team.oppPpg} | 
-            </Text>
-            <Text allowFontScaling={false} style={[
-              styles.diffText, 
-              { 
-                color: team.diff.charAt(0) === '+' ? theme.success : 
-                       team.diff.charAt(0) === '-' ? theme.error : 
-                       theme.textSecondary 
-              }
-            ]}>
-              &nbsp;{team.diff}
-            </Text>
-          </View>
-        </View>
-
-        <View style={styles.teamStats}>
-          <Text allowFontScaling={false} style={[styles.statText, { color: theme.textSecondary }]}>
-            GB: {team.gamesBehind}
-          </Text>
-        </View>
-      </TouchableOpacity>
-    );
-  };
-
-  // Helper to render a division section
-  const renderDivision = (divisionName, teams, conferenceIndex, divisionIndex) => {
-    if (!teams || teams.length === 0) return null;
-
-    return (
-      <View key={`${conferenceIndex}-${divisionIndex}`} style={styles.divisionContainer}>
-        {divisionName !== 'teams' && (
-          <View style={[styles.divisionHeader, { backgroundColor: theme.surface }]}>
-            <Text allowFontScaling={false} style={[styles.divisionTitle, { color: theme.text }]}>
-              {divisionName}
-            </Text>
-          </View>
-        )}
-        {teams.map((teamEntry, teamIndex) => renderTeamRow(teamEntry, teamIndex))}
-      </View>
-    );
-  };
-
-  // Helper to render a conference
-  const renderConference = (conferenceName, divisions, conferenceIndex) => {
-    return (
-      <View key={conferenceIndex} style={styles.conferenceContainer}>
-        <View style={[styles.conferenceHeader, { backgroundColor: colors.primary }]}>
-          <Text allowFontScaling={false} style={styles.conferenceTitle}>
-            {conferenceName}
-          </Text>
-        </View>
-        {Object.entries(divisions).map(([divisionName, teams], divisionIndex) => 
-          renderDivision(divisionName, teams, conferenceIndex, divisionIndex)
-        )}
-      </View>
-    );
-  };
-
-  // Helper to render the legend
-  const renderLegend = () => {
-    return (
-      <View style={[styles.legendContainer, { backgroundColor: theme.surface }]}>
-        <Text allowFontScaling={false} style={[styles.legendTitle, { color: theme.text }]}>
-          Playoff Indicators
+        <Text allowFontScaling={false} style={styles.divisionTitle}>
+          WNBA
         </Text>
-        <View style={styles.legendGrid}>
-          <View style={styles.legendItem}>
-            <View style={[styles.legendIndicator, { backgroundColor: theme.success }]} />
-            <Text allowFontScaling={false} style={[styles.legendText, { color: theme.textSecondary }]}>
-              * - Clinched Best League Record
-            </Text>
-          </View>
-          <View style={styles.legendItem}>
-            <View style={[styles.legendIndicator, { backgroundColor: theme.success }]} />
-            <Text allowFontScaling={false} style={[styles.legendText, { color: theme.textSecondary }]}>
-              CX - Clinched Playoffs and Won Commissioner's Cup
-            </Text>
-          </View>
-          <View style={styles.legendItem}>
-            <View style={[styles.legendIndicator, { backgroundColor: theme.success }]} />
-            <Text allowFontScaling={false} style={[styles.legendText, { color: theme.textSecondary }]}>
-              X - Clinched Playoffs
-            </Text>
-          </View>
-          <View style={styles.legendItem}>
-            <View style={[styles.legendIndicator, { backgroundColor: theme.error }]} />
-            <Text allowFontScaling={false} style={[styles.legendText, { color: theme.textSecondary }]}>
-              E - Eliminated From Playoffs
-            </Text>
-          </View>
-        </View>
       </View>
-    );
-  };
+      {teamsByLeague.map((team, i) =>
+        renderTeamRow(team, `wnba-${getTeamKey(team)}-${i}`, i + 1, null),
+      )}
+    </View>
+  );
+
+  const renderCutoffMarker = (key) => (
+    <View key={key} style={styles.cutoffRow}>
+      <View style={[styles.cutoffLine, { backgroundColor: theme.error }]} />
+      <Text style={[styles.cutoffText, { color: theme.error }]}>CUTOFF</Text>
+      <View style={[styles.cutoffLine, { backgroundColor: theme.error }]} />
+    </View>
+  );
+
+  const renderByConferenceView = () =>
+    conferenceStandings.map((conference) => (
+      <View
+        key={`conf-${conference.conferenceName}`}
+        style={styles.conferenceContainer}
+      >
+        <View
+          style={[styles.divisionHeader, { backgroundColor: colors.primary }]}
+        >
+          <Text allowFontScaling={false} style={styles.divisionTitle}>
+            {conference.conferenceName}
+          </Text>
+        </View>
+
+        {conference.teams.flatMap((team, idx) => {
+          const row = renderTeamRow(
+            team,
+            `conf-${conference.conferenceName}-${getTeamKey(team)}-${idx}`,
+            idx + 1,
+            null,
+          );
+
+          // WNBA: top 8 teams in each conference reach the playoffs.
+          const shouldCutoff = idx === 7 && conference.teams.length > 8;
+
+          return shouldCutoff
+            ? [
+                row,
+                renderCutoffMarker(
+                  `cutoff-${conference.conferenceName}-${idx}`,
+                ),
+              ]
+            : [row];
+        })}
+      </View>
+    ));
 
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        {Object.entries(standings).map(([conferenceName, divisions], conferenceIndex) => 
-          renderConference(conferenceName, divisions, conferenceIndex)
+      <View
+        style={[
+          styles.sortByBar,
+          { backgroundColor: theme.surface, borderBottomColor: theme.border },
+        ]}
+      >
+        <Text style={[styles.sortByLabel, { color: theme.text }]}>Sort By</Text>
+        <TouchableOpacity
+          onPress={() => setDropdownOpen((v) => !v)}
+          style={[
+            styles.sortByButton,
+            { backgroundColor: theme.background, borderColor: theme.border },
+          ]}
+        >
+          <Text
+            style={[
+              styles.sortByButtonText,
+              { color: sortBy ? colors.primary : theme.textSecondary },
+            ]}
+          >
+            {sortBy ? sortBy.label : "Default"}
+          </Text>
+          <Text
+            style={{ color: theme.textSecondary, marginLeft: 4, fontSize: 11 }}
+          >
+            {dropdownOpen ? "▲" : "▼"}
+          </Text>
+        </TouchableOpacity>
+        {!!sortBy && (
+          <TouchableOpacity
+            onPress={() => setSortBy(null)}
+            style={styles.clearSortBtn}
+          >
+            <Text
+              style={{
+                color: theme.error ?? "#e55",
+                fontSize: 12,
+                fontWeight: "700",
+              }}
+            >
+              ✕ CLEAR
+            </Text>
+          </TouchableOpacity>
         )}
-        {renderLegend()}
-      </ScrollView>
+      </View>
+
+      {dropdownOpen && (
+        <View
+          style={[
+            styles.dropdown,
+            { backgroundColor: theme.surface, borderColor: theme.border },
+          ]}
+        >
+          {SORT_OPTIONS.map((opt) => (
+            <TouchableOpacity
+              key={opt.key}
+              style={[
+                styles.dropdownItem,
+                sortBy?.key === opt.key && {
+                  backgroundColor: colors.primary + "22",
+                },
+              ]}
+              onPress={() => {
+                setSortBy(opt);
+                setDropdownOpen(false);
+              }}
+            >
+              <Text
+                style={[
+                  styles.dropdownItemText,
+                  {
+                    color: sortBy?.key === opt.key ? colors.primary : theme.text,
+                  },
+                ]}
+              >
+                {opt.label}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
+
+      {loading && (
+        <View style={styles.centered}>
+          <ActivityIndicator size="large" color={colors.primary} />
+        </View>
+      )}
+
+      {!loading && !!message && (
+        <View style={styles.centered}>
+          <Text style={[styles.emptyText, { color: theme.textSecondary }]}>
+            {message}
+          </Text>
+          <TouchableOpacity onPress={load} style={{ marginTop: 12 }}>
+            <Text style={{ color: colors.primary, fontWeight: "600" }}>
+              Retry
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {hasData && (
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: 16 }]}
+          onScrollBeginDrag={() => dropdownOpen && setDropdownOpen(false)}
+        >
+          {sortBy
+            ? renderSortView()
+            : showMode === "wnba"
+              ? renderByLeagueView()
+              : renderByConferenceView()}
+
+          <View
+            style={[styles.legendContainer, { backgroundColor: theme.surface }]}
+          >
+            <Text
+              allowFontScaling={false}
+              style={[styles.legendTitle, { color: colors.primary }]}
+            >
+              Legend
+            </Text>
+            <View style={styles.legendItems}>
+              {[
+                { color: colors.primary, label: "* - Clinched Playoffs" },
+                { color: theme.success, label: "X - Clinched Playoff Berth" },
+                { color: theme.warning, label: "Z - Clinched #1 Seed" },
+                { color: theme.error, label: "E - Eliminated" },
+              ].map(({ color, label }) => (
+                <View key={label} style={styles.legendItem}>
+                  <View
+                    style={[styles.legendSwatch, { backgroundColor: color }]}
+                  />
+                  <Text
+                    allowFontScaling={false}
+                    style={[styles.legendLabel, { color: theme.text }]}
+                  >
+                    {label}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          </View>
+        </ScrollView>
+      )}
+
+      {hasData && (
+        <View
+          style={[
+            styles.showBar,
+            {
+              backgroundColor: theme.surface,
+              borderTopColor: theme.border,
+              marginBottom: isPro ? 0 : AD_SPACE - 13,
+            },
+          ]}
+        >
+          <Text style={[styles.showLabel, { color: theme.textSecondary }]}>
+            Show
+          </Text>
+          {[
+            { key: "conference", label: "By Conference" },
+            { key: "wnba", label: "By WNBA" },
+          ].map(({ key, label }) => {
+            const isActive = showMode === key;
+            return (
+              <TouchableOpacity
+                key={key}
+                onPress={() => {
+                  setShowMode(key);
+                  setSortBy(null);
+                }}
+                style={[
+                  styles.showButton,
+                  isActive
+                    ? { backgroundColor: colors.primary }
+                    : {
+                        backgroundColor: "transparent",
+                        borderColor: theme.border,
+                        borderWidth: 1,
+                      },
+                ]}
+              >
+                <Text
+                  allowFontScaling={false}
+                  style={[
+                    styles.showButtonText,
+                    { color: isActive ? "#fff" : theme.text },
+                  ]}
+                >
+                  {label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      )}
+
+      {!isPro && (
+        <View
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: 0,
+            alignItems: "center",
+          }}
+        >
+          <BannerAdWrapper />
+        </View>
+      )}
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
+  container: { flex: 1 },
+  centered: { flex: 1, justifyContent: "center", alignItems: "center" },
+  emptyText: { fontSize: 16, textAlign: "center" },
+
+  sortByBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    gap: 10,
   },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
+  sortByLabel: { fontSize: 14, fontWeight: "600" },
+  sortByButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 20,
+    borderWidth: 1,
   },
-  scrollContent: {
-    padding: 16,
+  sortByButtonText: { fontSize: 13, fontWeight: "500" },
+  clearSortBtn: {
+    marginLeft: "auto",
+    paddingHorizontal: 8,
+    paddingVertical: 4,
   },
-  conferenceContainer: {
-    marginBottom: 24,
+
+  dropdown: {
+    marginHorizontal: 14,
+    borderRadius: 10,
+    borderWidth: 1,
+    zIndex: 10,
+    elevation: 6,
+    shadowColor: "#000",
+    shadowOpacity: 0.12,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
   },
-  conferenceHeader: {
+  dropdownItem: {
     paddingVertical: 12,
     paddingHorizontal: 16,
-    borderRadius: 8,
-    marginBottom: 8,
+    borderRadius: 10,
   },
-  conferenceTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#fff',
-    textAlign: 'center',
-  },
-  divisionContainer: {
-    marginBottom: 16,
-  },
+  dropdownItemText: { fontSize: 14 },
+
+  scrollContent: { paddingVertical: 8, paddingBottom: 16 },
+  divisionContainer: { marginBottom: 16 },
+  conferenceContainer: { marginBottom: 16 },
   divisionHeader: {
-    paddingVertical: 8,
+    marginHorizontal: 12,
+    marginTop: 8,
+    marginBottom: 6,
+    borderRadius: 8,
+    paddingVertical: 12,
     paddingHorizontal: 16,
-    borderRadius: 6,
-    marginBottom: 4,
   },
   divisionTitle: {
     fontSize: 16,
-    fontWeight: '600',
+    fontWeight: "bold",
+    color: "#fff",
+    textAlign: "center",
   },
+
   teamRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     paddingVertical: 12,
-    paddingHorizontal: 16,
+    paddingRight: 12,
+    paddingLeft: 10,
+    marginHorizontal: 12,
     marginBottom: 2,
     borderRadius: 8,
+    overflow: "hidden",
   },
-  teamRank: {
-    width: 30,
-    marginRight: 12,
+  rightGradientOverlay: {
+    position: "absolute",
+    right: 0,
+    top: 0,
+    bottom: 0,
+    width: "44%",
   },
-  rankText: {
+  rankCol: { width: 22, marginRight: 8, alignItems: "center" },
+  rankText: { fontSize: 13, fontWeight: "600" },
+  teamLogo: { width: 40, height: 40, marginRight: 10 },
+  teamLogoPlaceholder: {
+    width: 40,
+    height: 40,
+    marginRight: 10,
+    borderRadius: 4,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  teamInfo: { flex: 1 },
+  teamName: { fontSize: 15, fontWeight: "600" },
+  recordRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginTop: 2,
+  },
+  recordText: { fontSize: 12 },
+  streakText: { fontSize: 12, fontWeight: "600" },
+  xrText: { fontSize: 11, marginTop: 2 },
+  rightCol: { alignItems: "flex-end", minWidth: 44 },
+  pctValue: {
     fontSize: 14,
-    fontWeight: '600',
-    textAlign: 'center',
+    fontWeight: "700",
+    textAlign: "right",
   },
-  teamLogo: {
-    width: 32,
-    height: 32,
-    marginRight: 12,
+  pctLabel: {
+    fontSize: 9,
+    textTransform: "uppercase",
+    letterSpacing: 0.5,
+    marginTop: 1,
   },
-  teamInfo: {
+
+  cutoffRow: {
+    marginHorizontal: 12,
+    marginVertical: 6,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  cutoffLine: {
     flex: 1,
+    height: 2,
   },
-  teamNameContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  teamName: {
+  cutoffText: {
     fontSize: 16,
-    fontWeight: '600',
+    fontWeight: "800",
+    letterSpacing: 1,
+    marginHorizontal: 12,
   },
-  favoriteIcon: {
-    marginRight: 6,
-  },
-  recordStreakContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 2,
-  },
-  teamRecord: {
-    fontSize: 12,
-    marginRight: 8,
-  },
-  teamStreak: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  ppgContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 2,
-  },
-  ppgText: {
-    fontSize: 11,
-  },
-  diffText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  teamStats: {
-    alignItems: 'flex-end',
-    minWidth: 60,
-  },
-  statText: {
-    fontSize: 12,
-  },
-  clinchText: {
-    fontSize: 11,
-    fontWeight: '600',
-    marginLeft: 4,
-  },
+
   legendContainer: {
-    marginTop: 24,
-    padding: 16,
-    borderRadius: 8,
-  },
-  legendTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    marginBottom: 12,
-    textAlign: 'center',
-  },
-  legendGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-  },
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    width: '48%',
+    marginHorizontal: 12,
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 6,
     marginBottom: 8,
   },
-  legendIndicator: {
-    width: 4,
-    height: 16,
-    marginRight: 8,
-    borderRadius: 2,
+  legendTitle: { fontSize: 14, fontWeight: "700", marginBottom: 8 },
+  legendItems: { flexDirection: "column" },
+  legendItem: { flexDirection: "row", alignItems: "center", marginBottom: 8 },
+  legendSwatch: { width: 16, height: 16, borderRadius: 4, marginRight: 8 },
+  legendLabel: { fontSize: 12 },
+
+  showBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    borderTopWidth: 1,
+    gap: 6,
   },
-  legendText: {
-    fontSize: 12,
+  showLabel: {
+    fontSize: 13,
+    fontWeight: "600",
+    marginRight: 2,
+  },
+  showButton: {
     flex: 1,
+    paddingVertical: 7,
+    borderRadius: 20,
+    alignItems: "center",
+  },
+  showButtonText: {
+    fontSize: 11,
+    fontWeight: "600",
   },
 });
 

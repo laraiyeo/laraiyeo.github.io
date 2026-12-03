@@ -1,15 +1,23 @@
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
   ActivityIndicator,
+  FlatList,
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import { Image } from "expo-image";
 import { useNavigation } from "@react-navigation/native";
 import { useTheme } from "../../context/ThemeContext";
+import { useBetSlip } from "../../context/BetSlipContext";
+import { BannerAdWrapper } from "../../services/ads";
+import { NFLService } from "../../services/NFLService";
+import StatsPodium from "../../components/StatsPodium";
+
+const AD_SPACE = 80;
 
 // Helper function to convert HTTP URLs to HTTPS
 const convertToHttps = (url) => {
@@ -27,7 +35,6 @@ const getNFLYear = () => {
 
   // If current month is July (6) to December (11), use current year
   if (month >= 6) {
-    // July to December
     return currentYear;
   }
 
@@ -35,487 +42,466 @@ const getNFLYear = () => {
   return currentYear - 1;
 };
 
-const StatsScreen = ({ route }) => {
-  const { sport } = route.params;
-  const { theme, colors, getTeamLogoUrl } = useTheme();
+const getNflTeamLogoUrl = (abbr, isDarkMode) => {
+  const clean = String(abbr || "")
+    .trim()
+    .toLowerCase();
+  if (!clean) return null;
+  return `https://a.espncdn.com/i/teamlogos/nfl/500${isDarkMode ? "-dark" : ""}/${clean}.png`;
+};
+
+const getHeadshotUrl = (playerId) =>
+  `https://a.espncdn.com/combiner/i?img=/i/headshots/nfl/players/full/${playerId}.png&w=200`;
+
+const parseIdFromRef = (ref) => {
+  const match = String(ref || "").match(/\/(\d+)(?:\?|$)/);
+  return match ? Number(match[1]) : null;
+};
+
+const fmtLabel = (value) =>
+  String(value || "")
+    .replace(/[_-]+/g, " ")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+
+// Player leader categories grouped into the sections the screen renders.
+const ATHLETE_SECTIONS = [
+  {
+    key: "Passing",
+    categories: ["passingYards", "passingTouchdowns", "quarterbackRating"],
+  },
+  {
+    key: "Rushing",
+    categories: ["rushingYards", "rushingTouchdowns"],
+  },
+  {
+    key: "Receiving",
+    categories: ["receivingYards", "receptions", "receivingTouchdowns"],
+  },
+  {
+    key: "Defense",
+    categories: ["totalTackles", "sacks", "interceptions", "passesDefended"],
+  },
+  {
+    key: "Special Teams",
+    categories: ["kickoffYards", "puntYards"],
+  },
+  {
+    key: "Scoring",
+    categories: ["totalPoints", "totalTouchdowns"],
+  },
+];
+
+const StatsScreen = () => {
+  const { theme, colors, isDarkMode } = useTheme();
   const navigation = useNavigation();
+  const { isPro } = useBetSlip();
 
   const [selectedType, setSelectedType] = useState("ATHLETES");
-  const [playerStats, setPlayerStats] = useState({});
-  const [teamStats, setTeamStats] = useState({});
   const [loading, setLoading] = useState(true);
-  const [expandedCategories, setExpandedCategories] = useState({});
+  const [athleteSections, setAthleteSections] = useState({});
+  const [teamCategories, setTeamCategories] = useState([]);
+  const [expandedSections, setExpandedSections] = useState({});
 
-  // Cache flags to avoid refetching
-  const [playerStatsLoaded, setPlayerStatsLoaded] = useState(false);
-  const [teamStatsLoaded, setTeamStatsLoaded] = useState(false);
-
-  const statTypes = [
-    { key: "ATHLETES", name: "Athletes" },
-    { key: "TEAMS", name: "Teams" },
-  ];
+  const [modalVisible, setModalVisible] = useState(false);
+  const [modalData, setModalData] = useState([]);
+  const [modalTitle, setModalTitle] = useState("");
+  const [modalType, setModalType] = useState("ATHLETES");
 
   useEffect(() => {
-    fetchStats();
-  }, [selectedType]);
+    let mounted = true;
 
-  const fetchStats = async () => {
-    // Only show loading if we haven't cached the data yet
-    const needsLoading =
-      (selectedType === "ATHLETES" && !playerStatsLoaded) ||
-      (selectedType === "TEAMS" && !teamStatsLoaded);
+    const load = async () => {
+      try {
+        setLoading(true);
+        const currentYear = getNFLYear();
 
-    if (needsLoading) {
-      setLoading(true);
-    }
+        const [playerRes, teamRes] = await Promise.all([
+          fetch(
+            `https://sports.core.api.espn.com/v2/sports/football/leagues/nfl/seasons/${currentYear}/types/2/leaders?limit=10`,
+          )
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null),
+          fetch(
+            "https://site.web.api.espn.com/apis/site/v3/sports/football/nfl/teamleaders",
+          )
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null),
+        ]);
 
-    try {
-      if (selectedType === "ATHLETES" && !playerStatsLoaded) {
-        await fetchPlayerStats();
-        setPlayerStatsLoaded(true);
-      } else if (selectedType === "TEAMS" && !teamStatsLoaded) {
-        await fetchTeamStats();
-        setTeamStatsLoaded(true);
-      }
-    } catch (error) {
-      console.error("Error fetching stats:", error);
-    } finally {
-      if (needsLoading) {
-        setLoading(false);
-      }
-    }
-  };
-
-  const fetchPlayerStats = async () => {
-    try {
-      const currentYear = getNFLYear();
-      const response = await fetch(
-        `https://sports.core.api.espn.com/v2/sports/football/leagues/nfl/seasons/${currentYear}/types/2/leaders?limit=10`,
-      );
-      const rawData = await response.json();
-
-      // Validate that we have relevant data
-      if (!(rawData && rawData.categories && rawData.categories.length > 0)) {
-        throw new Error("No stats data found");
-      }
-
-      const data = rawData;
-
-      if (data.categories) {
-        // First, collect all unique athlete and team refs
+        // Resolve every athlete / team reference once, then reuse the maps.
         const athleteRefs = new Set();
         const teamRefs = new Set();
 
-        data.categories.forEach((category) => {
-          category.leaders?.forEach((leader) => {
-            if (leader.athlete?.$ref) athleteRefs.add(leader.athlete.$ref);
-            if (leader.team?.$ref) teamRefs.add(leader.team.$ref);
+        (playerRes?.categories || []).forEach((category) => {
+          (category.leaders || []).forEach((leader) => {
+            if (leader?.athlete?.$ref) athleteRefs.add(leader.athlete.$ref);
+            if (leader?.team?.$ref) teamRefs.add(leader.team.$ref);
           });
         });
 
-        // Fetch all athlete and team data in parallel
         const [athleteResults, teamResults] = await Promise.all([
           Promise.all(
-            Array.from(athleteRefs).map((ref) => {
-              return fetch(convertToHttps(ref))
+            Array.from(athleteRefs).map((ref) =>
+              fetch(convertToHttps(ref))
                 .then((res) => res.json())
-                .catch((err) => {
-                  console.warn(
-                    "Failed to fetch athlete:",
-                    convertToHttps(ref),
-                    err,
-                  );
-                  return null;
-                });
-            }),
+                .catch(() => null),
+            ),
           ),
           Promise.all(
-            Array.from(teamRefs).map((ref) => {
-              return fetch(convertToHttps(ref))
+            Array.from(teamRefs).map((ref) =>
+              fetch(convertToHttps(ref))
                 .then((res) => res.json())
-                .catch((err) => {
-                  console.warn(
-                    "Failed to fetch team:",
-                    convertToHttps(ref),
-                    err,
-                  );
-                  return null;
-                });
-            }),
+                .catch(() => null),
+            ),
           ),
         ]);
 
-        // Create lookup maps
         const athleteMap = new Map();
         const teamMap = new Map();
-
-        Array.from(athleteRefs).forEach((ref, index) => {
-          if (athleteResults[index]) {
-            athleteMap.set(ref, athleteResults[index]);
-          }
+        Array.from(athleteRefs).forEach((ref, i) => {
+          if (athleteResults[i]) athleteMap.set(ref, athleteResults[i]);
+        });
+        Array.from(teamRefs).forEach((ref, i) => {
+          if (teamResults[i]) teamMap.set(ref, teamResults[i]);
         });
 
-        Array.from(teamRefs).forEach((ref, index) => {
-          if (teamResults[index]) {
-            teamMap.set(ref, teamResults[index]);
-          }
+        const byCategory = {};
+        (playerRes?.categories || []).forEach((category) => {
+          const leaders = (category.leaders || [])
+            .map((leader) => {
+              const athlete = leader?.athlete?.$ref
+                ? athleteMap.get(leader.athlete.$ref)
+                : null;
+              const team = leader?.team?.$ref
+                ? teamMap.get(leader.team.$ref)
+                : null;
+              const playerId =
+                Number(athlete?.id) || parseIdFromRef(leader?.athlete?.$ref);
+              if (!playerId) return null;
+
+              const teamAbbr = String(
+                team?.abbreviation || athlete?.team?.abbreviation || "",
+              ).toUpperCase();
+
+              return {
+                id: playerId,
+                playerId,
+                name: athlete?.displayName || athlete?.fullName || "Unknown",
+                teamAbbr,
+                teamName: team?.displayName || team?.name || "",
+                teamColor: NFLService.getTeamColor(teamAbbr, colors.primary),
+                imageUrl: getHeadshotUrl(playerId),
+                teamLogoUrl: getNflTeamLogoUrl(teamAbbr, isDarkMode),
+                value: leader?.displayValue ?? leader?.value ?? "-",
+              };
+            })
+            .filter(Boolean);
+
+          if (leaders.length > 0) byCategory[category.name] = leaders;
         });
 
-        // Process categories with resolved data
-        const processedStats = {};
-        data.categories.forEach((category) => {
-          const enrichedCategory = {
-            ...category,
-            leaders:
-              category.leaders?.map((leader) => ({
-                ...leader,
-                athleteData: leader.athlete?.$ref
-                  ? athleteMap.get(leader.athlete.$ref)
-                  : null,
-                teamData: leader.team?.$ref
-                  ? teamMap.get(leader.team.$ref)
-                  : null,
-              })) || [],
-          };
-          processedStats[category.name] = enrichedCategory;
+        const nextSections = {};
+        ATHLETE_SECTIONS.forEach((section) => {
+          const cats = section.categories
+            .filter((name) => byCategory[name]?.length)
+            .map((name) => ({
+              id: name,
+              title: fmtLabel(name),
+              leaders: byCategory[name],
+            }));
+          if (cats.length > 0) nextSections[section.key] = cats;
         });
 
-        setPlayerStats(processedStats);
+        const nextTeamCategories = [];
+        (teamRes?.teamLeaders?.categories || []).forEach((category) => {
+          const leaders = (category.leaders || [])
+            .map((leader) => {
+              const team = leader?.team || {};
+              const teamAbbr = String(team?.abbreviation || "").toUpperCase();
+              if (!teamAbbr) return null;
+              return {
+                id: teamAbbr,
+                teamAbbr,
+                name: team?.displayName || team?.name || teamAbbr,
+                teamName: team?.displayName || team?.name || teamAbbr,
+                teamColor: NFLService.getTeamColor(teamAbbr, colors.primary),
+                teamLogoUrl: getNflTeamLogoUrl(teamAbbr, isDarkMode),
+                value: leader?.displayValue ?? leader?.value ?? "-",
+              };
+            })
+            .filter(Boolean);
+
+          if (leaders.length === 0) return;
+          nextTeamCategories.push({
+            id: category.name,
+            title: fmtLabel(category.displayName || category.name),
+            leaders,
+          });
+        });
+
+        if (!mounted) return;
+        setAthleteSections(nextSections);
+        setTeamCategories(nextTeamCategories);
+        setExpandedSections(
+          Object.keys(nextSections).reduce(
+            (acc, key, idx) => ({ ...acc, [key]: idx === 0 }),
+            {},
+          ),
+        );
+      } catch (error) {
+        console.error("Error loading NFL stats:", error);
+      } finally {
+        if (mounted) setLoading(false);
       }
-    } catch (error) {
-      console.error("Error fetching player stats:", error);
-    }
-  };
-
-  const fetchTeamStats = async () => {
-    try {
-      const response = await fetch(
-        "https://site.web.api.espn.com/apis/site/v3/sports/football/nfl/teamleaders",
-      );
-      const data = await response.json();
-
-      if (data.teamLeaders && data.teamLeaders.categories) {
-        const processedStats = {};
-        data.teamLeaders.categories.forEach((category) => {
-          processedStats[category.name] = category;
-        });
-        setTeamStats(processedStats);
-      }
-    } catch (error) {
-      console.error("Error fetching team stats:", error);
-    }
-  };
-
-  const getNFLTeamAbbreviation = (team) => {
-    const teamMapping = {
-      1: "ATL",
-      2: "BUF",
-      3: "CHI",
-      4: "CIN",
-      5: "CLE",
-      6: "DAL",
-      7: "DEN",
-      8: "DET",
-      9: "GB",
-      10: "TEN",
-      11: "IND",
-      12: "KC",
-      13: "LV",
-      14: "LAR",
-      15: "MIA",
-      16: "MIN",
-      17: "NE",
-      18: "NO",
-      19: "NYG",
-      20: "NYJ",
-      21: "PHI",
-      22: "ARI",
-      23: "PIT",
-      24: "LAC",
-      25: "SF",
-      26: "SEA",
-      27: "TB",
-      28: "WSH",
-      29: "CAR",
-      30: "JAX",
-      33: "BAL",
-      34: "HOU",
     };
 
-    if (team?.abbreviation) {
-      return team.abbreviation;
-    }
+    load();
+    return () => {
+      mounted = false;
+    };
+  }, [colors.primary, isDarkMode]);
 
-    const abbr = teamMapping[team?.id];
-    if (abbr) {
-      return abbr;
-    }
+  const statTypes = useMemo(
+    () => [
+      { key: "ATHLETES", name: "Athletes" },
+      { key: "TEAMS", name: "Teams" },
+    ],
+    [],
+  );
 
-    return team?.displayName?.substring(0, 3)?.toUpperCase() || "NFL";
+  const toggleSection = (name) => {
+    setExpandedSections((prev) => ({ ...prev, [name]: !prev[name] }));
   };
 
-  const resolveLeader = (leader) => {
-    let teamAbbr;
-    let displayName;
-    let displayValue;
-    let playerId;
-    let teamData;
-    let teamId;
-
-    if (selectedType === "ATHLETES") {
-      teamData = leader.teamData;
-      teamAbbr = getNFLTeamAbbreviation(teamData);
-      displayName =
-        leader.athleteData?.displayName ||
-        leader.athleteData?.fullName ||
-        "Unknown Player";
-      displayValue = leader.displayValue || leader.value;
-      playerId = leader.athleteData?.id;
-      teamId = teamData?.id;
-    } else {
-      teamData = leader.team;
-      teamAbbr = getNFLTeamAbbreviation(teamData);
-      displayName = teamData?.displayName || teamData?.name;
-      displayValue = leader.displayValue || leader.value;
-      teamId = teamData?.id;
-    }
-
-    return { teamAbbr, displayName, displayValue, playerId, teamData, teamId };
+  const openModal = (leaders, title, type) => {
+    setModalData(leaders);
+    setModalTitle(title);
+    setModalType(type);
+    setModalVisible(true);
   };
 
-  const getTeamColorHex = (teamData) => {
-    const color = teamData?.color;
-    if (!color) return colors.primary;
-    const hex = String(color).replace("#", "");
-    return /^[0-9a-fA-F]{6}$/.test(hex) ? `#${hex}` : colors.primary;
+  const onPressAthlete = (leader) => {
+    const playerId = Number(leader?.playerId);
+    if (!Number.isFinite(playerId) || playerId <= 0) return;
+    setModalVisible(false);
+    navigation.navigate("PlayerPage", {
+      playerId,
+      playerName: leader?.name,
+      teamId: leader?.teamAbbr,
+      sport: "nfl",
+    });
   };
 
-  const getHeadshotUrl = (playerId) =>
-    `https://a.espncdn.com/combiner/i?img=/i/headshots/nfl/players/full/${playerId}.png&w=200`;
-
-  const navigateToLeader = (leader) => {
-    const { playerId, teamId, displayName } = resolveLeader(leader);
-    if (selectedType === "ATHLETES") {
-      navigation.navigate("PlayerPage", {
-        playerId: playerId,
-        sport: "nfl",
-      });
-    } else {
-      navigation.navigate("TeamPage", {
-        teamId: teamId,
-        teamName: displayName,
-        sport: "nfl",
-      });
-    }
+  const onPressTeam = (leader) => {
+    setModalVisible(false);
+    navigation.navigate("TeamPage", {
+      teamId: leader?.teamAbbr,
+      teamName: leader?.teamName,
+      sport: "nfl",
+    });
   };
 
-  const renderPodiumPlayer = (leader, rank, barHeight, barColor) => {
-    const { teamAbbr, displayName, displayValue, playerId, teamData } =
-      resolveLeader(leader);
-    const teamColor = getTeamColorHex(teamData);
-    const isFirst = rank === 1;
+  const renderLeaderRow = (leader, index, isAthlete) => (
+    <View
+      key={`${leader?.id || "row"}-${index}`}
+      style={[styles.leaderRow, { borderTopColor: theme.border }]}
+    >
+      <Text
+        allowFontScaling={false}
+        style={[styles.rank, { color: theme.textSecondary }]}
+      >
+        {index + 1}
+      </Text>
+      <Image
+        source={{ uri: leader?.teamLogoUrl }}
+        style={styles.teamLogoSmall}
+      />
+      <Text
+        allowFontScaling={false}
+        numberOfLines={1}
+        style={[styles.playerNameCompact, { color: theme.text }]}
+      >
+        {leader?.name}
+      </Text>
+      <Text
+        allowFontScaling={false}
+        style={[styles.statValueCompact, { color: colors.primary }]}
+      >
+        {leader?.value}
+      </Text>
+    </View>
+  );
+
+  const renderCategory = (category, type) => {
+    const isAthlete = type === "ATHLETES";
+    const leaders = category?.leaders || [];
 
     return (
       <TouchableOpacity
-        key={`podium-${playerId || teamData?.id || rank}`}
-        style={styles.podiumPlayer}
-        onPress={() => navigateToLeader(leader)}
-        activeOpacity={0.7}
+        key={category?.id}
+        style={[
+          styles.categoryContainer,
+          { backgroundColor: theme.surface, borderColor: theme.border },
+        ]}
+        onPress={() => openModal(leaders, category?.title, type)}
+        activeOpacity={0.85}
       >
-        {/* Headshot / logo with team logo overlay (athletes only) */}
-        <View style={styles.podiumHeadshotContainer}>
-          {selectedType === "ATHLETES" ? (
-            <>
-              <Image
-                cachePolicy="memory-disk"
-                source={{ uri: getHeadshotUrl(playerId) }}
-                style={[
-                  styles.podiumHeadshot,
-                  { borderColor: teamColor },
-                  isFirst && styles.podiumHeadshotFirst,
-                ]}
-                defaultSource={{
-                  uri: "https://via.placeholder.com/60x60?text=NFL",
-                }}
-              />
-              <Image
-                cachePolicy="memory-disk"
-                source={{ uri: getTeamLogoUrl("nfl", teamAbbr) }}
-                style={[
-                  styles.podiumLogoOverlay,
-                  { borderColor: teamColor },
-                  isFirst && styles.podiumLogoOverlayFirst,
-                ]}
-              />
-            </>
-          ) : (
-            <Image
-              cachePolicy="memory-disk"
-              source={{ uri: getTeamLogoUrl("nfl", teamAbbr) }}
-              style={[
-                styles.podiumTeamLogo,
-                { borderColor: teamColor },
-                isFirst && styles.podiumTeamLogoFirst,
-              ]}
-            />
-          )}
-        </View>
-
-        {/* Name */}
-        <Text
-          allowFontScaling={false}
-          numberOfLines={1}
-          style={[
-            styles.podiumName,
-            { color: theme.text },
-            isFirst && styles.podiumNameFirst,
-          ]}
-        >
-          {displayName}
-        </Text>
-
-        {/* Bar with value */}
-        <View
-          style={[
-            styles.podiumBar,
-            {
-              height: barHeight,
-              backgroundColor: barColor,
-            },
-            isFirst && styles.podiumBarFirst,
-          ]}
-        >
+        <View style={styles.categoryHeader}>
           <Text
             allowFontScaling={false}
-            style={[
-              styles.podiumBarValue,
-              isFirst && styles.podiumBarValueFirst,
-            ]}
+            style={[styles.categoryTitle, { color: colors.primary }]}
           >
-            {displayValue}
+            {category?.title}
           </Text>
         </View>
 
-        {/* Rank badge */}
-        <View style={[styles.podiumRankBadge, { backgroundColor: barColor }]}>
-          <Text allowFontScaling={false} style={styles.podiumRankText}>
-            {rank}
+        <StatsPodium
+          theme={theme}
+          leaders={leaders.map((leader) => ({
+            ...leader,
+            onPress: () =>
+              isAthlete ? onPressAthlete(leader) : onPressTeam(leader),
+          }))}
+        />
+
+        {leaders.slice(3, 5).map((leader, idx) => (
+          <View key={`${category?.id}-${idx}`}>
+            {renderLeaderRow(leader, idx + 3, isAthlete)}
+          </View>
+        ))}
+
+        {leaders.length > 5 ? (
+          <Text
+            allowFontScaling={false}
+            style={[styles.viewMore, { color: colors.secondary }]}
+          >
+            Tap to view all {leaders.length} leaders
           </Text>
-        </View>
+        ) : null}
       </TouchableOpacity>
     );
   };
 
-  const renderRemainingLeader = (leader, index) => {
-    const { teamAbbr, displayName, displayValue, teamData } =
-      resolveLeader(leader);
+  const renderAthleteSections = () =>
+    ATHLETE_SECTIONS.map((section) => {
+      const categories = athleteSections[section.key] || [];
+      if (categories.length === 0) return null;
+      const expanded = !!expandedSections[section.key];
+
+      return (
+        <View key={section.key} style={styles.sectionWrap}>
+          <TouchableOpacity
+            style={[
+              styles.sectionHeader,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+            onPress={() => toggleSection(section.key)}
+          >
+            <Text
+              allowFontScaling={false}
+              style={[styles.sectionTitle, { color: theme.text }]}
+            >
+              {section.key}
+            </Text>
+            <Text
+              allowFontScaling={false}
+              style={[styles.sectionCount, { color: theme.textSecondary }]}
+            >
+              {categories.length}
+            </Text>
+            <Text
+              allowFontScaling={false}
+              style={[styles.sectionChevron, { color: theme.textSecondary }]}
+            >
+              {expanded ? "▾" : "▸"}
+            </Text>
+          </TouchableOpacity>
+
+          {expanded
+            ? categories.map((c) => renderCategory(c, "ATHLETES"))
+            : null}
+        </View>
+      );
+    });
+
+  const renderModalItem = ({ item, index }) => {
+    const isAthlete = modalType === "ATHLETES";
 
     return (
       <TouchableOpacity
-        key={`remaining-${index}`}
-        style={[styles.remainingRow, { borderBottomColor: theme.border }]}
-        onPress={() => navigateToLeader(leader)}
-        activeOpacity={0.7}
+        style={[
+          styles.modalItem,
+          {
+            backgroundColor: theme.surface,
+            borderColor: item?.teamColor || theme.border,
+          },
+        ]}
+        onPress={() => (isAthlete ? onPressAthlete(item) : onPressTeam(item))}
+        activeOpacity={0.8}
       >
-        <Text
-          allowFontScaling={false}
-          style={[styles.remainingRank, { color: theme.textSecondary }]}
-        >
-          {index + 4}
-        </Text>
-        <Image
-          cachePolicy="memory-disk"
-          source={{ uri: getTeamLogoUrl("nfl", teamAbbr) }}
-          style={styles.remainingTeamLogo}
-        />
-        <Text
-          allowFontScaling={false}
-          numberOfLines={1}
-          style={[styles.remainingName, { color: theme.text }]}
-        >
-          {displayName}
-        </Text>
-        <Text
-          allowFontScaling={false}
-          style={[styles.remainingValue, { color: colors.primary }]}
-        >
-          {displayValue}
-        </Text>
-      </TouchableOpacity>
-    );
-  };
+        <View style={styles.modalMainRow}>
+          <Text
+            allowFontScaling={false}
+            style={[styles.modalRank, { color: theme.textSecondary }]}
+          >
+            {index + 1}
+          </Text>
 
-  const renderCategory = (category) => {
-    const leaders = category.leaders || [];
-    if (leaders.length === 0) return null;
+          {isAthlete ? (
+            <Image
+              source={{ uri: item?.imageUrl }}
+              style={[
+                styles.modalHeadshot,
+                {
+                  backgroundColor: `${item?.teamColor || "#888888"}66`,
+                  borderColor: item?.teamColor || "#888888",
+                  borderWidth: 1.5,
+                },
+              ]}
+            />
+          ) : (
+            <Image
+              source={{ uri: item?.teamLogoUrl }}
+              style={styles.modalHeadshot}
+            />
+          )}
 
-    const categoryKey = category.name;
-    const podiumLeaders = leaders.slice(0, 3);
-    const remainingLeaders = leaders.slice(3);
-    const isExpanded = expandedCategories[categoryKey] || false;
-
-    return (
-      <View
-        key={categoryKey}
-        style={[styles.categoryContainer, { backgroundColor: theme.surface }]}
-      >
-        <Text
-          allowFontScaling={false}
-          style={[styles.categoryTitle, { color: colors.primary }]}
-        >
-          {(category.displayName || category.name)
-            .replace(/-/g, " ")
-            .replace(/^./, (char) => char.toUpperCase())}
-        </Text>
-
-        {/* Podium */}
-        <View style={styles.podiumContainer}>
-          {/* 2nd Place - Left */}
-          {podiumLeaders[1] &&
-            renderPodiumPlayer(podiumLeaders[1], 2, 70, "#C0C0C0")}
-
-          {/* 1st Place - Center */}
-          {podiumLeaders[0] &&
-            renderPodiumPlayer(podiumLeaders[0], 1, 100, "#FFD700")}
-
-          {/* 3rd Place - Right */}
-          {podiumLeaders[2] &&
-            renderPodiumPlayer(podiumLeaders[2], 3, 55, "#CD7F32")}
-        </View>
-
-        {/* Remaining leaders (expandable) */}
-        {remainingLeaders.length > 0 && (
-          <>
-            <TouchableOpacity
-              style={[styles.expandButton, { borderColor: colors.primary }]}
-              onPress={() =>
-                setExpandedCategories((prev) => ({
-                  ...prev,
-                  [categoryKey]: !prev[categoryKey],
-                }))
-              }
-              activeOpacity={0.7}
-            >
+          <View style={styles.modalPlayerInfo}>
+            <View style={styles.modalNameRow}>
+              {isAthlete ? (
+                <Image
+                  source={{ uri: item?.teamLogoUrl }}
+                  style={styles.modalTeamLogo}
+                />
+              ) : null}
               <Text
                 allowFontScaling={false}
-                style={[styles.expandButtonText, { color: colors.primary }]}
+                numberOfLines={1}
+                style={[styles.modalPlayerName, { color: theme.text }]}
               >
-                {isExpanded
-                  ? "▲ Collapse"
-                  : `▼ Expand to view ${remainingLeaders.length} more`}
+                {item?.name}
               </Text>
-            </TouchableOpacity>
+            </View>
+            <Text
+              allowFontScaling={false}
+              numberOfLines={1}
+              style={[styles.modalTeamName, { color: theme.textSecondary }]}
+            >
+              {isAthlete ? item?.teamName : item?.teamAbbr}
+            </Text>
+          </View>
 
-            {isExpanded && (
-              <View style={styles.remainingContainer}>
-                {remainingLeaders.map((leader, index) =>
-                  renderRemainingLeader(leader, index),
-                )}
-              </View>
-            )}
-          </>
-        )}
-      </View>
+          <Text
+            allowFontScaling={false}
+            style={[styles.modalStatValue, { color: colors.primary }]}
+          >
+            {item?.value}
+          </Text>
+        </View>
+      </TouchableOpacity>
     );
   };
 
@@ -537,11 +523,13 @@ const StatsScreen = ({ route }) => {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.background }]}>
-      {/* Type Selector */}
       <View
         style={[
           styles.leagueSelector,
-          { backgroundColor: theme.surface, borderBottomColor: theme.border },
+          {
+            backgroundColor: theme.surface,
+            borderBottomColor: theme.border,
+          },
         ]}
       >
         {statTypes.map((type) => (
@@ -551,8 +539,9 @@ const StatsScreen = ({ route }) => {
               styles.leagueButton,
               {
                 backgroundColor:
-                  selectedType === type.key ? colors.primary : "transparent",
-                borderColor: colors.primary,
+                  selectedType === type.key ? colors.secondary : "transparent",
+                borderColor:
+                  selectedType === type.key ? colors.secondary : colors.primary,
               },
             ]}
             onPress={() => setSelectedType(type.key)}
@@ -573,31 +562,88 @@ const StatsScreen = ({ route }) => {
       <ScrollView
         style={styles.scrollView}
         showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: isPro ? 32 : 32 + AD_SPACE }}
       >
-        {/* NFL Statistics */}
         <Text
           allowFontScaling={false}
-          style={[styles.sectionTitle, { color: theme.text, marginTop: -5 }]}
+          style={[styles.sectionIntroTitle, { color: theme.text }]}
         >
           {selectedType === "ATHLETES" ? "Player Leaders" : "Team Leaders"}
         </Text>
 
         {selectedType === "ATHLETES"
-          ? Object.values(playerStats).map((category) =>
-              renderCategory(category),
-            )
-          : Object.values(teamStats).map((category) =>
-              renderCategory(category),
-            )}
+          ? renderAthleteSections()
+          : teamCategories.map((category) => renderCategory(category, "TEAMS"))}
       </ScrollView>
+
+      {!isPro && (
+        <View
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            bottom: 0,
+            alignItems: "center",
+          }}
+        >
+          <BannerAdWrapper />
+        </View>
+      )}
+
+      <Modal
+        visible={modalVisible}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setModalVisible(false)}
+      >
+        <View
+          style={[styles.modalContainer, { backgroundColor: theme.background }]}
+        >
+          <View
+            style={[
+              styles.modalHeader,
+              {
+                backgroundColor: theme.surface,
+                borderBottomColor: theme.border,
+              },
+            ]}
+          >
+            <Text
+              allowFontScaling={false}
+              style={[styles.modalHeaderTitle, { color: theme.text }]}
+            >
+              {modalTitle}
+            </Text>
+            <TouchableOpacity
+              onPress={() => setModalVisible(false)}
+              style={styles.modalCloseButton}
+            >
+              <Text
+                allowFontScaling={false}
+                style={[styles.modalCloseText, { color: colors.primary }]}
+              >
+                Close
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          <FlatList
+            data={modalData}
+            renderItem={renderModalItem}
+            keyExtractor={(item, index) =>
+              `${modalType}-${item?.id || "row"}-${index}`
+            }
+            style={styles.modalList}
+            contentContainerStyle={{ paddingBottom: 40 }}
+          />
+        </View>
+      </Modal>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
+  container: { flex: 1 },
   loadingContainer: {
     flex: 1,
     justifyContent: "center",
@@ -609,18 +655,18 @@ const styles = StyleSheet.create({
   },
   leagueSelector: {
     flexDirection: "row",
-    justifyContent: "space-around",
-    paddingVertical: 12,
+    justifyContent: "center",
+    paddingVertical: 10,
     paddingHorizontal: 16,
     borderBottomWidth: 1,
-    borderBottomColor: "#e0e0e0",
+    gap: 10,
   },
   leagueButton: {
     paddingVertical: 8,
-    paddingHorizontal: 20,
+    paddingHorizontal: 22,
     borderRadius: 20,
     borderWidth: 1,
-    minWidth: 80,
+    minWidth: 110,
     alignItems: "center",
   },
   leagueButtonText: {
@@ -631,174 +677,166 @@ const styles = StyleSheet.create({
     flex: 1,
     padding: 16,
   },
-  sectionTitle: {
-    fontSize: 22,
-    fontWeight: "bold",
-    marginTop: 20,
-    marginBottom: 16,
+  sectionIntroTitle: {
+    fontSize: 20,
+    fontWeight: "700",
+    marginTop: 4,
+    marginBottom: 12,
     textAlign: "center",
+  },
+  sectionWrap: {
+    marginBottom: 10,
+  },
+  sectionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginBottom: 10,
+  },
+  sectionTitle: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: "800",
+    letterSpacing: 0.4,
+    textTransform: "uppercase",
+  },
+  sectionCount: {
+    fontSize: 12,
+    fontWeight: "700",
+    marginRight: 8,
+  },
+  sectionChevron: {
+    fontSize: 20,
+    fontWeight: "700",
+    marginTop: -4,
   },
   categoryContainer: {
     borderRadius: 12,
-    padding: 16,
-    marginBottom: 16,
+    padding: 14,
+    marginBottom: 12,
+    borderWidth: 1,
     shadowColor: "#000",
-    shadowOffset: {
-      width: 0,
-      height: 2,
-    },
-    shadowOpacity: 0.1,
-    shadowRadius: 3.84,
-    elevation: 5,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 3,
+    elevation: 3,
+  },
+  categoryHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 10,
   },
   categoryTitle: {
-    fontSize: 18,
-    fontWeight: "bold",
-    marginBottom: 16,
-    textAlign: "center",
-  },
-
-  // ── Podium ──
-  podiumContainer: {
-    flexDirection: "row",
-    justifyContent: "center",
-    alignItems: "flex-end",
-    paddingTop: 8,
-    paddingBottom: 4,
-  },
-  podiumPlayer: {
-    alignItems: "center",
-    marginHorizontal: 6,
-    flex: 1,
-    maxWidth: 110,
-  },
-  podiumHeadshotContainer: {
-    position: "relative",
-    marginBottom: 6,
-  },
-  podiumHeadshot: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    borderWidth: 2,
-  },
-  podiumHeadshotFirst: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    borderWidth: 3,
-  },
-  podiumTeamLogo: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    borderWidth: 2,
-  },
-  podiumTeamLogoFirst: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
-    borderWidth: 3,
-  },
-  podiumLogoOverlay: {
-    position: "absolute",
-    bottom: -2,
-    right: -2,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    borderWidth: 1.5,
-    backgroundColor: "#ffffff42",
-  },
-  podiumLogoOverlayFirst: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-  },
-  podiumName: {
-    fontSize: 11,
-    fontWeight: "600",
-    textAlign: "center",
-    marginBottom: 6,
-    maxWidth: 100,
-  },
-  podiumNameFirst: {
-    fontSize: 13,
+    fontSize: 17,
     fontWeight: "700",
-  },
-  podiumBar: {
-    width: "100%",
-    borderRadius: 6,
-    justifyContent: "center",
-    alignItems: "center",
-    minHeight: 36,
-  },
-  podiumBarFirst: {
-    borderRadius: 8,
-  },
-  podiumBarValue: {
-    fontSize: 16,
-    fontWeight: "bold",
-    color: "#333",
-  },
-  podiumBarValueFirst: {
-    fontSize: 20,
-    color: "#5a4a00",
-  },
-  podiumRankBadge: {
-    marginTop: 6,
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  podiumRankText: {
-    fontSize: 12,
-    fontWeight: "800",
-    color: "#fff",
-  },
-
-  // ── Expand / Collapse ──
-  expandButton: {
-    marginTop: 12,
-    paddingVertical: 10,
-    borderRadius: 8,
-    borderWidth: 1,
-    alignItems: "center",
-  },
-  expandButtonText: {
-    fontSize: 13,
-    fontWeight: "600",
-  },
-  remainingContainer: {
-    marginTop: 8,
-  },
-  remainingRow: {
+  },
+  teamLogoSmall: {
+    width: 20,
+    height: 20,
+    marginRight: 8,
+  },
+  leaderRow: {
     flexDirection: "row",
     alignItems: "center",
-    paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 7,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
-  remainingRank: {
+  rank: {
     fontSize: 13,
     fontWeight: "600",
     width: 28,
     textAlign: "center",
   },
-  remainingTeamLogo: {
-    width: 20,
-    height: 20,
-    marginRight: 10,
-  },
-  remainingName: {
+  playerNameCompact: {
     flex: 1,
-    fontSize: 14,
+    fontSize: 13,
+    marginLeft: 6,
   },
-  remainingValue: {
+  statValueCompact: {
+    fontSize: 15,
+    fontWeight: "700",
+    minWidth: 46,
+    textAlign: "right",
+  },
+  viewMore: {
+    textAlign: "center",
+    marginTop: 8,
+    fontSize: 12.5,
+    fontWeight: "600",
+  },
+  modalContainer: { flex: 1 },
+  modalHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    padding: 16,
+    borderBottomWidth: 1,
+  },
+  modalHeaderTitle: {
+    fontSize: 18,
+    fontWeight: "bold",
+    flex: 1,
+    paddingRight: 10,
+  },
+  modalCloseButton: { padding: 8 },
+  modalCloseText: {
+    fontSize: 16,
+    fontWeight: "600",
+  },
+  modalList: {
+    flex: 1,
+    padding: 16,
+  },
+  modalMainRow: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  modalItem: {
+    flexDirection: "column",
+    padding: 12,
+    borderRadius: 8,
+    marginBottom: 8,
+    borderWidth: 1,
+  },
+  modalRank: {
     fontSize: 16,
     fontWeight: "bold",
-    minWidth: 50,
+    width: 30,
+    textAlign: "center",
+  },
+  modalHeadshot: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    marginHorizontal: 12,
+  },
+  modalPlayerInfo: { flex: 1 },
+  modalNameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 2,
+  },
+  modalTeamLogo: {
+    width: 16,
+    height: 16,
+    marginRight: 6,
+  },
+  modalPlayerName: {
+    fontSize: 15,
+    fontWeight: "700",
+    flexShrink: 1,
+  },
+  modalTeamName: {
+    fontSize: 12,
+  },
+  modalStatValue: {
+    fontSize: 17,
+    fontWeight: "700",
+    minWidth: 56,
     textAlign: "right",
   },
 });
