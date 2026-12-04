@@ -1,0 +1,683 @@
+/* ============================================================
+   SportsHeart — Sports Ticker (shared)
+   ------------------------------------------------------------
+   A single source of truth for the MLB / NHL / NBA / NFL / WNBA
+   ticker bars. The visual language mirrors assets/team-cards.css
+   (rounded corners, away→home team gradient, dimmed white text,
+   drop-shadowed logos) compressed into a 1920 x 60 thin bar that
+   can be dropped straight into OBS as a browser source.
+   ============================================================ */
+
+:root {
+  --t-h: 60px;
+  --t-lock: 250px;
+  --t-radius: 12px;
+  --t-font:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial,
+    sans-serif;
+  --t-line: rgba(255, 255, 255, 0.1);
+  --t-text: #f7f8fa;
+  --t-text-dim: rgba(255, 255, 255, 0.66);
+  --t-text-dimmer: rgba(255, 255, 255, 0.46);
+  --t-accent: #3b82f6;
+  --t-tint: #0c2340;
+  --t-bg-top: #14171f;
+  --t-bg-bottom: #090b10;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+  font-family: var(--t-font);
+  color: var(--t-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Hide every scrollbar — OBS never wants one. */
+body::-webkit-scrollbar {
+  display: none;
+}
+html {
+  scrollbar-width: none;
+}
+body {
+  -ms-overflow-style: none;
+}
+
+/* ── Root / scaling wrapper ─────────────────────────────────── */
+.t-root {
+  width: 1920px;
+  height: var(--t-h);
+  transform-origin: top left;
+  transform: scale(var(--t-scale, 1));
+}
+
+/* ── The bar ────────────────────────────────────────────────── */
+.t-bar {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  width: 1920px;
+  height: var(--t-h);
+  border-radius: var(--t-radius);
+  overflow: hidden;
+  background: linear-gradient(
+    180deg,
+    var(--t-bg-top) 0%,
+    var(--t-bg-bottom) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 12px 34px rgba(0, 0, 0, 0.42);
+}
+
+/* ── Fixed SportsHeart lockup ───────────────────────────────── */
+.t-lock {
+  position: relative;
+  flex: 0 0 var(--t-lock);
+  width: var(--t-lock);
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 0 18px;
+  z-index: 4;
+  background:
+    radial-gradient(
+      120% 140% at 0% 50%,
+      rgba(255, 255, 255, 0.1) 0%,
+      rgba(255, 255, 255, 0) 62%
+    ),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(0, 0, 0, 0.22)),
+    linear-gradient(180deg, var(--t-tint) 0%, rgba(6, 9, 14, 0.94) 100%);
+  border-right: 1px solid var(--t-line);
+}
+
+/* Accent underline bleeding into the bar */
+.t-lock::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: linear-gradient(
+    90deg,
+    var(--t-accent) 0%,
+    rgba(255, 255, 255, 0.55) 52%,
+    transparent 100%
+  );
+  opacity: 0.95;
+}
+
+.t-lock-logo {
+  width: 45px;
+  height: 45px;
+  object-fit: contain;
+  flex: 0 0 auto;
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.55));
+}
+
+.t-lock-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  line-height: 1.06;
+  min-width: 0;
+}
+
+.t-lock-name {
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: 0.015em;
+  white-space: nowrap;
+}
+
+.t-lock-sport {
+  margin-top: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--t-accent);
+}
+
+.t-lock-sport .t-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--t-accent);
+  box-shadow: 0 0 8px var(--t-accent);
+}
+
+/* ── Slide viewport ─────────────────────────────────────────── */
+.t-viewport {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.t-track {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.t-slide {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  height: 100%;
+  transform: translateX(100%);
+  opacity: 0;
+  transition:
+    transform 620ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    opacity 380ms ease;
+  will-change: transform, opacity;
+}
+
+.t-slide.is-active {
+  transform: translateX(0);
+  opacity: 1;
+}
+
+.t-slide.is-exiting {
+  transform: translateX(-100%);
+  opacity: 0;
+}
+
+/* ── Teams panel (away → home gradient) ─────────────────────── */
+.t-teams {
+  position: relative;
+  flex: 0 0 884px;
+  width: 884px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 16px;
+  overflow: hidden;
+  margin-top: -5px;
+}
+
+/* Soft darkening so bright team colours stay readable */
+.t-teams::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.14) 0%,
+    rgba(0, 0, 0, 0.4) 100%
+  );
+  pointer-events: none;
+}
+
+/* Edge vignette: darkens the outer thirds where the club text sits,
+   keeps the away→home gradient readable in the middle. */
+.t-teams::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.5) 0%,
+    rgba(0, 0, 0, 0.24) 22%,
+    rgba(0, 0, 0, 0) 42%,
+    rgba(0, 0, 0, 0) 58%,
+    rgba(0, 0, 0, 0.24) 78%,
+    rgba(0, 0, 0, 0.5) 100%
+  );
+  pointer-events: none;
+}
+
+.t-team {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.t-team.t-home {
+  justify-content: flex-end;
+}
+
+.t-team-slot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* Mirrored layout: home reads logo-right, score-left */
+.t-team.t-home .t-team-slot {
+  flex-direction: row-reverse;
+}
+
+.t-logo {
+  width: 115px;
+  height: 115px;
+  object-fit: contain;
+  flex: 0 0 auto;
+  filter: drop-shadow(0 3px 7px rgba(0, 0, 0, 0.5));
+}
+
+.t-team-meta {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  line-height: 1.1;
+  min-width: 0;
+}
+
+.t-team.t-home .t-team-meta {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.t-abbr {
+  font-size: 22.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+}
+
+.t-record {
+  margin-top: 2px;
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--t-text-dim);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.t-score {
+  font-size: 42.5px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+  flex: 0 0 auto;
+}
+
+.t-team.t-home .t-score {
+  order: -1;
+}
+
+.t-score.is-loser {
+  color: rgba(255, 255, 255, 0.55);
+  font-weight: 600;
+}
+
+/* ── Center of the teams panel ──────────────────────────────── */
+.t-mid {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 0 0 auto;
+  padding: 0 8px;
+  max-width: 250px;
+}
+
+.t-mid-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  line-height: 1.12;
+  min-width: 0;
+}
+
+.t-mid-main {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+}
+
+.t-mid-sub {
+  margin-top: 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--t-text-dim);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Mini base diamond (MLB live) */
+.t-bases {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+}
+
+.t-base {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  transform: rotate(45deg);
+  transition:
+    background 0.28s ease,
+    box-shadow 0.28s ease;
+}
+
+.t-base.on {
+  background: #fff;
+  border-color: #fff;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.9);
+}
+
+.t-base-second {
+  top: 0;
+  left: 50%;
+  margin-left: -5.5px;
+}
+.t-base-third {
+  top: 50%;
+  left: 1px;
+  margin-top: -5.5px;
+}
+.t-base-first {
+  top: 50%;
+  right: 1px;
+  margin-top: -5.5px;
+}
+
+/* ── Status / detail panel ──────────────────────────────────── */
+.t-side {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 18px;
+  border-left: 1px solid var(--t-line);
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0)),
+    rgba(9, 11, 16, 0.72);
+}
+
+.t-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 62px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--t-text);
+}
+
+.t-badge.is-live {
+  border-color: rgba(239, 68, 68, 0.55);
+  background: rgba(239, 68, 68, 0.16);
+  color: #fecaca;
+}
+
+.t-badge.is-final {
+  border-color: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.t-badge.is-scheduled {
+  border-color: color-mix(in srgb, var(--t-accent) 55%, transparent);
+  background: color-mix(in srgb, var(--t-accent) 18%, transparent);
+  color: #fff;
+}
+
+/* ── Right-edge context strip (sport + slate date) ─────────── */
+.t-meta {
+  position: relative;
+  flex: 0 0 128px;
+  width: 128px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 16px 0 6px;
+  border-left: 1px solid var(--t-line);
+  background: rgba(6, 8, 13, 0.55);
+  line-height: 1.12;
+  z-index: 3;
+}
+
+.t-meta-league {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--t-accent);
+  white-space: nowrap;
+}
+
+.t-meta-league::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--t-accent);
+  box-shadow: 0 0 7px var(--t-accent);
+}
+
+.t-meta-date {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--t-text-dim);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.t-pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ef4444;
+  box-shadow: 0 0 8px #ef4444;
+  animation: t-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes t-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.82);
+  }
+}
+
+.t-detail {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  flex: 1 1 auto;
+  line-height: 1.16;
+}
+
+.t-detail-main {
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.t-detail-sub {
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--t-text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Inning-by-inning line score (MLB finals) ───────────────── */
+.t-linescore {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 4px;
+  overflow: hidden;
+}
+
+.t-ls-row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.t-ls-abbr {
+  flex: 0 0 auto;
+  width: 30px;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--t-text-dim);
+}
+
+.t-ls-cell {
+  flex: 1 1 0;
+  min-width: 11px;
+  max-width: 24px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.86);
+  padding: 1px 0;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.t-ls-cell:last-child {
+  color: #fff;
+  font-weight: 800;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.t-clock {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 62px;
+  line-height: 1.05;
+}
+
+.t-clock-time {
+  font-size: 21px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.t-clock-label {
+  margin-top: 1px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--t-text-dim);
+}
+
+/* ── Message slides (loading / empty / error) ───────────────── */
+.t-message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 22px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--t-text-dim);
+}
+
+.t-spinner {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.18);
+  border-top-color: var(--t-accent);
+  animation: t-spin 0.9s linear infinite;
+  flex: 0 0 auto;
+}
+
+@keyframes t-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.t-message.is-error {
+  color: #fca5a5;
+}
+
+/* ── Accessibility ──────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  .t-slide {
+    transition: opacity 200ms linear;
+    transform: none;
+  }
+  .t-slide.is-active {
+    transform: none;
+  }
+  .t-slide.is-exiting {
+    transform: none;
+  }
+  .t-pulse,
+  .t-spinner {
+    animation: none;
+  }
+}

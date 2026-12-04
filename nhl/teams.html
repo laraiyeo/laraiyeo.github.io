@@ -203,6 +203,23 @@
     </nav>
 
     <div id="scoreboard">
+      <!-- Sports Ticker OBS Link -->
+      <div class="ticker-obs-bar" id="tickerObsBar" style="--ticker-accent: #38bdf8;">
+        <div class="ticker-obs-left">
+          <span class="ticker-obs-title">📺 NHL Sports Ticker</span>
+          <span class="ticker-obs-desc">Copy the OBS browser-source link for the scrolling score bar.</span>
+        </div>
+        <div class="ticker-obs-controls">
+          <label class="ticker-obs-speed" for="ticker-speed-input">
+            Speed
+            <input type="number" id="ticker-speed-input" min="1" max="60" step="1" value="6" inputmode="numeric" />
+            <span>sec</span>
+          </label>
+          <button type="button" class="ticker-obs-btn" id="ticker-obs-copy">📋 Copy Ticker OBS Link</button>
+          <a class="ticker-obs-preview" href="ticker" target="_blank" rel="noopener">▶ Preview</a>
+        </div>
+      </div>
+
       <p class="teams-hint">Click Team To Copy Obs Link</p>
 
       <!-- Customization Controls -->

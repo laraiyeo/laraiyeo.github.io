@@ -730,6 +730,68 @@ if (document.readyState === "loading") {
 window.getCustomStyles = loadSavedStyles;
 window.applyCustomStyles = applyStylesToCards;
 
+/* ── Sports Ticker OBS link (teams.html) ───────────────────── */
+(function initTickerObsLink() {
+  var SPEED_KEY = "nfl-ticker-speed";
+  var DEFAULT_SPEED = 6;
+  var bar = document.getElementById("tickerObsBar");
+  if (!bar) return;
+
+  var copyBtn = document.getElementById("ticker-obs-copy");
+  var speedInput = document.getElementById("ticker-speed-input");
+
+  function clampSpeed(value) {
+    var n = parseInt(value, 10);
+    if (!isFinite(n)) return DEFAULT_SPEED;
+    return Math.min(60, Math.max(1, n));
+  }
+
+  var saved = parseInt(localStorage.getItem(SPEED_KEY), 10);
+  if (speedInput) {
+    speedInput.value = isFinite(saved) && saved > 0 ? clampSpeed(saved) : DEFAULT_SPEED;
+    speedInput.addEventListener("input", function () {
+      speedInput.value = clampSpeed(speedInput.value);
+      localStorage.setItem(SPEED_KEY, String(clampSpeed(speedInput.value)));
+    });
+    speedInput.addEventListener("blur", function () {
+      speedInput.value = clampSpeed(speedInput.value);
+      localStorage.setItem(SPEED_KEY, String(clampSpeed(speedInput.value)));
+    });
+  }
+
+  function tickerUrl() {
+    var speed = speedInput ? clampSpeed(speedInput.value) : DEFAULT_SPEED;
+    return "https://sportsheart.ca/nfl/ticker?speed=" + speed;
+  }
+
+  if (copyBtn) {
+    copyBtn.addEventListener("click", async function () {
+      var url = tickerUrl();
+      var original = copyBtn.textContent;
+      try {
+        await navigator.clipboard.writeText(url);
+      } catch (err) {
+        console.error("Failed to copy ticker link:", err);
+        window.prompt("Copy this NFL ticker link:", url);
+        return;
+      }
+      copyBtn.classList.add("is-copied");
+      copyBtn.textContent = "\u2713 Copied!";
+      setTimeout(function () {
+        copyBtn.classList.remove("is-copied");
+        copyBtn.textContent = original;
+      }, 2000);
+    });
+  }
+
+  var preview = bar.querySelector(".ticker-obs-preview");
+  if (preview) {
+    preview.addEventListener("click", function () {
+      preview.setAttribute("href", tickerUrl());
+    });
+  }
+})();
+
 // Auth button in the navbar
 (function () {
   var c = document.getElementById("auth-button-container");

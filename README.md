@@ -118,11 +118,27 @@ Welcome to **Live Sports Tracker**, a free, web-based scoreboard designed for re
   - For soccer, view league standings for all the different leagues with visual colors that indicate specific things with a legend underneath the table.
   - For F1: Toggle between Driver Championships and Constructor Championships with real-time points, wins, poles, and championship gaps. Driver standings include full names, team affiliations, car numbers, and detailed season statistics
 
+- **Sports Ticker (MLB · NHL · NBA · NFL · WNBA)**
+  - A dedicated, always-on **scrolling score ticker** designed to be dropped into OBS as a browser source
+  - **1920 × 60 transparent lower-third** that scales automatically to any source width
+  - Rolling slide rotation between games, prioritised **Live → Scheduled → Final**
+  - Fixed **SportsHeart lockup** at the leading edge (logo + wordmark + league badge)
+  - Each game slide uses the same **away → home team-colour gradient** as the game cards on the Teams pages, with a subtle vignette so bright club colours (Pirates yellow, Penguins gold…) stay readable
+  - Rich per-sport detail without clutter:
+    - **MLB** — inning + half, outs, live count, batter vs pitcher, **base-runner diamond**, and a two-row **inning-by-inning box score** on finals plus hits/errors
+    - **NHL** — period (incl. OT/SO), game clock, intermission state, series context
+    - **NBA / WNBA** — quarter, clock, halftime/end-of-period handling, OT detection, plus the game headline (e.g. *NBA Cup – Quarterfinals*)
+    - **NFL** — quarter, clock, **down & distance**, possession indicator, red-zone flag
+  - Every slide also carries both teams' **records, logos, scores** (losers dimmed) and the **venue + national broadcast**
+  - Configurable slide **speed** (`?speed=1..60` seconds), optionally pinned to a specific slate with `?date=YYYYMMDD`
+  - Reaches every screen: linked from each sport's **AIO toolbar** and copyable with one click from the **Teams page**
+
 - **OBS Integration Ready**  
   - Each view is browser-source friendly
   - Easily embed into OBS scenes—no downloads or setup required
   - **F1 Constructor team cards now fully OBS compatible** with 2x scaling for optimal stream visibility
   - **Individual team overlays** showing race cards during active race weekends and constructor standings during off-season
+  - **Sports ticker** for all five team sports — copy the OBS link straight from the Teams page
   - **Auto-refreshing data** every 2 seconds for real-time updates
 
 - **Open Source & Customizable**  
@@ -315,6 +331,31 @@ be listed in the sitemap *and* blocked in `robots.txt` at the same time.
 6. Click **OK**
 7. When the card is showing properly in obs, you can shrink or enlarge the card from the profile screen
 
+### 🎞️ Adding the Sports Ticker
+
+The ticker is the long, thin scrolling score bar (like a broadcast lower third).
+
+1. Go to the Teams page for the sport you want (MLB, NHL, NBA, NFL or WNBA)
+2. At the top of the page, find the **"📺 <Sport> Sports Ticker"** panel
+3. Set the **Speed** (seconds each game stays on screen) and click **📋 Copy Ticker OBS Link**
+4. In OBS, add a new **Browser** source and paste the copied URL
+5. Set the source **width to 1920** and **height to 60** — the bar is a transparent 1920×60 canvas that scales down automatically to any smaller width you choose
+
+The copied link looks like:
+
+```
+https://sportsheart.ca/mlb/ticker?speed=6
+```
+
+Optional URL parameters:
+
+| Parameter | Values | Purpose |
+| --------- | ------ | ------- |
+| `speed` | `1`–`60` | Seconds each game is displayed before sliding |
+| `date` | `YYYYMMDD` | Pin the ticker to a specific slate (handy for previewing past/future days) |
+
+Prefer the ticker on a full screen instead? Each sport's **AIO** page also has a **Ticker** button in the toolbar that opens it directly.
+
 ---
 
 ## 💥 New Features
@@ -344,6 +385,7 @@ be listed in the sitemap *and* blocked in `robots.txt` at the same time.
 - **(08/25/2025) Soccer Domestic Competition Integration** - Enhanced soccer coverage with comprehensive domestic cup competition support including FA Cup, Copa del Rey, DFB Pokal, Coppa Italia, Coupe de France, and more. Features multi-competition game tracking, visual competition indicators, and cross-season player tracking with accurate historical data for players who changed teams.
 - (08/28/2025) Added fixtures page to UEFA for League Phase matches
 - **(11/24/2025) Clean URLs, SEO overhaul and mobile Song Wars access** - Every page is now served without the `.html` extension (`/mlb/aio` instead of `/mlb/aio.html`) via a root `.htaccess`, with 301 redirects from the old addresses so search engines only ever index one URL per page. Added a full SEO layer to all 133 pages (descriptions, keywords, canonical + hreflang links, Open Graph, Twitter cards and JSON-LD structured data), plus a generated `sitemap.xml` and `robots.txt` that stay in sync with each page's own `robots` meta. Rewrote the Legal & Support page and linked it from the home page footer. Song Wars is now reachable from every "Desktop Only" screen, so the music tournament works on a phone even though the sports trackers are desktop-only.
+- **(12/04/2025) Sports Ticker for all five team sports** - Added a unified OBS-ready scrolling score ticker for MLB, NHL, NBA, NFL and WNBA. It is a transparent 1920×60 lower third that auto-scales to any browser-source width, uses the same away→home team-colour gradients as the Teams page game cards, and carries a fixed SportsHeart lockup at the leading edge. Every slide shows both clubs' logos, abbreviations, records and scores (losers dimmed), plus live detail: MLB gets inning/half, outs, count, batter vs pitcher, a live base-runner diamond and a two-row inning-by-inning box score on finals; NHL gets period (incl. OT/SO), clock and intermission; NBA/WNBA get quarter, clock and the game headline; NFL gets quarter, clock, down & distance, possession and red-zone state. All slides also show venue and national broadcast. Slide speed is configurable (`?speed`), a specific slate can be pinned (`?date`), and the OBS link can be copied in one click from a new panel on each sport's Teams page — with quick access from every AIO toolbar.
 
 ---
 

@@ -43,6 +43,156 @@
   margin: 4px 0 18px;
 }
 
+/* ── Ticker OBS link bar (teams.html) ───────────────────────── */
+.ticker-obs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: min(860px, 100%);
+  margin: 0 auto 14px;
+  padding: 14px 18px;
+  border-radius: var(--tc-radius);
+  border: 1px solid var(--tc-border);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.055) 0%,
+    rgba(0, 0, 0, 0.28) 100%
+  );
+  box-shadow: var(--tc-shadow);
+  font-family: var(--tc-font);
+}
+
+.ticker-obs-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 200px;
+  flex: 1 1 auto;
+}
+
+.ticker-obs-title {
+  font-size: 0.95rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  color: #fff;
+  line-height: 1.25;
+}
+
+.ticker-obs-desc {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--tc-text-dim);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ticker-obs-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+.ticker-obs-speed {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--tc-text-dim);
+}
+
+.ticker-obs-speed input {
+  width: 56px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(0, 0, 0, 0.4);
+  color: #fff;
+  font: inherit;
+  font-weight: 700;
+  text-align: center;
+}
+
+.ticker-obs-speed input:focus-visible {
+  outline: 2px solid var(--ticker-accent, #3b82f6);
+  outline-offset: 1px;
+}
+
+.ticker-obs-btn,
+.ticker-obs-preview {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 15px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  transition:
+    transform 0.18s ease,
+    filter 0.18s ease,
+    border-color 0.18s ease;
+}
+
+.ticker-obs-btn {
+  background: var(--ticker-accent, #3b82f6);
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.ticker-obs-preview {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #fff;
+  text-decoration: none;
+}
+
+.ticker-obs-btn:hover,
+.ticker-obs-preview:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.08);
+}
+
+.ticker-obs-btn:active,
+.ticker-obs-preview:active {
+  transform: translateY(0);
+}
+
+.ticker-obs-btn.is-copied {
+  background: #16a34a;
+}
+
+.ticker-obs-btn:focus-visible,
+.ticker-obs-preview:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  .ticker-obs-bar {
+    flex-direction: column;
+    align-items: stretch;
+    text-align: center;
+  }
+  .ticker-obs-left {
+    align-items: center;
+  }
+  .ticker-obs-controls {
+    justify-content: center;
+  }
+}
+
 /* ── Game card base ─────────────────────────────────────────── */
 .game-card {
   position: relative;

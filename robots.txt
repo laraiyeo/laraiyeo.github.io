@@ -62,6 +62,7 @@ Disallow: /nba/scheduled$
 Disallow: /nba/search$
 Disallow: /nba/standings$
 Disallow: /nba/team$
+Disallow: /nba/ticker$
 
 # ncaa
 Disallow: /ncaa/ncaaf/finished$
@@ -89,6 +90,7 @@ Disallow: /nhl/scheduled$
 Disallow: /nhl/search$
 Disallow: /nhl/standings$
 Disallow: /nhl/team$
+Disallow: /nhl/ticker$
 
 # soccer
 Disallow: /soccer/aio$
@@ -125,6 +127,7 @@ Disallow: /wnba/scheduled$
 Disallow: /wnba/search$
 Disallow: /wnba/standings$
 Disallow: /wnba/team$
+Disallow: /wnba/ticker$
 
 # ── Explicitly welcome the crawlers that matter ───────────────────────────
 User-agent: Googlebot

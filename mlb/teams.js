@@ -810,49 +810,6 @@ function initializeCustomization() {
     saveStyles(currentStyles);
   });
 
-  // AIO OBS Link button
-  const aioObsButton = document.getElementById("aio-obs-link");
-  if (aioObsButton) {
-    aioObsButton.addEventListener("click", async () => {
-      const currentStyles = loadSavedStyles();
-
-      // Load AIO page styles from localStorage (same key as aio.js uses)
-      const savedPageStyles = localStorage.getItem("mlb-aio-page-styles");
-      const aioPageStyles = savedPageStyles
-        ? JSON.parse(savedPageStyles)
-        : {
-            backgroundColor: "#ebebeb",
-            backgroundOpacity: 100,
-            textColor: "#000000",
-          };
-
-      const params = new URLSearchParams();
-
-      // Game card styling parameters
-      params.set("bgColor", currentStyles.backgroundColor);
-      params.set("bgOpacity", currentStyles.backgroundOpacity);
-      params.set("textColor", currentStyles.textColor);
-
-      // Page styling parameters (use actual saved values from AIO page)
-      params.set("pageBgColor", aioPageStyles.backgroundColor);
-      params.set("pageBgOpacity", aioPageStyles.backgroundOpacity);
-      params.set("pageTextColor", aioPageStyles.textColor);
-
-      const url = `https://sportsheart.ca/mlb/aio-obs.html?${params.toString()}`;
-
-      try {
-        await navigator.clipboard.writeText(url);
-        alert(`AIO OBS link copied: ${url}`);
-      } catch (err) {
-        console.error("Failed to copy AIO OBS link:", err);
-        // Fallback: show the URL in a prompt
-        prompt("Copy this AIO OBS link:", url);
-      }
-    });
-  }
-
-  // Apply styles when new cards are created (no longer needed as buildCard handles it)
-
   // Re-apply styles periodically to catch any dynamically created cards
   setInterval(() => {
     const currentStyles = loadSavedStyles();
@@ -870,6 +827,68 @@ if (document.readyState === "loading") {
 // Make functions available globally for the team.html page
 window.getCustomStyles = loadSavedStyles;
 window.applyCustomStyles = applyStylesToCards;
+
+/* ── Sports Ticker OBS link (teams.html) ───────────────────── */
+(function initTickerObsLink() {
+  var SPEED_KEY = "mlb-ticker-speed";
+  var DEFAULT_SPEED = 6;
+  var bar = document.getElementById("tickerObsBar");
+  if (!bar) return;
+
+  var copyBtn = document.getElementById("ticker-obs-copy");
+  var speedInput = document.getElementById("ticker-speed-input");
+
+  function clampSpeed(value) {
+    var n = parseInt(value, 10);
+    if (!isFinite(n)) return DEFAULT_SPEED;
+    return Math.min(60, Math.max(1, n));
+  }
+
+  var saved = parseInt(localStorage.getItem(SPEED_KEY), 10);
+  if (speedInput) {
+    speedInput.value = isFinite(saved) && saved > 0 ? clampSpeed(saved) : DEFAULT_SPEED;
+    speedInput.addEventListener("input", function () {
+      speedInput.value = clampSpeed(speedInput.value);
+      localStorage.setItem(SPEED_KEY, String(clampSpeed(speedInput.value)));
+    });
+    speedInput.addEventListener("blur", function () {
+      speedInput.value = clampSpeed(speedInput.value);
+      localStorage.setItem(SPEED_KEY, String(clampSpeed(speedInput.value)));
+    });
+  }
+
+  function tickerUrl() {
+    var speed = speedInput ? clampSpeed(speedInput.value) : DEFAULT_SPEED;
+    return "https://sportsheart.ca/mlb/ticker?speed=" + speed;
+  }
+
+  if (copyBtn) {
+    copyBtn.addEventListener("click", async function () {
+      var url = tickerUrl();
+      var original = copyBtn.textContent;
+      try {
+        await navigator.clipboard.writeText(url);
+      } catch (err) {
+        console.error("Failed to copy ticker link:", err);
+        window.prompt("Copy this MLB ticker link:", url);
+        return;
+      }
+      copyBtn.classList.add("is-copied");
+      copyBtn.textContent = "\u2713 Copied!";
+      setTimeout(function () {
+        copyBtn.classList.remove("is-copied");
+        copyBtn.textContent = original;
+      }, 2000);
+    });
+  }
+
+  var preview = bar.querySelector(".ticker-obs-preview");
+  if (preview) {
+    preview.addEventListener("click", function () {
+      preview.setAttribute("href", tickerUrl());
+    });
+  }
+})();
 
 // Auth button in the navbar
 (function () {

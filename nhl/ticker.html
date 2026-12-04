@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NHL Ticker - SportsHeart</title>
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="description" content="SportsHeart NHL score ticker — a transparent, OBS-ready broadcast lower third with live scores, period and game clock." />
+    <link rel="icon" href="/assets/33115791.png" type="image/png" />
+    <link rel="stylesheet" href="/assets/ticker/ticker.css" />
+  </head>
+  <body>
+    <div id="tickerRoot"></div>
+
+    <script src="/assets/ticker/util.js"></script>
+    <script src="/assets/ticker/ticker-core.js"></script>
+    <script src="/assets/ticker/sports/nhl.js"></script>
+    <script>
+      document.addEventListener("DOMContentLoaded", function () {
+        window.SHTicker.init({
+          sport: "nhl",
+          rootId: "tickerRoot",
+          logo: "/assets/33115791.png"
+        });
+      });
+    </script>
+  </body>
+</html>
