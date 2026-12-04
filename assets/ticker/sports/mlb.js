@@ -287,7 +287,7 @@
 
       out.final = {
         label: extra ? "Final/" + innings : "Final",
-        sub: out.headline || "",
+        sub: U.formatTime(game.gameDate) + ", EST",
         detailMain: hitsLine || "Final",
         detailSub: [out.headline, out.venue].filter(Boolean).join(" \u00b7 "),
       };
@@ -295,7 +295,7 @@
     } else if (status === "postponed") {
       out.final = {
         label: "PPD",
-        sub: "",
+        sub: U.formatTime(game.gameDate) + ", EST",
         detailMain:
           (game.status && game.status.detailedState) || "Postponed",
         detailSub: out.venue,
@@ -315,7 +315,7 @@
 
       out.sched = {
         time: U.formatTime(game.gameDate),
-        sub: "ET",
+        sub: "EST",
         detailMain: starters,
         detailSub: [out.headline, out.venue].filter(Boolean).join(" \u00b7 "),
       };

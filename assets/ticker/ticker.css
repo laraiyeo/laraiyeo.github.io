@@ -343,6 +343,7 @@ body {
   display: flex;
   flex-direction: column;
   justify-content: center;
+  align-items: center;
   line-height: 1.12;
   min-width: 0;
 }

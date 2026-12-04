@@ -175,7 +175,7 @@
       out.live = {
         label: descriptor.periodType === "OT" ? "OT" : "Live",
         main: inIntermission ? "Intermission" : periodTxt + " Period",
-        sub: "",
+        sub: U.formatTime(game.gameDate) + ", EST",
         bases: null,
         clock: timeLeft,
         clockLabel: inIntermission ? "Break" : "Left",
@@ -192,7 +192,7 @@
       var finalPair = U.detailPair(seriesText || "", game.venue, "", "Final");
       out.final = {
         label: "Final" + ended,
-        sub: seriesText,
+        sub: U.formatTime(game.startTimeUTC) + ", EST",
         detailMain: finalPair.main,
         detailSub: finalPair.sub,
       };
@@ -200,7 +200,7 @@
       var ppdPair = U.detailPair("Postponed", game.venue, "", "Postponed");
       out.final = {
         label: "PPD",
-        sub: "",
+        sub: U.formatTime(game.startTimeUTC) + ", EST",
         detailMain: ppdPair.main,
         detailSub: ppdPair.sub,
       };
@@ -208,7 +208,7 @@
       var schedPair = U.detailPair(seriesText || "", game.venue, "", "Scheduled");
       out.sched = {
         time: U.formatTime(game.startTimeUTC),
-        sub: "ET",
+        sub: "EST",
         detailMain: schedPair.main,
         detailSub: schedPair.sub,
       };

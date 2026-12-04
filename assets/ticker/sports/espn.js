@@ -269,7 +269,7 @@
       var finalPair = U.detailPair(note || "", venue, broadcast, "Final");
       out.final = {
         label: overtime ? "Final/OT" : "Final",
-        sub: note,
+        sub: note || U.formatTime(event.date) + ", EST",
         detailMain: finalPair.main,
         detailSub: finalPair.sub,
       };
@@ -282,7 +282,7 @@
       );
       out.final = {
         label: "PPD",
-        sub: "",
+        sub: U.formatTime(event.date) + ", EST",
         detailMain: ppdPair.main,
         detailSub: ppdPair.sub,
       };
@@ -290,7 +290,7 @@
       var schedPair = U.detailPair(note || "", venue, broadcast, "Scheduled");
       out.sched = {
         time: U.formatTime(event.date),
-        sub: "ET",
+        sub: "EST",
         detailMain: schedPair.main,
         detailSub: schedPair.sub,
       };
