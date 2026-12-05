@@ -2,11 +2,11 @@
   "expo": {
     "name": "SportsHeart",
     "slug": "sportsheart",
-    "version": "1.4.0",
+    "version": "1.5.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
-    "runtimeVersion": "1.4.0",
+    "runtimeVersion": "1.5.0",
     "scheme": "sportsheart",
     "splash": {
       "image": "./assets/splash-icon.png",
@@ -17,11 +17,12 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.sportsheart.app",
-      "buildNumber": "10",
+      "buildNumber": "11",
       "googleServicesFile": "./GoogleService-Info.plist",
       "infoPlist": {
         "CFBundleAllowMixedLocalizations": true,
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSPhotoLibraryAddUsageDescription": "Allow SportsHeart to save play cards to your photos."
       }
     },
     "android": {
@@ -30,7 +31,7 @@
         "backgroundColor": "#000000"
       },
       "package": "com.sportsheart.app",
-      "versionCode": 16,
+      "versionCode": 17,
       "googleServicesFile": "./google-services.json",
       "permissions": ["INTERNET", "VIBRATE"],
       "blockedPermissions": [

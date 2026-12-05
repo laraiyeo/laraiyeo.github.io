@@ -223,7 +223,7 @@
       background: var(--bg-surface);
       border: 1px solid var(--border-primary);
       color: var(--text-primary);
-      font-size: 1.15rem;
+      font-size: 1.25rem;
       font-weight: 800;
       text-decoration: none;
       transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
@@ -233,12 +233,28 @@
       box-shadow: 0 12px 32px rgba(255, 0, 0, 0.25);
       border-color: var(--border-secondary);
     }
-    .song-wars-logo {
-      width: 40px;
-      height: 40px;
-      animation: songWarsSpin 4s linear infinite;
+    .song-wars-logos {
+      position: relative;
+      display: inline-block;
+      width: 45px;
+      height: 45px;
+      flex-shrink: 0;
+    }
+    .song-wars-record {
+      position: absolute;
+      width: 45px;
+      height: 45px;
       margin-right: -2px;
     }
+.song-wars-logo {
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  top: 50%;
+  left: 50%;
+  margin: -18px 0 0 -18px;
+  animation: songWarsSpin 4s linear infinite;
+}
     @keyframes songWarsSpin {
       from { transform: rotate(0deg); }
       to { transform: rotate(360deg); }
@@ -402,7 +418,10 @@
   <!-- Song Wars tournament entry point -->
   <div class="song-wars-wrap">
     <a href="music" class="song-wars-btn">
+      <span class="song-wars-logos">
+      <img class="song-wars-record" src="assets/record-1.png" alt="" />
       <img class="song-wars-logo" src="assets/33115791.png" alt="" />
+      </span>
       <span>SportsHeart Song Wars</span>
     </a>
   </div>

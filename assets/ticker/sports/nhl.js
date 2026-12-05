@@ -175,7 +175,7 @@
       out.live = {
         label: descriptor.periodType === "OT" ? "OT" : "Live",
         main: inIntermission ? "Intermission" : periodTxt + " Period",
-        sub: U.formatTime(game.gameDate) + ", EST",
+        sub: timeLeft,
         bases: null,
         clock: timeLeft,
         clockLabel: inIntermission ? "Break" : "Left",

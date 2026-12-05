@@ -25,6 +25,8 @@ import { Ionicons, FontAwesome6 } from "@expo/vector-icons";
 import { WebView } from "react-native-webview";
 import { captureRef } from "react-native-view-shot";
 import * as Sharing from "expo-sharing";
+import * as MediaLibrary from "expo-media-library";
+import * as Clipboard from "expo-clipboard";
 import { NFLService } from "../../services/NFLService";
 import StreamService from "../../services/StreamService";
 import { useTheme } from "../../context/ThemeContext";
@@ -255,6 +257,1459 @@ const getPlayerInitials = (athleteOrId) => {
     .toUpperCase();
 };
 
+// ── Smart play-caption engine ─────────────────────────────────────
+// Writes a short, natural sentence for a play using the play text,
+// the player's box-score line, the live drive feed, and game state
+// (down, distance, field position, clock, score, win probability).
+//
+// Captions are picked deterministically from a variant list seeded by
+// the play id, so the same play always reads the same way while
+// different plays of the same type stay varied.
+
+// ── primitives ────────────────────────────────────────────────────
+const _int = (value) => {
+  const n = parseInt(value, 10);
+  return Number.isNaN(n) ? 0 : n;
+};
+
+const _ordinalize = (n) =>
+  ({ 1: "1st", 2: "2nd", 3: "3rd", 4: "4th", 5: "5th", 6: "6th" })[n] ||
+  `${n}th`;
+
+const _SIMPLE = {
+  2: "two",
+  3: "three",
+  4: "four",
+  5: "five",
+  6: "six",
+  7: "seven",
+};
+
+// "a 8-yard" and "a 11-yard" read wrong; pick the article by sound
+const _article = (n) => {
+  const s = String(Math.abs(_int(n)));
+  if (s.startsWith("8")) return "an";
+  if (s === "11" || s === "18") return "an";
+  return "a";
+};
+
+const _yardWord = (n) => (Math.abs(_int(n)) === 1 ? "yard" : "yards");
+
+const _plural = (n, one, many) => (Math.abs(_int(n)) === 1 ? one : many);
+
+// Deterministic 32-bit hash so caption variants are stable per play
+const _hash = (value) => {
+  const s = String(value || "");
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+};
+
+// Pick one variant, stable for a given seed
+const _pick = (options, seed) => {
+  const list = (options || []).filter(Boolean);
+  if (list.length === 0) return "";
+  return list[_hash(seed) % list.length];
+};
+
+// ── player / box-score lookups ────────────────────────────────────
+// Pull every stat category a player appears in for this game
+const getPlayerStatCategories = (boxscorePlayers, athleteId) => {
+  if (!boxscorePlayers || !athleteId) return null;
+
+  const id = String(athleteId);
+  let categories = null;
+
+  for (const teamData of boxscorePlayers) {
+    for (const category of teamData?.statistics || []) {
+      for (const entry of category?.athletes || []) {
+        if (String(entry?.athlete?.id) === id) {
+          if (!categories) categories = {};
+          categories[category.name] = entry.stats || [];
+        }
+      }
+    }
+  }
+
+  return categories;
+};
+
+// Read one cell of a player's box-score line (0 when unavailable)
+const _boxStat = (play, athleteId, category, index) => {
+  const categories = getPlayerStatCategories(
+    play?.gameDetails?.boxscore?.players,
+    athleteId,
+  );
+  const row = categories?.[category];
+  return row ? _int(row[index]) : 0;
+};
+
+const _athleteIdOf = (participant) => {
+  const a = participant?.athlete;
+  if (!a) return "";
+  if (a.id) return String(a.id);
+  // Drive-feed participants keep the athlete as a $ref, not a resolved id
+  const m = String(a.$ref || "").match(/\/athletes\/(\d+)/);
+  return m ? m[1] : "";
+};
+
+const _findParticipant = (play, types) => {
+  const wanted = [].concat(types);
+  const list = play?.participants || [];
+  for (const type of wanted) {
+    const hit = list.find((p) => p?.type === type && _athleteIdOf(p));
+    if (hit) return hit;
+  }
+  return null;
+};
+
+const _participantName = (play, types) => {
+  const hit = _findParticipant(play, types);
+  if (!hit) return "";
+  const direct =
+    hit.athlete?.displayName ||
+    `${hit.athlete?.firstName || ""} ${hit.athlete?.lastName || ""}`.trim();
+  if (direct) return direct;
+  const id = _athleteIdOf(hit);
+  if (id) {
+    const cached = _athleteNameCache.get(id);
+    if (cached?.displayName) return cached.displayName;
+  }
+  return "";
+};
+
+// Participant name when the feed resolved it, otherwise the name ESPN
+// embedded in the short text (the two agree, so no race between them)
+const _nameOrShort = (play, types, shortName, fallback) =>
+  _participantName(play, types) || shortName || fallback;
+
+// Fall back to the full names ESPN packs into the short text
+const _matchShort = (play, regex) => {
+  const m = String(play?.shortText || "").match(regex);
+  return m ? m.slice(1).map((part) => (part || "").trim()) : [];
+};
+
+// "J.Downs" -> "Josh Downs" when the box score knows the player,
+// otherwise "J. Downs" so the caption still names someone
+const _expandAbbrev = (abbrev) => {
+  const m = String(abbrev || "").match(/^([A-Z])\.\s?(.+)$/);
+  if (!m) return "";
+  const [, initial, surname] = m;
+  const surnameLower = surname.toLowerCase();
+  for (const value of _athleteNameCache.values()) {
+    if (!value?.lastName) continue;
+    if (String(value.lastName).toLowerCase() !== surnameLower) continue;
+    if (
+      initial &&
+      value.firstName &&
+      !String(value.firstName).toUpperCase().startsWith(initial)
+    )
+      continue;
+    return (
+      value.displayName || `${value.firstName || ""} ${value.lastName}`.trim()
+    );
+  }
+  return `${initial}. ${surname}`;
+};
+
+const _textAbbrevName = (play, regex) => {
+  const m = String(play?.text || "").match(regex);
+  return m ? _expandAbbrev(m[1]) : "";
+};
+
+// ── yardage / counting ────────────────────────────────────────────
+const _playYards = (play) => {
+  const text = String(play?.text || "");
+  const m = text.match(/for (-?\d+)\s*yards?/i);
+  // A statYardage of 0 is ambiguous (ESPN also uses it for "unknown"), so an
+  // explicit yardage in the text wins in that case
+  if (typeof play?.statYardage === "number" && play.statYardage !== 0)
+    return play.statYardage;
+  if (m) return _int(m[1]);
+  return typeof play?.statYardage === "number" ? play.statYardage : null;
+};
+
+const _textYards = (play, regex) => {
+  const m = String(play?.text || "").match(regex);
+  return m ? _int(m[1]) : null;
+};
+
+const _isPlayerInPlay = (play, athleteId, types) => {
+  const id = String(athleteId);
+  return (play?.participants || []).some(
+    (p) => _athleteIdOf(p) === id && types.includes(p.type),
+  );
+};
+
+// How many of a given kind of touchdown this player has in the game.
+// Prefers the live drive feed (never stale) and falls back to the box score.
+const _countGameTDs = (play, drivesData, athleteId, kind) => {
+  if (!athleteId) return 0;
+
+  let fromDrives = 0;
+  let drivesHaveTdPlays = false;
+  for (const drive of drivesData || []) {
+    for (const candidate of drive?.plays || []) {
+      const typeId = String(candidate?.type?.id || "");
+      if (typeId === "67" || typeId === "68") drivesHaveTdPlays = true;
+      if (
+        kind === "rushing" &&
+        typeId === "68" &&
+        _isPlayerInPlay(candidate, athleteId, ["rusher", "scorer"])
+      ) {
+        fromDrives += 1;
+      } else if (
+        kind === "passing" &&
+        typeId === "67" &&
+        _isPlayerInPlay(candidate, athleteId, ["passer"])
+      ) {
+        fromDrives += 1;
+      } else if (
+        kind === "receiving" &&
+        typeId === "67" &&
+        _isPlayerInPlay(candidate, athleteId, ["receiver", "scorer"])
+      ) {
+        fromDrives += 1;
+      }
+    }
+  }
+
+  if (drivesHaveTdPlays) return fromDrives;
+
+  const category =
+    kind === "passing"
+      ? "passing"
+      : kind === "receiving"
+        ? "receiving"
+        : "rushing";
+
+  return _boxStat(play, athleteId, category, 3);
+};
+
+// Count how many times a player did something across the whole game
+const _countGameEvents = (play, drivesData, athleteId, types, typeIds) => {
+  if (!athleteId) return 0;
+  let count = 0;
+  for (const drive of drivesData || []) {
+    for (const candidate of drive?.plays || []) {
+      if (!typeIds.includes(String(candidate?.type?.id || ""))) continue;
+      if (_isPlayerInPlay(candidate, athleteId, types)) count += 1;
+    }
+  }
+  return count;
+};
+
+// ── game state ────────────────────────────────────────────────────
+const _homeId = (play) => String(play?.homeTeam?.team?.id || "");
+const _awayId = (play) => String(play?.awayTeam?.team?.id || "");
+
+const _possessionId = (play) =>
+  String(play?.driveTeam?.id || play?.start?.team?.id || "");
+
+const _playTeamAbbr = (play) => {
+  const id = _possessionId(play);
+  if (id && id === _homeId(play))
+    return play?.homeTeam?.team?.abbreviation || "HME";
+  if (id && id === _awayId(play))
+    return play?.awayTeam?.team?.abbreviation || "AWY";
+  return play?.teamAbbr || play?.homeTeam?.team?.abbreviation || "";
+};
+
+const _opponentAbbr = (play) => {
+  const id = _possessionId(play);
+  if (id && id === _homeId(play))
+    return play?.awayTeam?.team?.abbreviation || "AWY";
+  if (id && id === _awayId(play))
+    return play?.homeTeam?.team?.abbreviation || "HME";
+  return "";
+};
+
+const _period = (play) => _int(play?.period?.number);
+
+const _periodLabel = (play) => {
+  const p = _period(play);
+  if (!p) return "";
+  if (p > 4) return "overtime";
+  return `${_ordinalize(p)} quarter`;
+};
+
+const _clockSeconds = (play) => {
+  const value = play?.clock?.value;
+  if (typeof value === "number") return value;
+  const display = String(play?.clock?.displayValue || "");
+  const m = display.match(/^(\d+):(\d+)$/);
+  return m ? _int(m[1]) * 60 + _int(m[2]) : null;
+};
+
+const _isCrunchTime = (play) => {
+  const p = _period(play);
+  if (p > 4) return true;
+  if (p !== 4) return false;
+  const clock = _clockSeconds(play);
+  return clock != null && clock <= 300;
+};
+
+const _isLate = (play) => {
+  const p = _period(play);
+  if (p > 4) return true;
+  if (p !== 4) return false;
+  const clock = _clockSeconds(play);
+  return clock != null && clock <= 600;
+};
+
+const _startYardLine = (play) => {
+  const line = play?.start?.yardLine;
+  return typeof line === "number" ? line : null;
+};
+
+// Inside the opponent's 20
+const _isRedZone = (play) => {
+  const line = _startYardLine(play);
+  return line != null && line >= 80;
+};
+
+const _isGoalToGo = (play) => {
+  const line = _startYardLine(play);
+  const toGo = _int(play?.start?.distance);
+  return line != null && line >= 90 && line + toGo >= 100;
+};
+
+const _isBackedUp = (play) => {
+  const line = _startYardLine(play);
+  return line != null && line <= 10;
+};
+
+const _isThirdDown = (play) => _int(play?.start?.down) === 3;
+const _isFourthDown = (play) => _int(play?.start?.down) === 4;
+
+const _distanceToGo = (play) => _int(play?.start?.distance);
+
+const _convertedDown = (play) => {
+  const down = _int(play?.start?.down);
+  const toGo = _distanceToGo(play);
+  const gained = _playYards(play);
+  if (down < 3 || toGo <= 0 || gained == null) return false;
+  return gained >= toGo;
+};
+
+// The scoreboard picture after the play
+const _scoreState = (play, typeId) => {
+  const value = _int(play?.scoreValue);
+  const homeId = _homeId(play);
+  const awayId = _awayId(play);
+  const driveId = _possessionId(play);
+
+  // Return and defensive scores are credited to the other side of the ball
+  const isDefensiveScore = ["29", "32", "34", "36", "80"].includes(typeId);
+  let scoringId = String(play?.team?.id || "");
+  if (!scoringId) {
+    scoringId = isDefensiveScore
+      ? driveId === homeId
+        ? awayId
+        : homeId
+      : driveId;
+  }
+  if (!scoringId || (!homeId && !awayId)) return null;
+
+  const isHome = scoringId === homeId;
+  const abbr = isHome
+    ? play?.homeTeam?.team?.abbreviation || "HME"
+    : play?.awayTeam?.team?.abbreviation || "AWY";
+
+  const scored = isHome ? _int(play?.homeScore) : _int(play?.awayScore);
+  const opponent = isHome ? _int(play?.awayScore) : _int(play?.homeScore);
+
+  return {
+    abbr,
+    isHome,
+    value,
+    scored,
+    opponent,
+    before: Math.max(0, scored - value) - opponent,
+    after: scored - opponent,
+  };
+};
+
+// What this score did to the game state (empty when it changed nothing)
+const _scoreSuffix = (play, typeId) => {
+  if (!play?.scoringPlay) return "";
+  const state = _scoreState(play, typeId);
+  if (!state || !state.value) return "";
+  const { abbr, before, after } = state;
+
+  if (before < 0 && after > 0) return ` to put ${abbr} on top`;
+  if (before < 0 && after === 0) return " to tie it up";
+  if (before < 0 && after < 0)
+    return ` to cut the deficit to ${Math.abs(after)}`;
+  if (before === 0 && after > 0) return ` to put ${abbr} ahead`;
+  if (before > 0 && after > before)
+    return ` to push the ${abbr} lead to ${after}`;
+  return "";
+};
+
+// Longer form of the same idea, for big swings
+const _scoreClause = (play, typeId) => {
+  if (!play?.scoringPlay) return "";
+  const state = _scoreState(play, typeId);
+  if (!state || !state.value) return "";
+  const { abbr, before, after } = state;
+
+  if (before < 0 && after > 0) return `${abbr} take the lead`;
+  if (before < 0 && after === 0) return `${abbr} tie it up`;
+  if (before < 0 && after < 0) return `${abbr} pull within ${Math.abs(after)}`;
+  if (before === 0 && after > 0) return `${abbr} go in front`;
+  return "";
+};
+
+// Was the game still close enough for this play to matter?
+const _isCloseGame = (play) => {
+  const home = _int(play?.homeScore);
+  const away = _int(play?.awayScore);
+  return Math.abs(home - away) <= 8;
+};
+
+const _isTied = (play) => {
+  const home = _int(play?.homeScore);
+  const away = _int(play?.awayScore);
+  return home === away && (home > 0 || away > 0);
+};
+
+// ── drive / sequence context ──────────────────────────────────────
+const _drivePosition = (play) => {
+  const drive = play?._drive;
+  const plays = drive?.plays || [];
+  if (plays.length === 0) return null;
+  const index = plays.findIndex((p) => String(p?.id) === String(play?.id));
+  if (index < 0) return null;
+  return {
+    index,
+    total: plays.length,
+    isFirst: index === 0,
+    isLast: index === plays.length - 1,
+    remaining: plays.length - index - 1,
+  };
+};
+
+// "caps a 12-play drive" style clause for a drive-ending score
+const _driveClause = (play) => {
+  if (!play?.scoringPlay) return "";
+  const pos = _drivePosition(play);
+  if (!pos || !pos.isLast || pos.total < 5) return "";
+  return ` to cap ${_article(pos.total)} ${pos.total}-play drive`;
+};
+
+// Previous play in the same drive, used for win-probability swings
+const _previousPlay = (play) => {
+  const drive = play?._drive;
+  const plays = drive?.plays || [];
+  const index = plays.findIndex((p) => String(p?.id) === String(play?.id));
+  return index > 0 ? plays[index - 1] : null;
+};
+
+// How far the win probability moved on this play, in points
+const _winProbSwing = (play) => {
+  const current = play?.winProbability;
+  if (typeof current !== "number") return 0;
+  const prev = _previousPlay(play)?.winProbability;
+  if (typeof prev !== "number") return 0;
+  return Math.abs(current - prev);
+};
+
+// "with the game hanging in the balance"
+const _stakesClause = (play) => {
+  if (!_isCloseGame(play)) return "";
+  if (_isCrunchTime(play)) return " with the game hanging in the balance";
+  if (_isLate(play)) return " with the clock winding down";
+  return "";
+};
+
+// ── shared narrative fragments ────────────────────────────────────
+// Situation prefix: "Facing 4th & 2, ", "On 3rd down, "
+const _situationPrefix = (play) => {
+  const down = _int(play?.start?.down);
+  const toGo = _distanceToGo(play);
+  if (down < 3) return "";
+  if (down === 4) {
+    if (toGo > 0) return `Facing 4th & ${toGo}, `;
+    return "On 4th down, ";
+  }
+  if (toGo > 0) return `On 3rd & ${toGo}, `;
+  return "On 3rd down, ";
+};
+
+// Explosive-play tier, used to shape the sentence
+const _explosiveTier = (absYards) => {
+  if (absYards >= 60) return 4;
+  if (absYards >= 40) return 3;
+  if (absYards >= 20) return 2;
+  if (absYards >= 10) return 1;
+  return 0;
+};
+
+// Milestone read as a suffix, so it must not repeat the player's name
+const _milestoneClause = (yards, unit, seed) =>
+  _pick(
+    [
+      `that pushes him past ${yards} ${unit}`,
+      `he's now over ${yards} ${unit} on the day`,
+      `he crosses the ${yards}-${unit.replace(/s$/, "")} mark`,
+      `he's up over ${yards} ${unit} now`,
+    ],
+    `${seed}-${yards}-clause`,
+  );
+
+
+// Milestone line for piling up yards
+const _yardageMilestone = (name, yards, unit, seed) =>
+  _pick(
+    [
+      `${name} is over ${yards} ${unit} on the day`,
+      `That pushes ${name} past ${yards} ${unit}`,
+      `${name} crosses the ${yards}-${unit.replace(/s$/, "")} mark`,
+      `${name} keeps piling up the ${unit}, now over ${yards}`,
+    ],
+    `${seed}-${yards}-yds`,
+  );
+
+// Milestone line for piling up touchdowns
+const _touchdownMilestone = (name, tds, kind, seed) =>
+  _pick(
+    [
+      `That's ${_SIMPLE[tds] || tds} ${kind} TDs for ${name}`,
+      `${name} has ${_SIMPLE[tds] || tds} ${kind} scores in this one`,
+      `A ${_ordinalize(tds)} ${kind} touchdown for ${name}`,
+      `${name} keeps finding the end zone, that's ${_SIMPLE[tds] || tds} on the game`,
+    ],
+    `${seed}-${tds}-td`,
+  );
+
+const _YARD_MILESTONES = {
+  rushing: [100, 150, 200],
+  receiving: [100, 150, 200],
+  passing: [300, 400],
+};
+
+const _UNIT_FOR = {
+  rushing: "rushing yards",
+  receiving: "receiving yards",
+  passing: "passing yards",
+};
+
+// Did this play carry a player across a milestone?
+const _crossedMilestone = (total, gained, marks) => {
+  if (!marks || gained == null || gained <= 0) return 0;
+  for (const mark of marks) {
+    if (total >= mark && total - gained < mark) return mark;
+  }
+  return 0;
+};
+
+// Flatten the drive feed into chronological order
+const _flattenPlays = (drivesData) => {
+  const out = [];
+  for (const drive of drivesData || []) {
+    for (const p of drive?.plays || []) out.push(p);
+  }
+  return out;
+};
+
+// Cumulative yardage for a player up to and including this play.
+// The box score only holds final totals, so a running total is the only
+// way to tell which single play actually crossed a milestone.
+const _runningYards = (drivesData, play, athleteId, kind) => {
+  if (!athleteId) return 0;
+  const typesFor =
+    kind === "rushing"
+      ? ["rusher", "scorer"]
+      : kind === "receiving"
+        ? ["receiver", "scorer"]
+        : ["passer"];
+  let total = 0;
+  for (const p of _flattenPlays(drivesData)) {
+    if (_isPlayerInPlay(p, athleteId, typesFor)) {
+      const gained = _playYards(p);
+      if (gained != null) total += gained;
+    }
+    if (String(p?.id) === String(play?.id)) break;
+  }
+  return total;
+};
+
+
+// A milestone worth naming, or "" when nothing was crossed
+const _milestoneLine = (play, drivesData, athleteId, kind, name, seed) => {
+  if (!athleteId || !name) return "";
+  const unit = _UNIT_FOR[kind];
+  const marks = _YARD_MILESTONES[kind];
+  const running = _runningYards(drivesData, play, athleteId, kind);
+  const gained = _playYards(play);
+  const crossed = _crossedMilestone(
+    running,
+    gained == null ? 0 : Math.abs(gained),
+    marks,
+  );
+  if (!crossed) return "";
+  return _yardageMilestone(name, crossed, unit, seed);
+};
+
+// ── play builders ─────────────────────────────────────────────────
+
+// Rushing touchdown
+const _capRushingTD = (play, ctx) => {
+  const { drivesData, seed, scoreSuffix, driveClause, stakes } = ctx;
+  const scorer = _findParticipant(play, ["rusher", "scorer"]);
+  const scorerId = _athleteIdOf(scorer);
+  const [shortName] = _matchShort(play, /^(.+?)\s+\d+\s*Yd\s*Rush/i);
+  const name = _nameOrShort(play, ["rusher", "scorer"], shortName, "The runner");
+  const yards = ctx.absYards;
+  const tds = _countGameTDs(play, drivesData, scorerId, "rushing");
+  const mile = _milestoneLine(play, ctx.drivesData, scorerId, "rushing", name, seed);
+
+  if (tds >= 2 && tds <= 7) {
+    const base = _touchdownMilestone(name, tds, "rushing", seed);
+    return `${base}${driveClause || scoreSuffix || stakes}`;
+  }
+  if (mile && yards != null && yards >= 10)
+    return `${name} breaks one off, and ${mile}`;
+  if (yards != null && yards >= 50)
+    return _pick(
+      [
+        `${name} takes it ${yards} yards to the house${scoreSuffix}`,
+        `${name} goes the distance, ${yards} yards on the ground${scoreSuffix}`,
+        `${name} is gone! ${yards}-yard touchdown run${scoreSuffix}`,
+      ],
+      `${seed}-rushtd-long`,
+    );
+  if (yards != null && yards <= 2)
+    return _pick(
+      [
+        `${name} punches it in${scoreSuffix}`,
+        `${name} buries it up the middle for the score${scoreSuffix}`,
+        `${name} powers in from ${yards} ${_yardWord(yards)} out${scoreSuffix}`,
+      ],
+      `${seed}-rushtd-short`,
+    );
+  if (yards != null)
+    return _pick(
+      [
+        `${name} runs it in from ${yards}${scoreSuffix}`,
+        `${name} finds the end zone from ${yards} ${_yardWord(yards)} away${scoreSuffix}`,
+        `${name} takes it in from ${yards}${scoreSuffix}`,
+      ],
+      `${seed}-rushtd-mid`,
+    );
+  return `${name} finds the end zone${scoreSuffix}`;
+};
+
+// Passing touchdown
+const _capPassingTD = (play, ctx) => {
+  const { drivesData, seed, scoreSuffix, driveClause, stakes } = ctx;
+  const qb = _findParticipant(play, "passer");
+  const target = _findParticipant(play, ["receiver", "scorer"]);
+  const [shortReceiver, shortPasser] = _matchShort(
+    play,
+    /^(.+?)\s+\d+\s*Yd\s*pass from (.+?)(?:\s*\(|$)/i,
+  );
+  const qbName = _nameOrShort(play, "passer", shortPasser, "The QB");
+  const targetName = _nameOrShort(
+    play,
+    ["receiver", "scorer"],
+    shortReceiver,
+    "his target",
+  );
+  const qbId = _athleteIdOf(qb);
+  const targetId = _athleteIdOf(target);
+  const yards = ctx.absYards;
+  const recTDs = _countGameTDs(play, drivesData, targetId, "receiving");
+  const qbTDs = _countGameTDs(play, drivesData, qbId, "passing");
+  const tail = driveClause || scoreSuffix || stakes;
+
+  if (recTDs >= 2 && recTDs <= 7) {
+    const base = _touchdownMilestone(targetName, recTDs, "receiving", seed);
+    return `${base}${tail}`;
+  }
+  if (qbTDs >= 4 && qbTDs <= 7) {
+    const base = `That's ${_SIMPLE[qbTDs] || qbTDs} passing touchdowns for ${qbName}`;
+    return `${base}, this one to ${targetName}${tail}`;
+  }
+  if (yards != null && yards >= 50)
+    return _pick(
+      [
+        `${qbName} hits ${targetName} deep for ${_article(yards)} ${yards}-yard score${scoreSuffix}`,
+        `${qbName} lets it fly and ${targetName} hauls it in, ${yards} yards for six${scoreSuffix}`,
+        `${qbName} drops a dime to ${targetName} for ${_article(yards)} ${yards}-yard touchdown${scoreSuffix}`,
+      ],
+      `${seed}-passtd-long`,
+    );
+  if (yards != null && yards <= 3)
+    return _pick(
+      [
+        `${qbName} finds ${targetName} in the end zone${scoreSuffix}`,
+        `${qbName} sneaks it in to ${targetName} for six${scoreSuffix}`,
+        `${qbName} hits ${targetName} for the short score${scoreSuffix}`,
+      ],
+      `${seed}-passtd-short`,
+    );
+  if (yards != null)
+    return _pick(
+      [
+        `${qbName} connects with ${targetName} for ${_article(yards)} ${yards}-yard TD${scoreSuffix}`,
+        `${qbName} to ${targetName} for six, ${yards} yards out${scoreSuffix}`,
+        `${qbName} finds ${targetName} for ${_article(yards)} ${yards}-yard scoring strike${scoreSuffix}`,
+      ],
+      `${seed}-passtd-mid`,
+    );
+  return `${qbName} connects with ${targetName} for the score${scoreSuffix}`;
+};
+
+// Return or defensive touchdown
+const _capDefensiveTD = (play, ctx) => {
+  const { seed, scoreSuffix } = ctx;
+  const [shortName] = _matchShort(
+    play,
+    /^(.+?)[\s,]*(?:Interception|Fumble|Punt|Kick)/i,
+  );
+  const name =
+    _participantName(play, ["returner", "recoverer", "interceptor", "scorer"]) ||
+    shortName ||
+    "He";
+  const yards = ctx.absYards;
+  const typeId = String(play?.type?.id || "");
+  const isPick = typeId === "26";
+
+  if (yards != null && yards >= 40)
+    return _pick(
+      [
+        `${name} takes it ${yards} yards to the house${scoreSuffix}`,
+        `${name} returns it all the way, ${yards} yards for the score${scoreSuffix}`,
+        `${name} is gone, ${yards} yards the other way for six${scoreSuffix}`,
+      ],
+      `${seed}-deftd-long`,
+    );
+  if (isPick)
+    return _pick(
+      [
+        `${name} picks it off and takes it to the house${scoreSuffix}`,
+        `${name} jumps the route and scores on the interception${scoreSuffix}`,
+      ],
+      `${seed}-deftd-pick`,
+    );
+  return _pick(
+    [
+      `${name} takes it all the way for the score${scoreSuffix}`,
+      `${name} scoops it up and finds the end zone${scoreSuffix}`,
+    ],
+    `${seed}-deftd`,
+  );
+};
+
+// Pass reception
+const _capReception = (play, ctx) => {
+  const { seed } = ctx;
+  const [shortPasser, shortReceiver] = _matchShort(
+    play,
+    /^(.+?)\s+Pass Complete for (?:Loss of \d+|.+?) (?:Yds? )?to (.+?)(?:\s*\(|$)/i,
+  );
+  const qbName = _nameOrShort(play, "passer", shortPasser, "The QB");
+  const targetName = _nameOrShort(
+    play,
+    ["receiver", "scorer"],
+    shortReceiver,
+    "his target",
+  );
+  const targetId = _athleteIdOf(_findParticipant(play, ["receiver", "scorer"]));
+  const yards = _playYards(play);
+  const abs = ctx.absYards;
+  const tier = _explosiveTier(abs == null ? 0 : abs);
+  const third = _isThirdDown(play);
+  const fourth = _isFourthDown(play);
+  const converted = _convertedDown(play);
+  const toGo = _distanceToGo(play);
+  const prefix = fourth ? _situationPrefix(play) : "";
+  const mile = _milestoneLine(play, ctx.drivesData, targetId, "receiving", targetName, seed);
+
+  if (yards != null && yards <= -1)
+    return _pick(
+      [
+        `${qbName} hits ${targetName} for ${_article(abs)} ${abs}-yard loss`,
+        `${targetName} is dropped for ${_article(abs)} ${abs}-yard loss on the catch`,
+      ],
+      `${seed}-recv-loss`,
+    );
+
+  // A conversion on a late down is the headline
+  if (converted && (third || fourth)) {
+    const clause = _pick(
+      [
+        `${prefix}${qbName} moves the sticks with ${_article(abs)} ${abs}-yard strike to ${targetName}`,
+        `${prefix}${qbName} finds ${targetName} for ${abs} yards and the first down`,
+        `${prefix}${qbName} stands in and delivers to ${targetName}, good for ${abs} yards`,
+      ],
+      `${seed}-recv-conv`,
+    );
+    if (fourth)
+      return `${qbName} converts on 4th & ${toGo} to ${targetName} for ${abs} yards — drive stays alive`;
+    return `${clause}`;
+  }
+
+  if (mile) {
+    const clause = _milestoneClause(
+      _int(String(mile).match(/(\d[\d,]*)/)?.[1]),
+      _UNIT_FOR.receiving,
+      seed,
+    );
+    if (abs != null && abs >= 8)
+      return `${qbName} finds ${targetName} for ${_article(abs)} ${abs}-yard gain, ${clause}`;
+    return `${qbName} connects with ${targetName}, ${clause}`;
+  }
+
+  if (tier === 4)
+    return _pick(
+      [
+        `${qbName} goes deep to ${targetName} for ${abs} yards`,
+        `${qbName} unleashes a deep ball to ${targetName} for ${abs} yards`,
+        `${qbName} hits ${targetName} over the top for ${abs} yards`,
+      ],
+      `${seed}-recv-4`,
+    );
+  if (tier === 3)
+    return _pick(
+      [
+        `${qbName} goes deep to ${targetName} for ${abs} yards`,
+        `${qbName} finds ${targetName} downfield for a big ${abs}-yard gain`,
+        `${qbName} connects with ${targetName} on ${_article(abs)} ${abs}-yard chunk`,
+      ],
+      `${seed}-recv-3`,
+    );
+  if (tier === 2)
+    return _pick(
+      [
+        `${qbName} finds ${targetName} for ${abs} yards`,
+        `${qbName} to ${targetName} for ${_article(abs)} ${abs}-yard pickup`,
+        `${qbName} hits ${targetName} for ${abs} yards`,
+      ],
+      `${seed}-recv-2`,
+    );
+  if (yards === 0) return `${qbName} to ${targetName} for no gain`;
+  if (abs != null)
+    return _pick(
+      [
+        `${qbName} to ${targetName} for ${abs} ${_yardWord(abs)}`,
+        `${qbName} finds ${targetName} for ${abs} yards`,
+        `${qbName} connects with ${targetName} on ${_article(abs)} ${abs}-yard completion`,
+      ],
+      `${seed}-recv-1`,
+    );
+  return `${qbName} connects with ${targetName}`;
+};
+
+// Rush
+const _capRush = (play, ctx) => {
+  const { drivesData, seed } = ctx;
+  const carrier = _findParticipant(play, ["rusher", "scorer"]);
+  const carrierId = _athleteIdOf(carrier);
+  const [shortName] = _matchShort(play, /^(.+?)\s+(?:\d+\s*Yd\s*)?Rush\b/i);
+  const name = _nameOrShort(play, ["rusher", "scorer"], shortName, "The runner");
+  const yards = _playYards(play);
+  const abs = ctx.absYards;
+  const tier = _explosiveTier(abs == null ? 0 : abs);
+  const third = _isThirdDown(play);
+  const fourth = _isFourthDown(play);
+  const converted = _convertedDown(play);
+  const toGo = _distanceToGo(play);
+  const mile = _milestoneLine(play, ctx.drivesData, carrierId, "rushing", name, seed);
+
+  if (yards != null && yards <= -1)
+    return _pick(
+      [
+        `${name} dropped for ${_article(abs)} ${abs}-yard loss`,
+        `${name} stuffed in the backfield for ${_article(abs)} ${abs}-yard loss`,
+        `${name} blown up for a loss of ${abs}`,
+      ],
+      `${seed}-rush-loss`,
+    );
+  if (yards === 0)
+    return _pick(
+      [
+        `${name} stuffed for no gain`,
+        `${name} gets nothing on the carry`,
+        `${name} stopped at the line for no gain`,
+      ],
+      `${seed}-rush-nothing`,
+    );
+
+  if (converted && (third || fourth)) {
+    if (fourth)
+      return `Facing 4th & ${toGo}, ${name} powers ahead for ${abs} and the first down`;
+    return _pick(
+      [
+        `${name} moves the sticks with ${_article(abs)} ${abs}-yard run on 3rd down`,
+        `On 3rd & ${toGo}, ${name} grinds out ${abs} for a fresh set of downs`,
+        `${name} picks up the first down with ${_article(abs)} ${abs}-yard run`,
+      ],
+      `${seed}-rush-conv`,
+    );
+  }
+
+  // Catching a milestone on the carry
+  if (mile) {
+    const clause = _milestoneClause(
+      _int(String(mile).match(/(\d[\d,]*)/)?.[1]),
+      _UNIT_FOR.rushing,
+      seed,
+    );
+    if (tier >= 2) return `${name} rips off ${abs}, ${clause}`;
+    return `${name} rushes for ${abs}, ${clause}`;
+  }
+
+  if (tier === 4)
+    return _pick(
+      [
+        `${name} rips off ${_article(abs)} ${abs}-yard run`,
+        `${name} breaks free for ${abs} yards`,
+        `${name} is off to the races for ${abs}`,
+      ],
+      `${seed}-rush-4`,
+    );
+  if (tier === 3)
+    return _pick(
+      [
+        `${name} breaks free for ${abs} yards`,
+        `${name} gashes the defense for ${abs} yards`,
+        `${name} picks up a big ${abs}-yard chunk on the ground`,
+      ],
+      `${seed}-rush-3`,
+    );
+  if (tier === 2)
+    return _pick(
+      [
+        `${name} breaks free for ${abs} yards`,
+        `${name} rumbles for ${abs} yards`,
+        `${name} works his way for ${_article(abs)} ${abs}-yard gain`,
+      ],
+      `${seed}-rush-2`,
+    );
+  if (_isGoalToGo(play))
+    return `${name} keeps the legs churning for ${abs} ${_yardWord(abs)}`;
+  return _pick(
+    [
+      `${name} rushes for ${abs} ${_yardWord(abs)}`,
+      `${name} picks up ${abs} on the ground`,
+      `${name} carries for ${abs} ${_yardWord(abs)}`,
+    ],
+    `${seed}-rush-short`,
+  );
+};
+
+// Sack
+const _capSack = (play, ctx) => {
+  const { drivesData, seed } = ctx;
+  const [shortQb, shortSacker] = _matchShort(
+    play,
+    /^(.+?)\s+Sacked by (.+?)\s+For/i,
+  );
+  const qbName = _participantName(play, "passer") || shortQb || "";
+  const sackerPart = _findParticipant(play, ["sackedBy"]);
+  const sackerName =
+    _participantName(play, ["sackedBy", "tackler"]) || shortSacker || "";
+  const loss = ctx.absYards == null ? 0 : ctx.absYards;
+  const down = _int(play?.start?.down);
+  const toGo = _distanceToGo(play);
+  const sackCount = _countGameEvents(
+    play,
+    drivesData,
+    _athleteIdOf(sackerPart),
+    ["sackedBy"],
+    ["7"],
+  );
+  const sacks = Math.max(sackCount, _boxStat(play, _athleteIdOf(sackerPart), "defensive", 2));
+
+  if (sackerName && sacks >= 2)
+    return _pick(
+      [
+        `That's ${_SIMPLE[sacks] || sacks} sacks on the day for ${sackerName}`,
+        `${sackerName} gets home again, his ${_ordinalize(sacks)} sack of the game`,
+        `${sackerName} is wrecking this game, ${_SIMPLE[sacks] || sacks} sacks and counting`,
+      ],
+      `${seed}-sack-multi`,
+    );
+  if (down >= 3 && toGo > 0 && loss >= toGo) {
+    if (sackerName && qbName)
+      return `${sackerName} buries ${qbName} on 3rd down, a ${loss}-yard sack that kills the drive`;
+    if (sackerName) return `${sackerName} gets home on 3rd down for a ${loss}-yard sack`;
+    return `A ${loss}-yard sack on 3rd down kills the drive`;
+  }
+  if (qbName && sackerName)
+    return _pick(
+      [
+        `${sackerName} takes down ${qbName} for ${_article(loss)} ${loss}-yard loss`,
+        `${sackerName} gets to ${qbName} for ${_article(loss)} ${loss}-yard sack`,
+        `${sackerName} blows past his block and drops ${qbName} for ${_article(loss)} ${loss}-yard loss`,
+      ],
+      `${seed}-sack`,
+    );
+  if (sackerName) return `${sackerName} gets to the quarterback`;
+  return `Sack for ${_article(loss)} ${loss}-yard loss`;
+};
+
+// Interception
+const _capInterception = (play, ctx) => {
+  const { drivesData, seed, stakes } = ctx;
+  const [shortDefender] = _matchShort(
+    play,
+    /^(.+?)\s+(?:\d+\s*Yd\s*)?Interception Return/i,
+  );
+  const interceptor = _findParticipant(play, ["passDefender", "returner"]);
+  const intId = _athleteIdOf(interceptor);
+  const name = _nameOrShort(
+    play,
+    ["passDefender", "returner"],
+    shortDefender,
+    "The defense",
+  );
+  const qbName = _participantName(play, "passer");
+  const returnYards = ctx.absYards == null ? 0 : ctx.absYards;
+  const intCount = Math.max(
+    _countGameEvents(play, drivesData, intId, ["passDefender"], ["26"]),
+    _boxStat(play, intId, "interceptions", 0),
+  );
+  const redZone = _isRedZone(play);
+  const tail = stakes || (_isCrunchTime(play) ? " late" : "");
+
+  if (intCount >= 2 && qbName)
+    return _pick(
+      [
+        `That's ${_SIMPLE[intCount] || intCount} interceptions for ${name} today`,
+        `${name} picks off ${qbName} again, his ${_ordinalize(intCount)} of the game`,
+      ],
+      `${seed}-int-multi`,
+    );
+  if (returnYards >= 15)
+    return `${name} picks off ${qbName || "the QB"} and returns it for ${returnYards} yards${tail}`;
+  if (redZone && qbName)
+    return `${name} picks off ${qbName} in the red zone${tail}`;
+  if (qbName)
+    return _pick(
+      [
+        `${name} picks off ${qbName}${tail}`,
+        `${qbName} is intercepted by ${name}${tail}`,
+        `${name} jumps the route and picks off ${qbName}${tail}`,
+      ],
+      `${seed}-int`,
+    );
+  return `${name} comes up with the interception${tail}`;
+};
+
+// Punt
+const _capPunt = (play, ctx) => {
+  const { seed } = ctx;
+  const [shortPunter] = _matchShort(play, /^(.+?)\s+\d+\s*Yd\s*Punt/i);
+  const name = _nameOrShort(play, "punter", shortPunter, "The punter");
+  const text = String(play?.text || "");
+  // ESPN's statYardage is unreliable for punts; the text carries the distance
+  const puntYards = _textYards(play, /punts (\d+) yards?/i);
+  const yards = puntYards != null ? puntYards : 0;
+
+  if (/touchback/i.test(text))
+    return _pick(
+      [
+        `${name}'s ${yards}-yard punt goes for a touchback`,
+        `${name} booms it ${yards} yards into the end zone for a touchback`,
+      ],
+      `${seed}-punt-tb`,
+    );
+  if (/downed|out of bounds|pushed ob/i.test(text) && yards >= 45)
+    return `${name} pins them deep with ${_article(yards)} ${yards}-yard punt`;
+  if (/fair catch/i.test(text))
+    return _pick(
+      [
+        `${name} pins them deep with ${_article(yards)} ${yards}-yard punt`,
+        `${yards}-yard punt by ${name} and the return man waves for a fair catch`,
+      ],
+      `${seed}-punt-fc`,
+    );
+  if (yards >= 55)
+    return _pick(
+      [
+        `${name} booms ${_article(yards)} ${yards}-yard punt`,
+        `${name} flips the field with ${_article(yards)} ${yards}-yard punt`,
+      ],
+      `${seed}-punt-boom`,
+    );
+  if (yards > 0) return `${name} punts it ${yards} yards`;
+  return `${name} punts it away`;
+};
+
+// Kickoff
+const _capKickoff = (play, ctx) => {
+  const { seed } = ctx;
+  const [shortReturner] = _matchShort(play, /Kickoff\s+(.+?)\s+\d+\s*Yd/i);
+  const name = _participantName(play, "returner") || shortReturner || "";
+  const text = String(play?.text || "");
+  const returnYards = _textYards(play, /for (\d+) yards?/i);
+
+  if (/touchback/i.test(text)) return `Kickoff is a touchback`;
+  if (name && returnYards != null) {
+    if (returnYards >= 40)
+      return _pick(
+        [
+          `${name} takes the kickoff ${returnYards} yards`,
+          `${name} busts off ${_article(returnYards)} ${returnYards}-yard kickoff return`,
+        ],
+        `${seed}-ko-big`,
+      );
+    if (_isBackedUp(play) && returnYards >= 25)
+      return `${name} brings it out from deep in his own end for ${returnYards} yards`;
+    return `${name} returns it ${returnYards} yards`;
+  }
+  if (name) return `${name} brings it out`;
+  return `Kickoff into the end zone`;
+};
+
+// Field goal
+const _capFieldGoal = (play, ctx) => {
+  const { seed, scoreSuffix, stakes } = ctx;
+  const [shortKicker] = _matchShort(play, /^(.+?)\s+\d+\s*Yd\s*Field Goal/i);
+  const name = _nameOrShort(play, ["kicker", "scorer"], shortKicker, "The kicker");
+  const typeId = String(play?.type?.id || "");
+  // Longer than any kick on record, so ESPN's statYardage here is really
+  // the spot of the kick — the distance lives in the text
+  const statYards = ctx.absYards != null ? ctx.absYards : 0;
+  const textYards = _textYards(play, /(\d+)\s*yard field goal/i);
+  const fgYards =
+    textYards != null && textYards <= 70
+      ? textYards
+      : statYards > 0 && statYards <= 70
+        ? statYards
+        : textYards;
+
+  if (typeId === "60")
+    return fgYards != null
+      ? _pick(
+          [
+            `${name} misses the ${fgYards}-yard attempt`,
+            fgYards >= 50
+              ? `${name} can't connect from ${fgYards}, points left on the field`
+              : `${name} pushes the ${fgYards}-yarder wide`,
+          ],
+          `${seed}-fg-miss`,
+        )
+      : `${name} misses the field goal`;
+  if (fgYards != null && fgYards >= 50)
+    return _pick(
+      [
+        `${name} drills ${_article(fgYards)} ${fgYards}-yarder${scoreSuffix}`,
+        `${name} booms it through from ${fgYards}${scoreSuffix}`,
+        `${name} has the leg from ${fgYards}${scoreSuffix}`,
+      ],
+      `${seed}-fg-long`,
+    );
+  if (fgYards != null)
+    return _pick(
+      [
+        `${name} is good from ${fgYards}${scoreSuffix}`,
+        `${name} splits the uprights from ${fgYards} yards out${scoreSuffix}`,
+      ],
+      `${seed}-fg`,
+    );
+  return `${name} splits the uprights${scoreSuffix}${stakes}`;
+};
+
+// Pass incompletion
+const _capIncompletion = (play, ctx) => {
+  const { seed } = ctx;
+  const [shortPasser, shortTarget] = _matchShort(
+    play,
+    /^(.+?)\s+Incomplete Pass(?:, Intended For (.+))?$/i,
+  );
+  const text = String(play?.text || "");
+  const textTarget = _textAbbrevName(
+    play,
+    /incomplete[^.]*?\bto ([A-Z]\.\s?[A-Za-z'-]+)/i,
+  );
+  const qbName = _nameOrShort(play, "passer", shortPasser, "The QB");
+  const targetName =
+    _participantName(play, ["receiver", "scorer"]) || shortTarget || textTarget;
+  const deep = /\bdeep\b/i.test(text);
+  const brokenUp = /\(([A-Z]\.\s?[A-Za-z'-]+)\)/.test(text);
+  const defenderName = _textAbbrevName(play, /\(([A-Z]\.\s?[A-Za-z'-]+)\)/);
+
+  // Only name a target when the feed gives us one — never invent one
+  if (!targetName) {
+    if (deep) return `${qbName} airs it out deep, incomplete`;
+    return _pick(
+      [
+        `${qbName} can't find anyone`,
+        `${qbName} fires incomplete`,
+        `Incomplete pass from ${qbName}`,
+      ],
+      `${seed}-inc-nobody`,
+    );
+  }
+
+  if (deep && brokenUp && defenderName)
+    return `${defenderName} breaks up the deep shot to ${targetName}`;
+  if (brokenUp && defenderName)
+    return _pick(
+      [
+        `${defenderName} breaks up the pass intended for ${targetName}`,
+        `${qbName} can't connect with ${targetName}, broken up by ${defenderName}`,
+      ],
+      `${seed}-inc-pbu`,
+    );
+  if (deep)
+    return _pick(
+      [
+        `${qbName} just misses ${targetName} deep`,
+        `${qbName} takes a shot downfield for ${targetName}, incomplete`,
+        `${qbName} airs it out for ${targetName}, just out of reach`,
+        `${qbName} goes deep for ${targetName} but can't connect`,
+      ],
+      `${seed}-inc-deep`,
+    );
+  return _pick(
+    [
+      `${qbName} can't connect with ${targetName}`,
+      `Incomplete for ${qbName}, looking for ${targetName}`,
+      `${targetName} can't haul it in`,
+    ],
+    `${seed}-inc`,
+  );
+};
+
+// Fumble
+const _capFumble = (play, ctx) => {
+  const { seed, stakes } = ctx;
+  const typeId = String(play?.type?.id || "");
+  // Order matters: the forcedBy entry is a tackler who happened to punch
+  // the ball loose, so only use it once recoverers and sackers are ruled out
+  const forcedByName = _participantName(play, ["forcedBy", "tackler"]);
+  const recovererName = _participantName(play, ["recoverer", "returner"]);
+  const [shortFumbler, shortRecoverer] = _matchShort(
+    play,
+    /^(.+?)\s+Fumble(?:\s+(.+?)\s+\d+\s*Yd\s*Fumble Recovery)?$/i,
+  );
+
+  if (typeId === "9") {
+    const name = recovererName || shortFumbler || "The offense";
+    return `${name} falls on the loose ball`;
+  }
+  if (recovererName || shortRecoverer) {
+    const name = recovererName || shortRecoverer;
+    const tail = stakes ? `, a massive takeaway${stakes}` : "";
+    return _pick(
+      [
+        `${name} comes up with the fumble${tail}`,
+        `${name} pounces on it, turnover${tail}`,
+        `The ball pops loose and ${name} recovers${tail}`,
+      ],
+      `${seed}-fum-rec`,
+    );
+  }
+  if (play?.isTurnover && forcedByName)
+    return `${forcedByName} punches the ball loose`;
+  if (shortFumbler) return `${shortFumbler} loses the football`;
+  return "The ball is loose";
+};
+
+// Safety
+const _capSafety = (play, ctx) => {
+  const { seed } = ctx;
+  const tacklerName =
+    _participantName(play, ["sackedBy", "tackler"]) ||
+    _participantName(play, "passDefender") ||
+    "The defense";
+  const qbName = _participantName(play, "passer");
+  if (qbName)
+    return _pick(
+      [
+        `Safety! ${tacklerName} drops ${qbName} in the end zone`,
+        `Safety! ${tacklerName} takes down ${qbName} in the end zone for two points`,
+      ],
+      `${seed}-safety`,
+    );
+  return _pick(
+    [
+      `Safety! ${tacklerName} makes the stop in the end zone`,
+      `Safety! Two points for the defense on the tackle in the end zone`,
+    ],
+    `${seed}-safety-null`,
+  );
+};
+
+// Penalty
+const _capPenalty = (play, ctx) => {
+  const { seed, scoreSuffix } = ctx;
+  const text = String(play?.text || "");
+  const flag = text.match(/PENALTY on ([A-Z]{2,4})(?:-\S+?)?,\s*([^,]+?),/);
+  if (!flag) return "";
+  const yards = _textYards(play, /(\d+) yards/i);
+  const declined = /declined/i.test(text);
+  const label = flag[2].trim();
+  const team = flag[1];
+
+  if (declined) return `${label} on ${team}, declined`;
+  if (yards != null)
+    return _pick(
+      [
+        `${label} on ${team}, ${yards} yards${scoreSuffix}`,
+        `Flag on ${team} for ${label.toLowerCase()}, ${yards} yards`,
+      ],
+      `${seed}-pen`,
+    );
+  return `${label} on ${team}${scoreSuffix}`;
+};
+
+// Touchdown that got wiped out
+const _capNullifiedTD = (play, ctx) => {
+  const { seed } = ctx;
+  const [qb, target] = _matchShort(
+    play,
+    /^(.+?)\s+Pass Complete for \d+ Yds to (.+?)\s+.*Pnlty/i,
+  );
+  const qbName = _participantName(play, "passer") || qb;
+  const targetName = _participantName(play, ["receiver", "scorer"]) || target;
+  const runnerName = _participantName(play, ["rusher", "scorer"]);
+  if (qbName && targetName)
+    return `Touchdown wiped out by a flag, ${qbName} to ${targetName} comes off the board`;
+  if (runnerName)
+    return _pick(
+      [
+        `${runnerName} finds the end zone but a flag brings it back`,
+        `${runnerName} scores, but it's coming off the board on the penalty`,
+      ],
+      `${seed}-nulltd-run`,
+    );
+  return _pick(
+    [
+      `A touchdown comes off the board on the penalty`,
+      `The score is nullified by a penalty`,
+    ],
+    `${seed}-nulltd`,
+  );
+};
+
+// ── main entry point ──────────────────────────────────────────────
+const buildSmartPlayCaption = (play, drivesData) => {
+  if (!play) return "";
+
+  const finish = (sentence) =>
+    `${String(sentence || "").trim().replace(/\s+/g, " ")} 🏈`;
+
+  const typeId = String(play?.type?.id || "");
+  const text = String(play?.text || "");
+  const upper = text.toUpperCase();
+  const yards = _playYards(play);
+  const absYards = yards == null ? null : Math.abs(yards);
+  const seed = `${play?.id || play?.sequenceNumber || ""}-${text.slice(0, 40)}`;
+
+  const ctx = {
+    drivesData,
+    seed,
+    yards,
+    absYards,
+    scoreSuffix: _scoreSuffix(play, typeId),
+    scoreClause: _scoreClause(play, typeId),
+    driveClause: _driveClause(play),
+    stakes: _stakesClause(play),
+    playTeam: _playTeamAbbr(play),
+    opponent: _opponentAbbr(play),
+  };
+
+  // A scoring play that a flag erased reads differently from a live one
+  if (/TOUCHDOWN NULLIFIED/i.test(upper)) {
+    return finish(_capNullifiedTD(play, ctx));
+  }
+
+  // ── Rushing touchdown ──
+  if (typeId === "68" || (typeId === "5" && upper.includes("TOUCHDOWN"))) {
+    return finish(_capRushingTD(play, ctx));
+  }
+
+  // ── Passing touchdown ──
+  if (typeId === "67") {
+    return finish(_capPassingTD(play, ctx));
+  }
+
+  // ── Return / defensive touchdown ──
+  if (
+    typeId === "32" ||
+    typeId === "34" ||
+    typeId === "36" ||
+    (typeId === "26" && play?.scoringPlay) ||
+    (typeId === "29" && play?.scoringPlay)
+  ) {
+    return finish(_capDefensiveTD(play, ctx));
+  }
+
+  // ── Pass reception ──
+  if (typeId === "24") {
+    return finish(_capReception(play, ctx));
+  }
+
+  // ── Rush ──
+  if (typeId === "5") {
+    return finish(_capRush(play, ctx));
+  }
+
+  // ── Sack ──
+  if (typeId === "7") {
+    return finish(_capSack(play, ctx));
+  }
+
+  // ── Interception ──
+  if (typeId === "26") {
+    return finish(_capInterception(play, ctx));
+  }
+
+  // ── Punt ──
+  if (typeId === "52") {
+    return finish(_capPunt(play, ctx));
+  }
+
+  // ── Kickoff ──
+  if (typeId === "53") {
+    return finish(_capKickoff(play, ctx));
+  }
+
+  // ── Field goal ──
+  if (typeId === "59" || typeId === "60") {
+    return finish(_capFieldGoal(play, ctx));
+  }
+
+  // ── Pass incompletion ──
+  if (typeId === "3") {
+    return finish(_capIncompletion(play, ctx));
+  }
+
+  // ── Fumble ──
+  if (typeId === "29" || typeId === "80" || typeId === "9") {
+    return finish(_capFumble(play, ctx));
+  }
+
+  // ── Safety ──
+  if (typeId === "20") {
+    return finish(_capSafety(play, ctx));
+  }
+
+  // ── Penalty ──
+  if (typeId === "8") {
+    const caption = _capPenalty(play, ctx);
+    if (caption) return finish(caption);
+  }
+
+  // ── Fallback: tidy up ESPN's own short text ──
+  const cleaned = String(play?.shortText || text)
+    .replace(/\b(\d+)\s*Yd\b(?!\s*Loss)/g, "$1-yard")
+    .replace(/\s*\([^)]*\)\s*$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return finish(cleaned || "Big play");
+};
 // ── Cached TeamLogoImage (module-level, avoids duplicate fetches) ─
 // Custom comparator: only re-render when abbreviation or isLosingTeam changes
 const TeamLogoImage = React.memo(
@@ -1943,6 +3398,51 @@ const GameDetailsScreen = ({ route }) => {
     } catch (error) {
       console.error("Error in handlePlayPress:", error);
       // Don't set shareCardPlay if there's an error
+    }
+  };
+
+  // Build the caption text that accompanies a saved/shared play card
+  const buildPlayShareCaption = (play) =>
+    buildSmartPlayCaption(play, drivesData);
+
+  // Save the play card image to the photo library and copy its caption to the clipboard
+  const savePlayCardWithCaption = async () => {
+    if (!shareCardPlay) return;
+
+    const caption = buildPlayShareCaption(shareCardPlay);
+
+    try {
+      const uri = await captureRef(nflPlayShareCardRef, {
+        format: "png",
+        quality: 2,
+      });
+
+      await Clipboard.setStringAsync(caption);
+
+      let savedToLibrary = false;
+      try {
+        const { status } = await MediaLibrary.requestPermissionsAsync(true);
+        if (status === "granted") {
+          await MediaLibrary.saveToLibraryAsync(uri);
+          savedToLibrary = true;
+        }
+      } catch (mediaError) {
+        console.warn("Error saving play card to library:", mediaError);
+      }
+
+      if (savedToLibrary) {
+        Alert.alert("Saved", `Image saved to your photos.\n\nCaption copied: “${caption}”`, [
+          { text: "Nice", onPress: () => setShareCardPlay(null) },
+        ]);
+      } else {
+        Alert.alert(
+          "Caption Copied",
+          "The caption was copied to your clipboard, but the image could not be saved. Check your photo library permissions.",
+        );
+      }
+    } catch (error) {
+      console.error("Error saving play card:", error);
+      Alert.alert("Error", "Failed to save the play card.");
     }
   };
 
@@ -9644,31 +11144,18 @@ const GameDetailsScreen = ({ route }) => {
                 <TouchableOpacity
                   style={[
                     styles.nflPlayShareCardButton,
-                    { backgroundColor: colors.secondary },
+                    { backgroundColor: colors.primary },
                   ]}
-                  onPress={async () => {
-                    try {
-                      const uri = await captureRef(nflPlayShareCardRef, {
-                        format: "png",
-                        quality: 2,
-                      });
-                      await Sharing.shareAsync(uri, {
-                        mimeType: "image/png",
-                        dialogTitle: "Share Play",
-                      });
-                    } catch (error) {
-                      console.error("Error sharing play:", error);
-                    }
-                  }}
+                  onPress={savePlayCardWithCaption}
                 >
-                  <Ionicons name="share-outline" size={24} color="#fff" />
+                  <Ionicons name="download-outline" size={24} color="#fff" />
                   <Text
                     style={[
                       styles.nflPlayShareCardButtonText,
                       { color: "#fff" },
                     ]}
                   >
-                    Share
+                    Save
                   </Text>
                 </TouchableOpacity>
 

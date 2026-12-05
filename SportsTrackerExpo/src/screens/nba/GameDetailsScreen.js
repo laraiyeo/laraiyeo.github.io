@@ -45,6 +45,7 @@ import { useStreamingAccess } from "../../utils/streamingUtils";
 import { captureRef } from "react-native-view-shot";
 import * as Sharing from "expo-sharing";
 import * as MediaLibrary from "expo-media-library";
+import * as Clipboard from "expo-clipboard";
 import { useGamePresence } from "../../hooks/useGamePresence";
 import LiveTrackerEmbed from "../../components/LiveTrackerEmbed";
 import LiveTrackerService from "../../services/liveTrackerService";
@@ -365,6 +366,57 @@ const getSmartTeamColors = (homeTeam, awayTeam, colors) => {
     homeFallback: colors.primary,
     awayFallback: colors.secondary || "#666",
   });
+};
+
+// Headline stat categories, in preference order. Shared by the player card's
+// summary row and the clipboard caption so the two always agree.
+const PLAYER_SUMMARY_CANDIDATES = [
+  { key: "points", label: "PTS" },
+  { key: "rebounds", label: "REB" },
+  { key: "assists", label: "AST" },
+  { key: "steals", label: "STL" },
+  { key: "blocks", label: "BLK" },
+  {
+    key: "threePointFieldGoalsMade-threePointFieldGoalsAttempted",
+    label: "3PM",
+  },
+];
+
+// Picks the three headline stats for a player, ranked by raw value.
+// A "made-attempted" stat is shown as just the makes, so "5-9" becomes "5".
+const getPlayerSummaryStats = (keys, labels, stats) => {
+  const resolveStat = ({ key, label }) => {
+    const idx = (keys || []).indexOf(key);
+    if (idx < 0) return null;
+    const raw = (stats || [])[idx];
+    if (raw == null) return null;
+    const val = String(raw);
+    const slash = val.match(/^(\d+)-(\d+)$/);
+    const display = slash ? slash[1] : val;
+    const num = parseFloat(display.replace(/[^0-9.\-]/g, ""));
+    return { label, val: display, num: isNaN(num) ? 0 : Math.abs(num) };
+  };
+
+  const earned = PLAYER_SUMMARY_CANDIDATES.map(resolveStat)
+    .filter((s) => s && s.num > 0)
+    .sort((a, b) => b.num - a.num)
+    .slice(0, 3);
+
+  // Fill to 3 with PTS/REB/AST if needed (skip any already earned)
+  if (earned.length < 3) {
+    const earnedLabels = new Set(earned.map((e) => e.label));
+    for (const fb of PLAYER_SUMMARY_CANDIDATES) {
+      if (earned.length >= 3) break;
+      if (earnedLabels.has(fb.label)) continue;
+      const s = resolveStat(fb);
+      if (s) {
+        earned.push(s);
+        earnedLabels.add(fb.label);
+      }
+    }
+  }
+
+  return earned.slice(0, 3);
 };
 
 // Stable TeamLogo component outside main component to prevent recreation and state loss
@@ -5178,6 +5230,74 @@ const NBAGameDetailsScreen = ({ route }) => {
   const [seriesHomeOnly, setSeriesHomeOnly] = useState(false);
   const [seriesVisibleCount, setSeriesVisibleCount] = useState(5);
 
+  // Builds the clipboard caption for a player card:
+  //   LeBron James 🏀
+  //   23 PTS, 7 REB, 3 AST
+  const buildPlayerShareCaption = (entry) => {
+    if (!entry) return "";
+    const athlete = entry.player?.athlete;
+    const name =
+      athlete?.displayName || athlete?.fullName || entry.displayName || "";
+    if (!name) return "";
+
+    const meta = entry.meta || {};
+    const keys = meta.keys || [];
+    const labels = meta.labels || [];
+    const stats = entry.player?.stats || [];
+
+    // Same three stats the card shows, so the caption always matches it.
+    // Zero-value stats are dropped — "0 PTS" is noise in a share caption.
+    const picked = getPlayerSummaryStats(keys, labels, stats).filter(
+      (s) => s.num > 0,
+    );
+
+    const statLine = picked.map((s) => `${s.val} ${s.label}`).join(", ");
+    return statLine ? `${name} 🏀\n${statLine}` : `${name} 🏀`;
+  };
+
+  // Saves the player card image to the photo library and copies the caption
+  const savePlayerCardWithCaption = async () => {
+    if (!shareCardPlayer) return;
+
+    const caption = buildPlayerShareCaption(shareCardPlayer);
+
+    try {
+      const uri = await captureRef(shareCardRef, {
+        format: "png",
+        quality: 2,
+      });
+
+      await Clipboard.setStringAsync(caption);
+
+      let savedToLibrary = false;
+      try {
+        const { status } = await MediaLibrary.requestPermissionsAsync(true);
+        if (status === "granted") {
+          await MediaLibrary.saveToLibraryAsync(uri);
+          savedToLibrary = true;
+        }
+      } catch (mediaError) {
+        console.warn("Error saving player card to library:", mediaError);
+      }
+
+      if (savedToLibrary) {
+        Alert.alert(
+          "Saved",
+          `Image saved to your photos.\n\nCaption copied: “${caption}”`,
+          [{ text: "Nice", onPress: () => setShareCardPlayer(null) }],
+        );
+      } else {
+        Alert.alert(
+          "Caption Copied",
+          "The caption was copied to your clipboard, but the image could not be saved. Check your photo library permissions.",
+        );
+      }
+    } catch (error) {
+      console.error("Error saving player card:", error);
+      Alert.alert("Error", "Failed to save the player card.");
+    }
+  };
+
   useEffect(() => {
     // Reset fallback state whenever a different player card is opened.
     setShareCardHeadshotError(false);
@@ -9257,59 +9377,11 @@ const NBAGameDetailsScreen = ({ route }) => {
                     };
 
                     // Best-3 stat summary (stacked value/label per stat)
-                    const SUMMARY_CANDIDATES = [
-                      { key: "points", label: "PTS" },
-                      { key: "rebounds", label: "REB" },
-                      { key: "assists", label: "AST" },
-                      { key: "steals", label: "STL" },
-                      { key: "blocks", label: "BLK" },
-                      {
-                        key: "threePointFieldGoalsMade-threePointFieldGoalsAttempted",
-                        label: "3PM",
-                      },
-                    ];
-                    const SUMMARY_FALLBACKS = [
-                      { key: "points", label: "PTS" },
-                      { key: "rebounds", label: "REB" },
-                      { key: "assists", label: "AST" },
-                    ];
-                    const resolveStat = ({ key, label }) => {
-                      const idx = keys.indexOf(key);
-                      if (idx < 0) return null;
-                      const raw = stats[idx];
-                      const val = raw != null ? String(raw) : null;
-                      if (val == null) return null;
-                      const num = parseFloat(val.replace(/[^0-9.\-]/g, ""));
-                      return {
-                        label,
-                        val,
-                        num: isNaN(num) ? 0 : Math.abs(num),
-                      };
-                    };
-                    const earned = SUMMARY_CANDIDATES.map(resolveStat)
-                      .filter((s) => s && s.num > 0)
-                      .sort((a, b) => b.num - a.num)
-                      .slice(0, 3);
-                    // Fill to 3 with PTS/REB/AST if needed (skip any already earned)
-                    if (earned.length < 3) {
-                      const earnedKeys = new Set(
-                        SUMMARY_CANDIDATES.filter((_, i) =>
-                          earned.some(
-                            (e) => e.label === SUMMARY_CANDIDATES[i]?.label,
-                          ),
-                        ).map((c) => c.key),
-                      );
-                      for (const fb of SUMMARY_FALLBACKS) {
-                        if (earned.length >= 3) break;
-                        if (earnedKeys.has(fb.key)) continue;
-                        const s = resolveStat(fb);
-                        if (s) {
-                          earned.push(s);
-                          earnedKeys.add(fb.key);
-                        }
-                      }
-                    }
-                    const summaryStats = earned.slice(0, 3);
+                    const summaryStats = getPlayerSummaryStats(
+                      keys,
+                      labels,
+                      stats,
+                    );
 
                     // 12-stat grid: 9 core + MIN, +/-, FOULS
                     const TWELVE_STATS = [
@@ -9672,38 +9744,12 @@ const NBAGameDetailsScreen = ({ route }) => {
                   <TouchableOpacity
                     style={[
                       styles.shareCardButton,
-                      { backgroundColor: colors.secondary },
+                      { backgroundColor: colors.primary },
                     ]}
-                    onPress={async () => {
-                      try {
-                        const uri = await captureRef(shareCardRef, {
-                          format: "png",
-                          quality: 2,
-                        });
-
-                        if (
-                          Platform.OS === "ios" ||
-                          Platform.OS === "android"
-                        ) {
-                          await Sharing.shareAsync(uri, {
-                            mimeType: "image/png",
-                            UTI: "public.png",
-                            dialogTitle: "Share Player Stats",
-                          });
-                        } else {
-                          await Share.share({
-                            url: uri,
-                            title: "Player Stats",
-                          });
-                        }
-                      } catch (error) {
-                        console.error("Error sharing:", error);
-                        Alert.alert("Error", "Failed to share player stats");
-                      }
-                    }}
+                    onPress={savePlayerCardWithCaption}
                   >
-                    <Ionicons name="share-outline" size={24} color="white" />
-                    <Text style={styles.shareCardButtonText}>Share</Text>
+                    <Ionicons name="download-outline" size={24} color="white" />
+                    <Text style={styles.shareCardButtonText}>Save</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity

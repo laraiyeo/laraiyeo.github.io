@@ -455,7 +455,7 @@ const HomeTabNavigator = () => {
   const { isPro } = useBetSlip();
   const insets = useSafeAreaInsets();
 
-  const showTab = true; //Show Tab for Picks
+  const showTab = false; //Show Tab for Picks
 
   // Refresh streaming status when this navigator comes into focus
   useFocusEffect(
@@ -573,7 +573,7 @@ const HomeTabNavigator = () => {
   );
 };
 
-const USE_TOP5_FOR_SOCCER = false;
+const USE_TOP5_FOR_SOCCER = false ;
 
 // Sport Tab Navigator (for specific sport navigation - NFL, MLB, and F1)
 const SportTabNavigator = ({ route }) => {
