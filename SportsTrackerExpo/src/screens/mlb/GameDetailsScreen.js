@@ -48,6 +48,8 @@ import { useStreamingAccess } from "../../utils/streamingUtils";
 import ChatComponent from "../../components/ChatComponent";
 import MLBLiveActivityController from "../../../components/MLBLiveActivityController";
 import useIsLoggedIn from "../../hooks/useIsLoggedIn";
+import GameShareCardModal from "../../components/GameShareCard";
+import { buildMlbShareModel } from "../../utils/gameShareModels";
 import { WebView } from "react-native-webview";
 import { useNavigation } from "@react-navigation/native";
 
@@ -10487,6 +10489,7 @@ const GameDetailsScreen = ({ navigation, route }) => {
   const [seriesError, setSeriesError] = useState("");
   const [seriesVisibleCount, setSeriesVisibleCount] = useState(5);
   const [seriesHomeOnly, setSeriesHomeOnly] = useState(false);
+  const [gameShareVisible, setGameShareVisible] = useState(false);
   const isLoggedIn = useIsLoggedIn();
   const { viewerData, isJoined } = useGamePresence(gamePk);
 
@@ -11182,6 +11185,44 @@ const GameDetailsScreen = ({ navigation, route }) => {
   const venueRaw = gameData?.venue ?? null;
   const venue =
     typeof venueRaw === "string" ? venueRaw : (venueRaw?.name ?? null);
+
+  // Normalised model for the game share card (team stats / player vs)
+  const gameShareModel = useMemo(
+    () =>
+      buildMlbShareModel({
+        gameData,
+        linescore,
+        boxscore,
+        awayTeam,
+        homeTeam,
+        awayColor,
+        homeColor,
+        awayWinner,
+        homeWinner,
+        isGameFinished,
+        status,
+        gameDateTime,
+        venue,
+        getTeamLogo: (teamId) => WBCService.getTeamLogo(teamId, isDarkMode),
+      }),
+    [
+      gameData,
+      linescore,
+      boxscore,
+      awayTeam,
+      homeTeam,
+      awayColor,
+      homeColor,
+      awayWinner,
+      homeWinner,
+      isGameFinished,
+      status,
+      gameDateTime,
+      venue,
+      isDarkMode,
+    ],
+  );
+
   const chatGameData = useMemo(() => {
     const fallbackDate =
       gameData?.datetime?.dateTime ??
@@ -11487,6 +11528,20 @@ const GameDetailsScreen = ({ navigation, route }) => {
               {venue}
             </Text>
           )}
+
+          {/* Share button (top right of banner) */}
+          <TouchableOpacity
+            style={styles.headerShareBtn}
+            onPress={() => setGameShareVisible(true)}
+            activeOpacity={0.75}
+            hitSlop={{ top: 5, bottom: 5, left: 10, right: 10 }}
+          >
+            <Ionicons
+              name="share-outline"
+              size={18}
+              color={theme.textSecondary}
+            />
+          </TouchableOpacity>
 
           {/* Team row */}
           <View style={styles.teamsRow}>
@@ -12111,6 +12166,16 @@ const GameDetailsScreen = ({ navigation, route }) => {
             <Text style={{ color: theme.textSecondary }}>{error}</Text>
           </View>
         )}
+
+        {/* Game Share Card Modal (team stats / player vs) */}
+        <GameShareCardModal
+          visible={gameShareVisible}
+          onClose={() => setGameShareVisible(false)}
+          model={gameShareModel}
+          theme={theme}
+          colors={colors}
+          isDarkMode={isDarkMode}
+        />
 
         {/* ── TAB CONTENT ──────────────────────────────────────────── */}
         {activeTab === "Main" && (
@@ -13566,6 +13631,17 @@ const styles = StyleSheet.create({
     fontSize: 12,
     textAlign: "center",
     marginBottom: 12,
+  },
+  headerShareBtn: {
+    position: "absolute",
+    top: 5,
+    right: 10,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 5,
   },
   // ── tab bar ──
   tabBar: {

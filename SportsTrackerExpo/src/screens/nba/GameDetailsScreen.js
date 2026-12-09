@@ -49,6 +49,8 @@ import * as Clipboard from "expo-clipboard";
 import { useGamePresence } from "../../hooks/useGamePresence";
 import LiveTrackerEmbed from "../../components/LiveTrackerEmbed";
 import LiveTrackerService from "../../services/liveTrackerService";
+import GameShareCardModal from "../../components/GameShareCard";
+import { buildBasketballShareModel } from "../../utils/gameShareModels";
 
 const { width } = Dimensions.get("window");
 
@@ -5229,6 +5231,7 @@ const NBAGameDetailsScreen = ({ route }) => {
   const [selectedModalPlayer, setSelectedModalPlayer] = useState(null);
   const [seriesHomeOnly, setSeriesHomeOnly] = useState(false);
   const [seriesVisibleCount, setSeriesVisibleCount] = useState(5);
+  const [gameShareVisible, setGameShareVisible] = useState(false);
 
   // Builds the clipboard caption for a player card:
   //   LeBron James 🏀
@@ -5385,6 +5388,19 @@ const NBAGameDetailsScreen = ({ route }) => {
   const openNbaPlayerModal = useCallback((player) => {
     setSelectedModalPlayer(player);
   }, []);
+
+  // Normalised model for the game share card (team stats / player vs)
+  const gameShareModel = useMemo(
+    () =>
+      buildBasketballShareModel({
+        details,
+        sport: "nba",
+        colors,
+        getTeamLogoUrl,
+        isDarkMode,
+      }),
+    [details, colors, getTeamLogoUrl, isDarkMode],
+  );
 
   // Helper to color plusMinus stat values: negative => theme.error, positive => theme.success, zero/invalid => theme.text
   const getStatTextColor = (key, rawValue) => {
@@ -7702,6 +7718,20 @@ const NBAGameDetailsScreen = ({ route }) => {
             </Text>
           </View>
 
+          {/* Share button (top right of banner) */}
+          <TouchableOpacity
+            style={styles.headerShareBtn}
+            onPress={() => setGameShareVisible(true)}
+            activeOpacity={0.75}
+            hitSlop={{ top: 5, bottom: 5, left: 10, right: 10 }}
+          >
+            <Ionicons
+              name="share-outline"
+              size={18}
+              color={theme.textSecondary}
+            />
+          </TouchableOpacity>
+
           {/* Main teams and score row */}
           <View style={styles.simpleMainRow}>
             {/* Away Team */}
@@ -9774,6 +9804,16 @@ const NBAGameDetailsScreen = ({ route }) => {
             </View>
           </View>
         </Modal>
+
+        {/* Game Share Card Modal (team stats / player vs) */}
+        <GameShareCardModal
+          visible={gameShareVisible}
+          onClose={() => setGameShareVisible(false)}
+          model={gameShareModel}
+          theme={theme}
+          colors={colors}
+          isDarkMode={isDarkMode}
+        />
 
         {/* NBA Player Detail Modal */}
         <NBAPlayerDetailModal
@@ -12727,6 +12767,17 @@ const styles = StyleSheet.create({
   simpleLeagueText: {
     fontSize: 12,
     fontWeight: "500",
+  },
+  headerShareBtn: {
+    position: "absolute",
+    top: 5,
+    right: 10,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 5,
   },
   simpleMainRow: {
     flexDirection: "row",

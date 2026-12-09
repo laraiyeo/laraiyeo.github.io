@@ -35,6 +35,8 @@ import ChatComponent from "../../components/ChatComponent";
 import useIsLoggedIn from "../../hooks/useIsLoggedIn";
 import { useStreamingAccess } from "../../utils/streamingUtils";
 import { useGamePresence } from "../../hooks/useGamePresence";
+import GameShareCardModal from "../../components/GameShareCard";
+import { buildNflShareModel } from "../../utils/gameShareModels";
 import Svg, {
   Defs,
   LinearGradient,
@@ -2535,6 +2537,19 @@ const GameDetailsScreen = ({ route }) => {
   const [playerShareExtraCategories, setPlayerShareExtraCategories] = useState(
     [],
   ); // selected extra categories
+  const [gameShareVisible, setGameShareVisible] = useState(false);
+
+  // Normalised model for the game share card (team stats / player vs)
+  const gameShareModel = useMemo(
+    () =>
+      buildNflShareModel({
+        gameDetails,
+        colors,
+        getTeamLogoUrl,
+        isDarkMode,
+      }),
+    [gameDetails, colors, getTeamLogoUrl, isDarkMode],
+  );
 
   // Streaming access check
   const { isUnlocked: isStreamingUnlocked } = useStreamingAccess();
@@ -8268,6 +8283,20 @@ const GameDetailsScreen = ({ route }) => {
             </Text>
           </View>
 
+          {/* Share button (top right of banner) */}
+          <TouchableOpacity
+            style={nflHeaderStyles.headerShareBtn}
+            onPress={() => setGameShareVisible(true)}
+            activeOpacity={0.75}
+            hitSlop={{ top: 5, bottom: 5, left: 10, right: 10 }}
+          >
+            <Ionicons
+              name="share-outline"
+              size={18}
+              color={theme.textSecondary}
+            />
+          </TouchableOpacity>
+
           {/* Teams + Status */}
           <View style={nflHeaderStyles.teamsRow}>
             <NflTeamSide
@@ -9356,6 +9385,16 @@ const GameDetailsScreen = ({ route }) => {
             </View>
           </View>
         </Modal>
+
+        {/* Game Share Card Modal (team stats / player vs) */}
+        <GameShareCardModal
+          visible={gameShareVisible}
+          onClose={() => setGameShareVisible(false)}
+          model={gameShareModel}
+          theme={theme}
+          colors={colors}
+          isDarkMode={isDarkMode}
+        />
 
         {/* Drive Details Modal */}
         <Modal
@@ -13621,6 +13660,17 @@ const nflHeaderStyles = StyleSheet.create({
   leagueName: {
     fontSize: 12,
     fontWeight: "500",
+  },
+  headerShareBtn: {
+    position: "absolute",
+    top: 5,
+    right: 10,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 5,
   },
   teamsRow: {
     flexDirection: "row",

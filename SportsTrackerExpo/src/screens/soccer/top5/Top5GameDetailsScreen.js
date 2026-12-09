@@ -108,6 +108,8 @@ import ViewShot from "react-native-view-shot";
 import * as Sharing from "expo-sharing";
 import FootballLiveActivity from "../../../../widgets/FootballLiveActivity";
 import { API_URL } from "../../../services/notificationService";
+import GameShareCardModal from "../../../components/GameShareCard";
+import { buildSoccerShareModel } from "../../../utils/gameShareModels";
 
 const { width } = Dimensions.get("window");
 
@@ -6083,7 +6085,7 @@ const StatsSection = ({
   const mainStats = useMemo(
     () => ({
       possession: findMainStat(
-        (k) => k === "ballpossession" || k === "possession",
+        (k) => k === "ballpossession" || k === "possesion",
       ),
       dangerousAttacks: findMainStat((k) => k === "dangerousattacks"),
       shotsOffTarget: findMainStat(
@@ -11708,6 +11710,7 @@ const Top5GameDetailsScreen = ({ navigation, route }) => {
   const [streamError, setStreamError] = useState(false);
   const [showStreamModal, setShowStreamModal] = useState(false);
   const [showLiveController, setShowLiveController] = useState(false);
+  const [gameShareVisible, setGameShareVisible] = useState(false);
   const { isUnlocked: isStreamingUnlocked } = useStreamingAccess();
   const [activityInstance, setActivityInstance] = useState(null);
   const streamModalVisibleRef = useRef(false);
@@ -12703,6 +12706,34 @@ const Top5GameDetailsScreen = ({ navigation, route }) => {
   }, [fixture, home, away]);
 
   const venueName = fixture?.venue?.name ?? null;
+
+  // Normalised model for the game share card (team stats / best player)
+  const gameShareModel = useMemo(
+    () =>
+      buildSoccerShareModel({
+        fixture,
+        home,
+        away,
+        homeColor,
+        awayColor,
+        homeScore,
+        awayScore,
+        statusInfo,
+        colors,
+      }),
+    [
+      fixture,
+      home,
+      away,
+      homeColor,
+      awayColor,
+      homeScore,
+      awayScore,
+      statusInfo,
+      colors,
+    ],
+  );
+
   const threshold = headerH > 0 ? headerH - 40 : 120;
   const stickyOpacity = scrollY.interpolate({
     inputRange: [threshold, threshold + 40],
@@ -13157,6 +13188,20 @@ const Top5GameDetailsScreen = ({ navigation, route }) => {
               )}
             </View>
           )}
+
+          {/* Share button (top right of banner) */}
+          <TouchableOpacity
+            style={styles.headerShareBtn}
+            onPress={() => setGameShareVisible(true)}
+            activeOpacity={0.75}
+            hitSlop={{ top: 5, bottom: 5, left: 10, right: 10 }}
+          >
+            <Ionicons
+              name="share-outline"
+              size={18}
+              color={theme.textSecondary}
+            />
+          </TouchableOpacity>
 
           {/* Teams row */}
           <View style={styles.teamsRow}>
@@ -13910,6 +13955,16 @@ const Top5GameDetailsScreen = ({ navigation, route }) => {
 
       {/* Floating control moved into header — controller remains available elsewhere. */}
 
+      {/* Game Share Card Modal (team stats / best player) */}
+      <GameShareCardModal
+        visible={gameShareVisible}
+        onClose={() => setGameShareVisible(false)}
+        model={gameShareModel}
+        theme={theme}
+        colors={colors}
+        isDarkMode={isDarkMode}
+      />
+
       {/* Stream Modal */}
       {isStreamingUnlocked && (
         <Modal
@@ -14194,6 +14249,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     overflow: "hidden",
     position: "relative",
+  },
+  headerShareBtn: {
+    position: "absolute",
+    top: 5,
+    right: 10,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 5,
   },
   venue: {
     fontSize: 12,

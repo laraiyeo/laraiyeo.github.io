@@ -47,6 +47,8 @@ import { useTheme } from "../../context/ThemeContext";
 import { NHLService } from "../../services/NHLService";
 import StreamService from "../../services/StreamService";
 import { useStreamingAccess } from "../../utils/streamingUtils";
+import GameShareCardModal from "../../components/GameShareCard";
+import { buildNhlShareModel } from "../../utils/gameShareModels";
 
 const { width } = Dimensions.get("window");
 
@@ -10633,6 +10635,7 @@ const NHLGameDetailsScreen = ({ route }) => {
   const [streamLoading, setStreamLoading] = useState(false);
   const [streamError, setStreamError] = useState(false);
   const [showStreamModal, setShowStreamModal] = useState(false);
+  const [gameShareVisible, setGameShareVisible] = useState(false);
   const { isUnlocked: isStreamingUnlocked } = useStreamingAccess();
   const scrollY = useMemo(() => new Animated.Value(0), []);
   const streamModalVisibleRef = useRef(false);
@@ -10819,6 +10822,19 @@ const NHLGameDetailsScreen = ({ route }) => {
     game?.away?.logo || getTeamLogoUrl("nhl", game?.away?.abbreviation);
   const homeLogo =
     game?.home?.logo || getTeamLogoUrl("nhl", game?.home?.abbreviation);
+
+  // Normalised model for the game share card (team stats / player vs)
+  const gameShareModel = useMemo(
+    () =>
+      buildNhlShareModel({
+        game: liveGame,
+        colors,
+        awayColor,
+        homeColor,
+        getTeamLogoUrl,
+      }),
+    [liveGame, colors, awayColor, homeColor, getTeamLogoUrl],
+  );
 
   const awayPenaltyBoxCount = useMemo(() => {
     const box = liveGame?.iceSurface?.awayTeam?.penaltyBox;
@@ -11311,6 +11327,20 @@ const NHLGameDetailsScreen = ({ route }) => {
             </Text>
           </View>
 
+          {/* Share button (top right of banner) */}
+          <TouchableOpacity
+            style={styles.headerShareBtn}
+            onPress={() => setGameShareVisible(true)}
+            activeOpacity={0.75}
+            hitSlop={{ top: 5, bottom: 5, left: 10, right: 10 }}
+          >
+            <Ionicons
+              name="share-outline"
+              size={18}
+              color={theme.textSecondary}
+            />
+          </TouchableOpacity>
+
           <View style={styles.teamsRow}>
             <TeamSide
               team={game.away}
@@ -11789,6 +11819,15 @@ const NHLGameDetailsScreen = ({ route }) => {
         getTeamLogoUrl={getTeamLogoUrl}
       />
 
+      <GameShareCardModal
+        visible={gameShareVisible}
+        onClose={() => setGameShareVisible(false)}
+        model={gameShareModel}
+        theme={theme}
+        colors={colors}
+        isDarkMode={isDarkMode}
+      />
+
       <NHLGoalShareCardModal
         visible={!!goalSharePayload}
         onClose={() => setGoalSharePayload(null)}
@@ -12162,6 +12201,17 @@ const styles = StyleSheet.create({
   leagueName: {
     fontSize: 12,
     fontWeight: "500",
+  },
+  headerShareBtn: {
+    position: "absolute",
+    top: 5,
+    right: 10,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 5,
   },
   streamBtn: {
     paddingVertical: 6,
