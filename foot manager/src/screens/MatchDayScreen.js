@@ -1,0 +1,1230 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  useWindowDimensions,
+  BackHandler,
+} from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useGame } from "../context/GameContext";
+import { gameActions } from "../utils/gameState";
+import { theme } from "../styles/theme";
+import { TeamBadge, PlayerFace } from "../components/UI";
+import MatchPitch from "../components/match/MatchPitch";
+import {
+  createLiveMatch,
+  stepMinute,
+  simulateToEnd,
+  buildMatchResult,
+  makeSubstitution,
+  setMentality,
+  setTactics,
+  applyShout,
+  SHOUTS,
+  estimateOdds,
+  getMatchLineup,
+} from "../engine/liveMatchEngine";
+import { buildScript, attackDir, shouldShowMoment } from "../engine/choreographer";
+import {
+  getFacilityLevel,
+  getStadiumCapacity,
+  getSeatTier,
+  getRoofOption,
+  getFloodlightOption,
+  getPitchOption,
+} from "../utils/clubSystems";
+import { getTrainingMatchBoost } from "../utils/training";
+import { MENTALITIES as TAC_MENTALITIES, SLIDERS, TOGGLES, teamTactics } from "../utils/tactics";
+import { FIT_COLOR, fitLevel } from "../utils/formations";
+import { pressDue, buildPressConference } from "../utils/dynamics";
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const MENTALITIES = TAC_MENTALITIES.map((m) => ({ id: m.id, label: m.short, icon: m.icon }));
+const PRE_TALKS = [
+  { id: "assertive", label: "Assertive", icon: "megaphone" },
+  { id: "passionate", label: "Passionate", icon: "flame" },
+  { id: "encouraging", label: "Encouraging", icon: "thumbs-up" },
+  { id: "calm", label: "Calm", icon: "leaf" },
+];
+// How a pre-match team talk lands, by whether we're favourites
+const TALK_EFFECT = {
+  favourite: { assertive: 1.0, calm: 0.6, passionate: 0.2, encouraging: 0 },
+  even: { encouraging: 0.8, calm: 0.6, passionate: 0.4, assertive: 0 },
+  underdog: { passionate: 1.1, encouraging: 0.6, calm: 0.2, assertive: -0.4 },
+};
+const fmtMin = (e) => `${e.minute}${e.added ? `+${e.added}` : ""}'`;
+const TABS = ["Commentary", "Stats", "Squad", "Tactics"];
+
+// ── Colour clash handling ────────────────────────────────────────────────────
+function hexToRgb(hex) {
+  const h = (hex || "").replace("#", "");
+  if (h.length !== 6) return null;
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+}
+function colorDist(a, b) {
+  const x = hexToRgb(a);
+  const y = hexToRgb(b);
+  if (!x || !y) return 999;
+  return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+}
+function kitColors(home, away) {
+  const h = hexToRgb(home?.teamColor) ? home.teamColor : "#00B36E";
+  let a = hexToRgb(away?.teamColor) ? away.teamColor : "#E63946";
+  if (colorDist(h, a) < 110) {
+    const alt = hexToRgb(away?.teamAwayColor) ? away.teamAwayColor : "#F5F5F5";
+    a = colorDist(h, alt) >= 110 ? alt : colorDist(h, "#F5F5F5") > 110 ? "#F5F5F5" : "#111111";
+  }
+  return { home: h, away: a };
+}
+
+function formOf(matches, teamId) {
+  return matches
+    .filter((m) => m.played && (m.homeTeam === teamId || m.awayTeam === teamId))
+    .sort((a, b) => b.week - a.week)
+    .slice(0, 5)
+    .map((m) => {
+      const mine = m.homeTeam === teamId ? m.homeScore : m.awayScore;
+      const theirs = m.homeTeam === teamId ? m.awayScore : m.homeScore;
+      return mine > theirs ? "W" : mine === theirs ? "D" : "L";
+    })
+    .reverse();
+}
+
+const FORM_COLOR = { W: "#22C55E", D: "#F5B942", L: "#F0526B" };
+
+function FormPills({ form }) {
+  return (
+    <View style={{ flexDirection: "row", gap: 3, marginTop: 6 }}>
+      {form.length === 0 ? (
+        <Text style={styles.dim}>No games yet</Text>
+      ) : (
+        form.map((f, i) => (
+          <View key={i} style={[styles.formPill, { backgroundColor: FORM_COLOR[f] }]}>
+            <Text style={styles.formPillText}>{f}</Text>
+          </View>
+        ))
+      )}
+    </View>
+  );
+}
+
+function StatBar({ label, home, away, homeColor, awayColor, fmt = (v) => v }) {
+  const total = (Number(home) || 0) + (Number(away) || 0);
+  const hp = total > 0 ? (home / total) * 100 : 50;
+  return (
+    <View style={styles.statRow}>
+      <View style={styles.statHead}>
+        <Text style={styles.statVal}>{fmt(home)}</Text>
+        <Text style={styles.statLabel}>{label}</Text>
+        <Text style={styles.statVal}>{fmt(away)}</Text>
+      </View>
+      <View style={styles.statTrack}>
+        <View style={{ flex: hp, backgroundColor: homeColor, borderTopLeftRadius: 3, borderBottomLeftRadius: 3 }} />
+        <View style={{ width: 2 }} />
+        <View style={{ flex: 100 - hp, backgroundColor: awayColor, borderTopRightRadius: 3, borderBottomRightRadius: 3 }} />
+      </View>
+    </View>
+  );
+}
+
+const COMMENT_ICON = {
+  goal: { icon: "football", color: "#00E08A" },
+  card: { icon: "square", color: "#FFD23F" },
+  red: { icon: "square", color: "#E63946" },
+  sub: { icon: "swap-vertical", color: "#4DA3FF" },
+  chance: { icon: "flash", color: "#FFA53D" },
+  penalty: { icon: "alert-circle", color: "#FF8C42" },
+  whistle: { icon: "megaphone", color: "#C9D2E3" },
+  injury: { icon: "medkit", color: "#FF5C7A" },
+  tactic: { icon: "clipboard", color: "#A78BFA" },
+  set: { icon: "flag", color: "#9AA8C2" },
+  info: { icon: "ellipse", color: "#66748F" },
+};
+
+/** FM-style pre-match press conference: two questions, three answers each. */
+function PressConference({ match, state, dispatch, underdog }) {
+  const due = pressDue(state, match);
+  const done = state.dynamics?.pressDone === match.id;
+  const qs = useMemo(() => (due ? buildPressConference(state, match) : []), [due, match.id]);
+  const [picked, setPicked] = useState({});
+  const [skipped, setSkipped] = useState(false);
+  if (done) {
+    return (
+      <View style={[styles.card, { marginBottom: 6 }]} testID="press-done">
+        <Text style={[styles.section, { marginTop: 0 }]}>Press conference</Text>
+        <Text style={styles.dim}>{state.dynamics?.pressSummary || "Done."}</Text>
+      </View>
+    );
+  }
+  if (!due || skipped || !qs.length) return null;
+  const ready = qs.every((q) => picked[q.id] != null);
+  return (
+    <View style={[styles.card, { marginBottom: 6 }]} testID="press-conference">
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+        <Text style={[styles.section, { marginTop: 0 }]}>Press conference</Text>
+        <TouchableOpacity onPress={() => setSkipped(true)} testID="press-skip">
+          <Text style={styles.link}>Send assistant</Text>
+        </TouchableOpacity>
+      </View>
+      {qs.map((q) => (
+        <View key={q.id} style={{ marginTop: 8 }}>
+          <Text style={{ color: theme.colors.textPrimary, fontWeight: "800", fontSize: 13 }}>
+            <Ionicons name="mic" size={12} color={theme.colors.gold} /> {q.question}
+          </Text>
+          {q.answers.map((a) => (
+            <TouchableOpacity
+              key={a.i}
+              testID={`press-${q.id}-${a.i}`}
+              style={[styles.pressAnswer, picked[q.id] === a.i && styles.chipActive]}
+              onPress={() => setPicked((p) => ({ ...p, [q.id]: a.i }))}
+            >
+              <Text style={[styles.chipText, { flex: 1 }, picked[q.id] === a.i && { color: theme.colors.accent }]}>{a.text}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      ))}
+      <TouchableOpacity
+        testID="press-submit"
+        disabled={!ready}
+        style={[styles.pressSubmit, !ready && { opacity: 0.4 }]}
+        onPress={() =>
+          dispatch({
+            type: gameActions.PRESS_CONFERENCE,
+            payload: { matchId: match.id, answers: qs.map((q) => ({ id: q.id, i: picked[q.id] })), underdog },
+          })
+        }
+      >
+        <Text style={styles.primaryBtnText}>Finish press conference</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+export default function MatchDayScreen({ route, navigation }) {
+  const { matchId } = route.params || {};
+  const { state, dispatch } = useGame();
+  const insets = useSafeAreaInsets();
+  const { width: winW } = useWindowDimensions();
+  const width = Math.min(winW, 820);
+  const pitchH = Math.round(width * 0.6);
+
+  const match = state.matches.find((m) => m.id === matchId);
+  const homeTeam = state.teams.find((t) => t.id === match?.homeTeam);
+  const awayTeam = state.teams.find((t) => t.id === match?.awayTeam);
+  const userSide = match?.homeTeam === state.playerTeam ? "home" : "away";
+  const oppSide = userSide === "home" ? "away" : "home";
+  const kits = useMemo(() => kitColors(homeTeam, awayTeam), [homeTeam?.id, awayTeam?.id]);
+
+  const [stage, setStage] = useState(match?.played ? "post" : "pre");
+  const [preMentality, setPreMentality] = useState(
+    (userSide === "home" ? homeTeam : awayTeam)?.mentality || "neutral",
+  );
+  const [tab, setTab] = useState("Commentary");
+  const [preTalk, setPreTalk] = useState(null);
+  const preTalkBoost = useRef(0);
+  const [paused, setPaused] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const [highlights, setHighlights] = useState("extended");
+  const [camera, setCamera] = useState("wide");
+  const [display, setDisplay] = useState({ minute: 0, period: "PRE", home: 0, away: 0, commentary: 0, v: 0 });
+  const [halfTime, setHalfTime] = useState(false);
+  const [selectedOut, setSelectedOut] = useState(null);
+  const [talkDone, setTalkDone] = useState(null);
+
+  const engineRef = useRef(null);
+  const pitchRef = useRef(null);
+  const loopRunning = useRef(false);
+  const mounted = useRef(true);
+  const pausedRef = useRef(false);
+  const highlightsRef = useRef("extended");
+  const speedRef = useRef(1);
+  const halfTimeRef = useRef(false);
+  const finishedRef = useRef(false);
+  const rosterRef = useRef({});
+
+  pausedRef.current = paused;
+  highlightsRef.current = highlights;
+  speedRef.current = speed;
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  // Block Android back during a live match
+  useEffect(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => stage === "live");
+    return () => sub.remove();
+  }, [stage]);
+
+  // ── Stadium look & club boosts ──
+  const isUserHome = userSide === "home";
+  const look = useMemo(() => {
+    if (isUserHome && state.stadium) {
+      const st = state.stadium;
+      const cap = getStadiumCapacity(st);
+      const avgLevel =
+        Object.values(st.stands || {}).reduce((s, x) => s + (x?.level || 1), 0) /
+        Math.max(1, Object.keys(st.stands || {}).length);
+      return {
+        seatColor: st.seatColor || getSeatTier(st.seatTier).color,
+        standHeight: Math.max(2, Math.min(9, cap / 7000)),
+        tiers: avgLevel >= 7 ? 3 : avgLevel >= 4 ? 2 : 1,
+        roof: getRoofOption(st.roof).weatherProtection > 0,
+        floodlights: getFloodlightOption(st.floodlights).lux >= 1600 ? 4 : 2,
+        pitchQuality: getPitchOption(st.pitch).quality,
+      };
+    }
+    const rep = homeTeam?.reputation ?? 60;
+    return {
+      seatColor: "#3A4660",
+      standHeight: Math.max(2, Math.min(8, (rep - 40) / 6)),
+      tiers: rep >= 85 ? 3 : rep >= 70 ? 2 : 1,
+      roof: rep >= 80,
+      floodlights: rep >= 70 ? 4 : 2,
+      pitchQuality: rep >= 85 ? 3 : 2,
+    };
+  }, [isUserHome, state.stadium, homeTeam?.reputation]);
+
+  const venueName = isUserHome
+    ? state.stadium?.name || `${homeTeam?.name} Stadium`
+    : `${homeTeam?.name} Stadium`;
+  // Same effective capacity the finances and ticketing use
+  const capacity = isUserHome
+    ? Math.max(getStadiumCapacity(state.stadium) || 0, 20000 + getFacilityLevel(state.facilities, "stadium") * 8000)
+    : 20000 + (homeTeam?.reputation || 60) * 450;
+
+  const createEngine = useCallback(() => {
+    const coach = state.staff?.headCoach?.rating || 0;
+    const assistant = state.staff?.assistantManager?.rating || 0;
+    const pressBoost = state.dynamics?.pressDone === match.id ? state.dynamics?.pressBoost || 0 : 0;
+    const userBoost = coach * 0.03 + assistant * 0.015 + getTrainingMatchBoost(state.training) + preTalkBoost.current + pressBoost;
+    const medical = getFacilityLevel(state.facilities, "medicalCentre");
+    const homeEdge = isUserHome ? Math.max(0, Math.min(2.2, (capacity - 20000) / 30000)) : 0.4;
+    const userTeam = userSide === "home" ? homeTeam : awayTeam;
+    const eng = createLiveMatch({
+      match,
+      homeTeam: userSide === "home" ? { ...userTeam, mentality: preMentality, tactics: { ...teamTactics(userTeam), mentality: preMentality } } : homeTeam,
+      awayTeam: userSide === "away" ? { ...userTeam, mentality: preMentality, tactics: { ...teamTactics(userTeam), mentality: preMentality } } : awayTeam,
+      playerTeamId: state.playerTeam,
+      boosts: { [userSide]: { strength: userBoost, injuryMult: Math.max(0.5, 1 - (medical - 1) * 0.05) } },
+      homeEdge,
+      seed: (Date.now() ^ (match.week * 7919)) >>> 0,
+    });
+    const roster = {};
+    [homeTeam, awayTeam].forEach((t) => t?.players.forEach((p) => (roster[p.id] = p)));
+    rosterRef.current = roster;
+    return eng;
+  }, [state, match, homeTeam, awayTeam, userSide, preMentality, isUserHome, capacity]);
+
+  const makeCtx = useCallback((eng, period) => ({
+    dirs: { home: attackDir("home", period), away: attackDir("away", period) },
+    onPitch: { home: eng.home.onPitch, away: eng.away.onPitch },
+    formations: { home: eng.home.formation, away: eng.away.formation },
+    roster: rosterRef.current,
+    ball: pitchRef.current?.getBall() || { x: 52.5, y: 34, z: 0 },
+    positions: pitchRef.current?.getPositions() || {},
+  }), []);
+
+  const bump = useCallback(() => setDisplay((d) => ({ ...d, v: d.v + 1 })), []);
+
+  const finishMatch = useCallback(() => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    const eng = engineRef.current;
+    const result = buildMatchResult(eng);
+    dispatch({ type: gameActions.FINALIZE_MATCHDAY, payload: result });
+    setStage("post");
+  }, [dispatch]);
+
+  const runLoop = useCallback(async () => {
+    if (loopRunning.current) return;
+    loopRunning.current = true;
+    const eng = engineRef.current;
+    let momentIdx = eng.moments.length;
+    const queue = [];
+    while (mounted.current && !finishedRef.current) {
+      if (pausedRef.current || halfTimeRef.current) {
+        await sleep(120);
+        continue;
+      }
+      while (momentIdx < eng.moments.length) queue.push(eng.moments[momentIdx++]);
+      if (!queue.length) {
+        if (eng.period === "FT") {
+          finishMatch();
+          break;
+        }
+        if (eng.period === "HT" && !halfTimeRef.current && !eng._htShown) {
+          eng._htShown = true;
+          halfTimeRef.current = true;
+          setHalfTime(true);
+          continue;
+        }
+        stepMinute(eng);
+        const cEnd = eng.commentary.length;
+        while (momentIdx < eng.moments.length) {
+          const mo = eng.moments[momentIdx++];
+          mo.commentaryEnd = cEnd;
+          queue.push(mo);
+        }
+        continue;
+      }
+      const mo = queue.shift();
+      setDisplay((d) => ({
+        ...d,
+        minute: mo.minute,
+        period: mo.period === "HT" ? "HT" : mo.period === "FT" ? "FT" : mo.period,
+      }));
+      if (!shouldShowMoment(mo, highlightsRef.current)) {
+        setDisplay((d) => ({ ...d, commentary: Math.max(d.commentary, mo.commentaryEnd || eng.commentary.length) }));
+        await sleep(110 / speedRef.current);
+        continue;
+      }
+      const ctx = makeCtx(eng, mo.period);
+      const script = buildScript(mo, ctx);
+      if (pitchRef.current) await pitchRef.current.play(script, ctx);
+      if (!mounted.current) break;
+      setDisplay((d) => ({ ...d, commentary: Math.max(d.commentary, mo.commentaryEnd || eng.commentary.length) }));
+    }
+    loopRunning.current = false;
+  }, [finishMatch, makeCtx]);
+
+  const kickOff = useCallback(() => {
+    const userTeam = userSide === "home" ? homeTeam : awayTeam;
+    if (userTeam && userTeam.mentality !== preMentality) {
+      dispatch({ type: gameActions.UPDATE_TACTICS, payload: { teamId: userTeam.id, mentality: preMentality, tactics: { mentality: preMentality } } });
+    }
+    engineRef.current = createEngine();
+    finishedRef.current = false;
+    setDisplay({ minute: 0, period: "1H", home: 0, away: 0, commentary: 0, v: 0 });
+    setStage("live");
+    setTimeout(() => {
+      const eng = engineRef.current;
+      if (pitchRef.current) pitchRef.current.reset(makeCtx(eng, "1H"));
+      runLoop();
+    }, 50);
+  }, [createEngine, makeCtx, runLoop, userSide, homeTeam, awayTeam, preMentality, dispatch]);
+
+  const instantResult = useCallback(() => {
+    const eng = engineRef.current || createEngine();
+    engineRef.current = eng;
+    finishedRef.current = false;
+    simulateToEnd(eng);
+    setDisplay((d) => ({ ...d, home: eng.score.home, away: eng.score.away, minute: 90, period: "FT", commentary: eng.commentary.length }));
+    finishMatch();
+  }, [createEngine, finishMatch]);
+
+  const onGoalShown = useCallback((side) => {
+    setDisplay((d) => ({ ...d, [side]: d[side] + 1 }));
+  }, []);
+
+  const resumeSecondHalf = useCallback((talk) => {
+    const eng = engineRef.current;
+    if (eng && talk) {
+      const s = eng[userSide];
+      const diff = eng.score[userSide] - eng.score[oppSide];
+      const effect =
+        talk === "praise" ? (diff >= 0 ? 1.2 : -0.6)
+        : talk === "demand" ? (diff < 0 ? 1.5 : diff === 0 ? 0.6 : -0.4)
+        : talk === "calm" ? (diff > 0 ? 0.9 : 0.2) : 0;
+      s.strengthBoost += effect;
+      setTalkDone({ talk, effect });
+      const label = { praise: "praises his players", demand: "demands more from his players", calm: "urges calm" }[talk];
+      eng.commentary.push({ minute: 45, period: "HT", text: `${s.name}'s manager ${label} at the break.`, kind: "tactic", side: userSide });
+    }
+    halfTimeRef.current = false;
+    setHalfTime(false);
+    setDisplay((d) => ({ ...d, commentary: engineRef.current?.commentary.length || d.commentary }));
+  }, [userSide, oppSide]);
+
+  const doSub = useCallback((inId) => {
+    const eng = engineRef.current;
+    if (!eng || !selectedOut) return;
+    if (makeSubstitution(eng, userSide, selectedOut, inId, "tactical")) {
+      setSelectedOut(null);
+      bump();
+    }
+  }, [selectedOut, userSide, bump]);
+
+  const changeTactic = useCallback((patch) => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    setTactics(eng, userSide, patch);
+    setDisplay((d) => ({ ...d, commentary: eng.commentary.length, v: d.v + 1 }));
+  }, [userSide]);
+
+  const doShout = useCallback((id) => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    applyShout(eng, userSide, id);
+    setDisplay((d) => ({ ...d, commentary: eng.commentary.length, v: d.v + 1 }));
+  }, [userSide]);
+
+  const changeMentality = useCallback((m) => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    setMentality(eng, userSide, m);
+    setDisplay((d) => ({ ...d, commentary: eng.commentary.length, v: d.v + 1 }));
+  }, [userSide]);
+
+  if (!match || !homeTeam || !awayTeam) {
+    return (
+      <View style={[styles.container, styles.center]}>
+        <Text style={styles.dim}>Match not found</Text>
+        <TouchableOpacity style={styles.secondaryBtn} onPress={() => navigation.goBack()}>
+          <Text style={styles.secondaryBtnText}>Back</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
+  // ════════════════════════ PRE-MATCH ════════════════════════
+  if (stage === "pre") {
+    const userTeam = userSide === "home" ? homeTeam : awayTeam;
+    const oppTeam = userSide === "home" ? awayTeam : homeTeam;
+    const previewEng = createLiveMatch({
+      match,
+      homeTeam: userSide === "home" ? { ...homeTeam, mentality: preMentality, tactics: { ...teamTactics(homeTeam), mentality: preMentality } } : homeTeam,
+      awayTeam: userSide === "away" ? { ...awayTeam, mentality: preMentality, tactics: { ...teamTactics(awayTeam), mentality: preMentality } } : awayTeam,
+      playerTeamId: state.playerTeam,
+      seed: 1,
+    });
+    const odds = estimateOdds(previewEng);
+    const myLineup = getMatchLineup(userTeam);
+    const oppLineup = getMatchLineup(oppTeam);
+    const avg = (arr) => Math.round(arr.reduce((s, p) => s + (p.overall || 0), 0) / Math.max(1, arr.length));
+    const posOf = (id) => state.league.findIndex((e) => e.teamId === id) + 1;
+    const dangerMen = [...oppLineup.starters].sort((a, b) => b.overall - a.overall).slice(0, 3);
+    const userWin = userSide === "home" ? odds.home : odds.away;
+    const userLoss = userSide === "home" ? odds.away : odds.home;
+
+    return (
+      <View style={styles.container}>
+        <LinearGradient colors={["#0E1A2F", theme.colors.primary]} style={[styles.preHeader, { paddingTop: insets.top + 10 }]}>
+          <View style={styles.preTopRow}>
+            <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()}>
+              <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
+            </TouchableOpacity>
+            <View style={{ alignItems: "center", flex: 1 }}>
+              <Text style={[styles.kicker, match.isCup && { color: theme.colors.gold }]}>{match.isCup ? `${match.competition} · ${match.round}`.toUpperCase() : `${(state.leagueData?.leagueName || "LEAGUE").toUpperCase()} · MATCHWEEK ${match.week}`}</Text>
+              <Text style={styles.venue} numberOfLines={1}>{venueName} · {capacity.toLocaleString()} capacity</Text>
+            </View>
+            <View style={{ width: 40 }} />
+          </View>
+
+          <View style={styles.matchup}>
+            {[homeTeam, awayTeam].map((t, i) => (
+              <View key={t.id} style={styles.matchupSide}>
+                <TeamBadge teamName={t.name} teamColor={i === 0 ? kits.home : kits.away} logoUrl={t.teamLogoUrl} size={62} />
+                <Text style={styles.matchupName} numberOfLines={2}>{t.name}</Text>
+                <Text style={styles.matchupMeta}>{posOf(t.id) ? `${posOf(t.id)}${["th", "st", "nd", "rd"][((posOf(t.id) % 100) - 20) % 10] || ["th", "st", "nd", "rd"][posOf(t.id) % 100] || "th"}` : "—"} · OVR {avg(getMatchLineup(t).starters)}</Text>
+                <FormPills form={formOf(state.matches, t.id)} />
+              </View>
+            ))}
+            <View style={styles.vsBubble}><Text style={styles.vsText}>VS</Text></View>
+          </View>
+
+          <View style={styles.oddsWrap}>
+            <View style={styles.oddsBar}>
+              <View style={{ flex: odds.home, backgroundColor: kits.home }} />
+              <View style={{ flex: odds.draw, backgroundColor: "#3A4660" }} />
+              <View style={{ flex: odds.away, backgroundColor: kits.away }} />
+            </View>
+            <View style={styles.oddsLabels}>
+              <Text style={styles.oddsText}>{Math.round(odds.home * 100)}% Home</Text>
+              <Text style={styles.oddsText}>{Math.round(odds.draw * 100)}% Draw</Text>
+              <Text style={styles.oddsText}>{Math.round(odds.away * 100)}% Away</Text>
+            </View>
+            <Text style={styles.assistant}>
+              <Ionicons name="chatbubble-ellipses" size={11} color={theme.colors.accent} />{"  "}
+              {userWin > 0.6
+                ? `Assistant: "We're clear favourites. Don't get complacent."`
+                : userLoss > 0.5
+                  ? `Assistant: "Tough one. A compact shape could frustrate them."`
+                  : `Assistant: "This is finely balanced — small details will decide it."`}
+            </Text>
+          </View>
+        </LinearGradient>
+
+        <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 140 }}>
+          {match.isCup && (
+            <View style={[styles.card, { borderColor: theme.alpha(theme.colors.gold, 0.5), marginBottom: 6 }]} testID="cup-banner">
+              <Text style={[styles.section, { marginTop: 0, color: theme.colors.gold }]}>Knock-out tie</Text>
+              <Text style={styles.dim}>One match decides it. If it's level after 90 minutes the tie goes straight to penalties.</Text>
+            </View>
+          )}
+          <PressConference match={match} state={state} dispatch={dispatch} underdog={userLoss > 0.45} />
+          <Text style={styles.section}>Match Mentality</Text>
+          <View style={styles.chipRow}>
+            {MENTALITIES.map((m) => (
+              <TouchableOpacity key={m.id} testID={`pre-mentality-${m.id}`} style={[styles.chip, preMentality === m.id && styles.chipActive]} onPress={() => setPreMentality(m.id)}>
+                <Ionicons name={m.icon} size={14} color={preMentality === m.id ? theme.colors.accent : theme.colors.textSecondary} />
+                <Text style={[styles.chipText, preMentality === m.id && { color: theme.colors.accent }]}>{m.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          <Text style={styles.section}>Pre-match team talk</Text>
+          <View style={styles.chipRow}>
+            {PRE_TALKS.map((t) => (
+              <TouchableOpacity
+                key={t.id}
+                testID={`pre-talk-${t.id}`}
+                style={[styles.chip, preTalk === t.id && styles.chipActive]}
+                onPress={() => {
+                  const ctxKey = userWin > 0.55 ? "favourite" : userLoss > 0.45 ? "underdog" : "even";
+                  preTalkBoost.current = TALK_EFFECT[ctxKey][t.id];
+                  setPreTalk(t.id);
+                }}
+              >
+                <Ionicons name={t.icon} size={14} color={preTalk === t.id ? theme.colors.accent : theme.colors.textSecondary} />
+                <Text style={[styles.chipText, preTalk === t.id && { color: theme.colors.accent }]}>{t.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          {preTalk && (
+            <Text style={[styles.dim, { marginTop: 6 }]} testID="pre-talk-reaction">
+              {preTalkBoost.current >= 0.8
+                ? "The players look fired up and focused."
+                : preTalkBoost.current >= 0.4
+                  ? "The squad respond well to your words."
+                  : preTalkBoost.current >= 0
+                    ? "The message gets a lukewarm reaction."
+                    : "Some players look unconvinced — that may have backfired."}
+            </Text>
+          )}
+
+          <View style={styles.sectionRow}>
+            <Text style={styles.section}>Your Starting XI · {myLineup.formation}</Text>
+            <TouchableOpacity onPress={() => navigation.navigate("Tactics")}>
+              <Text style={styles.link}>Edit lineup</Text>
+            </TouchableOpacity>
+          </View>
+          <View style={styles.card}>
+            {myLineup.starters.map((p) => (
+              <View key={p.id} style={styles.lineupRow}>
+                <Text style={[styles.posTag, { color: FIT_COLOR[fitLevel({ ...p, position: p.naturalPosition, overall: p.baseOverall }, p.role)] }]}>{p.role || p.position}</Text>
+                <PlayerFace name={p.name} faceUrl={p.playerFaceUrl} playerId={p.id} size={24} />
+                <Text style={styles.lineupName} numberOfLines={1}>{p.name}</Text>
+                <View style={styles.fitTrack}>
+                  <View style={[styles.fitFill, { width: `${p.fitness ?? 100}%`, backgroundColor: (p.fitness ?? 100) > 75 ? "#22C55E" : (p.fitness ?? 100) > 55 ? "#F5B942" : "#F0526B" }]} />
+                </View>
+                <Text style={[styles.ovr, { color: theme.getOverallColor(p.overall) }]}>{p.overall}</Text>
+              </View>
+            ))}
+          </View>
+
+          <Text style={styles.section}>Danger Men</Text>
+          <View style={styles.card}>
+            {dangerMen.map((p) => (
+              <View key={p.id} style={styles.lineupRow}>
+                <Text style={[styles.posTag, { color: theme.getPositionColor(p.position) }]}>{p.position}</Text>
+                <PlayerFace name={p.name} faceUrl={p.playerFaceUrl} playerId={p.id} size={24} />
+                <Text style={styles.lineupName} numberOfLines={1}>{p.name}</Text>
+                <Text style={[styles.ovr, { color: theme.getOverallColor(p.overall) }]}>{p.overall}</Text>
+              </View>
+            ))}
+          </View>
+        </ScrollView>
+
+        <View style={[styles.preFooter, { paddingBottom: insets.bottom + 12 }]}>
+          <TouchableOpacity testID="instant-result" style={styles.secondaryBtn} onPress={instantResult}>
+            <Ionicons name="flash-outline" size={16} color={theme.colors.textPrimary} />
+            <Text style={styles.secondaryBtnText}>Instant Result</Text>
+          </TouchableOpacity>
+          <TouchableOpacity testID="kick-off" style={styles.primaryBtn} onPress={kickOff}>
+            <Ionicons name="football" size={18} color="#04120C" />
+            <Text style={styles.primaryBtnText}>Kick Off</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  }
+
+  // ════════════════════════ POST-MATCH ════════════════════════
+  if (stage === "post") {
+    const fm = state.matches.find((m) => m.id === matchId);
+    const events = fm?.events || [];
+    const goals = events.filter((e) => e.type === "goal");
+    const ratings = events.filter((e) => e.type === "match_rating");
+    const motm = [...ratings].sort((a, b) => b.rating - a.rating)[0];
+    const myRatings = ratings.filter((r) => r.teamId === state.playerTeam).sort((a, b) => b.rating - a.rating);
+    const summary = state.lastMatchSummary;
+    const ms = fm?.matchStats;
+    const weekResults = state.matches.filter((m) => m.week === match.week && m.id !== matchId && m.played);
+    const myGoals = userSide === "home" ? fm?.homeScore : fm?.awayScore;
+    const theirGoals = userSide === "home" ? fm?.awayScore : fm?.homeScore;
+    const so = fm?.shootout;
+    const wonPens = so && (userSide === "home" ? so.home > so.away : so.away > so.home);
+    const outcome = so
+      ? `${wonPens ? "WON" : "LOST"} ${userSide === "home" ? so.home : so.away}-${userSide === "home" ? so.away : so.home} ON PENALTIES`
+      : myGoals > theirGoals ? "VICTORY" : myGoals === theirGoals ? "DRAW" : "DEFEAT";
+    const outcomeColor = so ? (wonPens ? "#22C55E" : "#F0526B") : myGoals > theirGoals ? "#22C55E" : myGoals === theirGoals ? "#F5B942" : "#F0526B";
+
+    return (
+      <View style={styles.container}>
+        <ScrollView contentContainerStyle={{ paddingBottom: 120 }}>
+          <LinearGradient colors={[theme.alpha(outcomeColor, 0.25), theme.colors.primary]} style={[styles.postHero, { paddingTop: insets.top + 18 }]}>
+            <Text style={[styles.outcome, { color: outcomeColor }]} testID="post-outcome">{outcome}</Text>
+            <View style={styles.finalRow}>
+              <View style={styles.finalSide}>
+                <TeamBadge teamName={homeTeam.name} teamColor={kits.home} logoUrl={homeTeam.teamLogoUrl} size={54} />
+                <Text style={styles.finalName} numberOfLines={1}>{homeTeam.shortName || homeTeam.name}</Text>
+              </View>
+              <Text style={styles.finalScore} testID="final-score">{fm?.homeScore ?? 0} – {fm?.awayScore ?? 0}</Text>
+              <View style={styles.finalSide}>
+                <TeamBadge teamName={awayTeam.name} teamColor={kits.away} logoUrl={awayTeam.teamLogoUrl} size={54} />
+                <Text style={styles.finalName} numberOfLines={1}>{awayTeam.shortName || awayTeam.name}</Text>
+              </View>
+            </View>
+            <View style={styles.scorersRow}>
+              <View style={{ flex: 1 }}>
+                {goals.filter((g) => g.teamId === homeTeam.id).map((g, i) => (
+                  <Text key={i} style={styles.scorer}>⚽ {g.player} {fmtMin(g)}</Text>
+                ))}
+              </View>
+              <View style={{ flex: 1, alignItems: "flex-end" }}>
+                {goals.filter((g) => g.teamId === awayTeam.id).map((g, i) => (
+                  <Text key={i} style={styles.scorer}>{g.player} {fmtMin(g)} ⚽</Text>
+                ))}
+              </View>
+            </View>
+          </LinearGradient>
+
+          <View style={{ paddingHorizontal: 14 }}>
+            {motm && (
+              <View style={[styles.card, styles.motm]}>
+                <Ionicons name="star" size={18} color={theme.colors.gold} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.kicker}>PLAYER OF THE MATCH</Text>
+                  <Text style={styles.motmName}>{motm.player}</Text>
+                </View>
+                <View style={[styles.ratingPill, { backgroundColor: theme.getRatingColor(motm.rating) }]}>
+                  <Text style={styles.ratingPillText}>{motm.rating.toFixed(1)}</Text>
+                </View>
+              </View>
+            )}
+
+            {summary && summary.matchId === matchId && (
+              <View style={styles.boardRow}>
+                <View style={styles.boardCard}>
+                  <Text style={styles.kicker}>BOARD CONFIDENCE</Text>
+                  <Text style={[styles.boardValue, { color: summary.trustChange >= 0 ? "#22C55E" : "#F0526B" }]}>
+                    {summary.trustChange >= 0 ? "+" : ""}{summary.trustChange}
+                  </Text>
+                </View>
+                <View style={styles.boardCard}>
+                  <Text style={styles.kicker}>LEAGUE POSITION</Text>
+                  <Text style={styles.boardValue}>
+                    {summary.posAfter}
+                    {summary.posBefore && summary.posBefore !== summary.posAfter ? (
+                      <Text style={{ fontSize: 13, color: summary.posAfter < summary.posBefore ? "#22C55E" : "#F0526B" }}>
+                        {"  "}{summary.posAfter < summary.posBefore ? "▲" : "▼"}{Math.abs(summary.posBefore - summary.posAfter)}
+                      </Text>
+                    ) : null}
+                  </Text>
+                </View>
+              </View>
+            )}
+
+            {ms && (
+              <>
+                <Text style={styles.section}>Match Stats</Text>
+                <View style={styles.card}>
+                  <StatBar label="Possession %" home={ms.possession[0]} away={ms.possession[1]} homeColor={kits.home} awayColor={kits.away} />
+                  <StatBar label="Shots" home={ms.shots[0]} away={ms.shots[1]} homeColor={kits.home} awayColor={kits.away} />
+                  <StatBar label="On Target" home={ms.shotsOnTarget[0]} away={ms.shotsOnTarget[1]} homeColor={kits.home} awayColor={kits.away} />
+                  {ms.xg && <StatBar label="xG" home={ms.xg[0]} away={ms.xg[1]} homeColor={kits.home} awayColor={kits.away} fmt={(v) => Number(v).toFixed(2)} />}
+                  <StatBar label="Corners" home={ms.corners[0]} away={ms.corners[1]} homeColor={kits.home} awayColor={kits.away} />
+                  <StatBar label="Fouls" home={ms.fouls[0]} away={ms.fouls[1]} homeColor={kits.home} awayColor={kits.away} />
+                </View>
+              </>
+            )}
+
+            <Text style={styles.section}>Player Ratings</Text>
+            <View style={styles.card}>
+              {myRatings.map((r) => {
+                const g = goals.filter((x) => x.playerId === r.playerId).length;
+                const a = goals.filter((x) => x.assistId === r.playerId).length;
+                return (
+                  <View key={r.playerId} style={styles.lineupRow}>
+                    <PlayerFace name={r.player} playerId={r.playerId} faceUrl={rosterRef.current[r.playerId]?.playerFaceUrl || state.teams.flatMap((t) => t.players).find((p) => p.id === r.playerId)?.playerFaceUrl} size={26} />
+                    <Text style={styles.lineupName} numberOfLines={1}>{r.player}</Text>
+                    {g > 0 && <Text style={styles.contrib}>⚽{g > 1 ? `×${g}` : ""}</Text>}
+                    {a > 0 && <Text style={styles.contrib}>🅰{a > 1 ? `×${a}` : ""}</Text>}
+                    <View style={[styles.ratingPill, { backgroundColor: theme.getRatingColor(r.rating) }]}>
+                      <Text style={styles.ratingPillText}>{r.rating.toFixed(1)}</Text>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+
+            {weekResults.length > 0 && (
+              <>
+                <Text style={styles.section}>Other Results</Text>
+                <View style={styles.card}>
+                  {weekResults.map((m) => {
+                    const h = state.teams.find((t) => t.id === m.homeTeam);
+                    const a = state.teams.find((t) => t.id === m.awayTeam);
+                    return (
+                      <View key={m.id} style={styles.resultRow}>
+                        <Text style={[styles.resultTeam, { textAlign: "right" }]} numberOfLines={1}>{h?.name}</Text>
+                        <Text style={styles.resultScore}>{m.homeScore} - {m.awayScore}</Text>
+                        <Text style={styles.resultTeam} numberOfLines={1}>{a?.name}</Text>
+                      </View>
+                    );
+                  })}
+                </View>
+              </>
+            )}
+          </View>
+        </ScrollView>
+        <View style={[styles.preFooter, { paddingBottom: insets.bottom + 12 }]}>
+          <TouchableOpacity style={styles.secondaryBtn} onPress={() => navigation.replace("MatchDetail", { matchId })}>
+            <Ionicons name="stats-chart" size={16} color={theme.colors.textPrimary} />
+            <Text style={styles.secondaryBtnText}>Full Report</Text>
+          </TouchableOpacity>
+          <TouchableOpacity testID="post-continue" style={styles.primaryBtn} onPress={() => navigation.goBack()}>
+            <Text style={styles.primaryBtnText}>Continue</Text>
+            <Ionicons name="arrow-forward" size={18} color="#04120C" />
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  }
+
+  // ════════════════════════ LIVE ════════════════════════
+  const eng = engineRef.current;
+  const comm = eng ? eng.commentary.slice(0, display.commentary).slice(-60).reverse() : [];
+  const st = eng?.stats;
+  const poss = eng ? Math.round((eng.possession.home / Math.max(1, eng.possession.home + eng.possession.away)) * 100) : 50;
+  const clock =
+    display.period === "HT" ? "HT" : display.period === "FT" ? "FT" : `${Math.min(display.minute, display.period === "1H" ? 45 : 90)}'${display.minute > (display.period === "1H" ? 45 : 90) ? `+${display.minute - (display.period === "1H" ? 45 : 90)}` : ""}`;
+  const shownGoals = eng ? eng.events.filter((e) => e.type === "goal") : [];
+  const visibleGoalsHome = shownGoals.filter((g) => g.teamId === homeTeam.id).slice(0, display.home);
+  const visibleGoalsAway = shownGoals.filter((g) => g.teamId === awayTeam.id).slice(0, display.away);
+  const mySide = eng?.[userSide];
+  const momentum = eng?.momentum || 0;
+
+  return (
+    <View style={styles.container}>
+      <View style={[styles.scoreboard, { paddingTop: insets.top + 6 }]}>
+        <View style={styles.sbSide}>
+          <TeamBadge teamName={homeTeam.name} teamColor={kits.home} logoUrl={homeTeam.teamLogoUrl} size={30} />
+          <Text style={styles.sbName} numberOfLines={1}>{homeTeam.shortName || homeTeam.name.slice(0, 3).toUpperCase()}</Text>
+        </View>
+        <View style={styles.sbCenter}>
+          <Text style={styles.sbScore} testID="live-score">{display.home} - {display.away}</Text>
+          <View style={styles.sbClock}>
+            {display.period !== "HT" && display.period !== "FT" && <View style={styles.liveDot} />}
+            <Text style={styles.sbClockText} testID="live-clock">{clock}</Text>
+          </View>
+        </View>
+        <View style={[styles.sbSide, { justifyContent: "flex-end" }]}>
+          <Text style={[styles.sbName, { textAlign: "right" }]} numberOfLines={1}>{awayTeam.shortName || awayTeam.name.slice(0, 3).toUpperCase()}</Text>
+          <TeamBadge teamName={awayTeam.name} teamColor={kits.away} logoUrl={awayTeam.teamLogoUrl} size={30} />
+        </View>
+      </View>
+      {(visibleGoalsHome.length > 0 || visibleGoalsAway.length > 0) && (
+        <View style={styles.goalStrip}>
+          <Text style={[styles.goalStripText, { textAlign: "left" }]} numberOfLines={1}>{visibleGoalsHome.map((g) => `${g.player?.split(" ").pop()} ${fmtMin(g)}`).join(", ")}</Text>
+          <Text style={[styles.goalStripText, { textAlign: "right" }]} numberOfLines={1}>{visibleGoalsAway.map((g) => `${g.player?.split(" ").pop()} ${fmtMin(g)}`).join(", ")}</Text>
+        </View>
+      )}
+
+      <View style={{ alignItems: "center" }}>
+        <MatchPitch
+          ref={pitchRef}
+          width={width}
+          height={pitchH}
+          look={look}
+          homeColor={kits.home}
+          awayColor={kits.away}
+          paused={paused || halfTime}
+          speed={speed}
+          camera={camera}
+          onGoalShown={onGoalShown}
+        />
+      </View>
+
+      <View style={styles.momentumWrap}>
+        <View style={styles.momentumTrack}>
+          <View style={[styles.momentumFill, { backgroundColor: momentum >= 0 ? kits.home : kits.away, left: momentum >= 0 ? "50%" : `${50 + momentum / 2}%`, width: `${Math.abs(momentum) / 2}%` }]} />
+          <View style={styles.momentumMid} />
+        </View>
+        <Text style={styles.momentumLabel}>MOMENTUM</Text>
+      </View>
+
+      <View style={styles.controls}>
+        <TouchableOpacity testID="pause-btn" style={styles.ctrlBtn} onPress={() => setPaused((p) => !p)}>
+          <Ionicons name={paused ? "play" : "pause"} size={16} color={theme.colors.textPrimary} />
+        </TouchableOpacity>
+        <View style={styles.segment}>
+          {[1, 2, 4].map((s) => (
+            <TouchableOpacity key={s} testID={`speed-${s}`} style={[styles.segBtn, speed === s && styles.segBtnActive]} onPress={() => setSpeed(s)}>
+              <Text style={[styles.segText, speed === s && styles.segTextActive]}>{s}×</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+        <TouchableOpacity
+          testID="mode-btn"
+          style={[styles.pillBtn, highlights !== "extended" && styles.pillBtnActive]}
+          onPress={() => setHighlights((h) => (h === "key" ? "extended" : h === "extended" ? "full" : "key"))}
+        >
+          <Ionicons name="film" size={12} color={highlights !== "extended" ? theme.colors.accent : theme.colors.textSecondary} />
+          <Text style={[styles.pillText, highlights !== "extended" && { color: theme.colors.accent }]}>
+            {highlights === "key" ? "Key" : highlights === "extended" ? "Ext" : "Full"}
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          testID="camera-btn"
+          style={[styles.pillBtn, camera !== "wide" && styles.pillBtnActive]}
+          onPress={() => setCamera((c) => (c === "wide" ? "broadcast" : c === "broadcast" ? "top" : "wide"))}
+        >
+          <Ionicons name={camera === "top" ? "grid" : "videocam"} size={13} color={camera !== "wide" ? theme.colors.accent : theme.colors.textSecondary} />
+          <Text style={[styles.pillText, camera !== "wide" && { color: theme.colors.accent }]}>{camera === "wide" ? "Wide" : camera === "broadcast" ? "TV" : "2D"}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity testID="skip-btn" style={styles.pillBtn} onPress={() => {
+          const e = engineRef.current;
+          if (!e) return;
+          simulateToEnd(e);
+          setDisplay((d) => ({ ...d, home: e.score.home, away: e.score.away, minute: 90, period: "FT", commentary: e.commentary.length }));
+          halfTimeRef.current = false;
+          setHalfTime(false);
+          finishMatch();
+        }}>
+          <Ionicons name="play-skip-forward" size={13} color={theme.colors.textSecondary} />
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.tabs}>
+        {TABS.map((t) => (
+          <TouchableOpacity key={t} testID={`tab-${t}`} style={[styles.tab, tab === t && styles.tabActive]} onPress={() => setTab(t)}>
+            <Text style={[styles.tabText, tab === t && styles.tabTextActive]}>{t}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12, paddingBottom: insets.bottom + 30 }}>
+        {tab === "Commentary" && (
+          comm.length === 0 ? (
+            <Text style={styles.dim}>Waiting for kick-off…</Text>
+          ) : (
+            comm.map((c, i) => {
+              const ic = COMMENT_ICON[c.kind] || COMMENT_ICON.info;
+              const big = c.kind === "goal" || c.kind === "red" || c.kind === "penalty";
+              return (
+                <View key={`${c.minute}-${i}-${c.text.length}`} style={[styles.commRow, big && styles.commRowBig, big && { borderLeftColor: ic.color }]}>
+                  <Text style={styles.commMin}>{fmtMin(c)}</Text>
+                  <Ionicons name={ic.icon} size={12} color={ic.color} style={{ marginTop: 2 }} />
+                  <Text style={[styles.commText, big && { color: theme.colors.textPrimary, fontWeight: "700" }]}>{c.text}</Text>
+                </View>
+              );
+            })
+          )
+        )}
+
+        {tab === "Stats" && st && (
+          <View style={styles.card}>
+            <StatBar label="Possession %" home={poss} away={100 - poss} homeColor={kits.home} awayColor={kits.away} />
+            <StatBar label="Shots" home={st.shots[0]} away={st.shots[1]} homeColor={kits.home} awayColor={kits.away} />
+            <StatBar label="On Target" home={st.shotsOnTarget[0]} away={st.shotsOnTarget[1]} homeColor={kits.home} awayColor={kits.away} />
+            <StatBar label="xG" home={st.xg[0]} away={st.xg[1]} homeColor={kits.home} awayColor={kits.away} fmt={(v) => Number(v).toFixed(2)} />
+            <StatBar label="Corners" home={st.corners[0]} away={st.corners[1]} homeColor={kits.home} awayColor={kits.away} />
+            <StatBar label="Fouls" home={st.fouls[0]} away={st.fouls[1]} homeColor={kits.home} awayColor={kits.away} />
+            <StatBar label="Yellow Cards" home={st.yellowCards[0]} away={st.yellowCards[1]} homeColor={kits.home} awayColor={kits.away} />
+            <StatBar label="Offsides" home={st.offsides[0]} away={st.offsides[1]} homeColor={kits.home} awayColor={kits.away} />
+          </View>
+        )}
+
+        {tab === "Squad" && mySide && (
+          <View>
+            <Text style={styles.dim}>
+              Subs used {mySide.subsUsed}/{mySide.maxSubs}. {selectedOut ? "Now pick a replacement from the bench." : "Tap a player on the pitch to replace him."}
+            </Text>
+            <TouchableOpacity
+              testID="auto-sub-toggle"
+              style={styles.toggleRow}
+              onPress={() => {
+                mySide.autoSub = !mySide.autoSub;
+                bump();
+              }}
+            >
+              <Ionicons name="person-circle" size={16} color={theme.colors.textSecondary} />
+              <Text style={[styles.lineupName, { fontSize: 12 }]}>Assistant makes fatigue subs</Text>
+              <View style={[styles.toggleTrack, mySide.autoSub && { backgroundColor: theme.colors.accent }]}>
+                <View style={[styles.toggleKnob, mySide.autoSub && { alignSelf: "flex-end" }]} />
+              </View>
+            </TouchableOpacity>
+            <Text style={styles.section}>On the pitch</Text>
+            <View style={styles.card}>
+              {mySide.onPitch.map((p) => {
+                const fit = Math.round(mySide.fitness[p.id] ?? 100);
+                const sel = selectedOut === p.id;
+                const booked = mySide.yellows[p.id];
+                return (
+                  <TouchableOpacity key={p.id} testID={`onpitch-${p.id}`} style={[styles.lineupRow, sel && styles.rowSelected]} onPress={() => setSelectedOut(sel ? null : p.id)} disabled={mySide.subsUsed >= mySide.maxSubs}>
+                    <Text style={[styles.posTag, { color: theme.getPositionColor(p.position) }]}>{p.position}</Text>
+                    <Text style={styles.lineupName} numberOfLines={1}>{p.name}</Text>
+                    {booked ? <View style={styles.yellowMini} /> : null}
+                    {mySide.injured.includes(p.id) ? <Ionicons name="medkit" size={12} color="#FF5C7A" /> : null}
+                    <View style={styles.fitTrack}>
+                      <View style={[styles.fitFill, { width: `${fit}%`, backgroundColor: fit > 75 ? "#22C55E" : fit > 55 ? "#F5B942" : "#F0526B" }]} />
+                    </View>
+                    <Text style={styles.fitText}>{fit}%</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <Text style={styles.section}>Bench</Text>
+            <View style={styles.card}>
+              {mySide.bench.length === 0 && <Text style={styles.dim}>No substitutes left.</Text>}
+              {mySide.bench.map((p) => (
+                <TouchableOpacity key={p.id} testID={`bench-${p.id}`} style={[styles.lineupRow, !selectedOut && { opacity: 0.55 }]} onPress={() => doSub(p.id)} disabled={!selectedOut}>
+                  <Text style={[styles.posTag, { color: theme.getPositionColor(p.position) }]}>{p.position}</Text>
+                  <Text style={styles.lineupName} numberOfLines={1}>{p.name}</Text>
+                  <Text style={[styles.ovr, { color: theme.getOverallColor(p.overall) }]}>{p.overall}</Text>
+                  {selectedOut ? <Ionicons name="swap-vertical" size={16} color={theme.colors.accent} /> : null}
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+        )}
+
+        {tab === "Tactics" && mySide && (
+          <View>
+            <Text style={styles.section}>Touchline shouts</Text>
+            <View style={styles.chipRow}>
+              {SHOUTS.map((sh) => (
+                <TouchableOpacity
+                  key={sh.id}
+                  testID={`shout-${sh.id}`}
+                  style={[styles.chip, mySide.shout?.id === sh.id && styles.chipActive]}
+                  onPress={() => doShout(sh.id)}
+                >
+                  <Ionicons name={sh.icon} size={14} color={mySide.shout?.id === sh.id ? theme.colors.accent : theme.colors.textSecondary} />
+                  <Text style={[styles.chipText, mySide.shout?.id === sh.id && { color: theme.colors.accent }]}>{sh.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <Text style={[styles.dim, { marginTop: 6 }]}>
+              {mySide.shout
+                ? `"${SHOUTS.find((x) => x.id === mySide.shout.id)?.label}" is in effect until ${mySide.shout.until}' (${mySide.shout.delta >= 0 ? "+" : ""}${mySide.shout.delta.toFixed(1)} team rating).`
+                : "Shouts change the players' mood for about ten minutes. Read the scoreline: demanding more when you're winning, or calming a losing side, can backfire."}
+            </Text>
+            <Text style={styles.section}>Mentality</Text>
+            <View style={styles.chipRow}>
+              {MENTALITIES.map((m) => (
+                <TouchableOpacity key={m.id} testID={`live-mentality-${m.id}`} style={[styles.chip, mySide.mentality === m.id && styles.chipActive]} onPress={() => changeMentality(m.id)}>
+                  <Ionicons name={m.icon} size={14} color={mySide.mentality === m.id ? theme.colors.accent : theme.colors.textSecondary} />
+                  <Text style={[styles.chipText, mySide.mentality === m.id && { color: theme.colors.accent }]}>{m.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <Text style={[styles.dim, { marginTop: 10 }]}>
+              Attacking creates more chances but leaves you exposed and tires players faster. Defensive concedes fewer chances but creates less.
+            </Text>
+            {Object.entries(SLIDERS).map(([key, def]) => {
+              const cur = mySide.tactics?.[key] ?? 2;
+              return (
+                <View key={key} style={{ marginTop: 12 }}>
+                  <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                    <Text style={styles.liveTacLabel}>{def.label}</Text>
+                    <Text style={styles.liveTacValue}>{def.steps[cur]}</Text>
+                  </View>
+                  <View style={{ flexDirection: "row", gap: 5, marginTop: 6 }}>
+                    {def.steps.map((label, i) => (
+                      <TouchableOpacity
+                        key={label}
+                        testID={`live-${key}-${i}`}
+                        style={[styles.liveStep, i <= cur && { backgroundColor: theme.colors.accent }]}
+                        onPress={() => changeTactic({ [key]: i })}
+                      />
+                    ))}
+                  </View>
+                </View>
+              );
+            })}
+            {Object.entries(TOGGLES).map(([key, def]) => (
+              <TouchableOpacity key={key} testID={`live-toggle-${key}`} style={styles.toggleRow} onPress={() => changeTactic({ [key]: !mySide.tactics?.[key] })}>
+                <Ionicons name={def.icon} size={15} color={theme.colors.textSecondary} />
+                <Text style={[styles.lineupName, { fontSize: 12 }]}>{def.label}</Text>
+                <View style={[styles.toggleTrack, mySide.tactics?.[key] && { backgroundColor: theme.colors.accent }]}>
+                  <View style={[styles.toggleKnob, mySide.tactics?.[key] && { alignSelf: "flex-end" }]} />
+                </View>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+      </ScrollView>
+
+      {halfTime && eng && (
+        <View style={styles.htOverlay} testID="halftime-panel">
+          <View style={styles.htCard}>
+            <Text style={styles.kicker}>HALF TIME</Text>
+            <Text style={styles.htScore}>{homeTeam.shortName || homeTeam.name} {eng.score.home} – {eng.score.away} {awayTeam.shortName || awayTeam.name}</Text>
+            <View style={{ width: "100%", marginTop: 8 }}>
+              <StatBar label="Possession %" home={poss} away={100 - poss} homeColor={kits.home} awayColor={kits.away} />
+              <StatBar label="Shots" home={st.shots[0]} away={st.shots[1]} homeColor={kits.home} awayColor={kits.away} />
+              <StatBar label="xG" home={st.xg[0]} away={st.xg[1]} homeColor={kits.home} awayColor={kits.away} fmt={(v) => Number(v).toFixed(2)} />
+            </View>
+            <Text style={[styles.section, { alignSelf: "flex-start" }]}>Team Talk</Text>
+            <View style={styles.talkRow}>
+              {[
+                { id: "praise", label: "Praise", icon: "thumbs-up" },
+                { id: "demand", label: "Demand more", icon: "megaphone" },
+                { id: "calm", label: "Stay calm", icon: "water" },
+              ].map((t) => (
+                <TouchableOpacity key={t.id} testID={`talk-${t.id}`} style={styles.talkBtn} onPress={() => resumeSecondHalf(t.id)}>
+                  <Ionicons name={t.icon} size={16} color={theme.colors.accent} />
+                  <Text style={styles.talkText}>{t.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <TouchableOpacity testID="second-half" style={[styles.primaryBtn, { alignSelf: "stretch", marginTop: 12 }]} onPress={() => resumeSecondHalf(null)}>
+              <Text style={styles.primaryBtnText}>Start Second Half</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+      {talkDone && !halfTime && display.minute < 50 && (
+        <View pointerEvents="none" style={styles.toast}>
+          <Text style={styles.toastText}>
+            {talkDone.effect > 0 ? "The players respond well to your team talk." : "The team talk didn't land — the players look flat."}
+          </Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: theme.colors.primary },
+  center: { alignItems: "center", justifyContent: "center", gap: 12 },
+  dim: { fontSize: 12, color: theme.colors.textTertiary, lineHeight: 17 },
+  kicker: { fontSize: 10, fontWeight: "800", letterSpacing: 1.2, color: theme.colors.textTertiary },
+  link: { fontSize: 12, fontWeight: "800", color: theme.colors.accent },
+  iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
+  // pre
+  preHeader: { paddingHorizontal: 14, paddingBottom: 14 },
+  preTopRow: { flexDirection: "row", alignItems: "center" },
+  venue: { fontSize: 11, color: theme.colors.textSecondary, marginTop: 2 },
+  matchup: { flexDirection: "row", marginTop: 16, alignItems: "flex-start" },
+  matchupSide: { flex: 1, alignItems: "center" },
+  matchupName: { fontSize: 15, fontWeight: "800", color: theme.colors.textPrimary, marginTop: 8, textAlign: "center" },
+  matchupMeta: { fontSize: 11, color: theme.colors.textSecondary, marginTop: 2 },
+  vsBubble: { position: "absolute", left: "50%", top: 18, marginLeft: -18, width: 36, height: 36, borderRadius: 18, backgroundColor: theme.colors.surfaceSecondary, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.colors.borderStrong },
+  vsText: { fontSize: 11, fontWeight: "900", color: theme.colors.textSecondary },
+  formPill: { width: 18, height: 18, borderRadius: 4, alignItems: "center", justifyContent: "center" },
+  pressAnswer: { flexDirection: "row", alignItems: "center", marginTop: 6, paddingVertical: 9, paddingHorizontal: 11, borderRadius: 10, borderWidth: 1, borderColor: theme.colors.cardBorder, backgroundColor: theme.colors.surface },
+  pressSubmit: { marginTop: 12, alignItems: "center", paddingVertical: 11, borderRadius: 12, backgroundColor: theme.colors.accent },
+  formPillText: { fontSize: 9, fontWeight: "900", color: "#06140D" },
+  oddsWrap: { marginTop: 16 },
+  oddsBar: { flexDirection: "row", height: 8, borderRadius: 4, overflow: "hidden", gap: 2 },
+  oddsLabels: { flexDirection: "row", justifyContent: "space-between", marginTop: 5 },
+  oddsText: { fontSize: 10, fontWeight: "700", color: theme.colors.textSecondary },
+  assistant: { fontSize: 11, color: theme.colors.textSecondary, marginTop: 10, fontStyle: "italic" },
+  section: { fontSize: 11, fontWeight: "800", letterSpacing: 1, color: theme.colors.textTertiary, textTransform: "uppercase", marginTop: 16, marginBottom: 8 },
+  sectionRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end" },
+  chipRow: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
+  chip: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
+  chipActive: { backgroundColor: theme.colors.accentSoft, borderColor: theme.colors.accent },
+  chipText: { fontSize: 12, fontWeight: "700", color: theme.colors.textSecondary },
+  card: { backgroundColor: theme.colors.cardBackground, borderRadius: theme.borderRadius.md, padding: 10, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
+  lineupRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 6, paddingHorizontal: 4, borderRadius: 8 },
+  liveTacLabel: { fontSize: 12, fontWeight: "800", color: theme.colors.textPrimary },
+  liveTacValue: { fontSize: 11, fontWeight: "900", color: theme.colors.accent },
+  liveStep: { flex: 1, height: 22, borderRadius: 6, backgroundColor: theme.colors.surfaceTertiary },
+  toggleRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 10, padding: 10, borderRadius: 10, backgroundColor: theme.colors.surfaceSecondary },
+  toggleTrack: { width: 34, height: 20, borderRadius: 10, padding: 2, backgroundColor: theme.colors.surfaceTertiary },
+  toggleKnob: { width: 16, height: 16, borderRadius: 8, backgroundColor: "#FFFFFF" },
+  rowSelected: { backgroundColor: theme.colors.accentSoft },
+  posTag: { width: 30, fontSize: 10, fontWeight: "900" },
+  lineupName: { flex: 1, fontSize: 13, fontWeight: "600", color: theme.colors.textPrimary },
+  fitTrack: { width: 46, height: 4, borderRadius: 2, backgroundColor: theme.colors.surfaceTertiary, overflow: "hidden" },
+  fitFill: { height: "100%", borderRadius: 2 },
+  fitText: { width: 32, fontSize: 10, fontWeight: "700", color: theme.colors.textSecondary, textAlign: "right" },
+  ovr: { width: 26, fontSize: 13, fontWeight: "900", textAlign: "right" },
+  yellowMini: { width: 7, height: 10, borderRadius: 1, backgroundColor: "#FFD23F" },
+  preFooter: { position: "absolute", left: 0, right: 0, bottom: 0, flexDirection: "row", gap: 10, paddingHorizontal: 14, paddingTop: 12, backgroundColor: theme.colors.secondary, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.cardBorder },
+  primaryBtn: { flex: 1.4, flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", paddingVertical: 14, borderRadius: 12, backgroundColor: theme.colors.accent },
+  primaryBtnText: { fontSize: 15, fontWeight: "900", color: "#04120C" },
+  secondaryBtn: { flex: 1, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", paddingVertical: 14, paddingHorizontal: 12, borderRadius: 12, backgroundColor: theme.colors.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.borderStrong },
+  secondaryBtnText: { fontSize: 13, fontWeight: "800", color: theme.colors.textPrimary },
+  // live
+  scoreboard: { flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingBottom: 8, backgroundColor: theme.colors.secondary },
+  sbSide: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8 },
+  sbName: { flex: 1, fontSize: 13, fontWeight: "900", color: theme.colors.textPrimary, letterSpacing: 0.5 },
+  sbCenter: { alignItems: "center", paddingHorizontal: 8 },
+  sbScore: { fontSize: 28, fontWeight: "900", color: theme.colors.textPrimary, letterSpacing: -0.5 },
+  sbClock: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary },
+  sbClockText: { fontSize: 11, fontWeight: "900", color: theme.colors.accent },
+  liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: theme.colors.live },
+  goalStrip: { flexDirection: "row", paddingHorizontal: 12, paddingBottom: 6, backgroundColor: theme.colors.secondary, gap: 12 },
+  goalStripText: { flex: 1, fontSize: 10, color: theme.colors.textSecondary },
+  momentumWrap: { paddingHorizontal: 12, paddingTop: 8, alignItems: "center" },
+  momentumTrack: { width: "100%", height: 5, borderRadius: 3, backgroundColor: theme.colors.surfaceTertiary, overflow: "hidden" },
+  momentumFill: { position: "absolute", top: 0, bottom: 0 },
+  momentumMid: { position: "absolute", left: "50%", top: -2, bottom: -2, width: 2, marginLeft: -1, backgroundColor: theme.colors.textTertiary },
+  momentumLabel: { fontSize: 8, fontWeight: "800", letterSpacing: 1.2, color: theme.colors.textTertiary, marginTop: 3 },
+  controls: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingTop: 6 },
+  ctrlBtn: { width: 34, height: 30, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
+  segment: { flexDirection: "row", padding: 2, borderRadius: 8, backgroundColor: theme.colors.surfaceSecondary },
+  segBtn: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 6 },
+  segBtnActive: { backgroundColor: theme.colors.accentSoft },
+  segText: { fontSize: 11, fontWeight: "800", color: theme.colors.textTertiary },
+  segTextActive: { color: theme.colors.accent },
+  pillBtn: { height: 30, paddingHorizontal: 8, borderRadius: 8, flexDirection: "row", gap: 4, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: "transparent" },
+  pillBtnActive: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accentSoft },
+  pillText: { fontSize: 11, fontWeight: "800", color: theme.colors.textSecondary },
+  tabs: { flexDirection: "row", marginTop: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder },
+  tab: { flex: 1, alignItems: "center", paddingVertical: 9, borderBottomWidth: 2, borderBottomColor: "transparent" },
+  tabActive: { borderBottomColor: theme.colors.accent },
+  tabText: { fontSize: 12, fontWeight: "700", color: theme.colors.textTertiary },
+  tabTextActive: { color: theme.colors.accent },
+  commRow: { flexDirection: "row", gap: 8, paddingVertical: 6, paddingHorizontal: 6, borderLeftWidth: 2, borderLeftColor: "transparent" },
+  commRowBig: { backgroundColor: theme.colors.surface, borderRadius: 6, marginVertical: 2 },
+  commMin: { width: 30, fontSize: 11, fontWeight: "900", color: theme.colors.textTertiary },
+  commText: { flex: 1, fontSize: 12, color: theme.colors.textSecondary, lineHeight: 17 },
+  statRow: { paddingVertical: 6 },
+  statHead: { flexDirection: "row", justifyContent: "space-between", marginBottom: 4 },
+  statVal: { fontSize: 12, fontWeight: "900", color: theme.colors.textPrimary, minWidth: 30 },
+  statLabel: { fontSize: 11, fontWeight: "700", color: theme.colors.textSecondary },
+  statTrack: { flexDirection: "row", height: 6, borderRadius: 3, overflow: "hidden" },
+  htOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(3,6,12,0.82)", alignItems: "center", justifyContent: "center", padding: 18 },
+  htCard: { width: "100%", maxWidth: 420, padding: 18, borderRadius: theme.borderRadius.lg, backgroundColor: theme.colors.cardBackground, alignItems: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.borderStrong },
+  htScore: { fontSize: 20, fontWeight: "900", color: theme.colors.textPrimary, marginTop: 6, textAlign: "center" },
+  talkRow: { flexDirection: "row", gap: 8, alignSelf: "stretch" },
+  talkBtn: { flex: 1, alignItems: "center", gap: 4, paddingVertical: 10, borderRadius: 10, backgroundColor: theme.colors.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.borderStrong },
+  talkText: { fontSize: 11, fontWeight: "800", color: theme.colors.textPrimary, textAlign: "center" },
+  toast: { position: "absolute", left: 16, right: 16, bottom: 30, padding: 12, borderRadius: 12, backgroundColor: theme.colors.surfaceTertiary },
+  toastText: { fontSize: 12, fontWeight: "700", color: theme.colors.textPrimary, textAlign: "center" },
+  // post
+  postHero: { alignItems: "center", paddingHorizontal: 16, paddingBottom: 18 },
+  outcome: { fontSize: 13, fontWeight: "900", letterSpacing: 3 },
+  finalRow: { flexDirection: "row", alignItems: "center", marginTop: 12, width: "100%" },
+  finalSide: { flex: 1, alignItems: "center", gap: 6 },
+  finalName: { fontSize: 13, fontWeight: "800", color: theme.colors.textPrimary },
+  finalScore: { fontSize: 44, fontWeight: "900", color: theme.colors.textPrimary, letterSpacing: -1 },
+  scorersRow: { flexDirection: "row", width: "100%", marginTop: 10, gap: 10 },
+  scorer: { fontSize: 11, color: theme.colors.textSecondary, marginTop: 2 },
+  motm: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 14, borderColor: theme.alpha(theme.colors.gold, 0.5) },
+  motmName: { fontSize: 16, fontWeight: "900", color: theme.colors.textPrimary, marginTop: 2 },
+  ratingPill: { minWidth: 38, paddingHorizontal: 6, paddingVertical: 3, borderRadius: 6, alignItems: "center" },
+  ratingPillText: { fontSize: 12, fontWeight: "900", color: "#06140D" },
+  contrib: { fontSize: 12 },
+  boardRow: { flexDirection: "row", gap: 10, marginTop: 10 },
+  boardCard: { flex: 1, padding: 12, borderRadius: theme.borderRadius.md, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
+  boardValue: { fontSize: 24, fontWeight: "900", color: theme.colors.textPrimary, marginTop: 4 },
+  resultRow: { flexDirection: "row", alignItems: "center", paddingVertical: 5, gap: 8 },
+  resultTeam: { flex: 1, fontSize: 12, color: theme.colors.textSecondary },
+  resultScore: { width: 46, textAlign: "center", fontSize: 12, fontWeight: "900", color: theme.colors.textPrimary },
+});

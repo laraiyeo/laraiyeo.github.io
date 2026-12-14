@@ -1,0 +1,180 @@
+import React, { useMemo, useState } from "react";
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useGame } from "../context/GameContext";
+import { theme } from "../styles/theme";
+import { TeamBadge } from "../components/UI";
+import { cupOverview, winnerOf } from "../utils/cup";
+import { formatBonus } from "../utils/objectives";
+
+/** Domestic cup: every round's draw and results, prize money and past winners. */
+export default function CupScreen({ navigation }) {
+  const { state } = useGame();
+  const insets = useSafeAreaInsets();
+  const ov = useMemo(() => cupOverview(state), [state]);
+  const current = ov ? Math.max(0, ov.rounds.findIndex((r) => r.drawn && !r.done)) : 0;
+  const [sel, setSel] = useState(null);
+  const ri = sel ?? (ov?.winner ? ov.rounds.length - 1 : current);
+  const team = (id) => state.teams.find((t) => t.id === id);
+
+  if (!ov) {
+    return (
+      <View style={styles.container}>
+        <Header insets={insets} navigation={navigation} title="Cup" />
+        <Text style={[styles.dim, { padding: 20 }]}>The cup draw hasn't been made yet. Press Continue to start the season.</Text>
+      </View>
+    );
+  }
+
+  const round = ov.rounds[ri];
+  const myTie = round.ties.find((m) => m.homeTeam === state.playerTeam || m.awayTeam === state.playerTeam);
+  const status = ov.winner
+    ? ov.winner === state.playerTeam
+      ? { text: "Champions!", color: theme.colors.gold, icon: "trophy" }
+      : { text: `${team(ov.winner)?.name} won the cup`, color: theme.colors.textSecondary, icon: "trophy-outline" }
+    : ov.userExitRound
+      ? { text: `Knocked out in the ${ov.userExitRound}`, color: "#F0526B", icon: "close-circle" }
+      : (ov.rounds[current]?.byes || []).includes(state.playerTeam)
+        ? { text: `Bye into the ${ov.rounds[current + 1]?.name || "next round"}`, color: "#22C55E", icon: "checkmark-circle" }
+        : { text: `Still in it — ${ov.rounds[current]?.name}`, color: "#22C55E", icon: "checkmark-circle" };
+
+  return (
+    <View style={styles.container}>
+      <Header insets={insets} navigation={navigation} title={ov.name} />
+      <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
+        <View style={styles.hero} testID="cup-status">
+          <Ionicons name={status.icon} size={26} color={status.color} />
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.heroText, { color: status.color }]}>{status.text}</Text>
+            <Text style={styles.dim}>
+              Season {ov.season} · {ov.rounds.length} rounds · TV fee {formatBonus(ov.tvFee)} · winners' bonus {formatBonus(ov.winnerBonus)}
+            </Text>
+          </View>
+        </View>
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 10 }}>
+          {ov.rounds.map((r, i) => (
+            <TouchableOpacity key={r.index} testID={`cup-round-${i}`} style={[styles.chip, ri === i && styles.chipOn, !r.drawn && { opacity: 0.5 }]} onPress={() => setSel(i)}>
+              <Text style={[styles.chipText, ri === i && { color: theme.colors.accent }]}>{r.name}</Text>
+              <Text style={styles.chipSub}>Wk {r.week}</Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+
+        <View style={styles.card}>
+          <View style={styles.cardHead}>
+            <Text style={styles.cardTitle}>{round.name}</Text>
+            <Text style={styles.dim}>Week {round.week} · win {formatBonus(ov.prizes[ri])}</Text>
+          </View>
+          {!round.drawn && <Text style={styles.dim}>The draw is made after the previous round.</Text>}
+          {round.drawn && !round.ties.length && <Text style={styles.dim}>No ties this round.</Text>}
+          {myTie && (
+            <Text style={[styles.dim, { color: theme.colors.accent, marginBottom: 6 }]}>
+              Your tie{round.tvMatchId === myTie.id ? " · live on TV 📺" : ""}
+            </Text>
+          )}
+          {round.ties.map((m) => {
+            const w = winnerOf(m);
+            const mine = m.homeTeam === state.playerTeam || m.awayTeam === state.playerTeam;
+            return (
+              <TouchableOpacity
+                key={m.id}
+                testID="cup-tie"
+                style={[styles.tie, mine && styles.tieMine]}
+                disabled={!m.played}
+                onPress={() => navigation.navigate("MatchDetail", { matchId: m.id })}
+              >
+                {[m.homeTeam, m.awayTeam].map((id, k) => (
+                  <View key={id} style={[styles.side, k === 1 ? { flexDirection: "row-reverse", paddingLeft: 38 } : { paddingRight: 38 }]}>
+                    <TeamBadge teamName={team(id)?.name} teamColor={team(id)?.teamColor} logoUrl={team(id)?.teamLogoUrl} size={20} />
+                    <Text
+                      style={[styles.teamName, k === 1 && { textAlign: "right" }, m.played && w !== id && { color: theme.colors.textTertiary }, id === state.playerTeam && { color: theme.colors.accent }]}
+                      numberOfLines={1}
+                    >
+                      {team(id)?.shortName || team(id)?.name}
+                    </Text>
+                  </View>
+                ))}
+                <View style={styles.scoreBox}>
+                  <Text style={styles.score}>{m.played ? `${m.homeScore} - ${m.awayScore}` : "v"}</Text>
+                  {m.shootout && <Text style={styles.pens}>{m.shootout.home}-{m.shootout.away} pens</Text>}
+                  {round.tvMatchId === m.id && <Text style={styles.tv}>TV</Text>}
+                </View>
+              </TouchableOpacity>
+            );
+          })}
+          {round.byes?.length > 0 && (
+            <Text style={[styles.dim, { marginTop: 8 }]}>
+              Byes: {round.byes.map((id) => team(id)?.shortName || team(id)?.name).join(", ")}
+            </Text>
+          )}
+        </View>
+
+        <Text style={styles.section}>Prize money per round won</Text>
+        <View style={styles.card}>
+          {ov.rounds.map((r, i) => (
+            <View key={r.index} style={styles.prizeRow}>
+              <Text style={styles.prizeName}>{r.name}</Text>
+              <Text style={styles.prizeVal}>{formatBonus(ov.prizes[i])}</Text>
+            </View>
+          ))}
+        </View>
+
+        <Text style={styles.section}>Roll of honour</Text>
+        <View style={styles.card}>
+          {(state.cupHistory || []).length === 0 && <Text style={styles.dim}>No finals played yet.</Text>}
+          {[...(state.cupHistory || [])].reverse().map((h) => (
+            <View key={h.season} style={styles.prizeRow}>
+              <Text style={styles.prizeName}>Season {h.season}</Text>
+              <Text style={[styles.prizeVal, h.winner === state.playerTeam && { color: theme.colors.gold }]} numberOfLines={1}>
+                🏆 {h.winnerName} {h.score} {h.runnerUpName}
+              </Text>
+            </View>
+          ))}
+        </View>
+      </ScrollView>
+    </View>
+  );
+}
+
+function Header({ insets, navigation, title }) {
+  return (
+    <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+      <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()} testID="cup-back">
+        <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
+      </TouchableOpacity>
+      <Text style={styles.title}>{title}</Text>
+      <View style={{ width: 40 }} />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: theme.colors.primary },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingBottom: 12, backgroundColor: theme.colors.secondary },
+  iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
+  title: { fontSize: 19, fontWeight: "800", color: theme.colors.textPrimary },
+  dim: { fontSize: 11, color: theme.colors.textTertiary },
+  hero: { flexDirection: "row", alignItems: "center", gap: 12, padding: 14, borderRadius: 14, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
+  heroText: { fontSize: 16, fontWeight: "900" },
+  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12, alignItems: "center", backgroundColor: theme.colors.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
+  chipOn: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accentSoft },
+  chipText: { fontSize: 11, fontWeight: "800", color: theme.colors.textSecondary },
+  chipSub: { fontSize: 9, color: theme.colors.textTertiary, marginTop: 1 },
+  card: { padding: 10, borderRadius: 12, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
+  cardHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },
+  cardTitle: { fontSize: 14, fontWeight: "900", color: theme.colors.textPrimary },
+  tie: { flexDirection: "row", alignItems: "center", paddingVertical: 8, paddingHorizontal: 6, borderRadius: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.cardBorder },
+  tieMine: { backgroundColor: theme.colors.accentSoft },
+  side: { flex: 1, flexDirection: "row", alignItems: "center", gap: 6 },
+  teamName: { flex: 1, fontSize: 12, fontWeight: "800", color: theme.colors.textPrimary },
+  scoreBox: { position: "absolute", left: 0, right: 0, alignItems: "center", pointerEvents: "none" },
+  score: { fontSize: 13, fontWeight: "900", color: theme.colors.textPrimary, backgroundColor: theme.colors.surfaceSecondary, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, overflow: "hidden" },
+  pens: { fontSize: 9, fontWeight: "800", color: theme.colors.gold, marginTop: 1 },
+  tv: { fontSize: 8, fontWeight: "900", color: theme.colors.sky },
+  section: { fontSize: 11, fontWeight: "800", letterSpacing: 1, color: theme.colors.textTertiary, textTransform: "uppercase", marginTop: 16, marginBottom: 8 },
+  prizeRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 6, gap: 10 },
+  prizeName: { fontSize: 12, fontWeight: "700", color: theme.colors.textSecondary },
+  prizeVal: { fontSize: 12, fontWeight: "900", color: theme.colors.textPrimary, flexShrink: 1, textAlign: "right" },
+});

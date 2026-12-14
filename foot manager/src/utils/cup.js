@@ -1,0 +1,375 @@
+/**
+ * cup.js — domestic knock-out cup (FA Cup, Copa del Rey, …).
+ *
+ * Every club in the league enters. Weaker clubs play a preliminary round while
+ * the strongest get byes, then the bracket halves each round down to a final.
+ * Ties are single matches stored in `state.matches` with `isCup: true` (they
+ * never touch the league table); a draw goes straight to penalties.
+ *
+ * After each round the draw for the next one is made and posted to the inbox.
+ * Clubs earn prize money for every round they win, and one tie per round is
+ * picked for live TV, which pays a broadcast fee (Local Hero / FM style).
+ */
+import { leagueWealth, formatBonus } from "./objectives";
+import { getSeasonLength } from "./weekFlow";
+
+const CUP_NAMES = {
+  england: "FA Cup",
+  spain: "Copa del Rey",
+  italy: "Coppa Italia",
+  france: "Coupe de France",
+  germany: "DFB-Pokal",
+  usa: "U.S. Open Cup",
+  portugal: "Taça de Portugal",
+  netherlands: "KNVB Cup",
+  scotland: "Scottish Cup",
+};
+
+export function cupName(state) {
+  const country = (state.leagueData?.country || "").toLowerCase();
+  for (const [k, v] of Object.entries(CUP_NAMES)) if (country.includes(k)) return v;
+  const league = state.leagueData?.leagueName || "";
+  if (/premier league|championship|league one|league two/i.test(league)) return "FA Cup";
+  if (/la ?liga/i.test(league)) return "Copa del Rey";
+  if (/serie a|serie b/i.test(league)) return "Coppa Italia";
+  if (/ligue/i.test(league)) return "Coupe de France";
+  if (/bundesliga/i.test(league)) return "DFB-Pokal";
+  if (/mls|major league soccer/i.test(league)) return "U.S. Open Cup";
+  return `${league || "National"} Cup`;
+}
+
+export function roundName(teamsInRound) {
+  if (teamsInRound <= 2) return "Final";
+  if (teamsInRound <= 4) return "Semi-finals";
+  if (teamsInRound <= 8) return "Quarter-finals";
+  return `Round of ${teamsInRound}`;
+}
+
+const strength = (t) => {
+  const top = [...(t?.players || [])].sort((a, b) => b.overall - a.overall).slice(0, 16);
+  return top.reduce((s, p) => s + p.overall, 0) / Math.max(1, top.length);
+};
+
+const shuffle = (arr) => {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+};
+
+/** Prize for winning a tie in round `i` of `R`, scaled to league wealth. */
+export function roundPrize(wealth, i, R) {
+  const depth = (i + 1) / Math.max(1, R);
+  return Math.round((wealth * (0.25 + 3 * depth * depth)) / 10000) * 10000;
+}
+
+export const tvFee = (wealth) => Math.round((wealth * 0.45) / 10000) * 10000;
+export const winnerBonus = (wealth) => Math.round((wealth * 4) / 10000) * 10000;
+
+/** Weeks the rounds are played in, spread across the season. */
+function scheduleWeeks(len, R, fromWeek) {
+  const start = Math.max(2, fromWeek);
+  const end = Math.max(start, len - 2);
+  const weeks = [];
+  for (let i = 0; i < R; i++) {
+    const frac = R === 1 ? 1 : i / (R - 1);
+    let w = Math.round(start + 3 + (end - start - 3) * frac);
+    if (weeks.length && w <= weeks[weeks.length - 1]) w = weeks[weeks.length - 1] + 1;
+    weeks.push(Math.min(len, Math.max(start, w)));
+  }
+  return weeks;
+}
+
+const tieMatch = (cup, r, k, home, away) => ({
+  id: `cup${cup.season}_r${r.index}_${k}`,
+  homeTeam: home,
+  awayTeam: away,
+  homeScore: 0,
+  awayScore: 0,
+  played: false,
+  week: r.week,
+  season: cup.season,
+  events: [],
+  isCup: true,
+  competition: cup.name,
+  round: r.name,
+});
+
+/** Pick the televised tie: the user's tie often, otherwise the biggest clubs. */
+function pickTv(state, ties) {
+  if (!ties.length) return null;
+  const mine = ties.find((t) => t.homeTeam === state.playerTeam || t.awayTeam === state.playerTeam);
+  if (mine && Math.random() < 0.4) return mine.id;
+  const rep = (id) => state.teams.find((t) => t.id === id)?.reputation || strength(state.teams.find((t) => t.id === id));
+  return [...ties].sort((a, b) => rep(b.homeTeam) + rep(b.awayTeam) - (rep(a.homeTeam) + rep(a.awayTeam)))[0].id;
+}
+
+/** A fresh cup for the current season with the first round drawn. */
+export function createCup(state, fromWeek = 1) {
+  const teams = state.teams || [];
+  const n = teams.length;
+  if (n < 4) return null;
+  let size = 1;
+  while (size < n) size *= 2;
+  const R = Math.round(Math.log2(size));
+  const len = getSeasonLength(state);
+  const weeks = scheduleWeeks(len, R, fromWeek);
+  const rounds = weeks.map((week, i) => ({
+    index: i,
+    name: roundName(size / 2 ** i),
+    week,
+    matchIds: [],
+    byes: [],
+    drawn: false,
+    done: false,
+    tvMatchId: null,
+  }));
+  const cup = {
+    season: state.currentSeason,
+    name: cupName(state),
+    rounds,
+    alive: teams.map((t) => t.id),
+    exitedIn: {},
+    winner: null,
+    runnerUp: null,
+  };
+  // First round: the weakest clubs play off so the rest of the bracket is a power of two
+  const ties = n === size ? n / 2 : n - size / 2;
+  const ranked = [...teams].sort((a, b) => strength(b) - strength(a)).map((t) => t.id);
+  const byes = ranked.slice(0, n - ties * 2);
+  const players = shuffle(ranked.slice(n - ties * 2));
+  const r0 = { ...rounds[0], byes, drawn: true, name: byes.length ? "First Round" : rounds[0].name };
+  const matches = [];
+  for (let k = 0; k < ties; k++) matches.push(tieMatch(cup, r0, k, players[2 * k], players[2 * k + 1]));
+  r0.matchIds = matches.map((m) => m.id);
+  r0.tvMatchId = pickTv(state, matches);
+  cup.rounds[0] = r0;
+  return { cup, matches };
+}
+
+export function winnerOf(m) {
+  if (!m?.played) return null;
+  if (m.homeScore > m.awayScore) return m.homeTeam;
+  if (m.awayScore > m.homeScore) return m.awayTeam;
+  if (m.shootout) return m.shootout.home > m.shootout.away ? m.homeTeam : m.awayTeam;
+  return m.homeTeam;
+}
+
+/**
+ * Decide a drawn cup tie on penalties. Each kick scores ~75% of the time,
+ * nudged by the gap in squad quality; sudden death after five each.
+ */
+export function resolveShootout(match, teams) {
+  if (!match?.isCup || match.homeScore !== match.awayScore) return match;
+  if (match.shootout) return match;
+  const gap = (strength(teams.find((t) => t.id === match.homeTeam)) - strength(teams.find((t) => t.id === match.awayTeam))) / 100;
+  const pH = Math.min(0.9, Math.max(0.6, 0.75 + gap));
+  const pA = Math.min(0.9, Math.max(0.6, 0.75 - gap));
+  let h = 0;
+  let a = 0;
+  for (let i = 0; i < 5; i++) {
+    if (Math.random() < pH) h++;
+    if (Math.random() < pA) a++;
+    if (h > a + (5 - i - 1) || a > h + (5 - i - 1)) break;
+  }
+  let guard = 0;
+  while (h === a && guard++ < 20) {
+    const sh = Math.random() < pH;
+    const sa = Math.random() < pA;
+    if (sh) h++;
+    if (sa) a++;
+  }
+  if (h === a) h++;
+  return {
+    ...match,
+    shootout: { home: h, away: a },
+    events: [...(match.events || []), { type: "penalty_shootout", minute: 120, team: h > a ? match.homeTeam : match.awayTeam, home: h, away: a }],
+  };
+}
+
+/** "2-1" / "1-1 (5-4 pens)" from the winner's side. */
+export function winnerFirstScore(m, winnerId) {
+  const homeWon = winnerId === m.homeTeam;
+  const a = homeWon ? m.homeScore : m.awayScore;
+  const b = homeWon ? m.awayScore : m.homeScore;
+  const pens = m.shootout ? ` (${homeWon ? m.shootout.home : m.shootout.away}-${homeWon ? m.shootout.away : m.shootout.home} pens)` : "";
+  return `${a}-${b}${pens}`;
+}
+
+export function cupMatchLabel(m) {
+  if (!m?.isCup) return null;
+  return `${m.competition || "Cup"} · ${m.round || ""}`.trim();
+}
+
+const mail = (state, id, subject, body, extra = {}) => ({
+  id,
+  subject,
+  body,
+  type: "cup",
+  read: false,
+  week: state.currentWeek,
+  season: state.currentSeason,
+  timestamp: Date.now(),
+  ...extra,
+});
+
+function pay(state, amount, description) {
+  if (!amount) return state;
+  const teams = state.teams.map((t) => (t.id === state.playerTeam ? { ...t, budget: (t.budget || 0) + amount } : t));
+  const balance = teams.find((t) => t.id === state.playerTeam)?.budget || 0;
+  return {
+    ...state,
+    teams,
+    finances: [
+      { id: `fin_cup_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, type: "bonus", description, amount, balance, week: state.currentWeek, season: state.currentSeason, timestamp: Date.now() },
+      ...(state.finances || []),
+    ].slice(0, 400),
+  };
+}
+
+/**
+ * Make sure this season's cup exists; settle completed rounds, pay prizes,
+ * and draw the next round. Idempotent — safe to call after every week.
+ */
+export function progressCup(state) {
+  if (!state?.playerTeam || !(state.teams || []).length) return state;
+  let s = state;
+  if (!s.cup || s.cup.season !== s.currentSeason) {
+    const created = createCup(s, s.currentWeek);
+    if (!created) return s;
+    const { cup, matches } = created;
+    s = { ...s, cup, matches: [...s.matches.filter((m) => !(m.isCup && m.season === s.currentSeason)), ...matches] };
+    const r0 = cup.rounds[0];
+    const mine = matches.find((m) => m.homeTeam === s.playerTeam || m.awayTeam === s.playerTeam);
+    const opp = mine && s.teams.find((t) => t.id === (mine.homeTeam === s.playerTeam ? mine.awayTeam : mine.homeTeam));
+    s = {
+      ...s,
+      mailbox: [
+        mail(
+          s,
+          `mail_cupdraw_${cup.season}_0`,
+          `${cup.name} draw — ${r0.name}`,
+          mine
+            ? `You've been drawn ${mine.homeTeam === s.playerTeam ? "at home to" : "away to"} ${opp?.name} in the ${r0.name} (week ${r0.week}).${r0.tvMatchId === mine.id ? " The tie has been picked for live TV!" : ""}`
+            : `Your club has a bye into the ${cup.rounds[1]?.name || "next round"} as one of the seeded sides. ${r0.matchIds.length} ties will be played in week ${r0.week}.`,
+        ),
+        ...(s.mailbox || []),
+      ],
+    };
+  }
+
+  const wealth = leagueWealth(s.teams);
+  let cup = s.cup;
+  const R = cup.rounds.length;
+  for (let guard = 0; guard < R; guard++) {
+    const ri = cup.rounds.findIndex((r) => r.drawn && !r.done);
+    if (ri < 0) break;
+    const r = cup.rounds[ri];
+    const ms = r.matchIds.map((id) => s.matches.find((m) => m.id === id)).filter(Boolean);
+    if (ms.length !== r.matchIds.length || ms.some((m) => !m.played)) break;
+
+    const winners = [];
+    const exitedIn = { ...cup.exitedIn };
+    const notes = [];
+    for (const m of ms) {
+      const w = winnerOf(m);
+      const l = w === m.homeTeam ? m.awayTeam : m.homeTeam;
+      winners.push(w);
+      exitedIn[l] = ri;
+      const userIn = m.homeTeam === s.playerTeam || m.awayTeam === s.playerTeam;
+      if (userIn) {
+        if (r.tvMatchId === m.id) {
+          const fee = tvFee(wealth);
+          s = pay(s, fee, `${cup.name} TV fee (${r.name})`);
+          notes.push(`TV broadcast fee: +${formatBonus(fee)}.`);
+        }
+        const oppName = s.teams.find((t) => t.id === (m.homeTeam === s.playerTeam ? m.awayTeam : m.homeTeam))?.name;
+        const score = winnerFirstScore(m, w);
+        if (w === s.playerTeam) {
+          const prize = roundPrize(wealth, ri, R);
+          s = pay(s, prize, `${cup.name} ${r.name} prize money`);
+          notes.unshift(`${ri === R - 1 ? "We've won the" : "Through!"} ${ri === R - 1 ? cup.name + "!" : `We beat ${oppName} ${score} in the ${r.name}.`} Prize money: +${formatBonus(prize)}.`);
+        } else {
+          notes.unshift(`Knocked out of the ${cup.name} by ${oppName} (${score}) in the ${r.name}.`);
+        }
+      }
+    }
+    const alive = [...(r.byes || []), ...winners];
+    const rounds = cup.rounds.map((x) => (x.index === ri ? { ...x, done: true } : x));
+    cup = { ...cup, rounds, alive, exitedIn };
+
+    if (ri === R - 1) {
+      const fin = ms[0];
+      const champ = winners[0];
+      const runner = fin ? (champ === fin.homeTeam ? fin.awayTeam : fin.homeTeam) : null;
+      cup = { ...cup, winner: champ, runnerUp: runner };
+      const champName = s.teams.find((t) => t.id === champ)?.name || "Unknown";
+      if (champ === s.playerTeam) {
+        const bonus = winnerBonus(wealth);
+        s = pay(s, bonus, `${cup.name} winners' bonus`);
+        notes.push(`Winners' bonus from the board: +${formatBonus(bonus)}.`);
+        s = {
+          ...s,
+          managerTrust: Math.min(100, (s.managerTrust ?? 65) + 12),
+          teams: s.teams.map((t) => (t.id === champ ? { ...t, trophies: [...(t.trophies || []), { season: cup.season, name: cup.name }] } : t)),
+        };
+      }
+      s = {
+        ...s,
+        cupHistory: [...(s.cupHistory || []).filter((h) => h.season !== cup.season), { season: cup.season, name: cup.name, winner: champ, winnerName: champName, runnerUp: runner, runnerUpName: s.teams.find((t) => t.id === runner)?.name, score: fin ? winnerFirstScore(fin, champ) : "" }].slice(-30),
+        mailbox: [
+          mail(s, `mail_cupfinal_${cup.season}`, `${champName} win the ${cup.name}!`, `${notes.length ? notes.join(" ") + "\n\n" : ""}${champName} lifted the ${cup.name} after beating ${s.teams.find((t) => t.id === runner)?.name} ${fin ? winnerFirstScore(fin, champ) : ""} in the final.`),
+          ...(s.mailbox || []),
+        ],
+      };
+      break;
+    }
+
+    // Draw the next round
+    const next = cup.rounds[ri + 1];
+    const drawn = shuffle(alive);
+    const nextRound = { ...next, drawn: true, matchIds: [], byes: [] };
+    const newMatches = [];
+    for (let k = 0; k + 1 < drawn.length; k += 2) newMatches.push(tieMatch(cup, nextRound, k / 2, drawn[k], drawn[k + 1]));
+    if (drawn.length % 2 === 1) nextRound.byes = [drawn[drawn.length - 1]];
+    nextRound.matchIds = newMatches.map((m) => m.id);
+    nextRound.tvMatchId = pickTv(s, newMatches);
+    cup = { ...cup, rounds: cup.rounds.map((x) => (x.index === ri + 1 ? nextRound : x)) };
+    s = { ...s, matches: [...s.matches, ...newMatches] };
+
+    const mine = newMatches.find((m) => m.homeTeam === s.playerTeam || m.awayTeam === s.playerTeam);
+    if (mine || notes.length) {
+      const opp = mine && s.teams.find((t) => t.id === (mine.homeTeam === s.playerTeam ? mine.awayTeam : mine.homeTeam));
+      const drawText = mine
+        ? `${nextRound.name} draw: ${mine.homeTeam === s.playerTeam ? "home to" : "away at"} ${opp?.name} in week ${nextRound.week}.${nextRound.tvMatchId === mine.id ? " The tie will be shown live on TV (broadcast fee on the day)." : ""}`
+        : "";
+      s = {
+        ...s,
+        mailbox: [mail(s, `mail_cupdraw_${cup.season}_${ri + 1}`, `${cup.name} — ${mine ? `${nextRound.name} draw` : r.name}`, [notes.join(" "), drawText].filter(Boolean).join("\n\n")), ...(s.mailbox || [])],
+      };
+    }
+  }
+  return { ...s, cup };
+}
+
+/** For UI: rounds with their ties resolved against state.matches. */
+export function cupOverview(state) {
+  const cup = state.cup;
+  if (!cup) return null;
+  const byId = new Map((state.matches || []).filter((m) => m.isCup).map((m) => [m.id, m]));
+  const rounds = cup.rounds.map((r) => ({ ...r, ties: r.matchIds.map((id) => byId.get(id)).filter(Boolean) }));
+  const userAlive = cup.alive.includes(state.playerTeam) && !(state.playerTeam in cup.exitedIn);
+  const userExit = cup.exitedIn[state.playerTeam];
+  const wealth = leagueWealth(state.teams || []);
+  return {
+    ...cup,
+    rounds,
+    userAlive: cup.winner ? cup.winner === state.playerTeam : userAlive,
+    userExitRound: userExit != null ? cup.rounds[userExit]?.name : null,
+    prizes: cup.rounds.map((r, i) => roundPrize(wealth, i, cup.rounds.length)),
+    tvFee: tvFee(wealth),
+    winnerBonus: winnerBonus(wealth),
+  };
+}

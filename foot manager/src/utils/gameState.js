@@ -1,0 +1,3264 @@
+// Game data models and initial state
+
+import {
+  FACILITY_DEFS,
+  STAFF_ROLES,
+  SPONSOR_TYPES,
+  createDefaultFacilities,
+  getFacilityUpgradeCost,
+  getFacilityLevel,
+  generateStaffMarket,
+  generateSponsorOffer,
+  computeWeeklyIncome,
+  computeWeeklyCosts,
+  rollRandomEvent,
+  getCompetitionForPosition,
+  getCompetitionPrize,
+  createDefaultStadium,
+  getStandUpgradeCost,
+  getStandSeats,
+  getStadiumCapacity,
+  STADIUM_STANDS,
+  SEAT_TIERS,
+  ROOF_OPTIONS,
+  FLOODLIGHT_OPTIONS,
+  PITCH_OPTIONS,
+} from "./clubSystems";
+import { generateAcademyPlayers } from "./academy";
+import { finalizeMatchday, simulateRestOfWeek } from "../engine/matchdayFinalizer";
+import { applyWeeklyTraining, defaultTraining } from "./training";
+import { generateSeasonObjectives } from "./objectives";
+import { closeSeason } from "./seasonClose";
+import { defaultTicketing } from "./ticketing";
+import { progressCup } from "./cup";
+import { checkJobSecurity, appealBoard, takeJob } from "./jobSecurity";
+import { weeklyDynamics, playerTalk, applyPressConference, fanSentiment } from "./dynamics";
+import { clubActions, isClubAction, clubReducer, clubHooks } from "./clubReducer";
+import { buildWorld, advanceWorld, planRollover, applyRollover, generatedSquadRows, squadRating, tierDestinations, findTierForTeams } from "./world";
+import { fictionalizeTeamRow, fictionalizePlayerRow } from "./fictional";
+import { getSeasonLength } from "./weekFlow";
+
+// Only these stat types are read back from a player's per-match game log.
+// High-volume types (every pass, dribble, sprint…) are still counted in the
+// season aggregates but not logged individually — logging them made a single
+// season's save ~40 MB, far beyond AsyncStorage/localStorage limits.
+export const GAME_LOG_TYPES = new Set([
+  "goal",
+  "assist",
+  "save",
+  "yellow_card",
+  "red_card",
+  "minutes_played",
+  "match_rating",
+  "successful_tackle",
+  "interception",
+  "appearance",
+  "substitute_appearance",
+  "substitution_off",
+  "clean_sheet",
+  "goals_conceded",
+  "captain_game",
+]);
+
+/** Strip non-logged entries from an existing save (migration for old saves). */
+export const compactTeamsStats = (teams) =>
+  (teams || []).map((t) => ({
+    ...t,
+    players: (t.players || []).map((p) => {
+      if (!p.statistics) return p;
+      const stats = {};
+      let changed = false;
+      for (const [season, st] of Object.entries(p.statistics)) {
+        if (st?.matches?.length) {
+          const kept = st.matches.filter((e) => GAME_LOG_TYPES.has(e.statType));
+          if (kept.length !== st.matches.length) changed = true;
+          stats[season] = { ...st, matches: kept };
+        } else stats[season] = st;
+      }
+      return changed ? { ...p, statistics: stats } : p;
+    }),
+  }));
+
+const ordinalSuffix = (n) => {
+  const s = ["th", "st", "nd", "rd"];
+  const v = n % 100;
+  return s[(v - 20) % 10] || s[v] || s[0];
+};
+
+// Player attributes
+export const createPlayer = (overrides = {}) => ({
+  id: Math.random().toString(36).substr(2, 9),
+  name: "",
+  position: "GK", // GK, DEF, MID, FWD
+  age: 18,
+  overall: 50,
+  pace: 50,
+  shooting: 50,
+  passing: 50,
+  defending: 50,
+  dribbling: 50,
+  physical: 50,
+  value: 100000,
+  wage: 5000,
+  contract: 1, // years remaining
+  morale: 75,
+  fitness: 100,
+  suspended: 0, // Games remaining in suspension (0 = not suspended)
+  suspensionAge: 0, // Games ago when the suspension was issued (0 = this game, 1 = last game, etc.)
+  injured: 0, // Games remaining injured (0 = not injured) - for future injury system
+  yellowCardAccumulation: 0, // Yellow cards across multiple games (reset periodically)
+  teamHistory: [], // Array of { teamId, teamName, startSeason, startWeek, endSeason?, endWeek? }
+  ...overrides,
+});
+
+// Team structure
+export const createTeam = (overrides = {}) => ({
+  id: Math.random().toString(36).substr(2, 9),
+  name: "",
+  displayName: "", // API display name (e.g. "Arsenal")
+  shortName: "", // API short name (e.g. "ARS")
+  symbolicName: "", // API symbolic name
+  teamColor: "", // Primary color hex
+  teamAwayColor: "", // Away color hex
+  teamLogoUrl: "", // Logo image URL
+  players: [],
+  formation: "4-4-2",
+  budget: 10000000,
+  reputation: 50,
+  // Tactics settings
+  autoSub: true,
+  intensity: 50, // 0-100, affects stamina drain
+  mentality: "neutral", // 'offensive', 'neutral', 'defensive'
+  captain: null,
+  penaltyTaker: null,
+  // Lineup settings
+  savedLineup: null, // {formation, starting11: [playerId], substitutes: [playerId]}
+  cornerTaker: null,
+  freeKickTaker: null,
+  ...overrides,
+});
+
+// Match structure
+export const createMatch = (overrides = {}) => ({
+  id: Math.random().toString(36).substr(2, 9),
+  homeTeam: null,
+  awayTeam: null,
+  homeScore: 0,
+  awayScore: 0,
+  played: false,
+  week: 1,
+  season: 1,
+  events: [],
+  ...overrides,
+});
+
+// Convert a database player row into the game's internal player format
+export const convertDbPlayerToGamePlayer = (dbPlayer) => {
+  return createPlayer({
+    id: String(dbPlayer.player_id),
+    name: dbPlayer.short_name || dbPlayer.long_name || "Unknown",
+    fullName: dbPlayer.long_name || "",
+    position: dbPlayer.position || "MID", // Already mapped in buildDatabase.js: GK, DEF, MID, FWD
+    originalPositions: dbPlayer.original_positions || "",
+    age: dbPlayer.age || 25,
+    overall: dbPlayer.overall || 50,
+    potential: dbPlayer.potential || dbPlayer.overall || 50,
+    pace: dbPlayer.pace || 50,
+    shooting: dbPlayer.shooting || 50,
+    passing: dbPlayer.passing || 50,
+    defending: dbPlayer.defending || 50,
+    dribbling: dbPlayer.dribbling || 50,
+    physical: dbPlayer.physic || 50,
+    value: dbPlayer.value_eur || 100000,
+    wage: dbPlayer.wage_eur || 5000,
+    contract: 1 + Math.floor(Math.random() * 4),
+    nationality: dbPlayer.nationality || "",
+    preferredFoot: dbPlayer.preferred_foot || "Right",
+    heightCm: dbPlayer.height_cm || 180,
+    weightKg: dbPlayer.weight_kg || 75,
+    skillMoves: dbPlayer.skill_moves || 2,
+    weakFoot: dbPlayer.weak_foot || 3,
+    internationalReputation: dbPlayer.international_reputation || 1,
+    workRate: dbPlayer.work_rate || "",
+    playerFaceUrl: dbPlayer.player_face_url || "",
+    playerTags: dbPlayer.player_tags || "",
+    playerTraits: dbPlayer.player_traits || "",
+    positionRatings: (() => {
+      try {
+        return dbPlayer.position_ratings
+          ? JSON.parse(dbPlayer.position_ratings)
+          : {};
+      } catch {
+        return {};
+      }
+    })(),
+    jerseyNumber: dbPlayer.jersey_number || 0,
+    teamId: dbPlayer.team_id,
+    teamName: dbPlayer.team_name || "",
+    leagueId: dbPlayer.league_id,
+    leagueName: dbPlayer.league_name || "",
+    // Detailed sub-attributes for richer displays
+    detailedAttrs: {
+      attacking_crossing: dbPlayer.attacking_crossing || 0,
+      attacking_finishing: dbPlayer.attacking_finishing || 0,
+      attacking_heading_accuracy: dbPlayer.attacking_heading_accuracy || 0,
+      attacking_short_passing: dbPlayer.attacking_short_passing || 0,
+      attacking_volleys: dbPlayer.attacking_volleys || 0,
+      skill_dribbling: dbPlayer.skill_dribbling || 0,
+      skill_curve: dbPlayer.skill_curve || 0,
+      skill_fk_accuracy: dbPlayer.skill_fk_accuracy || 0,
+      skill_long_passing: dbPlayer.skill_long_passing || 0,
+      skill_ball_control: dbPlayer.skill_ball_control || 0,
+      movement_acceleration: dbPlayer.movement_acceleration || 0,
+      movement_sprint_speed: dbPlayer.movement_sprint_speed || 0,
+      movement_agility: dbPlayer.movement_agility || 0,
+      movement_reactions: dbPlayer.movement_reactions || 0,
+      movement_balance: dbPlayer.movement_balance || 0,
+      power_shot_power: dbPlayer.power_shot_power || 0,
+      power_jumping: dbPlayer.power_jumping || 0,
+      power_stamina: dbPlayer.power_stamina || 0,
+      power_strength: dbPlayer.power_strength || 0,
+      power_long_shots: dbPlayer.power_long_shots || 0,
+      mentality_aggression: dbPlayer.mentality_aggression || 0,
+      mentality_interceptions: dbPlayer.mentality_interceptions || 0,
+      mentality_positioning: dbPlayer.mentality_positioning || 0,
+      mentality_vision: dbPlayer.mentality_vision || 0,
+      mentality_penalties: dbPlayer.mentality_penalties || 0,
+      mentality_composure: dbPlayer.mentality_composure || 0,
+      defending_marking_awareness: dbPlayer.defending_marking_awareness || 0,
+      defending_standing_tackle: dbPlayer.defending_standing_tackle || 0,
+      defending_sliding_tackle: dbPlayer.defending_sliding_tackle || 0,
+      goalkeeping_diving: dbPlayer.goalkeeping_diving || 0,
+      goalkeeping_handling: dbPlayer.goalkeeping_handling || 0,
+      goalkeeping_kicking: dbPlayer.goalkeeping_kicking || 0,
+      goalkeeping_positioning: dbPlayer.goalkeeping_positioning || 0,
+      goalkeeping_reflexes: dbPlayer.goalkeeping_reflexes || 0,
+    },
+    teamHistory: [
+      {
+        teamId: String(dbPlayer.team_id),
+        teamName: dbPlayer.team_name || "Unknown",
+        startSeason: 1,
+        startWeek: 1,
+      },
+    ],
+  });
+};
+
+/** Full team for a club joining the manager's league (promotion/relegation). */
+export function buildIncomingTeam(c, playerRows, realNames, meta = {}) {
+  const row = {
+    team_id: c.dbId ?? c.id,
+    team_name: c.name,
+    display_name: c.name,
+    short_name: c.short,
+    team_color: c.color,
+    team_away_color: c.away,
+    team_logo_url: c.logo,
+    avg_overall: (c.rating || 63.5) - 1.5,
+    generated: c.generated,
+    nationality: c.nationality,
+    league_id: meta.key,
+    league_name: meta.name,
+  };
+  let rows = playerRows.filter((p) => String(p.team_id) === String(c.id));
+  if (!rows.length) rows = generatedSquadRows(row, c.nationality);
+  else if (!realNames) rows = rows.map((p) => fictionalizePlayerRow(p, { [String(c.id)]: c.name }));
+  const players = rows.map((p) => {
+    const pl = convertDbPlayerToGamePlayer({ ...p, team_name: c.name });
+    pl.teamId = c.id;
+    pl.teamHistory = [{ ...pl.teamHistory[0], teamId: c.id, teamName: c.name, teamColor: c.color, teamLogoUrl: c.logo }];
+    return pl;
+  });
+  return createTeam({
+    id: String(c.id),
+    name: c.name,
+    displayName: c.name,
+    shortName: c.short || "",
+    teamColor: c.color || "",
+    teamAwayColor: c.away || "",
+    teamLogoUrl: c.logo || "",
+    players,
+    budget: Math.max(5000000, Math.round(row.avg_overall * 200000)),
+    reputation: Math.min(99, Math.max(30, Math.round(row.avg_overall * 1.1))),
+  });
+}
+
+// Generate realistic player names
+const firstNames = [
+  "James",
+  "Robert",
+  "John",
+  "Michael",
+  "David",
+  "William",
+  "Richard",
+  "Joseph",
+  "Thomas",
+  "Christopher",
+  "Charles",
+  "Daniel",
+  "Matthew",
+  "Anthony",
+  "Mark",
+  "Donald",
+  "Steven",
+  "Paul",
+  "Andrew",
+  "Joshua",
+  "Kenneth",
+  "Kevin",
+  "Brian",
+  "George",
+  "Timothy",
+  "Ronald",
+  "Edward",
+  "Jason",
+  "Jeffrey",
+  "Ryan",
+  "Jacob",
+];
+
+const lastNames = [
+  "Smith",
+  "Johnson",
+  "Williams",
+  "Brown",
+  "Jones",
+  "Garcia",
+  "Miller",
+  "Davis",
+  "Rodriguez",
+  "Martinez",
+  "Hernandez",
+  "Lopez",
+  "Gonzalez",
+  "Wilson",
+  "Anderson",
+  "Thomas",
+  "Taylor",
+  "Moore",
+  "Jackson",
+  "Martin",
+  "Lee",
+  "Perez",
+  "Thompson",
+  "White",
+  "Harris",
+  "Sanchez",
+  "Clark",
+  "Ramirez",
+  "Lewis",
+  "Robinson",
+  "Walker",
+];
+
+export const generateRandomName = () => {
+  const firstName = firstNames[Math.floor(Math.random() * firstNames.length)];
+  const lastName = lastNames[Math.floor(Math.random() * lastNames.length)];
+  return `${firstName} ${lastName}`;
+};
+
+// Generate random player based on position
+export const generateRandomPlayer = (
+  position = "MID",
+  overallRange = [50, 80],
+) => {
+  const age = 18 + Math.floor(Math.random() * 17); // 18-35
+  const overall =
+    overallRange[0] +
+    Math.floor(Math.random() * (overallRange[1] - overallRange[0]));
+
+  let attributes = {
+    pace: overall + Math.floor(Math.random() * 21) - 10,
+    shooting: overall + Math.floor(Math.random() * 21) - 10,
+    passing: overall + Math.floor(Math.random() * 21) - 10,
+    defending: overall + Math.floor(Math.random() * 21) - 10,
+    dribbling: overall + Math.floor(Math.random() * 21) - 10,
+    physical: overall + Math.floor(Math.random() * 21) - 10,
+  };
+
+  // Adjust attributes based on position
+  switch (position) {
+    case "GK":
+      attributes = {
+        ...attributes,
+        shooting: Math.max(20, attributes.shooting - 30),
+        defending: Math.min(99, attributes.defending + 20),
+        pace: Math.max(30, attributes.pace - 20),
+      };
+      break;
+    case "DEF":
+      attributes = {
+        ...attributes,
+        defending: Math.min(99, attributes.defending + 15),
+        physical: Math.min(99, attributes.physical + 10),
+        shooting: Math.max(20, attributes.shooting - 20),
+      };
+      break;
+    case "MID":
+      attributes = {
+        ...attributes,
+        passing: Math.min(99, attributes.passing + 15),
+        dribbling: Math.min(99, attributes.dribbling + 10),
+      };
+      break;
+    case "FWD":
+      attributes = {
+        ...attributes,
+        shooting: Math.min(99, attributes.shooting + 15),
+        pace: Math.min(99, attributes.pace + 10),
+        defending: Math.max(20, attributes.defending - 20),
+      };
+      break;
+  }
+
+  // Ensure attributes are within bounds
+  Object.keys(attributes).forEach((key) => {
+    attributes[key] = Math.max(20, Math.min(99, attributes[key]));
+  });
+
+  const value = Math.floor(
+    overall * 50000 + age * 10000 + Math.random() * 500000,
+  );
+
+  return createPlayer({
+    name: generateRandomName(),
+    position,
+    age,
+    overall,
+    ...attributes,
+    value,
+    wage: Math.floor(value * 0.1),
+    contract: 1 + Math.floor(Math.random() * 4), // 1-4 years
+  });
+};
+
+// Generate a complete team
+export const generateTeam = (teamName, budget = 10000000) => {
+  const players = [
+    // Goalkeepers (2)
+    generateRandomPlayer("GK", [60, 85]),
+    generateRandomPlayer("GK", [50, 70]),
+
+    // Defenders (8)
+    ...Array(8)
+      .fill()
+      .map(() => generateRandomPlayer("DEF", [55, 80])),
+
+    // Midfielders (8)
+    ...Array(8)
+      .fill()
+      .map(() => generateRandomPlayer("MID", [55, 80])),
+
+    // Forwards (6)
+    ...Array(6)
+      .fill()
+      .map(() => generateRandomPlayer("FWD", [55, 80])),
+  ];
+
+  return createTeam({
+    name: teamName,
+    players,
+    budget,
+    reputation: 50 + Math.floor(Math.random() * 30),
+  });
+};
+
+// Team names for the league
+export const teamNames = [
+  "Manchester United",
+  "Arsenal",
+  "Chelsea",
+  "Liverpool",
+  "Manchester City",
+  "Tottenham",
+  "Newcastle",
+  "Brighton",
+  "West Ham",
+  "Aston Villa",
+  "Crystal Palace",
+  "Fulham",
+  "Wolves",
+  "Everton",
+  "Brentford",
+  "Nottingham Forest",
+  "Bournemouth",
+  "Sheffield United",
+  "Burnley",
+  "Luton Town",
+];
+
+// Initial game state
+export const initialGameState = {
+  currentSeason: 1,
+  currentWeek: 1,
+  playerTeam: null,
+  teams: [],
+  matches: [],
+  league: [],
+  initialized: false,
+  managerTrust: 100, // Manager trust level (0-100)
+  trustChange: 0, // Recent trust change for display
+  previousRanking: null, // For rank change tracking
+  rankingChange: 0, // Recent ranking change for display
+  transferHistory: [], // Track all transfer activity
+  totw: null, // { week, formation, entries: [{ playerId, teamId, teamName, position, rating, matchId }] }
+  mailbox: [], // Array of { id, subject, body, type, read, timestamp, actions?, week, season }
+  finances: [], // Array of { id, type, description, amount, balance, week, season, timestamp }
+  loanedPlayers: [], // Array of { playerId, playerName, position, overall, listedWeek, listedSeason, offers, active, onLoan?, loanedTo?, ... }
+  // ── Club systems ──
+  facilities: null, // { stadium: { level }, trainingGround: { level }, ... }
+  stadium: null, // { stands, seatTier, roof, floodlights, pitch, colours, pattern }
+  staff: {}, // { headCoach: { id, name, rating, wage, contract }, ... }
+  staffMarket: [], // Available staff candidates
+  sponsors: [], // Signed sponsorship deals
+  sponsorOffers: [], // Pending offers to accept
+  pendingEvent: null, // Random event awaiting a decision
+  eventHistory: [], // Resolved events
+  weeklyReport: null, // Last week's income/cost breakdown
+  seasonHistory: [], // [{ season, position, points, competition }]
+  training: null, // { focus, intensity }
+  lastMatchSummary: null,
+};
+
+// Game actions
+export const gameActions = {
+  INITIALIZE_GAME: "INITIALIZE_GAME",
+  INITIALIZE_GAME_WITH_DATA: "INITIALIZE_GAME_WITH_DATA",
+  SELECT_TEAM: "SELECT_TEAM",
+  SIMULATE_MATCH: "SIMULATE_MATCH",
+  ADVANCE_WEEK: "ADVANCE_WEEK",
+  ADVANCE_SEASON: "ADVANCE_SEASON",
+  TRANSFER_PLAYER: "TRANSFER_PLAYER",
+  UPDATE_TACTICS: "UPDATE_TACTICS",
+  UPDATE_FORMATION: "UPDATE_FORMATION",
+  UPDATE_LINEUP: "UPDATE_LINEUP",
+  UPDATE_TEAM_BUDGET: "UPDATE_TEAM_BUDGET",
+  UPDATE_PLAYER_STATS: "UPDATE_PLAYER_STATS",
+  BATCH_UPDATE_PLAYER_STATS: "BATCH_UPDATE_PLAYER_STATS",
+  UPDATE_MATCHES_AND_LEAGUE: "UPDATE_MATCHES_AND_LEAGUE",
+  UPDATE_TRUST: "UPDATE_TRUST",
+  UPDATE_RANKING_CHANGE: "UPDATE_RANKING_CHANGE",
+  ADD_SUSPENSION: "ADD_SUSPENSION",
+  REDUCE_SUSPENSIONS: "REDUCE_SUSPENSIONS",
+  APPLY_INJURIES: "APPLY_INJURIES",
+  REDUCE_INJURIES: "REDUCE_INJURIES",
+  AGE_PLAYERS: "AGE_PLAYERS",
+  UPDATE_STAMINA: "UPDATE_STAMINA",
+  BATCH_UPDATE_STAMINA: "BATCH_UPDATE_STAMINA",
+  LOAD_GAME: "LOAD_GAME",
+  ADD_CUP_MATCHES: "ADD_CUP_MATCHES",
+  SET_TOTW: "SET_TOTW",
+  ADD_MAIL: "ADD_MAIL",
+  MARK_MAIL_READ: "MARK_MAIL_READ",
+  MARK_ALL_MAIL_READ: "MARK_ALL_MAIL_READ",
+  ANSWER_MAIL: "ANSWER_MAIL",
+  ADD_FINANCE: "ADD_FINANCE",
+  UPDATE_TEAM_PLAYERS: "UPDATE_TEAM_PLAYERS",
+  UPDATE_ALL_TEAMS: "UPDATE_ALL_TEAMS",
+  ADD_TRANSFER_HISTORY: "ADD_TRANSFER_HISTORY",
+  ADD_LOAN_LISTING: "ADD_LOAN_LISTING",
+  ACCEPT_LOAN_OFFER: "ACCEPT_LOAN_OFFER",
+  UPDATE_ACADEMY: "UPDATE_ACADEMY",
+  // ── Club systems ──
+  UPGRADE_FACILITY: "UPGRADE_FACILITY",
+  UPGRADE_STAND: "UPGRADE_STAND",
+  SET_STADIUM_OPTION: "SET_STADIUM_OPTION",
+  SET_STADIUM_COSMETIC: "SET_STADIUM_COSMETIC",
+  HIRE_STAFF: "HIRE_STAFF",
+  FIRE_STAFF: "FIRE_STAFF",
+  REFRESH_STAFF_MARKET: "REFRESH_STAFF_MARKET",
+  SIGN_SPONSOR: "SIGN_SPONSOR",
+  REFRESH_SPONSOR_OFFERS: "REFRESH_SPONSOR_OFFERS",
+  SET_PENDING_EVENT: "SET_PENDING_EVENT",
+  RESOLVE_EVENT: "RESOLVE_EVENT",
+  APPLY_WEEKLY_FINANCES: "APPLY_WEEKLY_FINANCES",
+  RECORD_SEASON_HISTORY: "RECORD_SEASON_HISTORY",
+  FINALIZE_MATCHDAY: "FINALIZE_MATCHDAY",
+  SET_TRAINING: "SET_TRAINING",
+  SWAP_OBJECTIVE: "SWAP_OBJECTIVE",
+  SET_TICKETING: "SET_TICKETING",
+  PLAYER_TALK: "PLAYER_TALK",
+  PRESS_CONFERENCE: "PRESS_CONFERENCE",
+  DISMISS_TALK: "DISMISS_TALK",
+  TAKE_JOB: "TAKE_JOB",
+  APPEAL_BOARD: "APPEAL_BOARD",
+  INIT_WORLD: "INIT_WORLD",
+  ...clubActions,
+};
+
+// Game reducer (core); `gameReducer` below wraps it with season/week hooks
+const coreReducer = (state, action) => {
+  switch (action.type) {
+    case gameActions.PLAYER_TALK: {
+      const { playerId, talkId } = action.payload || {};
+      const r = playerTalk(state, playerId, talkId);
+      return { ...r.state, dynamics: { ...r.state.dynamics, lastTalk: { playerId, talkId, reaction: r.reaction, delta: r.delta, at: Date.now() } } };
+    }
+    case gameActions.APPEAL_BOARD:
+      return appealBoard(state);
+    case gameActions.TAKE_JOB: {
+      const next = takeJob(state, action.payload?.teamId);
+      return next === state ? state : { ...next, seasonObjectives: generateSeasonObjectives(next) };
+    }
+    case gameActions.DISMISS_TALK:
+      return state.dynamics ? { ...state, dynamics: { ...state.dynamics, lastTalk: null } } : state;
+    case gameActions.PRESS_CONFERENCE: {
+      const { matchId, answers, underdog } = action.payload || {};
+      const m = state.matches.find((x) => x.id === matchId);
+      if (!m) return state;
+      const r = applyPressConference(state, m, answers || [], underdog);
+      return { ...r.state, dynamics: { ...r.state.dynamics, pressSummary: r.summary } };
+    }
+
+    case gameActions.INITIALIZE_GAME: {
+      const teams = teamNames.map((name) => generateTeam(name));
+      const matches = generateSeasonFixtures(teams);
+      return {
+        ...initialGameState,
+        teams,
+        matches,
+        league: teams.map((team) => ({
+          teamId: team.id,
+          name: team.name,
+          played: 0,
+          won: 0,
+          drawn: 0,
+          lost: 0,
+          goalsFor: 0,
+          goalsAgainst: 0,
+          goalDifference: 0,
+          points: 0,
+        })),
+        initialized: true,
+      };
+    }
+
+    case gameActions.INITIALIZE_GAME_WITH_DATA: {
+      const { selectedLeague, customTeamOverride, worldTeams } = action.payload;
+      let { selectedTeam, dbTeams, dbPlayers } = action.payload;
+      const realNames = action.payload.realNames !== false;
+      const customId = customTeamOverride?.teamId != null ? String(customTeamOverride.teamId) : null;
+
+      // Clubs the database doesn't cover get deterministic generated squads
+      dbPlayers = [...dbPlayers];
+      dbTeams.forEach((t) => {
+        if (t.generated && String(t.team_id) !== customId && !dbPlayers.some((p) => String(p.team_id) === String(t.team_id))) {
+          dbPlayers.push(...generatedSquadRows(t, t.nationality));
+        }
+      });
+      // Unlicensed mode: look-alike names, generated crests
+      if (!realNames) {
+        dbTeams = dbTeams.map((t) => (String(t.team_id) === customId || t.isCustom ? t : fictionalizeTeamRow(t)));
+        const names = Object.fromEntries(dbTeams.map((t) => [String(t.team_id), t.display_name || t.team_name]));
+        dbPlayers = dbPlayers.map((p) => (String(p.team_id) === customId ? p : fictionalizePlayerRow(p, names)));
+        if (String(selectedTeam.team_id) !== customId && !selectedTeam.isCustom) selectedTeam = fictionalizeTeamRow(selectedTeam);
+      }
+
+      // Convert database teams into the game's team format
+      const realTeams = dbTeams.map((dbTeam) => {
+        const teamPlayers = dbPlayers
+          .filter((p) => String(p.team_id) === String(dbTeam.team_id))
+          .map((dbPlayer) => convertDbPlayerToGamePlayer(dbPlayer));
+
+        return createTeam({
+          id: String(dbTeam.team_id), // Use real team_id as the string ID
+          name: dbTeam.display_name || dbTeam.team_name,
+          displayName: dbTeam.display_name || dbTeam.team_name,
+          shortName: dbTeam.short_name || "",
+          symbolicName: dbTeam.symbolic_name || "",
+          teamColor: dbTeam.team_color || "",
+          teamAwayColor: dbTeam.team_away_color || "",
+          teamLogoUrl: dbTeam.team_logo_url || "",
+          players: teamPlayers,
+          budget: Math.max(5000000, Math.round(dbTeam.avg_overall * 200000)),
+          reputation: Math.min(
+            99,
+            Math.max(30, Math.round(dbTeam.avg_overall * 1.1)),
+          ),
+          isCustom: !!dbTeam.isCustom,
+          customIcon: dbTeam.customIcon || null,
+        });
+      });
+
+      // Custom team: guarantee the replaced club carries the user's squad,
+      // colours and logo even if the caller's dbTeams rows were incomplete.
+      if (customTeamOverride?.teamId != null) {
+        const overrideId = String(customTeamOverride.teamId);
+        const overridePlayers = (customTeamOverride.players || []).map((p) =>
+          convertDbPlayerToGamePlayer(p),
+        );
+        const idx = realTeams.findIndex((t) => t.id === overrideId);
+        if (idx >= 0 && overridePlayers.length > 0) {
+          const base = realTeams[idx];
+          realTeams[idx] = {
+            ...base,
+            name: customTeamOverride.team.display_name || base.name,
+            displayName:
+              customTeamOverride.team.display_name || base.displayName,
+            shortName: customTeamOverride.team.short_name || base.shortName,
+            teamColor: customTeamOverride.team.team_color || base.teamColor,
+            teamLogoUrl:
+              customTeamOverride.team.team_logo_url || base.teamLogoUrl,
+            players: overridePlayers,
+            isCustom: true,
+            customIcon: customTeamOverride.team.customIcon || null,
+          };
+        }
+      }
+
+      // Backfill teamHistory entries with team color and logo URL
+      realTeams.forEach((t) => {
+        t.players.forEach((p) => {
+          if (p.teamHistory && p.teamHistory.length > 0) {
+            p.teamHistory[0].teamColor = t.teamColor || "";
+            p.teamHistory[0].teamLogoUrl = t.teamLogoUrl || "";
+          }
+        });
+      });
+
+      // Generate academy players for the user's team at game start
+      const selectedTeamId = String(selectedTeam.team_id);
+      const academyPlayers = generateAcademyPlayers(10);
+      academyPlayers.forEach((p) => {
+        p.teamId = selectedTeamId;
+        p.teamName = selectedTeam.display_name || selectedTeam.team_name;
+      });
+      const teamsWithAcademy = realTeams.map((t) =>
+        t.id === selectedTeamId ? { ...t, academyPlayers } : t,
+      );
+
+      const realMatches = generateSeasonFixtures(teamsWithAcademy);
+
+      // Welcome mail about academy players
+      const academyNames = academyPlayers
+        .map((p) => `${p.name} (${p.position})`)
+        .join(", ");
+      const welcomeMailbox = [
+        {
+          id: `mail_academy_init_${Date.now()}`,
+          subject: `Youth Academy Report - Season 1`,
+          body: `Welcome, Manager! Your youth academy has been set up with ${academyPlayers.length} young prospects: ${academyNames}. Visit the Academy screen to review their potential and develop them for the senior squad.`,
+          type: "academy",
+          read: false,
+          week: 1,
+          season: 1,
+          timestamp: Date.now(),
+        },
+      ];
+
+      const newCareer = {
+        ...initialGameState,
+        ticketing: defaultTicketing(),
+        teams: teamsWithAcademy,
+        matches: realMatches,
+        league: teamsWithAcademy.map((team) => ({
+          teamId: team.id,
+          name: team.name,
+          played: 0,
+          won: 0,
+          drawn: 0,
+          lost: 0,
+          goalsFor: 0,
+          goalsAgainst: 0,
+          goalDifference: 0,
+          points: 0,
+        })),
+        playerTeam: String(selectedTeam.team_id),
+        managerTrust: 65,
+        trustChange: 0,
+        initialized: true,
+        mailbox: welcomeMailbox,
+        facilities: createDefaultFacilities(),
+        stadium: createDefaultStadium(),
+        training: defaultTraining(),
+        staff: {},
+        staffMarket: generateStaffMarket(6, 0),
+        sponsors: [],
+        sponsorOffers: [],
+        pendingEvent: null,
+        eventHistory: [],
+        weeklyReport: null,
+        seasonHistory: [],
+        leagueData: {
+          leagueId: selectedLeague.league_id,
+          leagueApiId: selectedLeague.league_api_id || null,
+          leagueName: selectedLeague.league_name,
+          leagueShortName: selectedLeague.league_short_name || "",
+          leagueColor: selectedLeague.league_color || "",
+          leagueLogoUrl: selectedLeague.league_logo_url || "",
+          country: selectedLeague.country || "",
+          level: selectedLeague.league_level || 1,
+          destinations: selectedLeague.destinations || [],
+        },
+        realNames,
+      };
+      if (worldTeams?.length) {
+        try {
+          newCareer.world = buildWorld({
+            dbTeams: worldTeams,
+            userTeams: teamsWithAcademy,
+            userTier: String(selectedLeague.league_id),
+            realNames,
+            season: 1,
+            leagueData: newCareer.leagueData,
+          });
+        } catch (e) {
+          console.warn("World build failed:", e);
+        }
+      }
+      return { ...newCareer, seasonObjectives: generateSeasonObjectives(newCareer) };
+    }
+
+    case gameActions.SELECT_TEAM:
+      return {
+        ...state,
+        playerTeam: action.payload.teamId,
+        managerTrust: 65, // Base trust when joining a team
+        trustChange: 0, // Reset trust change
+      };
+
+    case gameActions.SIMULATE_MATCH:
+      // This will be implemented in the match simulation logic
+      return state;
+
+    case gameActions.ADVANCE_WEEK: {
+      // Bye weeks (odd-sized leagues): settle the round before moving on
+      if (
+        !action._roundSettled &&
+        (state.matches || []).some((m) => m.week === state.currentWeek && !m.played)
+      ) {
+        const settled = simulateRestOfWeek(state, { gameReducer, gameActions });
+        return gameReducer(settled, { ...action, _roundSettled: true });
+      }
+      // Process AI transfers
+      const { processAITransfers } = require("./aiTransfers");
+      const { transfers: aiTransfers, updatedTeams: teamsAfterTransfers } =
+        processAITransfers(
+          state.teams,
+          state.currentWeek + 1,
+          state.currentSeason,
+          state.playerTeam,
+        );
+      let newTransferHistory = [...(state.transferHistory || [])];
+      let newMailbox = [...(state.mailbox || [])];
+      let newFinances = [...(state.finances || [])];
+      aiTransfers.forEach((t) => {
+        newTransferHistory.push({
+          type: "AI",
+          playerName: t.playerName,
+          playerId: t.playerId,
+          fromTeam: t.fromTeamName,
+          fromTeamId: t.fromTeamId,
+          toTeam: t.toTeamName,
+          toTeamId: t.toTeamId,
+          amount: t.fee,
+          season: state.currentSeason,
+          week: state.currentWeek + 1,
+        });
+        // Notify user if their team is involved
+        if (t.fromTeamId === state.playerTeam) {
+          newMailbox = [
+            {
+              id: `mail_sell_${t.playerId}_${Date.now()}`,
+              subject: `Player Sold: ${t.playerName}`,
+              body: `${t.playerName} (${t.position}, ${t.overall} OVR) has been sold to ${t.toTeamName} for $${(t.fee / 1000000).toFixed(1)}M.`,
+              type: "transfer",
+              read: false,
+              week: state.currentWeek + 1,
+              season: state.currentSeason,
+              timestamp: Date.now(),
+            },
+            ...newMailbox,
+          ];
+          newFinances = [
+            {
+              id: `fin_sell_${t.playerId}_${Date.now()}`,
+              type: "transfer_out",
+              description: `Sold ${t.playerName} to ${t.toTeamName}`,
+              amount: t.fee,
+              balance: 0, // Will be updated by reducer
+              week: state.currentWeek + 1,
+              season: state.currentSeason,
+              timestamp: Date.now(),
+            },
+            ...newFinances,
+          ];
+        }
+      });
+      // Grow academy players each week
+      const teamsWithGrownAcademy = teamsAfterTransfers.map((team) => {
+        if (team.id !== state.playerTeam || !team.academyPlayers?.length)
+          return team;
+        const grownPlayers = team.academyPlayers.map((p) => {
+          const potential = p.academyPotential || 70;
+          const currentExact = p.exactOverall ?? p.overall;
+          const remaining = potential - currentExact;
+          if (remaining <= 0.05) return p; // Already at potential
+
+          // Age multiplier: 13-15 = 60%, 16-17 = 100%
+          const ageFactor = p.age < 16 ? 0.6 : 1.0;
+
+          // Base decay rate ensures reaching potential by ~age 17
+          // ~208 weeks from 13→17, ~156 weeks from 14→17, ~104 from 15→17, ~52 from 16→17
+          const yearsLeft = Math.max(1, 18 - (p.age || 16));
+          const weeksLeft = yearsLeft * 52;
+          const decayRate = (1 / weeksLeft) * 1.8 * ageFactor;
+
+          // Trait influence on speed (work ethic dominant)
+          const talentFactor = (p.talent || 2) / 5;
+          const workFactor = (p.workEthic || 2) / 5;
+          const skillFactor = (p.skills || 2) / 5;
+          const traitSpeed =
+            workFactor * 0.6 + talentFactor * 0.2 + skillFactor * 0.2;
+          const traitMultiplier = 0.6 + traitSpeed * 0.8; // 0.6x to 1.4x
+
+          // Growth = fraction of remaining distance (exponential decay toward potential)
+          const growth =
+            remaining *
+            decayRate *
+            traitMultiplier *
+            (0.8 + Math.random() * 0.4);
+          const newExact = Math.min(
+            potential,
+            currentExact + Math.max(0, growth),
+          );
+          const newOverall = Math.round(newExact);
+          const ovrDelta = newOverall - p.overall;
+
+          // Grow individual stats proportionally
+          const statKeys = [
+            "pace",
+            "shooting",
+            "passing",
+            "defending",
+            "dribbling",
+            "physical",
+          ];
+          const updated = { ...p, overall: newOverall, exactOverall: newExact };
+          statKeys.forEach((k) => {
+            const statGrowth = ovrDelta * (0.12 + Math.random() * 0.14);
+            updated[k] = Math.min(99, Math.round((p[k] || 50) + statGrowth));
+          });
+
+          // Record progress every week for smooth chart
+          const progress = [...(updated.seasonProgress || [])];
+          progress.push({
+            season: state.currentSeason,
+            week: state.currentWeek,
+            overall: newOverall,
+          });
+          updated.seasonProgress = progress;
+
+          return updated;
+        });
+        return { ...team, academyPlayers: grownPlayers };
+      });
+
+      // ── Weekly club finances (income − costs) ──
+      const playerTeamAfter = teamsWithGrownAcademy.find(
+        (t) => t.id === state.playerTeam,
+      );
+      const leaguePos =
+        (state.league || []).findIndex((e) => e.teamId === state.playerTeam) + 1;
+      const income = computeWeeklyIncome({
+        team: playerTeamAfter,
+        facilities: state.facilities,
+        sponsors: state.sponsors,
+        staff: state.staff,
+        leaguePosition: leaguePos > 0 ? leaguePos : 10,
+        totalTeams: (state.teams || []).length || 20,
+        stadium: state.stadium,
+        leagueTeams: state.teams,
+        ticketing: state.ticketing,
+        form: Math.max(-1, Math.min(1, recentForm(state) + fanSentiment(state))),
+      });
+      const costs = computeWeeklyCosts({
+        team: playerTeamAfter,
+        staff: state.staff,
+      });
+      const net = income.total + costs.total;
+      const newBudget = (playerTeamAfter?.budget || 0) + net;
+      const financeEntries = [];
+      if (income.total > 0) {
+        financeEntries.push({
+          id: `fin_income_w${state.currentWeek + 1}_${Date.now()}`,
+          type: "income",
+          description: `Weekly income (week ${state.currentWeek + 1})`,
+          amount: income.total,
+          balance: newBudget,
+          week: state.currentWeek + 1,
+          season: state.currentSeason,
+          timestamp: Date.now(),
+        });
+      }
+      if (costs.total < 0) {
+        financeEntries.push({
+          id: `fin_costs_w${state.currentWeek + 1}_${Date.now()}`,
+          type: "wage",
+          description: `Weekly costs (week ${state.currentWeek + 1})`,
+          amount: costs.total,
+          balance: newBudget,
+          week: state.currentWeek + 1,
+          season: state.currentSeason,
+          timestamp: Date.now(),
+        });
+      }
+
+      const teamsWithBudget = teamsWithGrownAcademy.map((t) =>
+        t.id === state.playerTeam ? { ...t, budget: newBudget } : t,
+      );
+
+      // ── Weekly training: recovery + development ──
+      const { teams: teamsWithFinances, report: trainingReport } =
+        applyWeeklyTraining(teamsWithBudget, {
+          playerTeamId: state.playerTeam,
+          training: state.training,
+          facilityLevel: getFacilityLevel(state.facilities, "trainingGround"),
+          coachRating: state.staff?.headCoach?.rating || 0,
+          fitnessCoachRating: state.staff?.fitnessCoach?.rating || 0,
+          medicalLevel: getFacilityLevel(state.facilities, "medicalCentre"),
+        });
+      if (trainingReport.improved.length || trainingReport.injured.length) {
+        const parts = [];
+        if (trainingReport.improved.length)
+          parts.push(
+            `Improved this week: ${trainingReport.improved
+              .map((p) => `${p.name} (${p.overall})`)
+              .join(", ")}.`,
+          );
+        if (trainingReport.injured.length)
+          parts.push(
+            `Picked up knocks in training: ${trainingReport.injured
+              .map((p) => p.name)
+              .join(", ")}.`,
+          );
+        newMailbox = [
+          {
+            id: `mail_training_${state.currentSeason}_${state.currentWeek}_${Date.now()}`,
+            subject: `Training Report — Week ${state.currentWeek}`,
+            body: parts.join(" "),
+            type: "training",
+            read: false,
+            week: state.currentWeek + 1,
+            season: state.currentSeason,
+            timestamp: Date.now(),
+          },
+          ...newMailbox,
+        ];
+      }
+
+      // ── Random event roll ──
+      const rolledEvent = rollRandomEvent({
+        currentWeek: state.currentWeek + 1,
+        currentSeason: state.currentSeason,
+      });
+
+      return {
+        ...state,
+        currentWeek: state.currentWeek + 1,
+        world: state.world ? advanceWorld(state.world, state.currentWeek, getSeasonLength(state)) : state.world,
+        transferHistory: newTransferHistory,
+        mailbox: newMailbox.slice(0, 200),
+        finances: [...financeEntries, ...newFinances].slice(0, 400),
+        teams: teamsWithFinances,
+        pendingEvent: rolledEvent || state.pendingEvent || null,
+        weeklyReport: {
+          week: state.currentWeek + 1,
+          season: state.currentSeason,
+          income,
+          costs,
+          net,
+          balance: newBudget,
+        },
+      };
+    }
+
+    case gameActions.ADVANCE_SEASON: {
+      // Objective bonuses + awards gala run on the finished season first,
+      // then the board sets objectives for the new one.
+      if (!action._closed) {
+        const rolled = gameReducer(closeSeason(state), { ...action, _closed: true });
+        return { ...rolled, seasonObjectives: generateSeasonObjectives(rolled) };
+      }
+      // Age players first, then generate new season. Per-match game logs of
+      // the finished season are dropped (aggregates are kept) so saves stay small.
+      const agedTeams = agePlayers(state.teams).map((t) => ({
+        ...t,
+        // Season charts (academy progress, league position, club funds) are
+        // per-season views, so their histories start fresh each year.
+        academyPlayers: (t.academyPlayers || []).map((p) => ({ ...p, seasonProgress: [] })),
+        players: t.players.map((p) => {
+          if (!p.statistics) return p;
+          const stats = {};
+          for (const [k, v] of Object.entries(p.statistics)) {
+            stats[k] = v && v.matches ? { ...v, matches: [] } : v;
+          }
+          return { ...p, statistics: stats };
+        }),
+      }));
+      // ── Promotion / relegation across the football world ──
+      let leagueTeams = agedTeams;
+      let rollover = null;
+      if (state.world) {
+        try {
+          const plan = planRollover(state);
+          const ratings = Object.fromEntries(agedTeams.map((t) => [String(t.id), squadRating(t)]));
+          const world = applyRollover(plan, ratings);
+          const nextIds = new Set(plan.lists[plan.newUserLeague]);
+          const kept = agedTeams.filter((t) => nextIds.has(String(t.id)));
+          const takenIds = new Set(kept.flatMap((t) => t.players.map((p) => String(p.id))));
+          const incomingRows = (action.payload?.incomingPlayers || []).filter((p) => !takenIds.has(String(p.player_id)));
+          const meta = world.meta[plan.newUserLeague] || {};
+          const added = plan.incoming.map((id) => buildIncomingTeam(world.teams[id], incomingRows, state.realNames !== false, meta));
+          leagueTeams = [...kept, ...added];
+          rollover = { plan, world, meta };
+        } catch (e) {
+          console.warn("Promotion/relegation failed:", e);
+        }
+      }
+      const finishedLevel = state.world?.meta?.[state.world.userLeague]?.level || state.leagueData?.level || 1;
+      const newSeasonMatches = generateSeasonFixtures(leagueTeams);
+      const resetLeague = leagueTeams.map((team) => ({
+        teamId: team.id,
+        name: team.name,
+        played: 0,
+        won: 0,
+        drawn: 0,
+        lost: 0,
+        goalsFor: 0,
+        goalsAgainst: 0,
+        goalDifference: 0,
+        points: 0,
+      }));
+
+      // ── Season review: final position, competition, prize money ──
+      const finalTable = [...(state.league || [])].sort(
+        (a, b) =>
+          b.points - a.points ||
+          b.goalsFor - b.goalsAgainst - (a.goalsFor - a.goalsAgainst),
+      );
+      const finalPos =
+        finalTable.findIndex((e) => e.teamId === state.playerTeam) + 1;
+      const competition = getCompetitionForPosition(
+        finalPos || finalTable.length,
+        finalTable.length || 20,
+        state.leagueData?.destinations,
+      );
+      const qualificationPrize = finishedLevel === 1 ? getCompetitionPrize(competition, finalPos || 20) : 0;
+      // League merit payment for final position (scaled down in lower divisions)
+      const tierScale = finishedLevel === 1 ? 1 : finishedLevel === 2 ? 0.18 : 0.05;
+      const meritPrize = Math.round(tierScale * (!finalPos
+        ? 0
+        : finalPos === 1
+          ? 50000000
+          : finalPos <= 4
+            ? 30000000
+            : finalPos <= 6
+              ? 15000000
+              : finalPos <= 10
+                ? 8000000
+                : finalPos <= 17
+                  ? 3000000
+                  : 1000000));
+      const userMove = rollover?.plan.userMove || null;
+      const moveBonus = userMove === "promoted" ? (rollover.meta.level === 1 ? 25000000 : 6000000) : 0;
+      const competitionPrize = qualificationPrize + meritPrize + moveBonus;
+      const seasonRecord = {
+        season: state.currentSeason,
+        position: finalPos || null,
+        points: finalTable.find((e) => e.teamId === state.playerTeam)?.points ?? 0,
+        competition: competition?.name || null,
+        prize: competitionPrize,
+        league: state.leagueData?.leagueName || null,
+        level: finishedLevel,
+        move: userMove,
+      };
+
+      // Generate academy players for the user's team
+      let newMailbox = [...(state.mailbox || [])];
+      if (rollover) {
+        const nm = (id) => rollover.world.teams[id]?.name || id;
+        const { plan, meta } = rollover;
+        const lines = [];
+        if (userMove)
+          lines.push(
+            userMove === "promoted"
+              ? `Congratulations! The club has been promoted to the ${meta.name}. The board has released a ${moveBonus >= 1e6 ? `$${(moveBonus / 1e6).toFixed(0)}M` : ""} promotion bonus.`
+              : `The club has been relegated to the ${meta.name}. The board expects an immediate push for promotion.`,
+          );
+        if (plan.incoming.length) lines.push(`Joining the ${meta.name}: ${plan.incoming.map(nm).join(", ")}.`);
+        if (plan.outgoing.length) lines.push(`Leaving: ${plan.outgoing.map(nm).join(", ")}.`);
+        if (lines.length)
+          newMailbox = [
+            {
+              id: `mail_prorel_${state.currentSeason}_${Date.now()}`,
+              subject: userMove === "promoted" ? "Promoted!" : userMove === "relegated" ? "Relegated" : `${meta.name || "League"} line-up for next season`,
+              body: lines.join(" "),
+              type: "general",
+              read: false,
+              week: 1,
+              season: state.currentSeason + 1,
+              timestamp: Date.now(),
+            },
+            ...newMailbox,
+          ];
+      }
+      const teamsWithAcademy = leagueTeams.map((team) => {
+        if (team.id !== state.playerTeam) return team;
+        const existing = team.academyPlayers || [];
+        const space = 10 - existing.length;
+        if (space <= 0) return team;
+        const newPlayers = generateAcademyPlayers(
+          space,
+          state.facilities?.youthAcademy?.level || 1,
+        );
+        // Assign teamId
+        newPlayers.forEach((p) => {
+          p.teamId = team.id;
+          p.teamName = team.name || team.displayName;
+        });
+        // Send mail
+        const names = newPlayers
+          .map((p) => `${p.name} (${p.position})`)
+          .join(", ");
+        newMailbox = [
+          {
+            id: `mail_academy_${Date.now()}`,
+            subject: `New Academy Players - Season ${state.currentSeason + 1}`,
+            body: `${newPlayers.length} new youth players have joined your academy: ${names}. Visit the Academy to review and develop them.`,
+            type: "academy",
+            read: false,
+            week: 1,
+            season: state.currentSeason + 1,
+            timestamp: Date.now(),
+          },
+          ...newMailbox,
+        ];
+        return { ...team, academyPlayers: [...existing, ...newPlayers] };
+      });
+
+      // Season review mail + prize money
+      if (finalPos > 0) {
+        newMailbox = [
+          {
+            id: `mail_season_${state.currentSeason}_${Date.now()}`,
+            subject: `Season ${state.currentSeason} Review`,
+            body: `You finished ${finalPos}${ordinalSuffix(finalPos)} with ${seasonRecord.points} points.${
+              competition
+                ? ` Qualification: ${competition.name}.`
+                : " No European qualification this season."
+            }${competitionPrize > 0 ? ` Prize money: $${(competitionPrize / 1000000).toFixed(1)}M.` : ""}`,
+            type: "general",
+            read: false,
+            week: 1,
+            season: state.currentSeason + 1,
+            timestamp: Date.now(),
+          },
+          ...newMailbox,
+        ];
+      }
+
+      const teamsWithPrize = teamsWithAcademy.map((t) =>
+        t.id === state.playerTeam
+          ? { ...t, budget: t.budget + competitionPrize }
+          : t,
+      );
+
+      const seasonFinance =
+        competitionPrize > 0
+          ? [
+              {
+                id: `fin_prize_s${state.currentSeason}_${Date.now()}`,
+                type: "prize",
+                description: `${competition?.name || "League"} prize money (finished ${finalPos}${ordinalSuffix(finalPos)})`,
+                amount: competitionPrize,
+                balance: 0,
+                week: 1,
+                season: state.currentSeason + 1,
+                timestamp: Date.now(),
+              },
+            ]
+          : [];
+
+      return {
+        ...state,
+        currentSeason: state.currentSeason + 1,
+        currentWeek: 1,
+        teams: teamsWithPrize,
+        matches: newSeasonMatches.map((match) => ({
+          ...match,
+          season: state.currentSeason + 1,
+        })),
+        league: resetLeague,
+        mailbox: newMailbox,
+        finances: [...seasonFinance, ...(state.finances || [])].slice(0, 400),
+        seasonHistory: [...(state.seasonHistory || []), seasonRecord].slice(-20),
+        pendingEvent: null,
+        ...(rollover
+          ? {
+              world: rollover.world,
+              leagueData:
+                rollover.plan.newUserLeague === state.world.userLeague
+                  ? state.leagueData
+                  : {
+                      ...state.leagueData,
+                      leagueId: rollover.plan.newUserLeague,
+                      leagueName: rollover.meta.name,
+                      leagueShortName: rollover.meta.short || "",
+                      level: rollover.meta.level || 1,
+                      leagueLogoUrl: "",
+                      destinations: tierDestinations(rollover.plan.newUserLeague, [], leagueTeams.length),
+                    },
+            }
+          : {}),
+      };
+    }
+
+    case gameActions.UPDATE_TEAM_BUDGET:
+      const budgetUpdatedTeams = state.teams.map((team) =>
+        team.id === action.payload.teamId
+          ? { ...team, budget: team.budget + action.payload.amount }
+          : team,
+      );
+      return {
+        ...state,
+        teams: budgetUpdatedTeams,
+      };
+
+    case gameActions.TRANSFER_PLAYER:
+      // This will be implemented in the transfer logic
+      return state;
+
+    case gameActions.UPDATE_FORMATION:
+      console.log(
+        `🎮 GAMESTATE: UPDATE_FORMATION - ${action.payload.formation}`,
+      );
+      const updatedTeams = state.teams.map((team) =>
+        team.id === action.payload.teamId
+          ? { ...team, formation: action.payload.formation }
+          : team,
+      );
+      return {
+        ...state,
+        teams: updatedTeams,
+      };
+
+    case gameActions.UPDATE_TACTICS:
+      const tacticsUpdatedTeams = state.teams.map((team) =>
+        team.id === action.payload.teamId
+          ? {
+              ...team,
+              autoSub: action.payload.autoSub ?? team.autoSub,
+              intensity: action.payload.intensity ?? team.intensity,
+              mentality: action.payload.mentality ?? team.mentality,
+              captain: action.payload.captain ?? team.captain,
+              penaltyTaker: action.payload.penaltyTaker ?? team.penaltyTaker,
+              cornerTaker: action.payload.cornerTaker ?? team.cornerTaker,
+              freeKickTaker: action.payload.freeKickTaker ?? team.freeKickTaker,
+              matchTriggers: action.payload.matchTriggers ?? team.matchTriggers,
+              tactics: action.payload.tactics
+                ? { ...(team.tactics || {}), ...action.payload.tactics }
+                : team.tactics,
+            }
+          : team,
+      );
+      return {
+        ...state,
+        teams: tacticsUpdatedTeams,
+      };
+
+    case gameActions.UPDATE_LINEUP:
+      const lineupUpdatedTeams = state.teams.map((team) => {
+        if (team.id !== action.payload.teamId) return team;
+        const formation = action.payload.formation ?? team.formation;
+        // A brand-new shape starts unfamiliar; playing matches builds it up
+        let fam = team.tacticFamiliarity || {};
+        if (fam[formation] == null && formation !== team.formation) {
+          fam = { ...fam, [formation]: 45 };
+        }
+        return { ...team, savedLineup: action.payload.lineup, formation, tacticFamiliarity: fam };
+      });
+      return {
+        ...state,
+        teams: lineupUpdatedTeams,
+      };
+
+    case "UPDATE_MATCHES_AND_LEAGUE":
+      return {
+        ...state,
+        matches: action.payload.matches,
+        league: action.payload.league,
+      };
+
+    case "BUY_PLAYER":
+      const buyPlayer = action.payload.player;
+      // Close the previous team history entry (if open) before adding the new one
+      const closedHistory = (buyPlayer.teamHistory || []).map(
+        (entry, idx, arr) =>
+          idx === arr.length - 1 && !entry.endSeason
+            ? {
+                ...entry,
+                endSeason: state.currentSeason,
+                endWeek: state.currentWeek,
+              }
+            : entry,
+      );
+      const buyPlayerWithHistory = {
+        ...buyPlayer,
+        teamHistory: [
+          ...closedHistory,
+          (() => {
+            const buyTeam = state.teams.find((t) => t.id === state.playerTeam);
+            return {
+              teamId: state.playerTeam,
+              teamName: buyTeam?.name || "Unknown",
+              teamColor: buyTeam?.teamColor || "",
+              teamLogoUrl: buyTeam?.teamLogoUrl || "",
+              startSeason: state.currentSeason,
+              startWeek: state.currentWeek,
+            };
+          })(),
+        ],
+      };
+      const buyUpdatedTeams = state.teams.map((team) => {
+        if (team.id === state.playerTeam) {
+          return {
+            ...team,
+            players: [...team.players, buyPlayerWithHistory],
+            budget: team.budget - buyPlayer.value,
+          };
+        }
+        return team;
+      });
+      return {
+        ...state,
+        teams: buyUpdatedTeams,
+        transferHistory: [
+          ...(state.transferHistory || []),
+          {
+            type: "IN",
+            playerName: action.payload.player.name,
+            playerId: action.payload.player.id,
+            position: action.payload.player.position,
+            overall: action.payload.player.overall,
+            age: action.payload.player.age,
+            amount: action.payload.player.value,
+            week: state.currentWeek,
+            season: state.currentSeason,
+            timestamp: Date.now(),
+            fromTeam: action.payload.player.teamName || "Unknown",
+            fromTeamId: action.payload.player.teamId,
+            fromTeamColor: action.payload.player.teamColor || "",
+            fromTeamLogoUrl: action.payload.player.teamLogoUrl || "",
+            toTeam:
+              state.teams.find((t) => t.id === state.playerTeam)?.name ||
+              "Unknown",
+            toTeamId: state.playerTeam,
+          },
+        ],
+      };
+
+    case "SELL_PLAYER":
+      const soldPlayer = state.teams
+        .find((t) => t.id === state.playerTeam)
+        ?.players.find((p) => p.id === action.payload.playerId);
+      // Close the current team history entry
+      const soldPlayerWithHistory = soldPlayer
+        ? {
+            ...soldPlayer,
+            teamHistory: (soldPlayer.teamHistory || []).map(
+              (entry, idx, arr) =>
+                idx === arr.length - 1 && !entry.endSeason
+                  ? {
+                      ...entry,
+                      endSeason: state.currentSeason,
+                      endWeek: state.currentWeek,
+                    }
+                  : entry,
+            ),
+          }
+        : soldPlayer;
+      const sellUpdatedTeams = state.teams.map((team) => {
+        if (team.id === state.playerTeam) {
+          return {
+            ...team,
+            players: team.players.filter(
+              (p) => p.id !== action.payload.playerId,
+            ),
+            budget: team.budget + action.payload.salePrice,
+          };
+        }
+        return team;
+      });
+      return {
+        ...state,
+        teams: sellUpdatedTeams,
+        transferHistory: [
+          ...(state.transferHistory || []),
+          {
+            type: "OUT",
+            playerName: soldPlayer?.name || "Unknown",
+            playerId: action.payload.playerId,
+            position: soldPlayer?.position,
+            overall: soldPlayer?.overall,
+            age: soldPlayer?.age,
+            amount: action.payload.salePrice,
+            week: state.currentWeek,
+            season: state.currentSeason,
+            timestamp: Date.now(),
+            fromTeam:
+              state.teams.find((t) => t.id === state.playerTeam)?.name ||
+              "Unknown",
+            fromTeamId: state.playerTeam,
+            toTeam: "Free Agent",
+            toTeamId: null,
+          },
+        ],
+      };
+
+    case gameActions.UPDATE_PLAYER_STATS:
+      const {
+        playerId,
+        statType,
+        week,
+        season,
+        minute,
+        matchId,
+        ...additionalData
+      } = action.payload;
+
+      const statsUpdatedTeams = state.teams.map((team) => {
+        const updatedPlayers = team.players.map((player) => {
+          if (player.id === playerId) {
+            // Initialize statistics if they don't exist
+            if (!player.statistics) {
+              player.statistics = {};
+            }
+            if (!player.statistics[season]) {
+              player.statistics[season] = {
+                // Basic stats
+                goals: 0,
+                assists: 0,
+                yellowCards: 0,
+                redCards: 0,
+                // Badge-related detailed stats
+                shotsOnTarget: 0,
+                totalShots: 0,
+                successfulPasses: 0,
+                totalPasses: 0,
+                tackles: 0,
+                interceptions: 0,
+                saves: 0,
+                cleanSheets: 0,
+                goalsAgainst: 0,
+                successfulDribbles: 0,
+                totalDribbles: 0,
+                distanceRun: 0,
+                sprints: 0,
+                minutesPlayed: 0,
+                appearances: 0,
+                captainGames: 0,
+                wins: 0,
+                keyPasses: 0,
+                longPasses: 0,
+                blockedShots: 0,
+                recoveries: 0,
+                clearances: 0,
+                aerialDuelsWon: 0,
+                foulsWon: 0,
+                matchRating: 0,
+                matchRatingCount: 0,
+                penaltySaves: 0,
+                skillMoves: 0,
+                fullMatches: 0,
+                trophies: 0,
+                hatTricks: 0,
+                substitution_off: 0,
+                matches: [],
+              };
+            }
+
+            // Update season stats
+            const seasonStats = { ...player.statistics[season] };
+
+            // Handle all stat types for badge progression
+            switch (statType) {
+              case "goal":
+                seasonStats.goals = (seasonStats.goals || 0) + 1;
+                // Every goal is also a shot on target
+                seasonStats.shotsOnTarget = (seasonStats.shotsOnTarget || 0) + 1;
+                seasonStats.totalShots = (seasonStats.totalShots || 0) + 1;
+                break;
+              case "assist":
+                seasonStats.assists = (seasonStats.assists || 0) + 1;
+                break;
+              case "yellow_card":
+                seasonStats.yellowCards = (seasonStats.yellowCards || 0) + 1;
+                break;
+              case "red_card":
+                seasonStats.redCards = (seasonStats.redCards || 0) + 1;
+                break;
+              case "shot_on_target":
+                seasonStats.shotsOnTarget =
+                  (seasonStats.shotsOnTarget || 0) + 1;
+                seasonStats.totalShots = (seasonStats.totalShots || 0) + 1;
+                break;
+              case "shot_off_target":
+                seasonStats.totalShots = (seasonStats.totalShots || 0) + 1;
+                break;
+              case "successful_pass":
+                seasonStats.successfulPasses =
+                  (seasonStats.successfulPasses || 0) + 1;
+                seasonStats.totalPasses = (seasonStats.totalPasses || 0) + 1;
+                break;
+              case "failed_pass":
+                seasonStats.totalPasses = (seasonStats.totalPasses || 0) + 1;
+                break;
+              case "key_pass":
+                seasonStats.keyPasses = (seasonStats.keyPasses || 0) + 1;
+                break;
+              case "long_pass":
+                seasonStats.longPasses = (seasonStats.longPasses || 0) + 1;
+                break;
+              case "successful_tackle":
+                seasonStats.tackles = (seasonStats.tackles || 0) + 1;
+                break;
+              case "failed_tackle":
+                // Track failed tackles but don't count towards successful tackles
+                break;
+              case "interception":
+                seasonStats.interceptions =
+                  (seasonStats.interceptions || 0) + 1;
+                break;
+              case "save":
+                seasonStats.saves = (seasonStats.saves || 0) + 1;
+                break;
+              case "successful_dribble":
+                seasonStats.successfulDribbles =
+                  (seasonStats.successfulDribbles || 0) + 1;
+                seasonStats.totalDribbles =
+                  (seasonStats.totalDribbles || 0) + 1;
+                break;
+              case "failed_dribble":
+                seasonStats.totalDribbles =
+                  (seasonStats.totalDribbles || 0) + 1;
+                break;
+              case "appearance":
+              case "substitute_appearance":
+                seasonStats.appearances = (seasonStats.appearances || 0) + 1;
+                break;
+              case "substitution_off":
+                seasonStats.substitution_off =
+                  (seasonStats.substitution_off || 0) + 1;
+                break;
+              case "distance_run":
+                seasonStats.distanceRun =
+                  (seasonStats.distanceRun || 0) +
+                  (additionalData.distance || 1000);
+                break;
+              case "sprint":
+                seasonStats.sprints = (seasonStats.sprints || 0) + 1;
+                break;
+              case "minutes_played":
+                seasonStats.minutesPlayed =
+                  (seasonStats.minutesPlayed || 0) +
+                  (additionalData.minutes || 1);
+                break;
+              case "full_matches":
+                seasonStats.fullMatches = (seasonStats.fullMatches || 0) + 1;
+                break;
+              case "blocked_shot":
+                seasonStats.blockedShots = (seasonStats.blockedShots || 0) + 1;
+                break;
+              case "recovery":
+                seasonStats.recoveries = (seasonStats.recoveries || 0) + 1;
+                break;
+              case "clearance":
+                seasonStats.clearances = (seasonStats.clearances || 0) + 1;
+                break;
+              case "aerial_duel_won":
+                seasonStats.aerialDuelsWon =
+                  (seasonStats.aerialDuelsWon || 0) + 1;
+                break;
+              case "foul_won":
+                seasonStats.foulsWon = (seasonStats.foulsWon || 0) + 1;
+                break;
+              case "captain_game":
+                seasonStats.captainGames = (seasonStats.captainGames || 0) + 1;
+                break;
+              case "clean_sheet":
+                seasonStats.cleanSheets = (seasonStats.cleanSheets || 0) + 1;
+                break;
+              case "goals_conceded":
+                seasonStats.goalsAgainst =
+                  (seasonStats.goalsAgainst || 0) + (additionalData.goals || 0);
+                break;
+              case "match_rating":
+                seasonStats.matchRating =
+                  (seasonStats.matchRating || 0) +
+                  (additionalData.rating || 6.0);
+                seasonStats.matchRatingCount =
+                  (seasonStats.matchRatingCount || 0) + 1;
+                break;
+              case "ball_recovery":
+                seasonStats.recoveries = (seasonStats.recoveries || 0) + 1;
+                break;
+            }
+
+            // Add match event to game log
+            const matchEvent = {
+              matchId,
+              week,
+              season,
+              statType,
+              minute,
+              timestamp: Date.now(),
+              ...additionalData,
+            };
+
+            if (!seasonStats.matches) {
+              seasonStats.matches = [];
+            }
+            if (GAME_LOG_TYPES.has(statType)) {
+              delete matchEvent.timestamp;
+              seasonStats.matches = [...seasonStats.matches, matchEvent];
+            }
+
+            const updatedPlayer = {
+              ...player,
+              statistics: {
+                ...player.statistics,
+                [season]: seasonStats,
+              },
+            };
+            return updatedPlayer;
+          }
+          return player;
+        });
+
+        return {
+          ...team,
+          players: updatedPlayers,
+        };
+      });
+
+      return {
+        ...state,
+        teams: statsUpdatedTeams,
+      };
+
+    // Batch version: processes an array of stat payloads in a single reducer pass.
+    // Groups stats by playerId so we only scan teams/players ONCE.
+    case gameActions.BATCH_UPDATE_PLAYER_STATS: {
+      const payloads = action.payload; // array of { playerId, statType, week, season, minute, matchId, ...additionalData }
+      if (!Array.isArray(payloads) || payloads.length === 0) return state;
+
+      // Group by playerId for efficient processing
+      const byPlayer = {};
+      for (const p of payloads) {
+        if (!p.playerId) continue;
+        if (!byPlayer[p.playerId]) byPlayer[p.playerId] = [];
+        byPlayer[p.playerId].push(p);
+      }
+
+      const batchUpdatedTeams = state.teams.map((team) => {
+        const updatedPlayers = team.players.map((player) => {
+          const playerStats = byPlayer[player.id];
+          if (!playerStats) return player;
+
+          // Ensure statistics structure exists
+          if (!player.statistics) player.statistics = {};
+          const season = playerStats[0].season;
+          if (!player.statistics[season]) {
+            player.statistics[season] = {
+              goals: 0,
+              assists: 0,
+              yellowCards: 0,
+              redCards: 0,
+              shotsOnTarget: 0,
+              totalShots: 0,
+              successfulPasses: 0,
+              totalPasses: 0,
+              tackles: 0,
+              interceptions: 0,
+              saves: 0,
+              cleanSheets: 0,
+              goalsAgainst: 0,
+              successfulDribbles: 0,
+              totalDribbles: 0,
+              distanceRun: 0,
+              sprints: 0,
+              minutesPlayed: 0,
+              appearances: 0,
+              captainGames: 0,
+              wins: 0,
+              keyPasses: 0,
+              longPasses: 0,
+              blockedShots: 0,
+              recoveries: 0,
+              clearances: 0,
+              aerialDuelsWon: 0,
+              foulsWon: 0,
+              matchRating: 0,
+              matchRatingCount: 0,
+              penaltySaves: 0,
+              skillMoves: 0,
+              fullMatches: 0,
+              trophies: 0,
+              hatTricks: 0,
+              substitution_off: 0,
+              matches: [],
+            };
+          }
+
+          const seasonStats = { ...player.statistics[season] };
+          const matchEvents = [];
+
+          for (const p of playerStats) {
+            const {
+              statType,
+              week,
+              season: ssn,
+              minute,
+              matchId,
+              ...additionalData
+            } = p;
+
+            const n = additionalData.count || 1;
+            switch (statType) {
+              case "goal":
+                seasonStats.goals++;
+                // Every goal is also a shot on target
+                seasonStats.shotsOnTarget++;
+                seasonStats.totalShots++;
+                break;
+              case "assist":
+                seasonStats.assists++;
+                break;
+              case "yellow_card":
+                seasonStats.yellowCards++;
+                break;
+              case "red_card":
+                seasonStats.redCards++;
+                break;
+              case "shot_on_target":
+                seasonStats.shotsOnTarget++;
+                seasonStats.totalShots++;
+                break;
+              case "shot_off_target":
+                seasonStats.totalShots++;
+                break;
+              case "successful_pass":
+                seasonStats.successfulPasses += n;
+                seasonStats.totalPasses += n;
+                break;
+              case "failed_pass":
+                seasonStats.totalPasses += n;
+                break;
+              case "key_pass":
+                seasonStats.keyPasses += n;
+                break;
+              case "long_pass":
+                seasonStats.longPasses += n;
+                break;
+              case "successful_tackle":
+                seasonStats.tackles += n;
+                break;
+              case "interception":
+                seasonStats.interceptions += n;
+                break;
+              case "save":
+                seasonStats.saves++;
+                break;
+              case "successful_dribble":
+                seasonStats.successfulDribbles += n;
+                seasonStats.totalDribbles += n;
+                break;
+              case "failed_dribble":
+                seasonStats.totalDribbles += n;
+                break;
+              case "appearance":
+              case "substitute_appearance":
+                seasonStats.appearances++;
+                break;
+              case "substitution_off":
+                seasonStats.substitution_off++;
+                break;
+              case "distance_run":
+                seasonStats.distanceRun += additionalData.distance || 1000;
+                break;
+              case "sprint":
+                seasonStats.sprints += n;
+                break;
+              case "minutes_played":
+                seasonStats.minutesPlayed += additionalData.minutes || 1;
+                break;
+              case "full_matches":
+                seasonStats.fullMatches++;
+                break;
+              case "blocked_shot":
+                seasonStats.blockedShots += n;
+                break;
+              case "recovery":
+              case "ball_recovery":
+                seasonStats.recoveries += n;
+                break;
+              case "clearance":
+                seasonStats.clearances += n;
+                break;
+              case "aerial_duel_won":
+                seasonStats.aerialDuelsWon += n;
+                break;
+              case "foul_won":
+                seasonStats.foulsWon += n;
+                break;
+              case "captain_game":
+                seasonStats.captainGames++;
+                break;
+              case "clean_sheet":
+                seasonStats.cleanSheets++;
+                break;
+              case "goals_conceded":
+                seasonStats.goalsAgainst += additionalData.goals || 0;
+                break;
+              case "match_rating":
+                seasonStats.matchRating += additionalData.rating || 6.0;
+                seasonStats.matchRatingCount++;
+                break;
+              case "win":
+                seasonStats.wins = (seasonStats.wins || 0) + 1;
+                break;
+              case "hat_trick":
+                seasonStats.hatTricks = (seasonStats.hatTricks || 0) + 1;
+                break;
+              case "penalty_save":
+                seasonStats.penaltySaves = (seasonStats.penaltySaves || 0) + 1;
+                break;
+              case "skill_move":
+                seasonStats.skillMoves = (seasonStats.skillMoves || 0) + n;
+                break;
+            }
+
+            if (GAME_LOG_TYPES.has(statType)) {
+              matchEvents.push({
+                matchId,
+                week,
+                season: ssn,
+                statType,
+                minute,
+                ...additionalData,
+              });
+            }
+          }
+
+          if (!seasonStats.matches) seasonStats.matches = [];
+          seasonStats.matches.push(...matchEvents);
+
+          return {
+            ...player,
+            statistics: { ...player.statistics, [season]: seasonStats },
+          };
+        });
+        return { ...team, players: updatedPlayers };
+      });
+
+      return { ...state, teams: batchUpdatedTeams };
+    }
+
+    case gameActions.UPDATE_TRUST:
+      return {
+        ...state,
+        managerTrust: Math.max(0, Math.min(100, action.payload.trust)),
+        trustChange: action.payload.change,
+      };
+
+    case gameActions.UPDATE_RANKING_CHANGE:
+      return {
+        ...state,
+        previousRanking: action.payload.previousRanking,
+        rankingChange: action.payload.change,
+      };
+
+    case gameActions.ADD_SUSPENSION:
+      const { playerId: suspendedPlayerId, games, cardType } = action.payload;
+      return {
+        ...state,
+        teams: state.teams.map((team) => ({
+          ...team,
+          players: team.players.map((player) => {
+            if (player.id === suspendedPlayerId) {
+              let newSuspension = player.suspended || 0;
+              let newYellowAccumulation = player.yellowCardAccumulation || 0;
+
+              if (cardType === "red_card") {
+                newSuspension = Math.max(newSuspension, games); // Red card = immediate suspension
+              } else if (cardType === "yellow_card") {
+                newYellowAccumulation += 1;
+                // 5 yellow cards = 1 game suspension, 10 yellow cards = 2 games
+                if (newYellowAccumulation >= 10) {
+                  newSuspension = Math.max(newSuspension, 2);
+                  newYellowAccumulation = 0; // Reset after suspension
+                } else if (newYellowAccumulation >= 5) {
+                  newSuspension = Math.max(newSuspension, 1);
+                  newYellowAccumulation -= 5; // Keep remaining yellows
+                }
+              }
+
+              return {
+                ...player,
+                suspended: newSuspension,
+                suspensionAge: 0, // Suspension issued this game
+                yellowCardAccumulation: newYellowAccumulation,
+              };
+            }
+            return player;
+          }),
+        })),
+      };
+
+    case gameActions.REDUCE_SUSPENSIONS:
+      return {
+        ...state,
+        teams: state.teams.map((team) => ({
+          ...team,
+          players: team.players.map((player) => {
+            if (player.suspended > 0) {
+              const newSuspensionAge = (player.suspensionAge || 0) + 1;
+
+              // Only reduce suspension if it's from a previous game (age > 0)
+              // New suspensions from this game (age = 0) should not be reduced yet
+              if (player.suspensionAge > 0) {
+                return {
+                  ...player,
+                  suspended: Math.max(0, player.suspended - 1),
+                  suspensionAge:
+                    player.suspended - 1 > 0 ? newSuspensionAge : 0,
+                };
+              } else {
+                return {
+                  ...player,
+                  suspensionAge: newSuspensionAge,
+                };
+              }
+            }
+            return player;
+          }),
+        })),
+      };
+
+    case gameActions.APPLY_INJURIES:
+      return {
+        ...state,
+        teams: applyInjuries(state.teams, action.payload.injuries),
+      };
+
+    case gameActions.REDUCE_INJURIES:
+      return {
+        ...state,
+        teams: reduceInjuries(state.teams),
+      };
+
+    case gameActions.AGE_PLAYERS:
+      return {
+        ...state,
+        teams: agePlayers(state.teams),
+      };
+
+    case gameActions.LOAD_GAME:
+      return {
+        ...initialGameState,
+        ...action.payload,
+        // Backfill club systems for saves created before they existed
+        facilities: action.payload.facilities || createDefaultFacilities(),
+        stadium: action.payload.stadium || createDefaultStadium(),
+        staff: action.payload.staff || {},
+        staffMarket:
+          action.payload.staffMarket && action.payload.staffMarket.length > 0
+            ? action.payload.staffMarket
+            : generateStaffMarket(6, 0),
+        sponsors: action.payload.sponsors || [],
+        sponsorOffers: action.payload.sponsorOffers || [],
+        pendingEvent: action.payload.pendingEvent || null,
+        eventHistory: action.payload.eventHistory || [],
+        weeklyReport: action.payload.weeklyReport || null,
+        seasonHistory: action.payload.seasonHistory || [],
+        training: action.payload.training || defaultTraining(),
+        ticketing: action.payload.ticketing || defaultTicketing(),
+        awardsHistory: action.payload.awardsHistory || [],
+        teams: compactTeamsStats(action.payload.teams),
+        realNames: action.payload.realNames !== false,
+        world: action.payload.world || null,
+        initialized: true,
+        seasonObjectives:
+          action.payload.seasonObjectives?.season === action.payload.currentSeason
+            ? action.payload.seasonObjectives
+            : action.payload.playerTeam
+              ? generateSeasonObjectives({ ...initialGameState, ...action.payload })
+              : null,
+      };
+
+    case gameActions.INIT_WORLD: {
+      // Saves from before the multi-league world: build it around the current league
+      if (state.world || !state.playerTeam || !action.payload?.dbTeams?.length) return state;
+      const dbTeams = action.payload.dbTeams;
+      const tier = findTierForTeams(state.teams.map((t) => t.id), dbTeams);
+      const world = buildWorld({
+        dbTeams,
+        userTeams: state.teams,
+        userTier: tier?.key || null,
+        realNames: state.realNames !== false,
+        season: state.currentSeason,
+        leagueData: state.leagueData,
+      });
+      const lg = world.meta[world.userLeague] || {};
+      return {
+        ...state,
+        world: advanceWorld(world, Math.max(0, state.currentWeek - 1), getSeasonLength(state)),
+        leagueData: { ...state.leagueData, level: lg.level || 1, tierKey: world.userLeague },
+      };
+    }
+
+    case gameActions.SWAP_OBJECTIVE: {
+      const set = state.seasonObjectives;
+      const { index, altIndex } = action.payload || {};
+      if (!set || !set.list[index] || set.list[index].main || !set.alternatives[altIndex]) return state;
+      const list = [...set.list];
+      const alternatives = [...set.alternatives];
+      const out = list[index];
+      list[index] = alternatives[altIndex];
+      alternatives[altIndex] = out;
+      return { ...state, seasonObjectives: { ...set, list, alternatives } };
+    }
+
+    case gameActions.SET_TICKETING:
+      return { ...state, ticketing: { ...(state.ticketing || defaultTicketing()), ...action.payload } };
+
+    case gameActions.SET_TOTW:
+      return {
+        ...state,
+        totw: action.payload,
+      };
+
+    case gameActions.UPDATE_STAMINA:
+      const staminaUpdatedTeams = state.teams.map((team) => {
+        if (team.id !== action.payload.teamId) return team;
+        const updates = action.payload.updates || {}; // { playerId: newFitness }
+        return {
+          ...team,
+          players: team.players.map((p) => {
+            if (updates[p.id] !== undefined) {
+              return {
+                ...p,
+                fitness: Math.max(0, Math.min(100, updates[p.id])),
+              };
+            }
+            return p;
+          }),
+        };
+      });
+      return { ...state, teams: staminaUpdatedTeams };
+
+    case gameActions.BATCH_UPDATE_STAMINA: {
+      // payload: [{ teamId, updates: { playerId: fitness } }, ...]
+      const byTeam = new Map();
+      (action.payload || []).forEach((entry) => {
+        byTeam.set(entry.teamId, entry.updates || {});
+      });
+      if (byTeam.size === 0) return state;
+      return {
+        ...state,
+        teams: state.teams.map((team) => {
+          const updates = byTeam.get(team.id);
+          if (!updates) return team;
+          return {
+            ...team,
+            players: team.players.map((p) =>
+              updates[p.id] !== undefined
+                ? {
+                    ...p,
+                    fitness: Math.max(0, Math.min(100, updates[p.id])),
+                  }
+                : p,
+            ),
+          };
+        }),
+      };
+    }
+
+    case gameActions.ADD_CUP_MATCHES:
+      return {
+        ...state,
+        matches: [...state.matches, ...action.payload.matches],
+      };
+
+    case gameActions.ADD_MAIL:
+      return {
+        ...state,
+        mailbox: [action.payload, ...(state.mailbox || [])],
+      };
+
+    case gameActions.MARK_MAIL_READ:
+      return {
+        ...state,
+        mailbox: (state.mailbox || []).map((m) =>
+          m.id === action.payload ? { ...m, read: true } : m,
+        ),
+      };
+
+    case gameActions.MARK_ALL_MAIL_READ:
+      return {
+        ...state,
+        mailbox: (state.mailbox || []).map((m) => (m.read ? m : { ...m, read: true })),
+      };
+
+    case gameActions.ANSWER_MAIL:
+      return {
+        ...state,
+        mailbox: (state.mailbox || []).map((m) =>
+          m.id === action.payload.id
+            ? { ...m, read: true, answered: action.payload.answer, answeredAt: Date.now() }
+            : m,
+        ),
+      };
+
+    case gameActions.ADD_FINANCE:
+      return {
+        ...state,
+        finances: [action.payload, ...(state.finances || [])],
+      };
+
+    case gameActions.UPDATE_TEAM_PLAYERS: {
+      const updatedTeamsForPlayers = state.teams.map((team) =>
+        team.id === action.payload.teamId
+          ? { ...team, players: action.payload.players }
+          : team,
+      );
+      return { ...state, teams: updatedTeamsForPlayers };
+    }
+
+    case gameActions.UPDATE_ALL_TEAMS:
+      return { ...state, teams: action.payload.teams };
+
+    case gameActions.ADD_TRANSFER_HISTORY:
+      return {
+        ...state,
+        transferHistory: [action.payload, ...(state.transferHistory || [])],
+      };
+
+    case gameActions.ADD_LOAN_LISTING:
+      return {
+        ...state,
+        loanedPlayers: [action.payload, ...(state.loanedPlayers || [])],
+      };
+
+    case gameActions.ACCEPT_LOAN_OFFER: {
+      const {
+        playerId,
+        teamId,
+        teamName,
+        duration,
+        loanFee,
+        startWeek,
+        startSeason,
+      } = action.payload;
+      const updatedLoanList = (state.loanedPlayers || []).map((l) =>
+        l.playerId === playerId && l.active
+          ? {
+              ...l,
+              onLoan: true,
+              loanedTo: teamName,
+              loanedToId: teamId,
+              duration,
+              loanFee,
+              startWeek,
+              startSeason,
+            }
+          : l,
+      );
+      // Mark player as loaned out on the team
+      const teamsWithLoaned = state.teams.map((team) => {
+        if (team.id !== state.playerTeam) return team;
+        return {
+          ...team,
+          players: team.players.map((p) =>
+            p.id === playerId
+              ? { ...p, loanedOut: true, loanedTo: teamName }
+              : p,
+          ),
+        };
+      });
+      return {
+        ...state,
+        loanedPlayers: updatedLoanList,
+        teams: teamsWithLoaned,
+      };
+    }
+
+    case gameActions.UPDATE_ACADEMY: {
+      const teamsWithAcademy = state.teams.map((team) =>
+        team.id === action.payload.teamId
+          ? { ...team, academyPlayers: action.payload.academyPlayers }
+          : team,
+      );
+      return { ...state, teams: teamsWithAcademy };
+    }
+
+    // ── Club systems ──────────────────────────────────────────────────────
+
+    case gameActions.UPGRADE_FACILITY: {
+      const { key } = action.payload;
+      const facilities = state.facilities || createDefaultFacilities();
+      const current = facilities[key]?.level ?? 1;
+      const cost = getFacilityUpgradeCost(key, current);
+      const team = state.teams.find((t) => t.id === state.playerTeam);
+      if (!team || !isFinite(cost) || team.budget < cost) return state;
+
+      const nextFacilities = {
+        ...facilities,
+        [key]: { level: current + 1 },
+      };
+      const def = FACILITY_DEFS[key];
+      return {
+        ...state,
+        facilities: nextFacilities,
+        teams: state.teams.map((t) =>
+          t.id === state.playerTeam ? { ...t, budget: t.budget - cost } : t,
+        ),
+        finances: [
+          {
+            id: `fin_facility_${key}_${Date.now()}`,
+            type: "facility",
+            description: `${def.name} upgraded to level ${current + 1}`,
+            amount: -cost,
+            balance: team.budget - cost,
+            week: state.currentWeek,
+            season: state.currentSeason,
+            timestamp: Date.now(),
+          },
+          ...(state.finances || []),
+        ],
+      };
+    }
+
+    case gameActions.UPGRADE_STAND: {
+      const { standKey } = action.payload;
+      const stadium = state.stadium || createDefaultStadium();
+      const stand = stadium.stands?.[standKey];
+      if (!stand) return state;
+      const cost = getStandUpgradeCost(standKey, stand.level);
+      const team = state.teams.find((t) => t.id === state.playerTeam);
+      if (!team || !isFinite(cost) || team.budget < cost) return state;
+
+      const nextLevel = stand.level + 1;
+      const nextStadium = {
+        ...stadium,
+        stands: {
+          ...stadium.stands,
+          [standKey]: { level: nextLevel, seats: getStandSeats(nextLevel) },
+        },
+      };
+      return {
+        ...state,
+        stadium: nextStadium,
+        teams: state.teams.map((t) =>
+          t.id === state.playerTeam ? { ...t, budget: t.budget - cost } : t,
+        ),
+        finances: [
+          {
+            id: `fin_stand_${standKey}_${Date.now()}`,
+            type: "facility",
+            description: `${STADIUM_STANDS[standKey].name} expanded to level ${nextLevel}`,
+            amount: -cost,
+            balance: team.budget - cost,
+            week: state.currentWeek,
+            season: state.currentSeason,
+            timestamp: Date.now(),
+          },
+          ...(state.finances || []),
+        ],
+      };
+    }
+
+    case gameActions.SET_STADIUM_OPTION: {
+      const { option, value } = action.payload; // option: seatTier|roof|floodlights|pitch
+      const stadium = state.stadium || createDefaultStadium();
+      const team = state.teams.find((t) => t.id === state.playerTeam);
+      if (!team) return state;
+
+      const tables = {
+        seatTier: SEAT_TIERS,
+        roof: ROOF_OPTIONS,
+        floodlights: FLOODLIGHT_OPTIONS,
+        pitch: PITCH_OPTIONS,
+      };
+      const table = tables[option];
+      if (!table) return state;
+      const chosen = table.find((o) => o.id === value);
+      if (!chosen) return state;
+
+      // Seat tier is charged per seat; the others are flat fees
+      let cost = chosen.cost || 0;
+      if (option === "seatTier") {
+        cost = getStadiumCapacity(stadium) * (chosen.costPerSeat || 0);
+      }
+      if (team.budget < cost) return state;
+
+      return {
+        ...state,
+        stadium: { ...stadium, [option]: value },
+        teams: state.teams.map((t) =>
+          t.id === state.playerTeam ? { ...t, budget: t.budget - cost } : t,
+        ),
+        finances:
+          cost > 0
+            ? [
+                {
+                  id: `fin_stadium_${option}_${Date.now()}`,
+                  type: "facility",
+                  description: `Stadium ${option} set to ${chosen.name}`,
+                  amount: -cost,
+                  balance: team.budget - cost,
+                  week: state.currentWeek,
+                  season: state.currentSeason,
+                  timestamp: Date.now(),
+                },
+                ...(state.finances || []),
+              ]
+            : state.finances,
+      };
+    }
+
+    case gameActions.SET_STADIUM_COSMETIC: {
+      const stadium = state.stadium || createDefaultStadium();
+      return {
+        ...state,
+        stadium: { ...stadium, ...action.payload },
+      };
+    }
+
+    case gameActions.HIRE_STAFF: {
+      const { candidate } = action.payload;
+      if (!candidate) return state;
+      const team = state.teams.find((t) => t.id === state.playerTeam);
+      if (!team) return state;
+      const signingFee = Math.round(candidate.wage * 4);
+      if (team.budget < signingFee) return state;
+
+      const previous = state.staff?.[candidate.role];
+      return {
+        ...state,
+        staff: { ...(state.staff || {}), [candidate.role]: candidate },
+        staffMarket: (state.staffMarket || []).filter(
+          (c) => c.id !== candidate.id,
+        ),
+        teams: state.teams.map((t) =>
+          t.id === state.playerTeam
+            ? { ...t, budget: t.budget - signingFee }
+            : t,
+        ),
+        finances: [
+          {
+            id: `fin_staff_${candidate.id}`,
+            type: "staff",
+            description: `Hired ${candidate.name} as ${STAFF_ROLES[candidate.role]?.name || candidate.role}${previous ? ` (replacing ${previous.name})` : ""}`,
+            amount: -signingFee,
+            balance: team.budget - signingFee,
+            week: state.currentWeek,
+            season: state.currentSeason,
+            timestamp: Date.now(),
+          },
+          ...(state.finances || []),
+        ],
+      };
+    }
+
+    case gameActions.FIRE_STAFF: {
+      const { role } = action.payload;
+      if (!state.staff?.[role]) return state;
+      const nextStaff = { ...state.staff };
+      const removed = nextStaff[role];
+      delete nextStaff[role];
+      const severance = Math.round((removed?.wage || 0) * 2);
+      return {
+        ...state,
+        staff: nextStaff,
+        teams: state.teams.map((t) =>
+          t.id === state.playerTeam
+            ? { ...t, budget: t.budget - severance }
+            : t,
+        ),
+        finances: [
+          {
+            id: `fin_severance_${role}_${Date.now()}`,
+            type: "staff",
+            description: `Severance paid to ${removed?.name || role}`,
+            amount: -severance,
+            balance: 0,
+            week: state.currentWeek,
+            season: state.currentSeason,
+            timestamp: Date.now(),
+          },
+          ...(state.finances || []),
+        ],
+      };
+    }
+
+    case gameActions.REFRESH_STAFF_MARKET: {
+      const team = state.teams.find((t) => t.id === state.playerTeam);
+      const bias = Math.round(((team?.reputation ?? 60) - 60) / 3);
+      return {
+        ...state,
+        staffMarket: generateStaffMarket(6, bias),
+      };
+    }
+
+    case gameActions.SIGN_SPONSOR: {
+      const { offer } = action.payload;
+      if (!offer) return state;
+      return {
+        ...state,
+        sponsors: [
+          ...(state.sponsors || []),
+          {
+            ...offer,
+            signedSeason: state.currentSeason,
+            signedWeek: state.currentWeek,
+          },
+        ],
+        sponsorOffers: (state.sponsorOffers || []).filter(
+          (o) => o.id !== offer.id,
+        ),
+      };
+    }
+
+    case gameActions.REFRESH_SPONSOR_OFFERS: {
+      const team = state.teams.find((t) => t.id === state.playerTeam);
+      const commercialLevel = getFacilityLevel(
+        state.facilities,
+        "commercialDept",
+      );
+      const reputation = team?.reputation ?? 60;
+      const signedTypes = new Set((state.sponsors || []).map((s) => s.type));
+      const offers = Object.keys(SPONSOR_TYPES)
+        .filter((t) => !signedTypes.has(t))
+        .map((t) => generateSponsorOffer(t, reputation, commercialLevel));
+      return { ...state, sponsorOffers: offers };
+    }
+
+    case gameActions.SET_PENDING_EVENT:
+      return { ...state, pendingEvent: action.payload };
+
+    case gameActions.RESOLVE_EVENT: {
+      const { event, choiceIndex } = action.payload;
+      if (!event) return state;
+      const choice = event.choices?.[choiceIndex];
+      if (!choice) return { ...state, pendingEvent: null };
+      const effect = choice.effect || {};
+      const team = state.teams.find((t) => t.id === state.playerTeam);
+      const money = effect.money || 0;
+      const moraleDelta = effect.morale || 0;
+      const trustDelta = effect.trust || 0;
+
+      let nextTeams = state.teams;
+      if (money !== 0 || moraleDelta !== 0) {
+        nextTeams = state.teams.map((t) => {
+          if (t.id !== state.playerTeam) return t;
+          return {
+            ...t,
+            budget: t.budget + money,
+            players: moraleDelta
+              ? t.players.map((p) => ({
+                  ...p,
+                  morale: Math.max(
+                    0,
+                    Math.min(100, (p.morale ?? 75) + moraleDelta),
+                  ),
+                }))
+              : t.players,
+          };
+        });
+      }
+
+      let nextFacilities = state.facilities;
+      if (effect.facilityBoost && nextFacilities) {
+        // Boost the lowest-level facility by one
+        const entries = Object.entries(nextFacilities);
+        entries.sort((a, b) => (a[1]?.level ?? 1) - (b[1]?.level ?? 1));
+        const [key, val] = entries[0];
+        const def = FACILITY_DEFS[key];
+        if (def && (val?.level ?? 1) < def.maxLevel) {
+          nextFacilities = {
+            ...nextFacilities,
+            [key]: { level: (val?.level ?? 1) + 1 },
+          };
+        }
+      }
+
+      const nextFinances =
+        money !== 0
+          ? [
+              {
+                id: `fin_event_${event.instanceId}`,
+                type: "event",
+                description: `${event.title}: ${choice.label}`,
+                amount: money,
+                balance: (team?.budget || 0) + money,
+                week: state.currentWeek,
+                season: state.currentSeason,
+                timestamp: Date.now(),
+              },
+              ...(state.finances || []),
+            ]
+          : state.finances;
+
+      return {
+        ...state,
+        pendingEvent: null,
+        teams: nextTeams,
+        facilities: nextFacilities,
+        finances: nextFinances,
+        managerTrust: Math.max(
+          0,
+          Math.min(100, (state.managerTrust ?? 65) + trustDelta),
+        ),
+        eventHistory: [
+          {
+            id: event.instanceId,
+            title: event.title,
+            choice: choice.label,
+            week: state.currentWeek,
+            season: state.currentSeason,
+          },
+          ...(state.eventHistory || []),
+        ].slice(0, 50),
+      };
+    }
+
+    case gameActions.APPLY_WEEKLY_FINANCES: {
+      const { income, costs, report } = action.payload;
+      const team = state.teams.find((t) => t.id === state.playerTeam);
+      if (!team) return state;
+      const net = (income || 0) + (costs || 0);
+      const newBalance = team.budget + net;
+      const entries = [];
+      if (income > 0) {
+        entries.push({
+          id: `fin_income_w${state.currentWeek}_${Date.now()}`,
+          type: "income",
+          description: `Weekly income (week ${state.currentWeek})`,
+          amount: income,
+          balance: newBalance,
+          week: state.currentWeek,
+          season: state.currentSeason,
+          timestamp: Date.now(),
+        });
+      }
+      if (costs < 0) {
+        entries.push({
+          id: `fin_costs_w${state.currentWeek}_${Date.now()}`,
+          type: "wage",
+          description: `Weekly costs (week ${state.currentWeek})`,
+          amount: costs,
+          balance: newBalance,
+          week: state.currentWeek,
+          season: state.currentSeason,
+          timestamp: Date.now(),
+        });
+      }
+      return {
+        ...state,
+        teams: state.teams.map((t) =>
+          t.id === state.playerTeam ? { ...t, budget: newBalance } : t,
+        ),
+        finances: [...entries, ...(state.finances || [])].slice(0, 400),
+        weeklyReport: report || null,
+      };
+    }
+
+    case gameActions.SET_TRAINING:
+      return {
+        ...state,
+        training: { ...(state.training || defaultTraining()), ...action.payload },
+      };
+
+    case gameActions.FINALIZE_MATCHDAY:
+      return finalizeMatchday(state, action.payload, {
+        gameReducer,
+        gameActions,
+        calculateTrustChange,
+        injuryDurationMult: Math.max(
+          0.5,
+          1 -
+            (getFacilityLevel(state.facilities, "medicalCentre") - 1) * 0.04 -
+            (state.staff?.physio?.rating || 0) * 0.003,
+        ),
+      });
+
+    case gameActions.RECORD_SEASON_HISTORY: {
+      return {
+        ...state,
+        seasonHistory: [
+          ...(state.seasonHistory || []),
+          action.payload,
+        ].slice(-20),
+      };
+    }
+
+    default:
+      return state;
+  }
+};
+
+// Generate season fixtures (proper round-robin)
+export const generateSeasonFixtures = (teams) => {
+  const fixtures = [];
+  let matchId = 1;
+  const BYE = "__bye__";
+  const teamIds = teams.map((team) => team.id);
+  // Odd-sized leagues get a phantom opponent: whoever draws it rests that week
+  if (teamIds.length % 2 !== 0) teamIds.push(BYE);
+  const numTeams = teamIds.length;
+  const rounds = numTeams - 1;
+
+  // First, generate the first half of the season (weeks 1-19)
+  // Each team plays every other team exactly once
+  const firstHalfFixtures = [];
+
+  // Use round-robin algorithm with rotating teams
+  const teams_copy = [...teamIds];
+  const fixedTeam = teams_copy.pop(); // Last team stays fixed
+
+  for (let round = 0; round < rounds; round++) {
+    const week = round + 1;
+    const roundMatches = [];
+
+    // First match: fixed team vs first rotating team
+    roundMatches.push({
+      homeTeam: fixedTeam,
+      awayTeam: teams_copy[0],
+      week,
+    });
+
+    // Other matches: pair up remaining teams symmetrically
+    for (let i = 1; i < numTeams / 2; i++) {
+      roundMatches.push({
+        homeTeam: teams_copy[i],
+        awayTeam: teams_copy[teams_copy.length - i],
+        week,
+      });
+    }
+
+    firstHalfFixtures.push(
+      ...roundMatches.filter((m) => m.homeTeam !== BYE && m.awayTeam !== BYE),
+    );
+
+    // Rotate teams (move last to first)
+    const lastTeam = teams_copy.pop();
+    teams_copy.unshift(lastTeam);
+  }
+
+  // Create fixture objects for first half
+  firstHalfFixtures.forEach((match) => {
+    fixtures.push(
+      createMatch({
+        id: matchId++,
+        homeTeam: match.homeTeam,
+        awayTeam: match.awayTeam,
+        week: match.week,
+        season: 1,
+      }),
+    );
+  });
+
+  // Second half of season: reverse fixtures from the first half
+  firstHalfFixtures.forEach((match) => {
+    fixtures.push(
+      createMatch({
+        id: matchId++,
+        homeTeam: match.awayTeam, // Swap home and away
+        awayTeam: match.homeTeam,
+        week: match.week + rounds,
+        season: 1,
+      }),
+    );
+  });
+
+  return fixtures;
+};
+
+/** Last five league results for the user's club as -1 (all lost) … 1 (all won). */
+export function recentForm(state) {
+  const me = state.playerTeam;
+  const last = (state.matches || [])
+    .filter((m) => m.played && (m.homeTeam === me || m.awayTeam === me))
+    .sort((a, b) => b.week - a.week)
+    .slice(0, 5);
+  if (!last.length) return 0;
+  const pts = last.reduce((s, m) => {
+    const f = m.homeTeam === me ? m.homeScore : m.awayScore;
+    const a = m.homeTeam === me ? m.awayScore : m.homeScore;
+    return s + (f > a ? 1 : f === a ? 0 : -1);
+  }, 0);
+  return pts / last.length;
+}
+
+// Calculate trust change based on match result
+export const calculateTrustChange = (playerTeamId, match, teams) => {
+  const isHome = match.homeTeam === playerTeamId;
+  const playerScore = isHome ? match.homeScore : match.awayScore;
+  const opponentScore = isHome ? match.awayScore : match.homeScore;
+  const opponentTeamId = isHome ? match.awayTeam : match.homeTeam;
+
+  // Get team reputations for context
+  const playerTeam = teams.find((t) => t.id === playerTeamId);
+  const opponentTeam = teams.find((t) => t.id === opponentTeamId);
+
+  if (!playerTeam || !opponentTeam) return 0;
+
+  const playerReputation = playerTeam.reputation;
+  const opponentReputation = opponentTeam.reputation;
+
+  // Calculate expected performance based on reputation difference
+  const reputationDiff = playerReputation - opponentReputation;
+
+  let trustChange = 0;
+  const scoreDiff = playerScore - opponentScore;
+
+  if (scoreDiff > 0) {
+    // Win
+    if (reputationDiff < -20) {
+      // Beat much stronger team - big boost
+      trustChange = Math.min(15, 8 + Math.abs(scoreDiff) * 2);
+    } else if (reputationDiff < -10) {
+      // Beat stronger team - good boost
+      trustChange = Math.min(10, 5 + Math.abs(scoreDiff));
+    } else if (reputationDiff > 20) {
+      // Beat much weaker team - small boost (expected)
+      trustChange = Math.min(5, 2 + Math.abs(scoreDiff));
+    } else if (reputationDiff > 10) {
+      // Beat weaker team - small boost
+      trustChange = Math.min(7, 3 + Math.abs(scoreDiff));
+    } else {
+      // Beat similar team - normal boost
+      trustChange = Math.min(8, 4 + Math.abs(scoreDiff));
+    }
+  } else if (scoreDiff === 0) {
+    // Draw
+    if (reputationDiff < -10) {
+      // Drew with much stronger team - small boost
+      trustChange = Math.min(5, 2);
+    } else if (reputationDiff > 20) {
+      // Drew with much weaker team - small loss
+      trustChange = -3;
+    } else if (reputationDiff > 10) {
+      // Drew with weaker team - small loss
+      trustChange = -2;
+    } else {
+      // Drew with similar team - neutral to small boost
+      trustChange = Math.random() > 0.5 ? 1 : 0;
+    }
+  } else {
+    // Loss
+    if (reputationDiff > 20) {
+      // Lost to much weaker team - big loss
+      trustChange = Math.max(-20, -10 - Math.abs(scoreDiff) * 2);
+    } else if (reputationDiff > 10) {
+      // Lost to weaker team - significant loss
+      trustChange = Math.max(-15, -8 - Math.abs(scoreDiff));
+    } else if (reputationDiff < -20) {
+      // Lost to much stronger team - small loss (understandable)
+      trustChange = Math.max(-5, -2 - Math.abs(scoreDiff));
+    } else if (reputationDiff < -10) {
+      // Lost to stronger team - moderate loss
+      trustChange = Math.max(-8, -4 - Math.abs(scoreDiff));
+    } else {
+      // Lost to similar team - normal loss
+      trustChange = Math.max(-10, -5 - Math.abs(scoreDiff));
+    }
+  }
+
+  return Math.round(trustChange);
+};
+
+// Get team-specific trust cutoff for job security
+export const getTeamTrustCutoff = (teamReputation) => {
+  if (teamReputation >= 90) {
+    return 65; // Top teams demand high performance
+  } else if (teamReputation >= 75) {
+    return 55; // Good teams still have expectations
+  } else if (teamReputation >= 60) {
+    return 45; // Mid-tier teams are more forgiving
+  } else if (teamReputation >= 40) {
+    return 35; // Lower teams give more time
+  } else {
+    return 25; // Bottom teams are desperate
+  }
+};
+
+// ============================================================
+// PLAYER DEVELOPMENT & AGING SYSTEM
+// ============================================================
+
+// Age players at end of season. Development is applied as a change to the
+// player's real overall (so goalkeepers and specialists keep sensible
+// ratings), capped by potential; value and wage move with the change.
+export const agePlayers = (teams) => {
+  const rnd = (lo, hi) => lo + Math.floor(Math.random() * (hi - lo + 1));
+  const ATTRS = ["pace", "shooting", "passing", "defending", "dribbling", "physical"];
+  return teams.map((team) => ({
+    ...team,
+    players: team.players.map((player) => {
+      const age = player.age || 25;
+      const newAge = age + 1;
+      const pot = Math.max(player.potential || player.overall, player.overall);
+      let delta;
+      if (age <= 21) delta = rnd(1, 4);
+      else if (age <= 24) delta = rnd(0, 3);
+      else if (age <= 28) delta = rnd(0, 1);
+      else if (age <= 31) delta = rnd(-1, 0);
+      else if (age <= 33) delta = rnd(-2, -1);
+      else delta = rnd(-4, -2);
+      if (delta > 0) delta = Math.min(delta, Math.max(0, pot - player.overall));
+      const overall = Math.max(30, Math.min(99, player.overall + delta));
+      const attrs = {};
+      ATTRS.forEach((k) => {
+        if (player[k] == null) return;
+        const physicalDecline = delta < 0 && (k === "pace" || k === "physical") ? -1 : 0;
+        attrs[k] = Math.max(10, Math.min(99, player[k] + delta + physicalDecline + rnd(-1, 1)));
+      });
+      const ageFactor = newAge >= 33 ? 0.75 : newAge >= 30 ? 0.88 : newAge <= 23 ? 1.08 : 1;
+      const value = Math.max(25000, Math.round((player.value || 100000) * (1 + 0.1 * delta) * ageFactor));
+      const wage = Math.max(1000, Math.round((player.wage || 5000) * Math.max(0.9, 1 + 0.04 * delta)));
+      return {
+        ...player,
+        ...attrs,
+        age: newAge,
+        overall,
+        exactOverall: overall,
+        potential: Math.max(pot, overall),
+        contract: Math.max(0, (player.contract ?? 3) - 1),
+        value,
+        wage,
+      };
+    }),
+  }));
+};
+
+const randomGrowth = (max) => {
+  if (max <= 0) return 0;
+  return Math.floor(Math.random() * (max + 1));
+};
+
+const randomDecline = (max) => {
+  if (max <= 0) return 0;
+  return Math.floor(Math.random() * (max + 1));
+};
+
+const calculateOverall = (player) => {
+  const attrs = [
+    player.pace,
+    player.shooting,
+    player.passing,
+    player.defending,
+    player.dribbling,
+    player.physical,
+  ];
+  return Math.floor(attrs.reduce((sum, a) => sum + a, 0) / 6);
+};
+
+// ============================================================
+// INJURY SYSTEM
+// ============================================================
+
+// Generate injuries after a match
+export const generateInjuries = (team, matchIntensity = 50) => {
+  const injuredPlayers = [];
+  const baseInjuryChance = 0.02 + (matchIntensity / 100) * 0.05; // 2-7% base chance per player
+
+  team.players.forEach((player) => {
+    if (Math.random() < baseInjuryChance) {
+      const severity = determineInjurySeverity();
+      const gamesOut = getInjuryDuration(severity);
+      injuredPlayers.push({
+        playerId: player.id,
+        playerName: player.name,
+        severity,
+        gamesOut,
+        type: getInjuryType(),
+      });
+    }
+  });
+
+  return injuredPlayers;
+};
+
+const determineInjurySeverity = () => {
+  const roll = Math.random();
+  if (roll < 0.5) return "minor"; // 50% chance
+  if (roll < 0.8) return "moderate"; // 30% chance
+  if (roll < 0.95) return "serious"; // 15% chance
+  return "severe"; // 5% chance
+};
+
+const getInjuryDuration = (severity) => {
+  switch (severity) {
+    case "minor":
+      return 1 + Math.floor(Math.random() * 2); // 1-2 games
+    case "moderate":
+      return 2 + Math.floor(Math.random() * 4); // 2-5 games
+    case "serious":
+      return 5 + Math.floor(Math.random() * 8); // 5-12 games
+    case "severe":
+      return 10 + Math.floor(Math.random() * 15); // 10-24 games
+    default:
+      return 1;
+  }
+};
+
+const injuryTypes = [
+  "Hamstring strain",
+  "Ankle sprain",
+  "Knee injury",
+  "Groin pull",
+  "Calf strain",
+  "Shoulder injury",
+  "Back problem",
+  "Concussion",
+  "Thigh muscle strain",
+  "Foot injury",
+  "Hip flexor",
+  "Achilles issue",
+];
+
+const getInjuryType = () => {
+  return injuryTypes[Math.floor(Math.random() * injuryTypes.length)];
+};
+
+// Apply injuries to team
+export const applyInjuries = (teams, injuries) => {
+  return teams.map((team) => {
+    const teamInjuries = injuries.filter((i) =>
+      team.players.some((p) => p.id === i.playerId),
+    );
+    if (teamInjuries.length === 0) return team;
+
+    return {
+      ...team,
+      players: team.players.map((player) => {
+        const injury = teamInjuries.find((i) => i.playerId === player.id);
+        if (injury) {
+          return {
+            ...player,
+            injured: injury.gamesOut,
+            injuryType: injury.type,
+            injurySeverity: injury.severity,
+          };
+        }
+        return player;
+      }),
+    };
+  });
+};
+
+// Reduce injury durations after each week
+export const reduceInjuries = (teams) => {
+  return teams.map((team) => ({
+    ...team,
+    players: team.players.map((player) => {
+      if (player.injured > 0) {
+        return {
+          ...player,
+          injured: player.injured - 1,
+          injuryType: player.injured - 1 <= 0 ? null : player.injuryType,
+          injurySeverity:
+            player.injured - 1 <= 0 ? null : player.injurySeverity,
+        };
+      }
+      return player;
+    }),
+  }));
+};
+
+// ============================================================
+// CUP COMPETITION SYSTEM
+// ============================================================
+
+// Generate cup fixtures (knockout tournament)
+export const generateCupFixtures = (teams, cupName = "FA Cup") => {
+  // Randomly pair teams for knockout rounds
+  const shuffled = [...teams].sort(() => Math.random() - 0.5);
+  const fixtures = [];
+  let matchId = 10000; // High IDs to avoid clash with league
+
+  for (let i = 0; i < shuffled.length; i += 2) {
+    if (i + 1 < shuffled.length) {
+      fixtures.push(
+        createMatch({
+          id: matchId++,
+          homeTeam: shuffled[i].id,
+          awayTeam: shuffled[i + 1].id,
+          week: 20, // Cup matches start mid-season
+          season: 1,
+          competition: cupName,
+          round: "Round 1",
+          isCup: true,
+        }),
+      );
+    }
+  }
+
+  return fixtures;
+};
+
+// Generate next cup round
+export const generateNextCupRound = (winners, cupName, round, week) => {
+  if (winners.length < 2) return [];
+
+  const shuffled = [...winners].sort(() => Math.random() - 0.5);
+  const fixtures = [];
+  let matchId = 20000 + Math.floor(Math.random() * 10000);
+
+  const roundNames = [
+    "Round 1",
+    "Round 2",
+    "Round 3",
+    "Quarter Final",
+    "Semi Final",
+    "Final",
+  ];
+  const roundIndex = roundNames.indexOf(round);
+  const nextRound =
+    roundIndex >= 0 && roundIndex < roundNames.length - 1
+      ? roundNames[roundIndex + 1]
+      : "Final";
+
+  for (let i = 0; i < shuffled.length; i += 2) {
+    if (i + 1 < shuffled.length) {
+      fixtures.push(
+        createMatch({
+          id: matchId++,
+          homeTeam: shuffled[i],
+          awayTeam: shuffled[i + 1],
+          week,
+          season: 1,
+          competition: cupName,
+          round: nextRound,
+          isCup: true,
+        }),
+      );
+    }
+  }
+
+  return fixtures;
+};
+
+// ============================================================
+// SEASON SUMMARY
+// ============================================================
+
+// Generate end-of-season summary
+export const generateSeasonSummary = (state) => {
+  const playerTeam = state.teams.find((t) => t.id === state.playerTeam);
+  const leagueEntry = state.league.find((e) => e.teamId === state.playerTeam);
+
+  if (!playerTeam || !leagueEntry) return null;
+
+  // Top scorer
+  let topScorer = null;
+  let topScorerGoals = 0;
+  playerTeam.players.forEach((p) => {
+    const stats = p.statistics?.[state.currentSeason];
+    const goals = stats?.goals || 0;
+    if (goals > topScorerGoals) {
+      topScorerGoals = goals;
+      topScorer = p;
+    }
+  });
+
+  // Top assister
+  let topAssister = null;
+  let topAssists = 0;
+  playerTeam.players.forEach((p) => {
+    const stats = p.statistics?.[state.currentSeason];
+    const assists = stats?.assists || 0;
+    if (assists > topAssists) {
+      topAssists = assists;
+      topAssister = p;
+    }
+  });
+
+  // Prize money based on position
+  const position =
+    state.league.findIndex((e) => e.teamId === state.playerTeam) + 1;
+  let prizeMoney = 0;
+  if (position === 1) prizeMoney = 50000000;
+  else if (position <= 4) prizeMoney = 30000000;
+  else if (position <= 6) prizeMoney = 15000000;
+  else if (position <= 10) prizeMoney = 8000000;
+  else if (position <= 17) prizeMoney = 3000000;
+  else prizeMoney = 1000000;
+
+  return {
+    season: state.currentSeason,
+    position,
+    played: leagueEntry.played,
+    won: leagueEntry.won,
+    drawn: leagueEntry.drawn,
+    lost: leagueEntry.lost,
+    goalsFor: leagueEntry.goalsFor,
+    goalsAgainst: leagueEntry.goalsAgainst,
+    points: leagueEntry.points,
+    topScorer: topScorer
+      ? { name: topScorer.name, goals: topScorerGoals }
+      : null,
+    topAssister: topAssister
+      ? { name: topAssister.name, assists: topAssists }
+      : null,
+    prizeMoney,
+    budget: playerTeam.budget,
+  };
+};
+
+// Hooks that run after the season/week moves on: the domestic cup (draws,
+// prize money) and the weekly dressing-room update. Both are idempotent, so
+// the reducer's internal recursion can trigger them more than once safely.
+const HOOKED_ACTIONS = new Set([
+  gameActions.INITIALIZE_GAME_WITH_DATA,
+  gameActions.ADVANCE_WEEK,
+  gameActions.ADVANCE_SEASON,
+  gameActions.FINALIZE_MATCHDAY,
+]);
+
+export const gameReducer = (state, action) => {
+  // Ground builder, stands, sponsors, fans and staff live in clubReducer.js
+  if (isClubAction(action.type)) return clubReducer(state, action);
+  const next = clubHooks(state, coreReducer(state, action), action);
+  if (!HOOKED_ACTIONS.has(action.type) || next === state || !next?.playerTeam) return next;
+  let s = next;
+  if (action.type !== gameActions.FINALIZE_MATCHDAY) {
+    try {
+      s = progressCup(s);
+    } catch (e) {
+      console.warn("Cup update failed:", e);
+    }
+  }
+  // Other leagues keep pace with the manager's matchday
+  if (action.type === gameActions.FINALIZE_MATCHDAY && s.world) {
+    try {
+      s = { ...s, world: advanceWorld(s.world, s.currentWeek, getSeasonLength(s)) };
+    } catch (e) {
+      console.warn("World update failed:", e);
+    }
+  }
+  if (action.type === gameActions.ADVANCE_WEEK) {
+    try {
+      s = weeklyDynamics(s);
+    } catch (e) {
+      console.warn("Dynamics update failed:", e);
+    }
+  }
+  if (action.type !== gameActions.INITIALIZE_GAME_WITH_DATA) s = checkJobSecurity(s);
+  return s;
+};

@@ -1153,7 +1153,7 @@ const BetBetsScreen = () => {
             st === "in_progress"
           );
         })
-          ? 5000
+          ? 10000
           : 90000;
 
         // Schedule next run

@@ -1,0 +1,44 @@
+{
+  "name": "football-manager-expo",
+  "version": "1.0.0",
+  "main": "node_modules/expo/AppEntry.js",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo start --android",
+    "ios": "expo start --ios",
+    "web": "expo start --web",
+    "build-db": "node scripts/buildDatabase.js",
+    "test": "node _tests/check.js && node _tests/ut_core.js && node _tests/walkout.js && node _tests/mail.js && node _tests/club.js"
+  },
+  "dependencies": {
+    "@expo/vector-icons": "^15.1.1",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "@react-navigation/bottom-tabs": "^6.5.8",
+    "@react-navigation/native": "^6.1.7",
+    "@react-navigation/stack": "^6.3.17",
+    "babel-preset-expo": "~55.0.8",
+    "expo": "^55.0.27",
+    "expo-asset": "~55.0.17",
+    "expo-file-system": "~55.0.23",
+    "expo-font": "~55.0.8",
+    "expo-image-picker": "~55.0.21",
+    "expo-linear-gradient": "~55.0.15",
+    "expo-sqlite": "~55.0.17",
+    "expo-status-bar": "~55.0.6",
+    "lz-string": "^1.5.0",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "react-native": "0.83.6",
+    "react-native-gesture-handler": "~2.30.0",
+    "react-native-reanimated": "^4.5.0",
+    "react-native-safe-area-context": "~5.6.2",
+    "react-native-screens": "~4.23.0",
+    "react-native-svg": "^15.15.5",
+    "react-native-web": "^0.21.0",
+    "sql.js": "^1.14.1"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.20.0"
+  },
+  "private": true
+}

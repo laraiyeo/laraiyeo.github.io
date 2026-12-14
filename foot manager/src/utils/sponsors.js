@@ -1,0 +1,152 @@
+/**
+ * sponsors.js — slot-based sponsorship (Local Hero style).
+ *
+ * Firms buy a slot: the shirt, sleeve and kit (paid every week), or the
+ * pitch-side boards, matchday, stand/stadium naming and training ground
+ * (paid per HOME match, scaled by the crowd you pull). Offers depend on
+ * reputation, league position, fan base and the commercial set-up.
+ */
+import { getFacilityLevel, staffStars } from "./clubSystems";
+import { fanBaseFor } from "./groundBuilder";
+
+export const SPONSOR_SLOTS = [
+  { id: "shirt", group: "Kit", name: "Main Shirt Sponsor", icon: "shirt", pay: "weekly", mult: 1.0 },
+  { id: "kit", group: "Kit", name: "Kit Supplier", icon: "shirt-outline", pay: "weekly", mult: 0.7 },
+  { id: "sleeve", group: "Kit", name: "Sleeve Sponsor", icon: "pricetag", pay: "weekly", mult: 0.42 },
+  { id: "stadiumNaming", group: "Stadium", name: "Stadium Naming Rights", icon: "business", pay: "home", mult: 1.8 },
+  { id: "stand_north", group: "Stadium", name: "North Stand Naming", icon: "arrow-up", pay: "home", mult: 0.35, stand: "north" },
+  { id: "stand_south", group: "Stadium", name: "South Stand Naming", icon: "arrow-down", pay: "home", mult: 0.35, stand: "south" },
+  { id: "stand_east", group: "Stadium", name: "East Stand Naming", icon: "arrow-forward", pay: "home", mult: 0.28, stand: "east" },
+  { id: "stand_west", group: "Stadium", name: "West Stand Naming", icon: "arrow-back", pay: "home", mult: 0.28, stand: "west" },
+  ...[1, 2, 3, 4, 5, 6].map((n) => ({ id: `board_${n}`, group: "Pitch-side", name: `Pitch Board ${n}`, icon: "easel", pay: "home", mult: 0.1 })),
+  { id: "matchday", group: "Matchday", name: "Matchday Sponsor", icon: "megaphone", pay: "home", mult: 0.4 },
+  { id: "training", group: "Matchday", name: "Training Ground Naming", icon: "barbell", pay: "home", mult: 0.4 },
+];
+export const SPONSOR_GROUPS = ["Kit", "Stadium", "Pitch-side", "Matchday"];
+export const getSlot = (id) => SPONSOR_SLOTS.find((s) => s.id === id);
+
+export const BRANDS = [
+  ["Apex Energy", "#FF5C00"], ["NovaBank", "#0057B8"], ["Vertex Motors", "#C8102E"], ["Skyline Air", "#00A3E0"],
+  ["Quantum Tech", "#6D28D9"], ["Ironclad Insurance", "#334155"], ["Solaris Telecom", "#F59E0B"], ["Cobalt Logistics", "#1D4ED8"],
+  ["Meridian Foods", "#16A34A"], ["Zenith Fitness", "#DC2626"], ["Orbit Streaming", "#7C3AED"], ["Titan Construction", "#EAB308"],
+  ["Lumen Health", "#14B8A6"], ["Falcon Freight", "#0EA5E9"], ["Pulse Media", "#EC4899"], ["Everest Outdoors", "#065F46"],
+  ["Harbour Brewery", "#92400E"], ["Northgate Builders", "#B45309"], ["Kestrel Cars", "#111827"], ["Bluewave Water", "#0284C7"],
+  ["Redline Tyres", "#B91C1C"], ["Copperfield Pies", "#C2410C"], ["Silverline Rail", "#64748B"], ["Greenleaf Grocers", "#15803D"],
+  ["Atlas Sportswear", "#1E293B"], ["Vigor Drinks", "#84CC16"], ["Crown Bet", "#A16207"], ["Polar Freezers", "#38BDF8"],
+];
+export const brandShort = (name = "") => name.split(" ").map((w) => w[0]).join("").slice(0, 3).toUpperCase();
+
+const absWeek = (s) => (s.currentSeason || 1) * 60 + (s.currentWeek || 1);
+
+/** Value of one sponsorship "unit" for the club right now. */
+export function sponsorUnit(state) {
+  const team = state.teams?.find((t) => t.id === state.playerTeam);
+  const rep = team?.reputation ?? 60;
+  const n = state.league?.length || state.teams?.length || 20;
+  const pos = (state.league || []).findIndex((e) => e.teamId === state.playerTeam) + 1 || Math.ceil(n / 2);
+  const played = state.league?.find((e) => e.teamId === state.playerTeam)?.played || 0;
+  const posFactor = played > 3 ? 1.15 - ((pos - 1) / Math.max(1, n - 1)) * 0.3 : 1;
+  const fanFactor = Math.max(0.6, Math.min(1.6, Math.sqrt((state.fans?.base || fanBaseFor(rep)) / fanBaseFor(rep))));
+  const commercial = 1 + getFacilityLevel(state.facilities, "commercialDept") * 0.05 + staffStars(state.staff?.commercialManager?.rating || 0) * 0.06;
+  return (40_000 + rep * 1_800) * posFactor * fanFactor * commercial;
+}
+
+export function generateSlotOffer(state, slotId, exclude = []) {
+  const slot = getSlot(slotId);
+  const pool = BRANDS.filter(([n]) => !exclude.includes(n));
+  const [name, color] = pool[Math.floor(Math.random() * pool.length)] || BRANDS[0];
+  const seasons = 1 + Math.floor(Math.random() * 4);
+  const lengthMult = 1 - (seasons - 1) * 0.03;
+  const base = sponsorUnit(state) * slot.mult * lengthMult * (0.85 + Math.random() * 0.3);
+  const amount = Math.round((slot.pay === "home" ? base * 2 : base) / 500) * 500;
+  return {
+    id: `offer_${slotId}_${Date.now()}_${Math.floor(Math.random() * 99999)}`,
+    slot: slotId,
+    name,
+    color,
+    pay: slot.pay,
+    amount,
+    seasons,
+    signingBonus: seasons >= 3 && Math.random() < 0.5 ? Math.round(amount * (slot.pay === "home" ? 4 : 6)) : 0,
+    expires: absWeek(state) + 4 + Math.floor(Math.random() * 4),
+  };
+}
+
+/** Two offers for every empty slot, keeping still-valid ones. */
+export function refreshOffers(state, force = false) {
+  const taken = new Set((state.sponsors || []).map((s) => s.slot));
+  const now = absWeek(state);
+  const keep = force ? [] : (state.sponsorOffers || []).filter((o) => o.slot && o.expires > now && !taken.has(o.slot));
+  const out = [...keep];
+  SPONSOR_SLOTS.forEach((slot) => {
+    if (taken.has(slot.id)) return;
+    const have = out.filter((o) => o.slot === slot.id);
+    for (let i = have.length; i < 2; i++) out.push(generateSlotOffer(state, slot.id, out.filter((o) => o.slot === slot.id).map((o) => o.name)));
+  });
+  return out;
+}
+
+/** Old {type, weeklyAmount} deals → slot deals. */
+export function migrateSponsor(s) {
+  if (s.slot) return s;
+  const map = { shirt: "shirt", sleeve: "sleeve", stadium: "stadiumNaming", training: "training" };
+  const slot = getSlot(map[s.type] || "shirt");
+  const brand = BRANDS.find(([n]) => n === s.name);
+  return {
+    ...s,
+    slot: slot.id,
+    pay: slot.pay,
+    amount: slot.pay === "home" ? (s.weeklyAmount || 0) * 2 : s.weeklyAmount || 0,
+    color: brand?.[1] || "#4DA3FF",
+    seasonsLeft: s.seasons || 1,
+    baseCrowd: null,
+  };
+}
+
+export const sponsorBoost = (state) =>
+  1 + getFacilityLevel(state.facilities, "commercialDept") * 0.03 + staffStars(state.staff?.financialManager?.rating || 0) * 0.03;
+
+/** Weekly kit deals for this week. */
+export function weeklySponsorPayments(state) {
+  const boost = sponsorBoost(state);
+  return (state.sponsors || [])
+    .filter((s) => s.pay === "weekly")
+    .map((s) => ({ id: s.id, slot: s.slot, name: s.name, amount: Math.round(s.amount * boost) }));
+}
+
+/** Per-home-match deals, scaled by the crowd compared with the one at signing. */
+export function homeSponsorPayments(state, attendance) {
+  const boost = sponsorBoost(state);
+  return (state.sponsors || [])
+    .filter((s) => s.pay === "home")
+    .map((s) => {
+      const crowd = s.baseCrowd ? Math.max(0.7, Math.min(1.3, attendance / s.baseCrowd)) : 1;
+      return { id: s.id, slot: s.slot, name: s.name, crowd, amount: Math.round(s.amount * boost * crowd) };
+    });
+}
+
+export const sponsorForSlot = (state, slotId) => (state.sponsors || []).find((s) => s.slot === slotId);
+
+export function stadiumDisplayName(state) {
+  const team = state.teams?.find((t) => t.id === state.playerTeam);
+  const naming = sponsorForSlot(state, "stadiumNaming");
+  if (naming) return `${naming.name} Stadium`;
+  return state.stadium?.name || `${team?.name || "Club"} Stadium`;
+}
+
+export function standDisplayName(state, key, fallback) {
+  const s = sponsorForSlot(state, `stand_${key}`);
+  return s ? `${s.name} Stand` : fallback;
+}
+
+/** Equivalent weekly value of everything signed (home deals ≈ every other week). */
+export function sponsorSummary(state) {
+  const boost = sponsorBoost(state);
+  let weekly = 0;
+  let perHome = 0;
+  (state.sponsors || []).forEach((s) => {
+    if (s.pay === "weekly") weekly += s.amount * boost;
+    else if (s.pay === "home") perHome += s.amount * boost;
+  });
+  return { weekly: Math.round(weekly), perHome: Math.round(perHome), weeklyEquivalent: Math.round(weekly + perHome / 2) };
+}

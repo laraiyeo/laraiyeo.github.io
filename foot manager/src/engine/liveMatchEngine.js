@@ -1,0 +1,1179 @@
+/**
+ * liveMatchEngine.js
+ *
+ * Incremental, minute-by-minute football match engine used by Match Day.
+ *
+ * Each call to stepMinute() advances the clock one minute and appends:
+ *   • events      – legacy-format stat events (goal, save, corner, foul, …)
+ *                   consumed by processAIMatchStats / ratings / stats screens
+ *   • moments     – visual beats (kickoff, buildup, attack, corner, free kick,
+ *                   penalty, throw-in, foul/card, substitution, injury,
+ *                   offside, goal kick, half/full time) for the choreographer
+ *   • commentary  – human-readable feed
+ *
+ * The manager can change mentality and make substitutions between minutes.
+ * Goal expectancy mirrors simulateMatch() so live and instant results share
+ * the same balance (85 vs 60 is a rout, 80 vs 75 a clear edge).
+ */
+
+import { getFormationSlots, autoPickXI, positionRating } from "../utils/formations";
+import { getBadgeMatchBonus } from "../utils/badgeSystem";
+import { teamTactics, tacticEffects, aiAdjust, aiInitialTactics, MENTALITY_BY_ID } from "../utils/tactics";
+
+// ── RNG ──────────────────────────────────────────────────────────────────────
+export function makeRng(seed) {
+  let s = seed >>> 0 || 0x9e3779b9;
+  return () => {
+    s ^= s << 13;
+    s >>>= 0;
+    s ^= s >>> 17;
+    s ^= s << 5;
+    s >>>= 0;
+    return s / 4294967296;
+  };
+}
+
+const POS_ORDER = { GK: 0, DEF: 1, MID: 2, FWD: 3 };
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const other = (side) => (side === "home" ? "away" : "home");
+const idxOf = (side) => (side === "home" ? 0 : 1);
+
+// ── Lineups ─────────────────────────────────────────────────────────────────
+/** Clone a player into a formation slot: the engine sees his role rating. */
+export function assignSlot(p, slot) {
+  const natural = { ...p, position: p.naturalPosition || p.position, overall: p.baseOverall ?? p.overall };
+  return {
+    ...p,
+    naturalPosition: natural.position,
+    baseOverall: natural.overall,
+    position: slot.group,
+    role: slot.role,
+    slotId: slot.id,
+    overall: positionRating(natural, slot.role),
+  };
+}
+
+export function getMatchLineup(team) {
+  if (!team?.players?.length) return { starters: [], bench: [], formation: "4-4-2" };
+  const available = team.players.filter((p) => !p.injured && !p.suspended && !p.loanedOut);
+  const formation = team.savedLineup?.formation || team.formation || "4-4-2";
+  const slots = getFormationSlots(formation);
+  let entries = slots.map((slot) => ({ slot, player: null }));
+  const saved = team.savedLineup;
+  const used = new Set();
+  if (saved && Array.isArray(saved.slots) && saved.formation === formation) {
+    saved.slots.forEach((sl, i) => {
+      const p = available.find((x) => x.id === sl?.playerId);
+      if (p && entries[i] && !used.has(p.id)) {
+        entries[i].player = p;
+        used.add(p.id);
+      }
+    });
+  } else if (saved?.starting11 && typeof saved.starting11 === "object") {
+    // Legacy saves: a set of 11 ids — place them in their best slots
+    const ids = new Set(Object.values(saved.starting11));
+    const chosen = available.filter((p) => ids.has(p.id));
+    autoPickXI(chosen, formation).forEach((e, i) => {
+      if (e.player) {
+        entries[i].player = e.player;
+        used.add(e.player.id);
+      }
+    });
+  } else {
+    entries = autoPickXI(available, formation);
+    entries.forEach((e) => e.player && used.add(e.player.id));
+  }
+  // Fill any gaps with the best remaining player for that role
+  entries.forEach((e) => {
+    if (e.player) return;
+    let best = null;
+    let bs = -1;
+    for (const p of available) {
+      if (used.has(p.id)) continue;
+      const sc = positionRating(p, e.slot.role);
+      if (sc > bs) {
+        bs = sc;
+        best = p;
+      }
+    }
+    if (best) {
+      e.player = best;
+      used.add(best.id);
+    }
+  });
+  const starters = entries.filter((e) => e.player).map((e) => assignSlot(e.player, e.slot));
+
+  const savedSubs = saved?.substitutes || [];
+  let bench = savedSubs.map((id) => available.find((p) => p.id === id)).filter((p) => p && !used.has(p.id));
+  if (bench.length < 7) {
+    const rest = available
+      .filter((p) => !used.has(p.id) && !bench.some((b) => b.id === p.id))
+      .sort((a, b) => b.overall - a.overall);
+    bench = [...bench, ...rest];
+  }
+  return { starters, bench: bench.slice(0, 9), formation };
+}
+
+// ── Player picking ───────────────────────────────────────────────────────────
+function weighted(rng, arr, fn) {
+  if (!arr || !arr.length) return null;
+  const w = arr.map((p) => Math.max(0.01, fn(p)));
+  const total = w.reduce((a, b) => a + b, 0);
+  let r = rng() * total;
+  for (let i = 0; i < arr.length; i++) {
+    r -= w[i];
+    if (r <= 0) return arr[i];
+  }
+  return arr[arr.length - 1];
+}
+
+const posMul = (p, m) => m[p.position] ?? 1;
+const scorerW = (p) =>
+  (Math.pow((p.overall || 50) / 50, 2.2) * 22 +
+    (p.shooting || 50) * 0.35 +
+    (p.pace || 50) * 0.15) *
+  posMul(p, { FWD: 3, MID: 1.5, DEF: 0.4, GK: 0.02 });
+const headerW = (p) =>
+  ((p.physical || 50) * 0.6 + (p.heightCm || 180) * 0.3) *
+  posMul(p, { FWD: 2, DEF: 1.8, MID: 0.8, GK: 0.01 });
+const assistW = (p) =>
+  (Math.pow((p.overall || 50) / 50, 1.8) * 16 +
+    (p.passing || 50) * 0.35 +
+    (p.dribbling || 50) * 0.2) *
+  posMul(p, { MID: 2.5, FWD: 1.8, DEF: 0.6, GK: 0.02 });
+const defW = (p) =>
+  ((p.defending || 50) * 0.5 + (p.physical || 50) * 0.3) *
+  posMul(p, { DEF: 3, MID: 1.5, FWD: 0.4, GK: 0.02 });
+
+const pickLine = (rng, lines) => lines[Math.floor(rng() * lines.length)];
+
+// ── Engine state ─────────────────────────────────────────────────────────────
+export function createLiveMatch({
+  match,
+  homeTeam,
+  awayTeam,
+  playerTeamId,
+  boosts = {},
+  homeEdge = 0,
+  seed,
+}) {
+  const rng = makeRng(seed ?? Date.now());
+  const mkSide = (team, key) => {
+    const { starters, bench, formation } = getMatchLineup(team);
+    const fitness = {};
+    [...starters, ...bench].forEach((p) => {
+      fitness[p.id] = clamp(p.fitness ?? 100, 30, 100);
+    });
+    return {
+      key,
+      teamId: team.id,
+      name: team.name || team.displayName,
+      shortName:
+        team.shortName || (team.name || "").slice(0, 3).toUpperCase(),
+      formation,
+      tactics: team.id === playerTeamId ? teamTactics(team) : null,
+      familiarity: team.tacticFamiliarity?.[formation] ?? (team.id === playerTeamId ? 60 : 70),
+      mentality: team.mentality || "neutral",
+      intensity: team.intensity ?? 50,
+      autoSub: team.id === playerTeamId ? team.autoSub !== false : true,
+      isUser: team.id === playerTeamId,
+      onPitch: starters,
+      bench,
+      used: [],
+      subsUsed: 0,
+      maxSubs: 5,
+      sentOff: [],
+      yellows: {},
+      fitness,
+      injured: [],
+      captain: team.captain,
+      penaltyTaker: team.penaltyTaker,
+      cornerTaker: team.cornerTaker,
+      freeKickTaker: team.freeKickTaker,
+      strengthBoost: boosts[key]?.strength || 0,
+      injuryMult: boosts[key]?.injuryMult ?? 1,
+      lineupIds: starters.map((p) => p.id),
+    };
+  };
+
+  const home = mkSide(homeTeam, "home");
+  const away = mkSide(awayTeam, "away");
+  // CPU managers pick tactics from the strength gap
+  const avg = (side) => side.onPitch.reduce((t, p) => t + (p.overall || 60), 0) / Math.max(1, side.onPitch.length);
+  for (const [side, opp] of [[home, away], [away, home]]) {
+    if (!side.tactics) side.tactics = aiInitialTactics(avg(side) - avg(opp), Math.floor(rng() * 1000));
+    side.mentality = side.tactics.mentality;
+  }
+  return {
+    matchId: match.id,
+    week: match.week,
+    rng,
+    minute: 0,
+    period: "PRE", // PRE | 1H | HT | 2H | FT
+    stoppage: {
+      first: 1 + Math.floor(rng() * 4),
+      second: 2 + Math.floor(rng() * 5),
+    },
+    score: { home: 0, away: 0 },
+    home,
+    away,
+    homeEdge: 1.5 + homeEdge,
+    possession: { home: 0, away: 0 },
+    stats: {
+      shots: [0, 0],
+      shotsOnTarget: [0, 0],
+      corners: [0, 0],
+      fouls: [0, 0],
+      yellowCards: [0, 0],
+      redCards: [0, 0],
+      offsides: [0, 0],
+      saves: [0, 0],
+      xg: [0, 0],
+    },
+    momentum: 0, // -100 (away) .. +100 (home)
+    momentumHistory: [],
+    events: [],
+    moments: [],
+    commentary: [],
+  };
+}
+
+// ── Strength ─────────────────────────────────────────────────────────────────
+export function sideQuality(m, side) {
+  const s = m[side];
+  if (!s.onPitch.length) return 40;
+  let total = 0;
+  for (const p of s.onPitch) {
+    const fit = s.fitness[p.id] ?? 100;
+    const fatigue = Math.max(0, 85 - fit) * 0.09;
+    // Morale: a happy dressing room plays above itself, an unhappy one below
+    const moraleEffect = clamp(((p.morale ?? 75) - 75) * 0.045, -2, 1.2);
+    total += (p.overall || 60) - fatigue + getBadgeMatchBonus(p) + moraleEffect;
+  }
+  let q = total / s.onPitch.length;
+  q -= (11 - s.onPitch.length) * 4.5;
+  q += s.strengthBoost;
+  q += clamp(((s.familiarity ?? 60) - 60) / 20, -3, 2);
+  if (side === "home") q += m.homeEdge;
+  return clamp(q, 35, 99);
+}
+
+/** Tactical multipliers for a side this minute. */
+export function sideEffects(m, side) {
+  const s = m[side];
+  const o = m[other(side)];
+  const fwd = o.onPitch.filter((p) => p.position === "FWD");
+  const oppPace = fwd.length ? fwd.reduce((t, p) => t + (p.pace || 60), 0) / fwd.length : 65;
+  const aerial = s.onPitch.filter((p) => p.position !== "GK");
+  const tall = aerial.length ? aerial.reduce((t, p) => t + (p.heightCm || 180), 0) / aerial.length : 180;
+  return tacticEffects(s.tactics || teamTactics({ mentality: s.mentality }), {
+    oppTactics: o.tactics,
+    oppPace,
+    leading: m.score[side] > m.score[other(side)],
+    minute: m.minute,
+    tallSquad: tall >= 183.5,
+  });
+}
+
+export function computeRates(m) {
+  const qh = sideQuality(m, "home");
+  const qa = sideQuality(m, "away");
+  const diff = qh - qa;
+  const gap = Math.abs(diff);
+  const base = 2.45 + Math.pow(gap / 8, 1.75) * 0.42;
+  const homeShare = clamp(0.5 + Math.tanh(diff / 13) * 0.42, 0.08, 0.92);
+  const eh = sideEffects(m, "home");
+  const ea = sideEffects(m, "away");
+  const xgHome = base * homeShare * eh.attack * ea.concede * ea.oppAttack;
+  const xgAway = base * (1 - homeShare) * ea.attack * eh.concede * eh.oppAttack;
+  const possHome = clamp(0.5 + Math.tanh(diff / 11) * 0.3 + eh.poss - ea.poss, 0.2, 0.8);
+  return { qh, qa, xgHome, xgAway, possHome, eh, ea };
+}
+
+/** Win / draw / loss probabilities for the pre-match screen. */
+export function estimateOdds(m, samples = 400) {
+  const r = computeRates(m);
+  const pois = (lam) => {
+    const out = [];
+    let p = Math.exp(-lam);
+    for (let k = 0; k <= 8; k++) {
+      out.push(p);
+      p *= lam / (k + 1);
+    }
+    return out;
+  };
+  const ph = pois(r.xgHome);
+  const pa = pois(r.xgAway);
+  let home = 0,
+    draw = 0,
+    away = 0;
+  for (let i = 0; i < ph.length; i++)
+    for (let j = 0; j < pa.length; j++) {
+      const p = ph[i] * pa[j];
+      if (i > j) home += p;
+      else if (i === j) draw += p;
+      else away += p;
+    }
+  const t = home + draw + away || 1;
+  return { home: home / t, draw: draw / t, away: away / t, xgHome: r.xgHome, xgAway: r.xgAway };
+}
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+// Stoppage time is recorded as 45+N / 90+N so timelines sort correctly.
+function stamp(m) {
+  const cap = m.period === "1H" || m.period === "HT" ? 45 : 90;
+  return m.minute > cap ? { minute: cap, added: m.minute - cap } : { minute: m.minute };
+}
+
+function pushEvent(m, side, type, extra = {}) {
+  const teamId = m[side].teamId;
+  const ev = { ...stamp(m), type, team: teamId, teamId, ...extra };
+  m.events.push(ev);
+  return ev;
+}
+
+function say(m, text, kind = "info", side = null) {
+  m.commentary.push({ ...stamp(m), period: m.period, text, kind, side });
+}
+
+function pushMoment(m, moment) {
+  m.moments.push({
+    id: m.moments.length,
+    minute: m.minute,
+    period: m.period,
+    ...moment,
+  });
+}
+
+function gkOf(m, side) {
+  return (
+    m[side].onPitch.find((p) => p.position === "GK") || m[side].onPitch[0]
+  );
+}
+
+function outfield(m, side) {
+  return m[side].onPitch.filter((p) => p.position !== "GK");
+}
+
+function preferredTaker(m, side, key, fallbackFn) {
+  const s = m[side];
+  const id = s[key];
+  const p = id && s.onPitch.find((x) => x.id === id);
+  if (p) return p;
+  return [...outfield(m, side)].sort((a, b) => fallbackFn(b) - fallbackFn(a))[0];
+}
+
+// ── Manager actions ──────────────────────────────────────────────────────────
+export function makeSubstitution(m, side, outId, inId, reason = "tactical") {
+  const s = m[side];
+  if (s.subsUsed >= s.maxSubs || m.period === "FT") return false;
+  const outIdx = s.onPitch.findIndex((p) => p.id === outId);
+  const inIdx = s.bench.findIndex((p) => p.id === inId);
+  if (outIdx < 0 || inIdx < 0) return false;
+  const outP = s.onPitch[outIdx];
+  const inP = outP.role
+    ? assignSlot(s.bench[inIdx], { group: outP.position, role: outP.role, id: outP.slotId })
+    : s.bench[inIdx];
+  s.onPitch = [...s.onPitch];
+  s.onPitch[outIdx] = inP;
+  s.bench = s.bench.filter((p) => p.id !== inId);
+  s.used.push(outP);
+  s.subsUsed++;
+  if (s.fitness[inP.id] == null)
+    s.fitness[inP.id] = clamp(inP.fitness ?? 100, 30, 100);
+  pushEvent(m, side, "substitution", {
+    player: inP.name,
+    playerId: inP.id,
+    playerIn: inP.name,
+    playerInId: inP.id,
+    playerOut: outP.name,
+    playerOutId: outP.id,
+    reason,
+  });
+  say(
+    m,
+    `Substitution for ${s.name}: ${inP.name} replaces ${outP.name}.`,
+    "sub",
+    side,
+  );
+  pushMoment(m, {
+    kind: "substitution",
+    side,
+    players: { out: outP.id, in: inP.id },
+    outName: outP.name,
+    inName: inP.name,
+    reason,
+  });
+  return true;
+}
+
+const MENTALITY_LINE = {
+  very_defensive: "park the bus",
+  defensive: "sit deeper and protect the lead",
+  cautious: "keep their shape and play it safe",
+  neutral: "keep it balanced",
+  positive: "push on and take the initiative",
+  offensive: "throw bodies forward",
+  all_out: "go all-out for a goal",
+};
+
+export function setMentality(m, side, mentality) {
+  if (!MENTALITY_BY_ID[mentality] || m[side].mentality === mentality) return;
+  m[side].mentality = mentality;
+  m[side].tactics = { ...(m[side].tactics || {}), mentality };
+  say(m, `${m[side].name} instruct their players to ${MENTALITY_LINE[mentality]}.`, "tactic", side);
+}
+
+// ── Touchline shouts (FM27-style) ──────────────────────────────────────────
+export const SHOUTS = [
+  { id: "encourage", label: "Encourage", icon: "happy" },
+  { id: "demand", label: "Demand more", icon: "megaphone" },
+  { id: "fire_up", label: "Fire up", icon: "flame" },
+  { id: "calm", label: "Calm down", icon: "water" },
+  { id: "focus", label: "Focus", icon: "eye" },
+];
+
+/**
+ * A shout lifts (or deflates) the side for ~10 minutes depending on the
+ * scoreline and the clock. Only one shout is active at a time.
+ * @returns {{ delta, text }} the effect, for UI feedback
+ */
+export function applyShout(m, side, id) {
+  const s = m[side];
+  if (!s || m.period === "FT" || m.period === "PRE") return null;
+  const diff = m.score[side] - m.score[other(side)];
+  const late = m.minute >= 70;
+  let delta;
+  let text;
+  switch (id) {
+    case "encourage":
+      delta = diff < 0 ? 0.9 : 0.5;
+      text = diff < 0 ? "The players respond — heads are up." : "A nice lift for the players.";
+      break;
+    case "demand":
+      delta = diff < 0 ? 1.3 : diff === 0 ? 0.7 : -0.4;
+      text = diff > 0 ? "The players look confused — they're already winning." : "The players raise their intensity.";
+      break;
+    case "fire_up":
+      delta = late && diff <= 0 ? 1.6 : 0.6;
+      text = late && diff <= 0 ? "The players throw everything forward!" : "The players are fired up — but can they keep it up?";
+      break;
+    case "calm":
+      delta = diff > 0 ? 0.9 : diff === 0 ? 0.3 : -0.5;
+      text = diff < 0 ? "Calm? The players look frustrated with that message." : "The players settle and keep their shape.";
+      break;
+    case "focus":
+    default:
+      delta = late ? 0.9 : 0.4;
+      text = late ? "Concentration levels rise for the final stretch." : "The players nod and refocus.";
+      break;
+  }
+  if (s.shout) s.strengthBoost -= s.shout.delta;
+  s.shout = { id, delta, until: m.minute + 10 };
+  s.strengthBoost += delta;
+  if (id === "fire_up") s.intensity = Math.min(100, (s.intensity ?? 50) + 10);
+  const label = SHOUTS.find((x) => x.id === id)?.label || id;
+  say(m, `${s.name}'s manager on the touchline: "${label}!" ${text}`, "tactic", side);
+  return { delta, text };
+}
+
+function expireShouts(m) {
+  for (const side of ["home", "away"]) {
+    const s = m[side];
+    if (s?.shout && m.minute >= s.shout.until) {
+      s.strengthBoost -= s.shout.delta;
+      if (s.shout.id === "fire_up") s.intensity = Math.max(0, (s.intensity ?? 60) - 10);
+      s.shout = null;
+    }
+  }
+}
+
+/** Change one or more team instructions mid-match. */
+export function setTactics(m, side, patch) {
+  const s = m[side];
+  const before = s.tactics || teamTactics({ mentality: s.mentality });
+  s.tactics = { ...before, ...patch };
+  if (patch.mentality && patch.mentality !== before.mentality) {
+    s.mentality = patch.mentality;
+    say(m, `${s.name} instruct their players to ${MENTALITY_LINE[patch.mentality]}.`, "tactic", side);
+  } else if (Object.keys(patch).some((k) => patch[k] !== before[k])) {
+    // changing shape mid-game costs a little cohesion
+    s.familiarity = Math.max(30, (s.familiarity ?? 60) - 1.5);
+    say(m, `${s.name} tweak their instructions from the touchline.`, "tactic", side);
+  }
+}
+
+function autoSubs(m, side) {
+  const s = m[side];
+  if (!s.autoSub || s.subsUsed >= s.maxSubs || !s.bench.length) return;
+  const windows = [60, 68, 75, 82];
+  if (!windows.includes(m.minute)) return;
+  const count = s.isUser ? 1 : m.rng() < 0.7 ? (m.minute < 70 ? 2 : 1) : 0;
+  for (let i = 0; i < count && s.subsUsed < s.maxSubs; i++) {
+    const tired = outfield(m, side)
+      .map((p) => ({ p, fit: s.fitness[p.id] ?? 100 }))
+      .filter((c) => c.fit < 82)
+      .sort((a, b) => a.fit - b.fit)[0]?.p;
+    if (!tired) return;
+    const repl =
+      s.bench
+        .filter((b) => b.position === tired.position)
+        .sort((a, b) => b.overall - a.overall)[0] ||
+      s.bench
+        .filter((b) => b.position !== "GK")
+        .sort((a, b) => b.overall - a.overall)[0];
+    if (!repl) return;
+    makeSubstitution(m, side, tired.id, repl.id, "fatigue");
+  }
+}
+
+// ── Discipline ───────────────────────────────────────────────────────────────
+function sendOff(m, side, player) {
+  const s = m[side];
+  s.onPitch = s.onPitch.filter((p) => p.id !== player.id);
+  s.sentOff.push(player);
+}
+
+function bookPlayer(m, side, player, straightRed = false) {
+  const s = m[side];
+  const idx = idxOf(side);
+  if (straightRed) {
+    pushEvent(m, side, "red_card", { player: player.name, playerId: player.id });
+    m.stats.redCards[idx]++;
+    sendOff(m, side, player);
+    return "red";
+  }
+  s.yellows[player.id] = (s.yellows[player.id] || 0) + 1;
+  pushEvent(m, side, "yellow_card", { player: player.name, playerId: player.id });
+  m.stats.yellowCards[idx]++;
+  if (s.yellows[player.id] >= 2) {
+    pushEvent(m, side, "red_card", {
+      player: player.name,
+      playerId: player.id,
+      secondYellow: true,
+    });
+    m.stats.redCards[idx]++;
+    sendOff(m, side, player);
+    return "second_yellow";
+  }
+  return "yellow";
+}
+
+// ── One minute of football ───────────────────────────────────────────────────
+export function stepMinute(m) {
+  if (m.period === "FT") return m;
+  const rng = m.rng;
+  expireShouts(m);
+
+  if (m.period === "PRE") {
+    m.period = "1H";
+    m.minute = 0;
+    say(m, `The referee blows the whistle and we're under way!`, "whistle");
+    pushMoment(m, { kind: "kickoff", side: "home" });
+    m.minute = 1;
+    return m;
+  }
+
+  if (m.period === "HT") {
+    m.period = "2H";
+    m.minute = 46;
+    say(m, `The second half is under way.`, "whistle");
+    pushMoment(m, { kind: "kickoff", side: "away" });
+    return m;
+  }
+
+  const firstHalfEnd = 45 + m.stoppage.first;
+  const secondHalfEnd = 90 + m.stoppage.second;
+
+  // Fatigue
+  for (const side of ["home", "away"]) {
+    const s = m[side];
+    const intensityMod = (s.intensity - 50) / 200;
+    const eff = sideEffects(m, side);
+    for (const p of s.onPitch) {
+      const stamina = 1.25 - (p.physical || 70) / 200;
+      const drain = p.position === "GK" ? 0.05 : (0.32 + intensityMod * 0.3) * stamina * eff.drain;
+      s.fitness[p.id] = clamp((s.fitness[p.id] ?? 100) - drain, 20, 100);
+    }
+  }
+
+  if (m.period === "2H") {
+    autoSubs(m, "home");
+    autoSubs(m, "away");
+    if ([60, 70, 78, 85].includes(m.minute)) {
+      for (const side of ["home", "away"]) {
+        const s = m[side];
+        if (s.isUser) continue;
+        const next = aiAdjust(s.tactics, {
+          goalDiff: m.score[side] - m.score[other(side)],
+          minute: m.minute,
+          strengthGap: sideQuality(m, side) - sideQuality(m, other(side)),
+        });
+        if (next.mentality !== s.tactics.mentality) setMentality(m, side, next.mentality);
+        s.tactics = { ...next, mentality: s.mentality };
+      }
+    }
+  }
+
+  const r = computeRates(m);
+  const eff = { home: r.eh, away: r.ea };
+  const possSide = rng() < r.possHome ? "home" : "away";
+  m.possession[possSide]++;
+
+  const xg = { home: r.xgHome, away: r.xgAway };
+  const poss = { home: r.possHome, away: 1 - r.possHome };
+  const table = [];
+  for (const side of ["home", "away"]) {
+    table.push([side, "goal", xg[side] / 92]);
+    table.push([side, "penalty", (0.1 + poss[side] * 0.2) / 92]);
+    table.push([side, "shot", (1.3 + xg[side] * 4.8) / 92]);
+    const os = other(side);
+    table.push([side, "corner", ((1.8 + poss[side] * 5) * eff[side].corner) / 92]);
+    table.push([side, "foul_on", (10.5 * eff[os].foulsCommitted) / 92]);
+    table.push([side, "offside", (1.9 * eff[os].oppOffside) / 92]);
+    table.push([side, "injury", (0.12 * m[side].injuryMult) / 92]);
+  }
+  let u = rng();
+  let picked = null;
+  for (const row of table) {
+    if (u < row[2]) {
+      picked = row;
+      break;
+    }
+    u -= row[2];
+  }
+
+  if (picked) {
+    const [side, kind] = picked;
+    if (kind === "goal") resolveGoalChance(m, side, rng() < 0.78 / Math.max(0.7, eff[side].cornerGoal) ? "open" : "corner");
+    else if (kind === "penalty") resolvePenalty(m, side);
+    else if (kind === "shot") resolveShot(m, side);
+    else if (kind === "corner") resolveCorner(m, side, false);
+    else if (kind === "foul_on") resolveFoul(m, side);
+    else if (kind === "offside") resolveOffside(m, side);
+    else if (kind === "injury") resolveInjury(m, side);
+  } else {
+    resolveOpenPlay(m, possSide);
+  }
+
+  const target = (poss.home - 0.5) * 140;
+  m.momentum = clamp(m.momentum * 0.82 + target * 0.18, -100, 100);
+  m.momentumHistory.push({ minute: m.minute, value: Math.round(m.momentum) });
+
+  if (m.period === "1H" && m.minute >= firstHalfEnd) {
+    m.period = "HT";
+    say(
+      m,
+      `Half time: ${m.home.name} ${m.score.home} - ${m.score.away} ${m.away.name}.`,
+      "whistle",
+    );
+    pushMoment(m, { kind: "halftime" });
+    m.minute = 45;
+    return m;
+  }
+  if (m.period === "2H" && m.minute >= secondHalfEnd) {
+    m.period = "FT";
+    say(
+      m,
+      `Full time! ${m.home.name} ${m.score.home} - ${m.score.away} ${m.away.name}.`,
+      "whistle",
+    );
+    pushMoment(m, { kind: "fulltime" });
+    m.minute = 90;
+    return m;
+  }
+
+  m.minute++;
+  return m;
+}
+
+// ── Resolvers ────────────────────────────────────────────────────────────────
+function resolveOpenPlay(m, side) {
+  const rng = m.rng;
+  const opp = other(side);
+  const roll = rng();
+  if (roll < 0.2 && outfield(m, opp).length) {
+    const winner = weighted(rng, outfield(m, opp), defW);
+    pushEvent(m, opp, rng() < 0.5 ? "tackle_won" : "interception", {
+      player: winner.name,
+      playerId: winner.id,
+    });
+    pushEvent(m, opp, "ball_recovery", { player: winner.name, playerId: winner.id });
+    pushMoment(m, { kind: "turnover", side, players: { winner: winner.id } });
+    if (rng() < 0.25)
+      say(m, `${winner.name} wins the ball back for ${m[opp].name}.`, "info", opp);
+    return;
+  }
+  if (roll < 0.4) {
+    pushEvent(m, side, "throw_in", {});
+    pushMoment(m, {
+      kind: "throw_in",
+      side,
+      loc: { x: 18 + rng() * 72, y: rng() < 0.5 ? 0 : 68 },
+    });
+    return;
+  }
+  if (roll < 0.47) {
+    const gk = gkOf(m, opp);
+    pushMoment(m, { kind: "goal_kick", side: opp, players: { gk: gk?.id } });
+    return;
+  }
+  pushMoment(m, { kind: "buildup", side, depth: 0.35 + rng() * 0.5 });
+}
+
+function scoreGoal(m, side, scorer, assister, how) {
+  const idx = idxOf(side);
+  m.score[side]++;
+  m.stats.shots[idx]++;
+  m.stats.shotsOnTarget[idx]++;
+  pushEvent(m, side, "goal", {
+    player: scorer?.name,
+    playerId: scorer?.id,
+    assist: assister?.name,
+    assistId: assister?.id,
+    how,
+  });
+  if (assister)
+    pushEvent(m, side, "key_pass", { player: assister.name, playerId: assister.id });
+  m.momentum =
+    side === "home" ? Math.min(100, m.momentum + 45) : Math.max(-100, m.momentum - 45);
+}
+
+function resolveGoalChance(m, side, route) {
+  const rng = m.rng;
+  const opp = other(side);
+  const gk = gkOf(m, opp);
+  const idx = idxOf(side);
+  const cornerSide = rng() < 0.5 ? "top" : "bottom";
+  if (route === "corner") {
+    const taker = preferredTaker(m, side, "cornerTaker", (p) => p.passing || 50);
+    const scorer = weighted(
+      rng,
+      outfield(m, side).filter((p) => p.id !== taker?.id),
+      headerW,
+    );
+    m.stats.corners[idx]++;
+    pushEvent(m, side, "corner", {});
+    scoreGoal(m, side, scorer, taker, "header");
+    m.stats.xg[idx] += 0.35;
+    say(
+      m,
+      pickLine(rng, [
+        `GOAL! ${taker?.name} whips in the corner and ${scorer?.name} rises highest to head home!`,
+        `GOAL! Chaos in the box from the corner and ${scorer?.name} powers a header past ${gk?.name}!`,
+      ]),
+      "goal",
+      side,
+    );
+    pushMoment(m, {
+      kind: "corner",
+      side,
+      outcome: "goal",
+      cornerSide,
+      players: { taker: taker?.id, target: scorer?.id, gk: gk?.id },
+      scorerName: scorer?.name,
+      assistName: taker?.name,
+    });
+    return;
+  }
+  const scorer = weighted(rng, outfield(m, side), scorerW);
+  const assistPool = outfield(m, side).filter((p) => p.id !== scorer?.id);
+  const assister = rng() < 0.78 ? weighted(rng, assistPool, assistW) : null;
+  scoreGoal(m, side, scorer, assister, "open");
+  m.stats.xg[idx] += 0.25 + rng() * 0.45;
+  const style = rng();
+  const finish = style < 0.22 ? "long" : style < 0.5 ? "cutback" : "through";
+  say(
+    m,
+    pickLine(
+      rng,
+      finish === "long"
+        ? [
+            `GOAL! What a strike! ${scorer?.name} lets fly from distance and it flies into the top corner!`,
+            `GOAL! ${scorer?.name} unleashes an absolute rocket from 25 yards!`,
+          ]
+        : [
+            `GOAL! ${assister ? `${assister.name} slides it through and ` : ""}${scorer?.name} slots it past ${gk?.name}!`,
+            `GOAL! ${scorer?.name} finishes clinically${assister ? ` after brilliant work from ${assister.name}` : ""}!`,
+          ],
+    ),
+    "goal",
+    side,
+  );
+  pushMoment(m, {
+    kind: "attack",
+    side,
+    outcome: "goal",
+    finish,
+    players: { shooter: scorer?.id, assister: assister?.id, gk: gk?.id },
+    scorerName: scorer?.name,
+    assistName: assister?.name,
+  });
+}
+
+function resolveShot(m, side) {
+  const rng = m.rng;
+  const opp = other(side);
+  const idx = idxOf(side);
+  const oidx = idxOf(opp);
+  const shooter = weighted(rng, outfield(m, side), scorerW);
+  if (!shooter) return;
+  const assister =
+    rng() < 0.55
+      ? weighted(rng, outfield(m, side).filter((p) => p.id !== shooter.id), assistW)
+      : null;
+  const gk = gkOf(m, opp);
+  m.stats.shots[idx]++;
+  m.stats.xg[idx] += 0.04 + rng() * 0.12;
+  if (assister)
+    pushEvent(m, side, "key_pass", { player: assister.name, playerId: assister.id });
+  const r = rng();
+  let outcome;
+  if (r < 0.36) {
+    outcome = rng() < 0.28 ? "parried" : "saved";
+    m.stats.shotsOnTarget[idx]++;
+    m.stats.saves[oidx]++;
+    pushEvent(m, side, "shot_on_target", { player: shooter.name, playerId: shooter.id });
+    if (gk) pushEvent(m, opp, "save", { player: gk.name, playerId: gk.id });
+    say(
+      m,
+      outcome === "parried"
+        ? `${shooter.name} tests ${gk?.name}, who palms it behind for a corner!`
+        : pickLine(rng, [
+            `Good save! ${gk?.name} gets down well to stop ${shooter.name}'s effort.`,
+            `${shooter.name} forces a smart stop from ${gk?.name}.`,
+          ]),
+      "chance",
+      side,
+    );
+  } else if (r < 0.52) {
+    outcome = "blocked";
+    const blocker = weighted(rng, outfield(m, opp), defW);
+    pushEvent(m, side, "shot_off_target", { player: shooter.name, playerId: shooter.id, blocked: true });
+    if (blocker) pushEvent(m, opp, "blocked_shot", { player: blocker.name, playerId: blocker.id });
+    say(m, `${shooter.name}'s shot is blocked by ${blocker?.name}.`, "chance", side);
+    pushMoment(m, {
+      kind: "attack",
+      side,
+      outcome,
+      finish: "edge",
+      players: { shooter: shooter.id, assister: assister?.id, gk: gk?.id, blocker: blocker?.id },
+      scorerName: shooter.name,
+    });
+    return;
+  } else if (r < 0.56) {
+    outcome = "post";
+    pushEvent(m, side, "shot_off_target", { player: shooter.name, playerId: shooter.id, woodwork: true });
+    say(m, `OFF THE POST! ${shooter.name} is so close to scoring!`, "chance", side);
+  } else {
+    outcome = "wide";
+    pushEvent(m, side, "shot_off_target", { player: shooter.name, playerId: shooter.id });
+    say(
+      m,
+      pickLine(rng, [
+        `${shooter.name} drags his shot wide.`,
+        `${shooter.name} fires over the bar.`,
+        `Wayward effort from ${shooter.name}.`,
+      ]),
+      "chance",
+      side,
+    );
+  }
+  pushMoment(m, {
+    kind: "attack",
+    side,
+    outcome,
+    finish: rng() < 0.35 ? "long" : "through",
+    players: { shooter: shooter.id, assister: assister?.id, gk: gk?.id },
+    scorerName: shooter.name,
+  });
+  if (outcome === "parried") resolveCorner(m, side, true);
+}
+
+function resolveCorner(m, side, fromSave) {
+  const rng = m.rng;
+  const opp = other(side);
+  const idx = idxOf(side);
+  m.stats.corners[idx]++;
+  pushEvent(m, side, "corner", {});
+  const taker = preferredTaker(m, side, "cornerTaker", (p) => p.passing || 50);
+  const target = weighted(
+    rng,
+    outfield(m, side).filter((p) => p.id !== taker?.id),
+    headerW,
+  );
+  const gk = gkOf(m, opp);
+  const cornerSide = rng() < 0.5 ? "top" : "bottom";
+  const r = rng();
+  let outcome;
+  let defender = null;
+  if (r < 0.55) {
+    outcome = "cleared";
+    defender = weighted(rng, outfield(m, opp), headerW);
+    if (defender) {
+      pushEvent(m, opp, "clearance", { player: defender.name, playerId: defender.id });
+      pushEvent(m, opp, "aerial_duel_won", { player: defender.name, playerId: defender.id });
+    }
+    if (!fromSave)
+      say(m, `Corner to ${m[side].name}. ${defender?.name} heads it clear.`, "set", side);
+  } else if (r < 0.72) {
+    outcome = "saved";
+    m.stats.shots[idx]++;
+    m.stats.shotsOnTarget[idx]++;
+    m.stats.saves[idxOf(opp)]++;
+    pushEvent(m, side, "shot_on_target", { player: target?.name, playerId: target?.id });
+    if (gk) pushEvent(m, opp, "save", { player: gk.name, playerId: gk.id });
+    say(m, `${target?.name} meets the corner with a header, but ${gk?.name} saves!`, "chance", side);
+  } else {
+    outcome = "wide";
+    m.stats.shots[idx]++;
+    pushEvent(m, side, "shot_off_target", { player: target?.name, playerId: target?.id });
+    say(m, `${target?.name} gets his head to the corner but it loops over.`, "chance", side);
+  }
+  pushMoment(m, {
+    kind: "corner",
+    side,
+    outcome,
+    cornerSide,
+    players: { taker: taker?.id, target: target?.id, gk: gk?.id, defender: defender?.id },
+    scorerName: target?.name,
+  });
+}
+
+function resolveFoul(m, victimSide) {
+  const rng = m.rng;
+  const foulSide = other(victimSide);
+  if (!outfield(m, foulSide).length || !outfield(m, victimSide).length) return;
+  const fouler = weighted(rng, outfield(m, foulSide), defW);
+  const victim = weighted(
+    rng,
+    outfield(m, victimSide),
+    (p) => (p.dribbling || 50) + (p.pace || 50),
+  );
+  m.stats.fouls[idxOf(foulSide)]++;
+  pushEvent(m, foulSide, "foul", { player: fouler.name, playerId: fouler.id });
+  pushEvent(m, victimSide, "foul_won", { player: victim.name, playerId: victim.id });
+  const loc = { x: 25 + rng() * 60, y: 6 + rng() * 56 };
+
+  let card = null;
+  const cr = rng();
+  const yellowMult = sideEffects(m, foulSide).yellow;
+  if (cr < 0.004) card = bookPlayer(m, foulSide, fouler, true);
+  else if (cr < 0.15 * yellowMult) card = bookPlayer(m, foulSide, fouler, false);
+
+  if (card === "yellow")
+    say(m, `${fouler.name} is booked for a cynical foul on ${victim.name}.`, "card", foulSide);
+  else if (card === "second_yellow")
+    say(
+      m,
+      `SECOND YELLOW! ${fouler.name} is sent off! ${m[foulSide].name} are down to ${m[foulSide].onPitch.length}.`,
+      "red",
+      foulSide,
+    );
+  else if (card === "red")
+    say(m, `STRAIGHT RED! ${fouler.name} is off after a reckless challenge on ${victim.name}!`, "red", foulSide);
+  else if (rng() < 0.35)
+    say(m, `Free kick to ${m[victimSide].name} after ${fouler.name} brings down ${victim.name}.`, "info", victimSide);
+
+  pushMoment(m, {
+    kind: "foul",
+    side: victimSide,
+    loc,
+    card,
+    players: { fouler: fouler.id, victim: victim.id },
+    foulerName: fouler.name,
+    foulSide,
+  });
+
+  if (loc.x > 72 && Math.abs(loc.y - 34) < 22) resolveFreeKick(m, victimSide, loc);
+}
+
+function resolveFreeKick(m, side, loc) {
+  const rng = m.rng;
+  const opp = other(side);
+  const idx = idxOf(side);
+  const taker = preferredTaker(
+    m,
+    side,
+    "freeKickTaker",
+    (p) => (p.shooting || 50) + (p.passing || 50),
+  );
+  const gk = gkOf(m, opp);
+  pushEvent(m, side, "free_kick", { player: taker?.name, playerId: taker?.id });
+  const r = rng();
+  let outcome;
+  if (r < 0.06) {
+    outcome = "goal";
+    scoreGoal(m, side, taker, null, "free_kick");
+    say(m, `GOAL! A stunning free kick from ${taker?.name}! It curls over the wall and into the net!`, "goal", side);
+  } else if (r < 0.3) {
+    outcome = "saved";
+    m.stats.shots[idx]++;
+    m.stats.shotsOnTarget[idx]++;
+    m.stats.saves[idxOf(opp)]++;
+    pushEvent(m, side, "shot_on_target", { player: taker?.name, playerId: taker?.id });
+    if (gk) pushEvent(m, opp, "save", { player: gk.name, playerId: gk.id });
+    say(m, `${taker?.name}'s free kick is tipped away by ${gk?.name}.`, "chance", side);
+  } else if (r < 0.62) {
+    outcome = "wall";
+    m.stats.shots[idx]++;
+    say(m, `${taker?.name}'s free kick smashes into the wall.`, "set", side);
+  } else {
+    outcome = "wide";
+    m.stats.shots[idx]++;
+    pushEvent(m, side, "shot_off_target", { player: taker?.name, playerId: taker?.id });
+    say(m, `${taker?.name} curls the free kick just wide of the post.`, "chance", side);
+  }
+  pushMoment(m, {
+    kind: "free_kick",
+    side,
+    outcome,
+    loc,
+    players: { taker: taker?.id, gk: gk?.id },
+    scorerName: taker?.name,
+  });
+}
+
+function resolvePenalty(m, side) {
+  const rng = m.rng;
+  const opp = other(side);
+  const idx = idxOf(side);
+  if (!outfield(m, opp).length || !outfield(m, side).length) return;
+  const fouler = weighted(rng, outfield(m, opp), defW);
+  const victim = weighted(rng, outfield(m, side), scorerW);
+  const taker = preferredTaker(
+    m,
+    side,
+    "penaltyTaker",
+    (p) => (p.shooting || 50) + (p.detailedAttrs?.mentality_penalties || 50),
+  );
+  const gk = gkOf(m, opp);
+  m.stats.fouls[idxOf(opp)]++;
+  pushEvent(m, opp, "foul", { player: fouler.name, playerId: fouler.id });
+  pushEvent(m, side, "foul_won", { player: victim.name, playerId: victim.id });
+  pushEvent(m, side, "penalty", { player: taker?.name, playerId: taker?.id });
+  let card = null;
+  if (rng() < 0.3) card = bookPlayer(m, opp, fouler, rng() < 0.08);
+  say(m, `PENALTY! ${fouler.name} brings down ${victim.name} in the box!`, "penalty", side);
+  const r = rng();
+  let outcome;
+  m.stats.xg[idx] += 0.76;
+  if (r < 0.77) {
+    outcome = "goal";
+    scoreGoal(m, side, taker, null, "penalty");
+    say(m, `GOAL! ${taker?.name} sends ${gk?.name} the wrong way from the spot!`, "goal", side);
+  } else if (r < 0.92) {
+    outcome = "saved";
+    m.stats.shots[idx]++;
+    m.stats.shotsOnTarget[idx]++;
+    m.stats.saves[idxOf(opp)]++;
+    pushEvent(m, side, "shot_on_target", { player: taker?.name, playerId: taker?.id });
+    if (gk) pushEvent(m, opp, "save", { player: gk.name, playerId: gk.id, penaltySave: true });
+    say(m, `SAVED! ${gk?.name} guesses right and denies ${taker?.name}!`, "chance", side);
+  } else {
+    outcome = "wide";
+    m.stats.shots[idx]++;
+    pushEvent(m, side, "shot_off_target", { player: taker?.name, playerId: taker?.id });
+    say(m, `MISSED! ${taker?.name} blazes the penalty over the bar!`, "chance", side);
+  }
+  pushMoment(m, {
+    kind: "penalty",
+    side,
+    outcome,
+    card,
+    players: { taker: taker?.id, gk: gk?.id, fouler: fouler.id, victim: victim.id },
+    scorerName: taker?.name,
+    foulerName: fouler.name,
+    dive: rng() < 0.5 ? -1 : 1,
+  });
+}
+
+function resolveOffside(m, side) {
+  const rng = m.rng;
+  const runner = weighted(
+    rng,
+    outfield(m, side).filter((p) => p.position !== "DEF"),
+    (p) => p.pace || 50,
+  );
+  if (!runner) return;
+  m.stats.offsides[idxOf(side)]++;
+  pushEvent(m, side, "offside", { player: runner.name, playerId: runner.id });
+  if (rng() < 0.5) say(m, `The flag goes up — ${runner.name} was offside.`, "info", side);
+  pushMoment(m, { kind: "offside", side, players: { runner: runner.id } });
+}
+
+function resolveInjury(m, side) {
+  const rng = m.rng;
+  const s = m[side];
+  const pool = outfield(m, side);
+  if (!pool.length) return;
+  const victim = pool[Math.floor(rng() * pool.length)];
+  if (s.injured.includes(victim.id)) return;
+  s.injured.push(victim.id);
+  pushEvent(m, side, "injury", { player: victim.name, playerId: victim.id });
+  say(m, `${victim.name} is down and needs treatment...`, "injury", side);
+  pushMoment(m, {
+    kind: "injury",
+    side,
+    players: { victim: victim.id },
+    victimName: victim.name,
+  });
+  if (s.subsUsed < s.maxSubs && s.bench.length && (s.autoSub || !s.isUser)) {
+    const repl =
+      s.bench
+        .filter((b) => b.position === victim.position)
+        .sort((a, b) => b.overall - a.overall)[0] ||
+      s.bench.find((b) => b.position !== "GK");
+    if (repl) makeSubstitution(m, side, victim.id, repl.id, "injury");
+  }
+}
+
+// ── Instant result ───────────────────────────────────────────────────────────
+export function simulateToEnd(m, maxSteps = 250) {
+  let guard = 0;
+  while (m.period !== "FT" && guard++ < maxSteps) stepMinute(m);
+  return m;
+}
+
+// ── Final summary for the finalizer ──────────────────────────────────────────
+export function buildMatchResult(m) {
+  const totalPoss = m.possession.home + m.possession.away || 1;
+  const homePoss = Math.round((m.possession.home / totalPoss) * 100);
+  const subsIn = (side) =>
+    m.events
+      .filter((e) => e.type === "substitution" && e.teamId === m[side].teamId)
+      .map((e) => ({ playerId: e.playerInId, minute: e.minute, outId: e.playerOutId }));
+  return {
+    matchId: m.matchId,
+    homeScore: m.score.home,
+    awayScore: m.score.away,
+    events: m.events,
+    commentary: m.commentary,
+    momentum: m.momentumHistory,
+    lineups: {
+      [m.home.teamId]: { starters: m.home.lineupIds, subs: subsIn("home") },
+      [m.away.teamId]: { starters: m.away.lineupIds, subs: subsIn("away") },
+    },
+    fitness: { ...m.home.fitness, ...m.away.fitness },
+    sentOff: [
+      ...m.home.sentOff.map((p) => ({ playerId: p.id, teamId: m.home.teamId })),
+      ...m.away.sentOff.map((p) => ({ playerId: p.id, teamId: m.away.teamId })),
+    ],
+    injured: [
+      ...m.home.injured.map((id) => ({ playerId: id, teamId: m.home.teamId })),
+      ...m.away.injured.map((id) => ({ playerId: id, teamId: m.away.teamId })),
+    ],
+    matchStats: {
+      possession: [homePoss, 100 - homePoss],
+      shots: [...m.stats.shots],
+      shotsOnTarget: [...m.stats.shotsOnTarget],
+      corners: [...m.stats.corners],
+      fouls: [...m.stats.fouls],
+      yellowCards: [...m.stats.yellowCards],
+      redCards: [...m.stats.redCards],
+      offsides: [...m.stats.offsides],
+      saves: [...m.stats.saves],
+      xg: m.stats.xg.map((v) => Math.round(v * 100) / 100),
+    },
+  };
+}

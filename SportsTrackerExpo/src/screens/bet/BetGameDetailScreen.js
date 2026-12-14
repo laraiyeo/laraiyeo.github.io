@@ -3694,7 +3694,7 @@ const BetGameDetailScreen = ({ navigation, route }) => {
         console.error("[BetGameDetail] Failed to refresh game data:", error);
         // Keep current data on refresh errors
       }
-    }, 2000);
+    }, 5000); // was 2s: server caches summaries, so 5s keeps data fresh at 60% less traffic
 
     return () => clearInterval(intervalId);
   }, [game?.id, summaryData]);

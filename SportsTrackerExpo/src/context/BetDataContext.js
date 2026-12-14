@@ -161,8 +161,8 @@ export const BetDataProvider = ({ children }) => {
     let interval;
     switch (mode) {
       case "fast":
-        interval = 2000; // 2 seconds
-        console.log(`[BetData ${sport}] Starting FAST polling (2 seconds)`);
+        interval = 5000; // was 2s: server caches scoreboards, 5s is plenty
+        console.log(`[BetData ${sport}] Starting FAST polling (5 seconds)`);
         break;
       case "moderate":
         interval = 90000; // 90 seconds

@@ -1,0 +1,420 @@
+import React, { useState } from "react";
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  Alert,
+} from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
+import { useGame } from "../context/GameContext";
+import { gameActions } from "../utils/gameState";
+import { theme } from "../styles/theme";
+import {
+  STAFF_ROLES,
+  getStaffWageBill,
+  formatMoney,
+} from "../utils/clubSystems";
+
+const TABS = ["My Staff", "Market"];
+
+export default function StaffScreen({ navigation }) {
+  const { state, dispatch } = useGame();
+  const [tab, setTab] = useState("My Staff");
+  const playerTeam = state.teams.find((t) => t.id === state.playerTeam);
+  const staff = state.staff || {};
+  const market = state.staffMarket || [];
+  const wageBill = getStaffWageBill(staff);
+
+  const handleHire = (candidate) => {
+    const fee = Math.round(candidate.wage * 4);
+    if (!playerTeam || playerTeam.budget < fee) {
+      Alert.alert(
+        "Insufficient Funds",
+        `You need ${formatMoney(fee)} to sign ${candidate.name}.`,
+      );
+      return;
+    }
+    const existing = staff[candidate.role];
+    Alert.alert(
+      existing ? "Replace Staff Member?" : "Hire Staff Member?",
+      `${candidate.name} — ${STAFF_ROLES[candidate.role]?.name}\nRating ${candidate.rating} · ${formatMoney(candidate.wage)}/wk\nSigning fee: ${formatMoney(fee)}${existing ? `\n\nThis will replace ${existing.name}.` : ""}`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: existing ? "Replace" : "Hire",
+          onPress: () =>
+            dispatch({ type: gameActions.HIRE_STAFF, payload: { candidate } }),
+        },
+      ],
+    );
+  };
+
+  const handleFire = (role) => {
+    const member = staff[role];
+    if (!member) return;
+    Alert.alert(
+      "Release Staff Member?",
+      `${member.name} will leave the club. Severance: ${formatMoney(member.wage * 2)}.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Release",
+          style: "destructive",
+          onPress: () =>
+            dispatch({ type: gameActions.FIRE_STAFF, payload: { role } }),
+        },
+      ],
+    );
+  };
+
+  const renderStaffCard = (role, member) => {
+    const def = STAFF_ROLES[role];
+    return (
+      <View key={role} style={styles.card}>
+        <View style={styles.cardTop}>
+          <View
+            style={[
+              styles.iconWrap,
+              { backgroundColor: theme.alpha(def.color, 0.16) },
+            ]}
+          >
+            <Ionicons name={def.icon} size={20} color={def.color} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.roleLabel}>{def.name}</Text>
+            <Text style={styles.memberName}>
+              {member ? member.name : "Vacant"}
+            </Text>
+          </View>
+          {member && (
+            <View
+              style={[
+                styles.ratingBadge,
+                { backgroundColor: theme.getOverallColor(member.rating) },
+              ]}
+            >
+              <Text style={styles.ratingText}>{member.rating}</Text>
+            </View>
+          )}
+        </View>
+        {member ? (
+          <>
+            <Text style={styles.effectText}>{def.effect(member.rating)}</Text>
+            <View style={styles.cardBottom}>
+              <Text style={styles.wageText}>
+                {formatMoney(member.wage)}/wk · {member.contract}y left
+              </Text>
+              <TouchableOpacity
+                style={styles.fireBtn}
+                onPress={() => handleFire(role)}
+              >
+                <Text style={styles.fireBtnText}>Release</Text>
+              </TouchableOpacity>
+            </View>
+          </>
+        ) : (
+          <Text style={styles.vacantText}>
+            Hire a {def.name.toLowerCase()} from the market to unlock:{" "}
+            {def.effect(70)}
+          </Text>
+        )}
+      </View>
+    );
+  };
+
+  return (
+    <View style={styles.container}>
+      <View style={styles.header}>
+        <TouchableOpacity
+          style={styles.iconBtn}
+          onPress={() => navigation.goBack()}
+        >
+          <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Staff</Text>
+        <View style={{ width: 40 }} />
+      </View>
+
+      <View style={styles.tabBar}>
+        {TABS.map((t) => (
+          <TouchableOpacity
+            key={t}
+            style={[styles.tab, tab === t && styles.tabActive]}
+            onPress={() => setTab(t)}
+          >
+            <Text style={[styles.tabText, tab === t && styles.tabTextActive]}>
+              {t}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      <ScrollView
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+      >
+        <LinearGradient
+          colors={theme.gradients.hero}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.heroCard}
+        >
+          <View style={{ flex: 1 }}>
+            <Text style={styles.heroLabel}>STAFF WAGE BILL</Text>
+            <Text style={styles.heroValue}>{formatMoney(wageBill)}</Text>
+            <Text style={styles.heroSub}>per week</Text>
+          </View>
+          <View style={{ alignItems: "flex-end" }}>
+            <Text style={styles.heroLabel}>BUDGET</Text>
+            <Text style={[styles.heroValue, { color: theme.colors.accent }]}>
+              {formatMoney(playerTeam?.budget || 0)}
+            </Text>
+          </View>
+        </LinearGradient>
+
+        {tab === "My Staff" &&
+          Object.keys(STAFF_ROLES).map((role) =>
+            renderStaffCard(role, staff[role]),
+          )}
+
+        {tab === "Market" && (
+          <>
+            <TouchableOpacity
+              style={styles.refreshBtn}
+              onPress={() =>
+                dispatch({ type: gameActions.REFRESH_STAFF_MARKET })
+              }
+            >
+              <Ionicons name="refresh" size={15} color={theme.colors.accent} />
+              <Text style={styles.refreshText}>Refresh Candidates</Text>
+            </TouchableOpacity>
+
+            {market.length === 0 && (
+              <View style={styles.empty}>
+                <Ionicons
+                  name="people-outline"
+                  size={40}
+                  color={theme.colors.textTertiary}
+                />
+                <Text style={styles.emptyText}>No candidates available</Text>
+              </View>
+            )}
+
+            {market.map((c) => {
+              const def = STAFF_ROLES[c.role];
+              return (
+                <View key={c.id} style={styles.card}>
+                  <View style={styles.cardTop}>
+                    <View
+                      style={[
+                        styles.iconWrap,
+                        { backgroundColor: theme.alpha(def.color, 0.16) },
+                      ]}
+                    >
+                      <Ionicons name={def.icon} size={20} color={def.color} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.memberName}>{c.name}</Text>
+                      <Text style={styles.roleLabel}>{def.name}</Text>
+                    </View>
+                    <View
+                      style={[
+                        styles.ratingBadge,
+                        { backgroundColor: theme.getOverallColor(c.rating) },
+                      ]}
+                    >
+                      <Text style={styles.ratingText}>{c.rating}</Text>
+                    </View>
+                  </View>
+                  <Text style={styles.effectText}>{def.effect(c.rating)}</Text>
+                  <View style={styles.cardBottom}>
+                    <Text style={styles.wageText}>
+                      {formatMoney(c.wage)}/wk · {c.contract}y contract
+                    </Text>
+                    <TouchableOpacity
+                      style={styles.hireBtn}
+                      onPress={() => handleHire(c)}
+                    >
+                      <Text style={styles.hireBtnText}>
+                        Hire · {formatMoney(c.wage * 4)}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              );
+            })}
+          </>
+        )}
+
+        <View style={{ height: 40 }} />
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: theme.colors.primary },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingTop: 56,
+    paddingBottom: 14,
+    paddingHorizontal: 16,
+    backgroundColor: theme.colors.secondary,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: theme.colors.cardBorder,
+  },
+  iconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: theme.colors.surfaceSecondary,
+  },
+  headerTitle: {
+    fontSize: 19,
+    fontWeight: "800",
+    color: theme.colors.textPrimary,
+    letterSpacing: -0.3,
+  },
+  tabBar: {
+    flexDirection: "row",
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    gap: 8,
+  },
+  tab: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: theme.borderRadius.pill,
+    backgroundColor: theme.colors.surfaceSecondary,
+    alignItems: "center",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.cardBorder,
+  },
+  tabActive: {
+    backgroundColor: theme.colors.accentSoft,
+    borderColor: theme.colors.accent,
+  },
+  tabText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: theme.colors.textSecondary,
+  },
+  tabTextActive: { color: theme.colors.accent },
+  content: { padding: 16 },
+  heroCard: {
+    flexDirection: "row",
+    borderRadius: theme.borderRadius.lg,
+    padding: 18,
+    marginBottom: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.borderStrong,
+  },
+  heroLabel: {
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 1.2,
+    color: theme.colors.textTertiary,
+  },
+  heroValue: {
+    fontSize: 26,
+    fontWeight: "900",
+    color: theme.colors.textPrimary,
+    marginTop: 4,
+    letterSpacing: -0.8,
+  },
+  heroSub: { fontSize: 11, color: theme.colors.textTertiary, marginTop: 2 },
+  card: {
+    backgroundColor: theme.colors.cardBackground,
+    borderRadius: theme.borderRadius.md,
+    padding: 14,
+    marginBottom: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.cardBorder,
+  },
+  cardTop: { flexDirection: "row", alignItems: "center", gap: 12 },
+  iconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  roleLabel: {
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 0.8,
+    color: theme.colors.textTertiary,
+    textTransform: "uppercase",
+  },
+  memberName: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: theme.colors.textPrimary,
+    marginTop: 1,
+  },
+  ratingBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  ratingText: { fontSize: 14, fontWeight: "900", color: "#04120C" },
+  effectText: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: theme.colors.textSecondary,
+    marginTop: 10,
+  },
+  cardBottom: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: 10,
+  },
+  wageText: { fontSize: 11, color: theme.colors.textTertiary },
+  fireBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: theme.borderRadius.pill,
+    backgroundColor: theme.colors.roseSoft,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.rose,
+  },
+  fireBtnText: { fontSize: 11, fontWeight: "800", color: theme.colors.rose },
+  hireBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: theme.borderRadius.pill,
+    backgroundColor: theme.colors.accent,
+  },
+  hireBtnText: { fontSize: 11, fontWeight: "800", color: "#04120C" },
+  vacantText: {
+    fontSize: 11,
+    color: theme.colors.textTertiary,
+    marginTop: 10,
+    lineHeight: 16,
+  },
+  refreshBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: theme.borderRadius.sm,
+    backgroundColor: theme.colors.accentSoft,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.accent,
+    marginBottom: 12,
+  },
+  refreshText: { fontSize: 12, fontWeight: "800", color: theme.colors.accent },
+  empty: { alignItems: "center", paddingVertical: 40, gap: 10 },
+  emptyText: { fontSize: 13, color: theme.colors.textTertiary },
+});

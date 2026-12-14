@@ -1,0 +1,1027 @@
+/**
+ * LeagueSelectScreen.js
+ *
+ * League & team selection screen for starting a new game.
+ * Loaded when user taps "New Game" — shows available leagues,
+ * then within a league shows available teams with real data.
+ */
+
+import React, { useState, useEffect, useMemo, useCallback } from "react";
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  TextInput,
+  Dimensions,
+  ActivityIndicator,
+  Image,
+  FlatList,
+  Alert,
+} from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { theme } from "../styles/theme";
+import { getAllTeams, getPlayersForTeams } from "../utils/database";
+import { useGame } from "../context/GameContext";
+import { gameActions } from "../utils/gameState";
+import { WORLD_COUNTRIES, countryTiers } from "../data/worldLeagues";
+import { resolveTierRows, tierDestinations, generatedSquadRows } from "../utils/world";
+import { isRealDataCode, fictionalizeTeamRow, fictionalizePlayerRow } from "../utils/fictional";
+
+const { width: SCREEN_WIDTH } = Dimensions.get("window");
+
+// ── Step indicator ──
+function StepIndicator({ step, totalSteps }) {
+  return (
+    <View style={styles.stepRow}>
+      {Array.from({ length: totalSteps }, (_, i) => (
+        <View key={i} style={styles.stepContainer}>
+          <View
+            style={[
+              styles.stepDot,
+              i < step && styles.stepDotActive,
+              i === step && styles.stepDotCurrent,
+            ]}
+          >
+            <Text
+              style={[
+                styles.stepDotText,
+                i <= step && styles.stepDotTextActive,
+              ]}
+            >
+              {i + 1}
+            </Text>
+          </View>
+          {i < totalSteps - 1 && (
+            <View
+              style={[styles.stepLine, i < step && styles.stepLineActive]}
+            />
+          )}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+// ── League card ──
+function LeagueCard({ league, isSelected, onPress }) {
+  const levelLabel =
+    league.league_level === 1
+      ? "1st Division"
+      : league.league_level === 2
+        ? "2nd Division"
+        : league.league_level === 3
+          ? "3rd Division"
+          : `${league.league_level}th Division`;
+
+  return (
+    <TouchableOpacity
+      style={[styles.leagueCard, isSelected && styles.leagueCardSelected]}
+      onPress={onPress}
+      activeOpacity={0.7}
+    >
+      <View style={styles.leagueCardLeft}>
+        <Text
+          style={[styles.leagueName, isSelected && styles.leagueNameSelected]}
+        >
+          {league.league_name}
+        </Text>
+        <Text style={styles.leagueMeta}>
+          {levelLabel} • {league.team_count} teams
+        </Text>
+      </View>
+      <View style={styles.leagueCardRight}>
+        <Ionicons
+          name={isSelected ? "checkmark-circle" : "chevron-forward"}
+          size={22}
+          color={isSelected ? theme.colors.accent : theme.colors.textTertiary}
+        />
+      </View>
+    </TouchableOpacity>
+  );
+}
+
+// ── Team card ──
+function TeamCard({ team, isSelected, onPress }) {
+  const ovrColor =
+    team.avg_overall >= 80
+      ? theme.colors.accent
+      : team.avg_overall >= 70
+        ? theme.colors.win
+        : team.avg_overall >= 60
+          ? theme.colors.draw
+          : theme.colors.loss;
+
+  return (
+    <TouchableOpacity
+      style={[styles.teamCard, isSelected && styles.teamCardSelected]}
+      onPress={onPress}
+      activeOpacity={0.7}
+    >
+      <View style={styles.teamCardLeft}>
+        <View
+          style={[
+            styles.teamBadge,
+            { backgroundColor: ovrColor + "22", borderColor: ovrColor },
+          ]}
+        >
+          <Text style={[styles.teamBadgeText, { color: ovrColor }]}>
+            {Math.round(team.avg_overall)}
+          </Text>
+        </View>
+        <View style={styles.teamInfo}>
+          <Text
+            style={[styles.teamName, isSelected && styles.teamNameSelected]}
+          >
+            {team.shown_name || team.team_name}
+          </Text>
+          <Text style={styles.teamMeta}>
+            {team.generated ? "Generated squad" : `${team.player_count} players`} • OVR {Math.round(team.avg_overall)}
+          </Text>
+        </View>
+      </View>
+      {isSelected && (
+        <Ionicons
+          name="checkmark-circle"
+          size={22}
+          color={theme.colors.accent}
+        />
+      )}
+    </TouchableOpacity>
+  );
+}
+
+// ── Country card ──
+const COUNTRY_FLAGS = {
+  Argentina: "\u{1F1E6}\u{1F1F7}",
+  Brazil: "\u{1F1E7}\u{1F1F7}",
+  France: "\u{1F1EB}\u{1F1F7}",
+  Germany: "\u{1F1E9}\u{1F1EA}",
+  Spain: "\u{1F1EA}\u{1F1F8}",
+  Italy: "\u{1F1EE}\u{1F1F9}",
+  England: "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}",
+  Portugal: "\u{1F1F5}\u{1F1F9}",
+  Netherlands: "\u{1F1F3}\u{1F1F1}",
+  Belgium: "\u{1F1E7}\u{1F1EA}",
+  France: "\u{1F1EB}\u{1F1F7}",
+  Turkey: "\u{1F1F9}\u{1F1F7}",
+  "Saudi Arabia": "\u{1F1F8}\u{1F1E6}",
+  "United States": "\u{1F1FA}\u{1F1F8}",
+  Mexico: "\u{1F1F2}\u{1F1FD}",
+  Japan: "\u{1F1EF}\u{1F1F5}",
+  "South Korea": "\u{1F1F0}\u{1F1F7}",
+  Scotland: "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
+  Switzerland: "\u{1F1E8}\u{1F1ED}",
+  Austria: "\u{1F1E6}\u{1F1F9}",
+  Greece: "\u{1F1EC}\u{1F1F7}",
+  Denmark: "\u{1F1E9}\u{1F1F0}",
+  Sweden: "\u{1F1F8}\u{1F1EA}",
+  Norway: "\u{1F1F3}\u{1F1F4}",
+  Poland: "\u{1F1F5}\u{1F1F1}",
+  Croatia: "\u{1F1ED}\u{1F1F7}",
+  Colombia: "\u{1F1E8}\u{1F1F4}",
+  Uruguay: "\u{1F1FA}\u{1F1FE}",
+  Chile: "\u{1F1E8}\u{1F1F1}",
+  Russia: "\u{1F1F7}\u{1F1FA}",
+  China: "\u{1F1E8}\u{1F1F3}",
+  Australia: "\u{1F1E6}\u{1F1FA}",
+  "Czech Republic": "\u{1F1E8}\u{1F1FF}",
+  Romania: "\u{1F1F7}\u{1F1F4}",
+  Hungary: "\u{1F1ED}\u{1F1FA}",
+  Ireland: "\u{1F1EE}\u{1F1EA}",
+  Wales: "\u{1F3F4}\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F}",
+  "South Africa": "\u{1F1FF}\u{1F1E6}",
+  Nigeria: "\u{1F1F3}\u{1F1EC}",
+  Morocco: "\u{1F1F2}\u{1F1E6}",
+  Egypt: "\u{1F1EA}\u{1F1EC}",
+  Senegal: "\u{1F1F8}\u{1F1F3}",
+  Ghana: "\u{1F1EC}\u{1F1ED}",
+  Cameroon: "\u{1F1E8}\u{1F1F2}",
+  Ecuador: "\u{1F1EA}\u{1F1E8}",
+  Peru: "\u{1F1F5}\u{1F1EA}",
+  Paraguay: "\u{1F1F5}\u{1F1FE}",
+  Venezuela: "\u{1F1FB}\u{1F1EA}",
+  Canada: "\u{1F1E8}\u{1F1E6}",
+  "New Zealand": "\u{1F1F3}\u{1F1FF}",
+  Israel: "\u{1F1EE}\u{1F1F1}",
+  "Bosnia and Herzegovina": "\u{1F1E7}\u{1F1E6}",
+  Serbia: "\u{1F1F7}\u{1F1F8}",
+  Slovenia: "\u{1F1F8}\u{1F1EE}",
+  Slovakia: "\u{1F1F8}\u{1F1F0}",
+  Bulgaria: "\u{1F1E7}\u{1F1EC}",
+  Finland: "\u{1F1EB}\u{1F1EE}",
+  Iceland: "\u{1F1EE}\u{1F1F8}",
+  "Northern Ireland": "\u{1F3F4}\u{E0067}\u{E0062}\u{E006E}\u{E0069}\u{E0072}\u{E007F}",
+  Albania: "\u{1F1E6}\u{1F1F1}",
+  "North Macedonia": "\u{1F1F2}\u{1F1F0}",
+  Montenegro: "\u{1F1F2}\u{1F1EA}",
+  Cyprus: "\u{1F1E8}\u{1F1FE}",
+  Malta: "\u{1F1F2}\u{1F1F9}",
+  Luxembourg: "\u{1F1F1}\u{1F1FA}",
+  Lithuania: "\u{1F1F1}\u{1F1F9}",
+  Latvia: "\u{1F1F1}\u{1F1FB}",
+  Estonia: "\u{1F1EA}\u{1F1EA}",
+  Georgia: "\u{1F1EC}\u{1F1EA}",
+  Armenia: "\u{1F1E6}\u{1F1F2}",
+  Azerbaijan: "\u{1F1E6}\u{1F1FF}",
+  Kazakhstan: "\u{1F1F0}\u{1F1FF}",
+  Uzbekistan: "\u{1F1FA}\u{1F1FF}",
+  "Costa Rica": "\u{1F1E8}\u{1F1F7}",
+  Panama: "\u{1F1F5}\u{1F1E6}",
+  Jamaica: "\u{1F1EF}\u{1F1F2}",
+  Honduras: "\u{1F1ED}\u{1F1F3}",
+  "El Salvador": "\u{1F1F8}\u{1F1FB}",
+  Guatemala: "\u{1F1EC}\u{1F1F1}",
+  Cuba: "\u{1F1E8}\u{1F1FA}",
+  "Trinidad and Tobago": "\u{1F1F9}\u{1F1F9}",
+  Bolivia: "\u{1F1E7}\u{1F1F4}",
+  "Ivory Coast": "\u{1F1E8}\u{1F1EE}",
+  "DR Congo": "\u{1F1E8}\u{1F1E9}",
+  Tunisia: "\u{1F1F9}\u{1F1F3}",
+  Algeria: "\u{1F1E9}\u{1F1FF}",
+  Angola: "\u{1F1E6}\u{1F1F4}",
+  Mali: "\u{1F1F2}\u{1F1F1}",
+  "Burkina Faso": "\u{1F1E7}\u{1F1EB}",
+  Zambia: "\u{1F1FF}\u{1F1F2}",
+  Uganda: "\u{1F1FA}\u{1F1EC}",
+  Kenya: "\u{1F1F0}\u{1F1EA}",
+  "Sierra Leone": "\u{1F1F8}\u{1F1F1}",
+  Togo: "\u{1F1F9}\u{1F1EC}",
+  Gabon: "\u{1F1EC}\u{1F1E6}",
+  Guinea: "\u{1F1EC}\u{1F1F3}",
+  "Guinea-Bissau": "\u{1F1EC}\u{1F1FC}",
+  Benin: "\u{1F1E7}\u{1F1EF}",
+  Niger: "\u{1F1F3}\u{1F1EA}",
+  Chad: "\u{1F1E8}\u{1F1F9}",
+  Madagascar: "\u{1F1F2}\u{1F1EC}",
+  Mozambique: "\u{1F1F2}\u{1F1FF}",
+  Tanzania: "\u{1F1F9}\u{1F1FF}",
+  Ethiopia: "\u{1F1EA}\u{1F1F9}",
+  Rwanda: "\u{1F1F7}\u{1F1FC}",
+  Botswana: "\u{1F1E7}\u{1F1FC}",
+  Namibia: "\u{1F1F3}\u{1F1E6}",
+  Zimbabwe: "\u{1F1FF}\u{1F1FC}",
+  Sudan: "\u{1F1F8}\u{1F1E9}",
+  Libya: "\u{1F1F1}\u{1F1FE}",
+  Mauritania: "\u{1F1F2}\u{1F1F7}",
+  Eritrea: "\u{1F1EA}\u{1F1F7}",
+  Somalia: "\u{1F1F8}\u{1F1F4}",
+  Djibouti: "\u{1F1E9}\u{1F1EF}",
+  Comoros: "\u{1F1F0}\u{1F1F2}",
+  Seychelles: "\u{1F1F8}\u{1F1E8}",
+  "Sao Tome and Principe": "\u{1F1F8}\u{1F1F9}",
+  "Equatorial Guinea": "\u{1F1EC}\u{1F1F6}",
+  "Central African Republic": "\u{1F1E8}\u{1F1EB}",
+  "Republic of the Congo": "\u{1F1E8}\u{1F1EC}",
+  "Papua New Guinea": "\u{1F1F5}\u{1F1EC}",
+  Fiji: "\u{1F1EB}\u{1F1EF}",
+  "Solomon Islands": "\u{1F1F8}\u{1F1E7}",
+  "Vanuatu": "\u{1F1FB}\u{1F1FA}",
+  "New Caledonia": "\u{1F1F3}\u{1F1E8}",
+  Tahiti: "\u{1F1F9}\u{1F1E8}",
+  "American Samoa": "\u{1F1E6}\u{1F1F8}",
+  Samoa: "\u{1F1FC}\u{1F1F8}",
+  Tonga: "\u{1F1F9}\u{1F1F4}",
+  "Cook Islands": "\u{1F1E8}\u{1F1F0}",
+  "Chinese Taipei": "\u{1F1F9}\u{1F1FC}",
+  Guam: "\u{1F1EC}\u{1F1FA}",
+  Macau: "\u{1F1F2}\u{1F1F4}",
+  Mongolia: "\u{1F1F2}\u{1F1F3}",
+  "North Korea": "\u{1F1F0}\u{1F1F5}",
+  Myanmar: "\u{1F1F2}\u{1F1F2}",
+  Laos: "\u{1F1F1}\u{1F1E6}",
+  Cambodia: "\u{1F1F0}\u{1F1ED}",
+  Thailand: "\u{1F1F9}\u{1F1ED}",
+  Vietnam: "\u{1F1FB}\u{1F1F3}",
+  Malaysia: "\u{1F1F2}\u{1F1FE}",
+  Singapore: "\u{1F1F8}\u{1F1EC}",
+  Indonesia: "\u{1F1EE}\u{1F1E9}",
+  Philippines: "\u{1F1F5}\u{1F1ED}",
+  "Hong Kong": "\u{1F1ED}\u{1F1F0}",
+  India: "\u{1F1EE}\u{1F1F3}",
+  Pakistan: "\u{1F1F5}\u{1F1F0}",
+  Bangladesh: "\u{1F1E7}\u{1F1E9}",
+  Nepal: "\u{1F1F3}\u{1F1F5}",
+  "Sri Lanka": "\u{1F1F1}\u{1F1F0}",
+  Maldives: "\u{1F1F2}\u{1F1FB}",
+  Bhutan: "\u{1F1E7}\u{1F1F9}",
+  Afghanistan: "\u{1F1E6}\u{1F1EB}",
+  Iran: "\u{1F1EE}\u{1F1F7}",
+  Iraq: "\u{1F1EE}\u{1F1F6}",
+  Syria: "\u{1F1F8}\u{1F1FE}",
+  Lebanon: "\u{1F1F1}\u{1F1E7}",
+  Jordan: "\u{1F1EF}\u{1F1F4}",
+  Palestine: "\u{1F1F5}\u{1F1F8}",
+  Kuwait: "\u{1F1F0}\u{1F1FC}",
+  Bahrain: "\u{1F1E7}\u{1F1ED}",
+  Qatar: "\u{1F1F6}\u{1F1E6}",
+  UAE: "\u{1F1E6}\u{1F1EA}",
+  Oman: "\u{1F1F4}\u{1F1F2}",
+  Yemen: "\u{1F1FE}\u{1F1EA}",
+  Turkmenistan: "\u{1F1F9}\u{1F1F2}",
+  Kyrgyzstan: "\u{1F1F0}\u{1F1EC}",
+  Tajikistan: "\u{1F1F9}\u{1F1EF}",
+  "Timor-Leste": "\u{1F1F9}\u{1F1F1}",
+  Brunei: "\u{1F1E7}\u{1F1F3}",
+};
+
+function CountryCard({ country, isSelected, onPress }) {
+  const flag = country.flag || COUNTRY_FLAGS[country.country] || "\u{1F30D}";
+  return (
+    <TouchableOpacity
+      style={[styles.leagueCard, isSelected && styles.leagueCardSelected]}
+      onPress={onPress}
+      activeOpacity={0.7}
+    >
+      <View style={styles.leagueCardLeft}>
+        <Text style={{ fontSize: 28, marginRight: 12 }}>{flag}</Text>
+        <View>
+          <Text style={[styles.leagueName, isSelected && styles.leagueNameSelected]}>
+            {country.country}
+          </Text>
+          <Text style={styles.leagueMeta}>
+            {country.league_count} league{country.league_count > 1 ? "s" : ""} • {country.total_teams} teams
+          </Text>
+        </View>
+      </View>
+      <View style={styles.leagueCardRight}>
+        <Ionicons
+          name={isSelected ? "checkmark-circle" : "chevron-forward"}
+          size={22}
+          color={isSelected ? theme.colors.accent : theme.colors.textTertiary}
+        />
+      </View>
+    </TouchableOpacity>
+  );
+}
+
+// ── Main Screen ──
+const tierAsLeague = (t, teamCount) => ({
+  league_id: t.key,
+  league_name: t.name,
+  league_short_name: t.short || "",
+  league_level: t.level,
+  team_count: teamCount ?? t.size,
+  country: t.country,
+});
+
+export default function LeagueSelectScreen({ navigation, route }) {
+  const { dispatch } = useGame();
+  const [step, setStep] = useState(0); // 0 = country, 1 = league, 2 = team
+  const [loading, setLoading] = useState(true);
+  const [allTeams, setAllTeams] = useState([]);
+  const [selectedCountry, setSelectedCountry] = useState(null);
+  const [selectedLeague, setSelectedLeague] = useState(null);
+  const [selectedTeam, setSelectedTeam] = useState(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortBy, setSortBy] = useState("level"); // level, name, teams
+  const [code, setCode] = useState("");
+  const realNames = isRealDataCode(code);
+
+  // Every DB club once – divisions are resolved from the world definition
+  useEffect(() => {
+    (async () => {
+      setLoading(true);
+      try {
+        setAllTeams((await getAllTeams()) || []);
+      } catch (err) {
+        console.error("Failed to load teams:", err);
+        Alert.alert("Database Error", "Could not load club data.");
+      }
+      setLoading(false);
+    })();
+  }, []);
+
+  const countries = useMemo(
+    () =>
+      WORLD_COUNTRIES.map((c) => ({
+        country: c.country,
+        flag: c.flag,
+        league_count: c.tiers.length,
+        total_teams: c.tiers.reduce((s, t) => s + t.size, 0),
+      })),
+    [],
+  );
+
+  const leagues = useMemo(
+    () => (selectedCountry ? countryTiers(selectedCountry.country).map((t) => tierAsLeague(t)) : []),
+    [selectedCountry],
+  );
+
+  // Raw rows (sent to the reducer) + display rows (unlicensed look-alike names)
+  const teams = useMemo(() => {
+    if (!selectedLeague || !allTeams.length) return [];
+    return resolveTierRows(selectedLeague.league_id, allTeams).map((r) => {
+      const shown = realNames ? r : fictionalizeTeamRow(r);
+      return { ...r, shown_name: shown.display_name || shown.team_name };
+    });
+  }, [selectedLeague, allTeams, realNames]);
+
+  const loadTierPlayers = async (rows) => {
+    const dbIds = rows.filter((t) => !t.generated).map((t) => t.team_id);
+    const players = dbIds.length ? await getPlayersForTeams(dbIds) : [];
+    return players || [];
+  };
+
+  const startCareer = async ({ league, team, rows, players, customTeamOverride }) => {
+    dispatch({
+      type: gameActions.INITIALIZE_GAME_WITH_DATA,
+      payload: {
+        selectedLeague: { ...league, team_count: rows.length, destinations: tierDestinations(league.league_id, [], rows.length) },
+        selectedTeam: team,
+        dbTeams: rows,
+        dbPlayers: players,
+        worldTeams: allTeams,
+        realNames,
+        customTeamOverride,
+      },
+    });
+    navigation.navigate("Main");
+  };
+
+  // Handle custom team data from CustomTeamScreen
+  useEffect(() => {
+    const params = route.params;
+    if (!params?.customTeam || !params?.customPlayers || !allTeams.length) return;
+    const { customTeam, customPlayers, replaceTeamId, leagueData: ld } = params;
+    navigation.setParams({ customTeam: null, customPlayers: null });
+    (async () => {
+      setLoading(true);
+      try {
+        const league = ld || selectedLeague;
+        const rows = resolveTierRows(league.league_id, allTeams);
+        const others = await loadTierPlayers(rows.filter((t) => String(t.team_id) !== String(replaceTeamId)));
+        const pickedIds = new Set(customPlayers.map((p) => String(p.player_id)));
+        await startCareer({
+          league,
+          team: customTeam,
+          rows: rows.map((t) => (String(t.team_id) === String(replaceTeamId) ? { ...t, ...customTeam, generated: false } : t)),
+          players: others.filter((p) => !pickedIds.has(String(p.player_id))),
+          customTeamOverride: { teamId: replaceTeamId, team: customTeam, players: customPlayers },
+        });
+      } catch (err) {
+        console.error("Failed to initialize custom team:", err);
+        Alert.alert("Error", "Could not create custom team.");
+      }
+      setLoading(false);
+    })();
+  }, [route.params, allTeams]);
+
+  // ── Handlers ──
+  const handleSelectCountry = (country) => {
+    setSelectedCountry(country);
+    setSelectedLeague(null);
+    setSelectedTeam(null);
+    setSearchQuery("");
+    setStep(1);
+  };
+
+  const handleSelectLeague = (league) => {
+    setSelectedLeague(league);
+    setSelectedTeam(null);
+    setStep(2);
+  };
+
+  const handleConfirm = async () => {
+    if (!selectedLeague || !selectedTeam) {
+      Alert.alert("Selection Required", "Please select both a league and a team.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const rows = teams.map(({ shown_name, ...r }) => r);
+      const team = rows.find((r) => String(r.team_id) === String(selectedTeam.team_id));
+      const players = await loadTierPlayers(rows);
+      await startCareer({ league: selectedLeague, team, rows, players });
+    } catch (err) {
+      console.error("Failed to initialize game:", err);
+      Alert.alert("Error", "Could not load league data. Please try again.");
+    }
+    setLoading(false);
+  };
+
+  const openCustomTeam = async () => {
+    setLoading(true);
+    try {
+      const rows = teams.map(({ shown_name, ...r }) => r);
+      let players = await loadTierPlayers(rows);
+      rows.filter((t) => t.generated).forEach((t) => players.push(...generatedSquadRows(t, t.nationality)));
+      let shownRows = rows;
+      if (!realNames) {
+        shownRows = rows.map(fictionalizeTeamRow);
+        const names = Object.fromEntries(shownRows.map((t) => [String(t.team_id), t.display_name]));
+        players = players.map((p) => fictionalizePlayerRow(p, names));
+      }
+      navigation.navigate("CustomTeam", {
+        leagueId: selectedLeague.league_id,
+        leagueName: selectedLeague.league_name,
+        leagueData: selectedLeague,
+        dbTeams: shownRows,
+        dbPlayers: players,
+      });
+    } catch (err) {
+      Alert.alert("Error", "Could not load player data.");
+    }
+    setLoading(false);
+  };
+
+  const handleBack = () => {
+    if (step === 2) {
+      setStep(1);
+      setSelectedTeam(null);
+    } else if (step === 1) {
+      setStep(0);
+      setSelectedLeague(null);
+      setSelectedTeam(null);
+    } else {
+      navigation.goBack();
+    }
+  };
+
+  // ── Render ──
+  if (loading) {
+    return (
+      <View style={[styles.container, styles.center]}>
+        <ActivityIndicator size="large" color={theme.colors.accent} />
+        <Text style={styles.loadingText}>{step === 0 ? "Loading leagues..." : "Loading team data..."}</Text>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.container}>
+      {/* Header */}
+      <View style={styles.header}>
+        <TouchableOpacity onPress={handleBack} style={styles.backButton}>
+          <Ionicons name="chevron-back" size={24} color={theme.colors.textPrimary} />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>{step === 0 ? "Select Country" : step === 1 ? "Select League" : "Select Team"}</Text>
+        <View style={styles.backButton} />
+      </View>
+
+      <StepIndicator step={step} totalSteps={3} />
+
+      {/* Selected banners */}
+      {step >= 1 && selectedCountry && (
+        <View style={styles.selectedBanner}>
+          <Text style={{ fontSize: 18 }}>{selectedCountry.flag || "\u{1F30D}"}</Text>
+          <Text style={styles.selectedBannerText}>{selectedCountry.country}</Text>
+          <TouchableOpacity
+            onPress={() => {
+              setStep(0);
+              setSelectedLeague(null);
+              setSelectedTeam(null);
+            }}
+          >
+            <Text style={styles.changeLink}>Change</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+      {step === 2 && selectedLeague && (
+        <View style={styles.selectedBanner}>
+          <Ionicons name="trophy" size={16} color={theme.colors.accent} />
+          <Text style={styles.selectedBannerText}>{selectedLeague.league_name}</Text>
+          <TouchableOpacity
+            onPress={() => {
+              setStep(1);
+              setSelectedTeam(null);
+            }}
+          >
+            <Text style={styles.changeLink}>Change</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* Step 0: Country Selection */}
+      {step === 0 && (
+        <>
+          <View style={styles.codeBox} testID="licence-box">
+            <Ionicons name={realNames ? "lock-open" : "key"} size={16} color={realNames ? theme.colors.accent : theme.colors.textTertiary} />
+            <TextInput
+              testID="licence-code"
+              style={styles.searchInput}
+              placeholder="Licence code (optional) – unlocks real names & logos"
+              placeholderTextColor={theme.colors.textTertiary}
+              value={code}
+              onChangeText={setCode}
+              autoCapitalize="characters"
+              autoCorrect={false}
+            />
+            {realNames ? <Text style={styles.codeOk}>REAL DATA</Text> : null}
+          </View>
+          <Text style={styles.codeHint}>
+            {realNames
+              ? "Licence accepted: this save will use real club names, player names and logos."
+              : "Without a licence code, clubs and players use look-alike names and generated crests."}
+          </Text>
+          <View style={styles.searchBar}>
+            <Ionicons name="search" size={18} color={theme.colors.textTertiary} />
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Search countries..."
+              placeholderTextColor={theme.colors.textTertiary}
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+            />
+            {searchQuery ? (
+              <TouchableOpacity onPress={() => setSearchQuery("")}>
+                <Ionicons name="close-circle" size={18} color={theme.colors.textTertiary} />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+          <FlatList
+            data={countries.filter((c) => !searchQuery || c.country.toLowerCase().includes(searchQuery.toLowerCase()))}
+            keyExtractor={(item) => item.country}
+            renderItem={({ item }) => (
+              <CountryCard country={item} isSelected={selectedCountry?.country === item.country} onPress={() => handleSelectCountry(item)} />
+            )}
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator={false}
+            ListEmptyComponent={
+              <View style={styles.emptyState}>
+                <Ionicons name="search" size={48} color={theme.colors.textTertiary} />
+                <Text style={styles.emptyText}>No countries found</Text>
+              </View>
+            }
+          />
+        </>
+      )}
+
+      {/* Step 1: League Selection */}
+      {step === 1 && (
+        <>
+          <View style={styles.sortRow}>
+            {[
+              { key: "level", label: "Division" },
+              { key: "name", label: "A-Z" },
+              { key: "teams", label: "Teams" },
+            ].map((s) => (
+              <TouchableOpacity key={s.key} style={[styles.sortChip, sortBy === s.key && styles.sortChipActive]} onPress={() => setSortBy(s.key)}>
+                <Text style={[styles.sortChipText, sortBy === s.key && styles.sortChipTextActive]}>{s.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          <FlatList
+            data={[...leagues].sort((a, b) => {
+              if (sortBy === "name") return a.league_name.localeCompare(b.league_name);
+              if (sortBy === "teams") return b.team_count - a.team_count;
+              return a.league_level - b.league_level;
+            })}
+            keyExtractor={(item) => String(item.league_id)}
+            renderItem={({ item }) => (
+              <LeagueCard league={item} isSelected={selectedLeague?.league_id === item.league_id} onPress={() => handleSelectLeague(item)} />
+            )}
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator={false}
+            ListFooterComponent={
+              leagues.length > 1 ? (
+                <Text style={styles.codeHint}>Top 3 are promoted and the bottom 3 relegated between divisions every season.</Text>
+              ) : null
+            }
+          />
+        </>
+      )}
+
+      {/* Step 2: Team Selection */}
+      {step === 2 && (
+        <>
+          <TouchableOpacity style={styles.customBtn} onPress={openCustomTeam}>
+            <Ionicons name="add-circle-outline" size={20} color={theme.colors.accent} />
+            <Text style={{ fontSize: 14, fontWeight: "700", color: theme.colors.accent }}>Create Custom Team</Text>
+          </TouchableOpacity>
+          <FlatList
+            data={teams}
+            keyExtractor={(item) => String(item.team_id)}
+            renderItem={({ item }) => (
+              <TeamCard team={item} isSelected={selectedTeam?.team_id === item.team_id} onPress={() => setSelectedTeam(item)} />
+            )}
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator={false}
+          />
+          {selectedTeam && (
+            <View style={styles.confirmContainer}>
+              <TouchableOpacity style={styles.confirmButton} onPress={handleConfirm} testID="start-career">
+                <Ionicons name="play" size={20} color="#fff" />
+                <Text style={styles.confirmText}>Start with {selectedTeam.shown_name || selectedTeam.team_name}</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  codeBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginHorizontal: 16,
+    marginTop: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: theme.colors.cardBorder,
+    backgroundColor: theme.colors.surface,
+  },
+  codeOk: { fontSize: 10, fontWeight: "900", letterSpacing: 1, color: theme.colors.accent },
+  codeHint: { marginHorizontal: 18, marginTop: 6, fontSize: 11, lineHeight: 16, color: theme.colors.textTertiary },
+  customBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    marginHorizontal: 16,
+    marginTop: 12,
+    marginBottom: 4,
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: theme.colors.accent,
+    borderStyle: "dashed",
+    backgroundColor: theme.colors.accent + "10",
+  },
+  container: {
+    flex: 1,
+    backgroundColor: theme.colors.primary,
+  },
+  center: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  loadingText: {
+    color: theme.colors.textSecondary,
+    marginTop: 12,
+    fontSize: 14,
+  },
+  // Header
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingTop: 60,
+    paddingBottom: 12,
+    backgroundColor: theme.colors.secondary,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.cardBorder,
+  },
+  backButton: {
+    width: 36,
+    height: 36,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  headerTitle: {
+    fontSize: 18,
+    fontWeight: "700",
+    color: theme.colors.textPrimary,
+  },
+  // Steps
+  stepRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 16,
+    paddingHorizontal: 32,
+  },
+  stepContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  stepDot: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 2,
+    borderColor: theme.colors.cardBorder,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  stepDotActive: {
+    backgroundColor: theme.colors.accent + "33",
+    borderColor: theme.colors.accent,
+  },
+  stepDotCurrent: {
+    backgroundColor: theme.colors.accent,
+    borderColor: theme.colors.accent,
+  },
+  stepDotText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: theme.colors.textTertiary,
+  },
+  stepDotTextActive: {
+    color: "#fff",
+  },
+  stepLine: {
+    width: 48,
+    height: 2,
+    backgroundColor: theme.colors.cardBorder,
+    marginHorizontal: 4,
+  },
+  stepLineActive: {
+    backgroundColor: theme.colors.accent,
+  },
+  // Selected banner
+  selectedBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    backgroundColor: theme.colors.accent + "15",
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.cardBorder,
+    gap: 8,
+  },
+  selectedBannerText: {
+    color: theme.colors.accent,
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  changeLink: {
+    color: theme.colors.textTertiary,
+    fontSize: 13,
+    textDecorationLine: "underline",
+  },
+  // Search
+  searchBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: theme.colors.surface,
+    marginHorizontal: 16,
+    marginTop: 12,
+    marginBottom: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: theme.colors.cardBorder,
+    gap: 8,
+  },
+  searchInput: {
+    flex: 1,
+    color: theme.colors.textPrimary,
+    fontSize: 14,
+    padding: 0,
+  },
+  // Sort
+  sortRow: {
+    flexDirection: "row",
+    paddingHorizontal: 16,
+    marginBottom: 8,
+    gap: 8,
+  },
+  sortChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 16,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.cardBorder,
+  },
+  sortChipActive: {
+    backgroundColor: theme.colors.accent + "22",
+    borderColor: theme.colors.accent,
+  },
+  sortChipText: {
+    color: theme.colors.textTertiary,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  sortChipTextActive: {
+    color: theme.colors.accent,
+  },
+  // List
+  listContent: {
+    paddingHorizontal: 16,
+    paddingBottom: 100,
+    gap: 6,
+  },
+  // League card
+  leagueCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: theme.colors.secondary,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: theme.colors.cardBorder,
+  },
+  leagueCardSelected: {
+    borderColor: theme.colors.accent,
+    backgroundColor: theme.colors.accent + "10",
+  },
+  leagueCardLeft: {
+    flex: 1,
+  },
+  leagueCardRight: {},
+  leagueName: {
+    color: theme.colors.textPrimary,
+    fontSize: 15,
+    fontWeight: "600",
+  },
+  leagueNameSelected: {
+    color: theme.colors.accent,
+  },
+  leagueMeta: {
+    color: theme.colors.textTertiary,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  // Team card
+  teamCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: theme.colors.secondary,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: theme.colors.cardBorder,
+  },
+  teamCardSelected: {
+    borderColor: theme.colors.accent,
+    backgroundColor: theme.colors.accent + "10",
+  },
+  teamCardLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    flex: 1,
+    gap: 12,
+  },
+  teamBadge: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 2,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  teamBadgeText: {
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  teamInfo: {
+    flex: 1,
+  },
+  teamName: {
+    color: theme.colors.textPrimary,
+    fontSize: 15,
+    fontWeight: "600",
+  },
+  teamNameSelected: {
+    color: theme.colors.accent,
+  },
+  teamMeta: {
+    color: theme.colors.textTertiary,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  // Empty state
+  emptyState: {
+    alignItems: "center",
+    paddingVertical: 60,
+    gap: 12,
+  },
+  emptyText: {
+    color: theme.colors.textTertiary,
+    fontSize: 14,
+  },
+  // Confirm
+  confirmContainer: {
+    position: "absolute",
+    bottom: 0,
+    left: 0,
+    right: 0,
+    paddingHorizontal: 16,
+    paddingVertical: 16,
+    paddingBottom: 32,
+    backgroundColor: theme.colors.primary,
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.cardBorder,
+  },
+  confirmButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: theme.colors.accent,
+    paddingVertical: 16,
+    borderRadius: 12,
+    gap: 8,
+  },
+  confirmText: {
+    color: "#fff",
+    fontSize: 16,
+    fontWeight: "700",
+  },
+});

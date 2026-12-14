@@ -1,0 +1,24 @@
+- Player icon positioning in tactics screen seems to squished down to the bottom. Use the full top to bottom height
+- Make all players use generated pictures
+- For stadium view, I want you to make it practically completely like local hero web app. They have a full pixel 2.5/3d game where you have your club ground you can build multiple things on (shops, bars, ticket offices, etc.), you can now fully customize your stadium with the stands, roofs, seats (rows, colors, extra's, and all). 
+- From local hero as well, incorporate the sponsors (shirt, pitch round, matchday, stands, etc.) where they pay you only at home games (except shirt sponsors)
+- From local hero as well, add view to see how many fans came and for what reasons as well and all. Fans can change different moods depending on how team is performing and different factors
+- From local hero as well, properly add how they do their staff where they have different wages and skill levels and all that affect different parts of the game
+- From local hero as well, add how you can organize events to get money
+- From local hero as well, add how impactful the staff can be (the pa for events, manager, financer, sponsor person, etc.) 
+- For the leagues, Add up to the 3rd division for england, spain, germany, france, italy (search web to view teams in the 2025/26 calendar year to properly build those leagues). And allow for relegation and promotion between leagues. This will also mean that you should be able to view all other leagues to see how teams are doing, how the league is progressing and all (though in fixtures tab, only your leagues games will show for that week). Also, add more leagues to choose from (Like Japan, Netherlands, USA, Argentina, Brazil, Belgium, etc.). For now, make it so that it will use generated player names, logos, and team names (all close to the real ones). And only if a code is entered (before creating a new save) will the actual names and logos be used
+- For season overview in club tab, it's essentially just the home tab twice. Change it so that it can be different and actually more of just a high level overview (think spotify wrapped but instead of swipeable tinder cards, it's info that's just available on 1 view neatly organized). Properly move the season progress graph to the home tab though above league table.
+- Add read all to Mailbox. As well, try adding some must read mail (that you have to respond to in order to progress the week)
+- For market, make it so that players rating will show a range (depending on scouts level. How accurate they are to the players actual value) as well as the minimum amount they would want (for this though, the minimum shouldn't be their transfer value. Some players should be able to accept lower than that).
+- For market as well, with the current scrolling behaviour, I am not able to see the last persons in depth stats. In grid view, their country and team logo are meant to be overlayed in the bottom left and right corners of their image respectively
+- In finances, show a graph of what happened to the clubs funds per week (like the season progress graph). Resets every season (also reset the season progress graph and academy progress graph too per season)
+
+
+- For ultimate team, allow to view the full standings of the league. Also, don't just make it a set to be promoted for the league, it should be dynamic as the top 3 get promoted, bottom 3 get relegated (unless at the worst/best league already). 
+- ERROR  [TypeError: Cannot read property 'rare' of undefined] in quickSellValue
+- In squad page, the field view should be like with the tactics view of the main game (shorten the length of the cards though) and also, force use generated pictures for each player
+- For auto build, it should choose the best formation as well
+- For pack view, the player cards should be centered on the screen not positioned at the top. As well, the bottom buttons are too close to the bottom. As well, in store view, allow to view chances for each pack
+- In club view as well as market view, the player cards are not fully stretching the width of the screen. Right now, there's a huge gap to the right of the screen for the cards view.
+- For market, the refresh button goes off the screen. As well, make each refresh (after the free) start at 500 then go up by 500 each time. Free refresh and reset should happen after every 3 matches (make note of that on the screen too). For the cards in market, I should be able to click them as well to view their full card info just like in the club view.
+- For pack opening, if possible, I want you to create a special animation for rare cards (like the fut walk out/zoom in animation that plays for players how it shows their flag, position, club and then reveals the full body player with their card beside)

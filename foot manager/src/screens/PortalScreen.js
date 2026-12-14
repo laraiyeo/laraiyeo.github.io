@@ -1,0 +1,510 @@
+import React, { useMemo } from "react";
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, useWindowDimensions } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useGame } from "../context/GameContext";
+import { theme } from "../styles/theme";
+import { TeamBadge, PlayerFace } from "../components/UI";
+import { getNextFixture, getBoardObjective } from "../utils/weekFlow";
+import { formatMoney } from "../utils/clubSystems";
+import { evaluateAllObjectives, formatBonus } from "../utils/objectives";
+import { ObjectiveRow } from "./ObjectivesScreen";
+import { cupOverview } from "../utils/cup";
+import { moraleLabel } from "../utils/dynamics";
+import LineChart from "../components/Charts";
+
+const ord = (n) => {
+  const s = ["th", "st", "nd", "rd"];
+  const v = n % 100;
+  return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`;
+};
+
+/**
+ * League-position tracker for the current season. Replays the played matches
+ * week by week to show where the club has been in the table.
+ */
+function SeasonProgressCard({ state, team, navigation, width }) {
+  const points = useMemo(() => {
+    const table = (state.league || []).map((e) => ({
+      ...e,
+      played: 0, points: 0, goalsFor: 0, goalsAgainst: 0, goalDifference: 0, won: 0, drawn: 0, lost: 0,
+    }));
+    const byWeek = {};
+    (state.matches || []).forEach((m) => {
+      if (!m.played) return;
+      (byWeek[m.week] = byWeek[m.week] || []).push(m);
+    });
+    const out = [];
+    Object.keys(byWeek).map(Number).sort((a, b) => a - b).forEach((wk) => {
+      byWeek[wk].forEach((m) => {
+        const h = table.findIndex((e) => e.teamId === m.homeTeam);
+        const a = table.findIndex((e) => e.teamId === m.awayTeam);
+        if (h < 0 || a < 0) return;
+        table[h].played++; table[a].played++;
+        table[h].goalsFor += m.homeScore; table[h].goalsAgainst += m.awayScore;
+        table[a].goalsFor += m.awayScore; table[a].goalsAgainst += m.homeScore;
+        if (m.homeScore > m.awayScore) { table[h].won++; table[h].points += 3; table[a].lost++; }
+        else if (m.homeScore === m.awayScore) { table[h].drawn++; table[a].drawn++; table[h].points++; table[a].points++; }
+        else { table[a].won++; table[a].points += 3; table[h].lost++; }
+      });
+      const sorted = [...table].sort((x, y) => y.points - x.points || (y.goalsFor - y.goalsAgainst) - (x.goalsFor - x.goalsAgainst) || y.goalsFor - x.goalsFor);
+      const pos = sorted.findIndex((e) => e.teamId === state.playerTeam) + 1;
+      if (pos > 0) out.push({ label: `W${wk}`, value: pos });
+    });
+    return out;
+  }, [state.matches, state.league, state.playerTeam]);
+
+  const current = points[points.length - 1];
+  const best = points.length ? Math.min(...points.map((p) => p.value)) : null;
+  const chartW = Math.min(width, 820) - 32;
+
+  return (
+    <TouchableOpacity
+      testID="season-progress-card"
+      style={styles.card}
+      activeOpacity={0.85}
+      onPress={() => navigation.navigate("LeagueTable")}
+    >
+      <View style={styles.cardHead}>
+        <Ionicons name="trending-up" size={14} color={theme.colors.accent} />
+        <Text style={styles.cardTitle}>Season Progress</Text>
+        {current ? (
+          <Text style={styles.dim}>
+            {ord(current.value)} now{best != null && best < current.value ? ` · best ${ord(best)}` : ""}
+          </Text>
+        ) : (
+          <Text style={styles.dim}>No games yet</Text>
+        )}
+      </View>
+      <LineChart
+        points={points}
+        width={chartW}
+        min={1}
+        max={Math.max(20, (state.league || []).length || 20)}
+        ticks={[1, 5, 10, 15, 20]}
+        color={team?.teamColor || theme.colors.accent}
+        testID="season-progress-chart"
+        emptyLabel="Play a match to start the tracker"
+      />
+    </TouchableOpacity>
+  );
+}
+function TitleScreen({ navigation }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <LinearGradient colors={["#0B1A2E", "#050A14"]} style={[styles.title, { paddingTop: insets.top + 40 }]}>
+      <View style={styles.logoRing}>
+        <Ionicons name="football" size={54} color={theme.colors.accent} />
+      </View>
+      <Text style={styles.titleKicker}>FOOTBALL MANAGER</Text>
+      <Text style={styles.titleBig}>27</Text>
+      <Text style={styles.titleSub}>
+        Real squads. Live 2.5D match day. Build a stadium, develop youth and take your club to the top of Europe.
+      </Text>
+      <TouchableOpacity testID="new-career" style={styles.titleBtn} onPress={() => navigation.navigate("LeagueSelect")}>
+        <Ionicons name="add-circle" size={20} color="#04120C" />
+        <Text style={styles.titleBtnText}>New Career</Text>
+      </TouchableOpacity>
+      <TouchableOpacity testID="title-ultimate" style={styles.titleBtnAlt} onPress={() => navigation.navigate("UltimateTeam")}>
+        <Ionicons name="albums" size={18} color={theme.colors.textPrimary} />
+        <Text style={styles.titleBtnAltText}>Ultimate Team</Text>
+      </TouchableOpacity>
+      <View style={styles.featureRow}>
+        {[
+          ["videocam", "Live match engine"],
+          ["business", "Stadium builder"],
+          ["school", "Youth academy"],
+        ].map(([icon, label]) => (
+          <View key={label} style={styles.feature}>
+            <Ionicons name={icon} size={18} color={theme.colors.accent} />
+            <Text style={styles.featureText}>{label}</Text>
+          </View>
+        ))}
+      </View>
+    </LinearGradient>
+  );
+}
+
+export default function PortalScreen({ navigation }) {
+  const { state } = useGame();
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const team = state.teams.find((t) => t.id === state.playerTeam);
+
+  const data = useMemo(() => {
+    if (!team) return null;
+    const next = getNextFixture(state);
+    const objective = getBoardObjective(state);
+    const pos = state.league.findIndex((e) => e.teamId === team.id) + 1;
+    const entry = state.league.find((e) => e.teamId === team.id);
+    const played = state.matches
+      .filter((m) => m.played && (m.homeTeam === team.id || m.awayTeam === team.id))
+      .sort((a, b) => b.week - a.week);
+    // Last five, oldest → newest (left to right, like FM)
+    const form = played
+      .slice(0, 5)
+      .reverse()
+      .map((m) => {
+        const home = m.homeTeam === team.id;
+        const my = home ? m.homeScore : m.awayScore;
+        const th = home ? m.awayScore : m.homeScore;
+        const opp = state.teams.find((t) => t.id === (home ? m.awayTeam : m.homeTeam));
+        return { id: m.id, r: my > th ? "W" : my === th ? "D" : "L", my, th, home, opp };
+      });
+    const objectives = evaluateAllObjectives(state);
+    const injured = team.players.filter((p) => p.injured > 0);
+    const suspended = team.players.filter((p) => p.suspended > 0);
+    const avgFit = Math.round(team.players.reduce((s, p) => s + (p.fitness ?? 100), 0) / Math.max(1, team.players.length));
+    const avgMorale = Math.round(team.players.reduce((s, p) => s + (p.morale ?? 75), 0) / Math.max(1, team.players.length));
+    const scorers = team.players
+      .map((p) => ({ p, g: p.statistics?.[state.currentSeason]?.goals || 0 }))
+      .filter((x) => x.g > 0)
+      .sort((a, b) => b.g - a.g)
+      .slice(0, 3);
+    const unread = (state.mailbox || []).filter((m) => !m.read).slice(0, 3);
+    const window = (() => {
+      const i = Math.max(0, pos - 3);
+      return state.league.slice(Math.min(i, Math.max(0, state.league.length - 5)), Math.min(i, Math.max(0, state.league.length - 5)) + 5);
+    })();
+    return { next, objective, objectives, pos, entry, form, injured, suspended, avgFit, avgMorale, scorers, unread, window, last: played[0] };
+  }, [state, team]);
+
+  if (!team) return <TitleScreen navigation={navigation} />;
+
+  const { next, objective, objectives, pos, entry, form, injured, suspended, avgFit, avgMorale, scorers, unread, window, last } = data;
+  const opp = next ? state.teams.find((t) => t.id === (next.homeTeam === team.id ? next.awayTeam : next.homeTeam)) : null;
+  const isHome = next?.homeTeam === team.id;
+  const trust = state.managerTrust ?? 65;
+  const trustColor = trust >= 70 ? "#22C55E" : trust >= 45 ? "#F5B942" : "#F0526B";
+  const statusMeta = {
+    on_track: { label: "On track", color: "#22C55E" },
+    behind: { label: "Slightly behind", color: "#F5B942" },
+    failing: { label: "Board concerned", color: "#F0526B" },
+    neutral: { label: "Season starting", color: theme.colors.textSecondary },
+  }[objective?.status || "neutral"];
+
+  return (
+    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 24 }} testID="portal">
+      <LinearGradient colors={[theme.alpha(team.teamColor || "#00E08A", 0.35), theme.colors.primary]} style={[styles.hero, { paddingTop: insets.top + 14 }]}>
+        <View style={styles.heroRow}>
+          <TeamBadge teamName={team.name} teamColor={team.teamColor} logoUrl={team.teamLogoUrl} size={56} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.kicker}>{(state.leagueData?.leagueName || "League").toUpperCase()}</Text>
+            <Text style={styles.clubName} numberOfLines={1}>{team.name}</Text>
+            <Text style={styles.heroMeta}>
+              {pos ? `${ord(pos)} · ${entry?.points ?? 0} pts` : "—"} · Budget {formatMoney(team.budget)}
+            </Text>
+          </View>
+          <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.navigate("Settings")}>
+            <Ionicons name="settings-outline" size={18} color={theme.colors.textPrimary} />
+          </TouchableOpacity>
+        </View>
+      </LinearGradient>
+
+      <View style={styles.body}>
+        {next && opp && (
+          <TouchableOpacity testID="next-match-card" style={styles.nextCard} activeOpacity={0.85} onPress={() => navigation.navigate("MatchDay", { matchId: next.id })}>
+            <View style={styles.nextHeader}>
+              <Text style={styles.kicker}>NEXT MATCH · WEEK {next.week}</Text>
+              <View style={[styles.haPill, { backgroundColor: isHome ? theme.colors.accentSoft : theme.colors.skySoft }]}>
+                <Text style={[styles.haText, { color: isHome ? theme.colors.accent : theme.colors.sky }]}>{isHome ? "HOME" : "AWAY"}</Text>
+              </View>
+            </View>
+            <View style={styles.nextRow}>
+              <TeamBadge teamName={team.name} teamColor={team.teamColor} logoUrl={team.teamLogoUrl} size={44} />
+              <Text style={styles.vs}>vs</Text>
+              <TeamBadge teamName={opp.name} teamColor={opp.teamColor} logoUrl={opp.teamLogoUrl} size={44} />
+              <View style={{ flex: 1, marginLeft: 8 }}>
+                <Text style={styles.nextOpp} numberOfLines={1}>{opp.name}</Text>
+                <Text style={styles.dim}>
+                  {(() => {
+                    const p = state.league.findIndex((e) => e.teamId === opp.id) + 1;
+                    return p ? `${ord(p)} in the table` : "";
+                  })()}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={theme.colors.textTertiary} />
+            </View>
+          </TouchableOpacity>
+        )}
+
+        <View style={styles.card} testID="form-card">
+          <View style={styles.cardHead}>
+            <Ionicons name="pulse" size={14} color={theme.colors.accent} />
+            <Text style={styles.cardTitle}>Form · last 5</Text>
+            <Text style={styles.dim}>{form.filter((f) => f.r === "W").length}W {form.filter((f) => f.r === "D").length}D {form.filter((f) => f.r === "L").length}L</Text>
+          </View>
+          {form.length ? (
+            <View style={styles.formRow}>
+              {form.map((f) => (
+                <TouchableOpacity key={f.id} testID="form-pill" style={styles.formItem} onPress={() => navigation.navigate("MatchDetail", { matchId: f.id })}>
+                  <View style={[styles.formPill, { backgroundColor: f.r === "W" ? "#22C55E" : f.r === "D" ? "#F5B942" : "#F0526B" }]}>
+                    <Text style={styles.formText}>{f.r}</Text>
+                  </View>
+                  <Text style={styles.formScore}>{f.my}-{f.th}</Text>
+                  <Text style={styles.formOpp} numberOfLines={1}>{f.home ? "v" : "@"} {f.opp?.shortName || f.opp?.name?.slice(0, 3).toUpperCase() || "—"}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          ) : (
+            <Text style={styles.dim}>No games yet</Text>
+          )}
+        </View>
+
+        <TouchableOpacity style={styles.card} testID="objectives-card" activeOpacity={0.85} onPress={() => navigation.navigate("Objectives")}>
+          <View style={styles.cardHead}>
+            <Ionicons name="flag" size={14} color={theme.colors.gold} />
+            <Text style={styles.cardTitle}>Board Objectives</Text>
+            <Text style={[styles.status, { color: statusMeta.color }]}>{statusMeta.label}</Text>
+          </View>
+          <View style={styles.confRow}>
+            <Text style={styles.kicker}>BOARD CONFIDENCE</Text>
+            <View style={[styles.meter, { flex: 1, marginTop: 0 }]}>
+              <View style={[styles.meterFill, { width: `${trust}%`, backgroundColor: trustColor }]} />
+            </View>
+            <Text style={[styles.confVal, { color: trustColor }]}>{trust}%</Text>
+          </View>
+          {objectives.map((o) => (
+            <ObjectiveRow key={o.id} o={o} compact />
+          ))}
+          <View style={styles.objFoot}>
+            <Text style={styles.dim}>Bonus if the season ended now: <Text style={{ color: "#22C55E", fontWeight: "900" }}>{formatBonus(objectives.reduce((sum, o) => sum + (o.progress.achieved ? o.progress.payout : 0), 0))}</Text></Text>
+            <Text style={styles.link}>All objectives ›</Text>
+          </View>
+        </TouchableOpacity>
+        
+        <SeasonProgressCard state={state} team={team} navigation={navigation} width={width} />
+
+        <View style={styles.card}>
+          <View style={styles.cardHead}>
+            <Ionicons name="podium" size={14} color={theme.colors.sky} />
+            <Text style={styles.cardTitle}>League Table</Text>
+            <TouchableOpacity onPress={() => navigation.navigate("LeagueTable")}>
+              <Text style={styles.link}>Full table</Text>
+            </TouchableOpacity>
+          </View>
+          {window.map((e) => {
+            const p = state.league.findIndex((x) => x.teamId === e.teamId) + 1;
+            const t = state.teams.find((x) => x.id === e.teamId);
+            const mine = e.teamId === team.id;
+            return (
+              <View key={e.teamId} style={[styles.tableRow, mine && styles.tableRowMine]}>
+                <Text style={styles.tablePos}>{p}</Text>
+                <TeamBadge teamName={t?.name} teamColor={t?.teamColor} logoUrl={t?.teamLogoUrl} size={20} />
+                <Text style={[styles.tableName, mine && { color: theme.colors.accent }]} numberOfLines={1}>{t?.name}</Text>
+                <Text style={styles.tableNum}>{e.played}</Text>
+                <Text style={styles.tableNum}>{e.goalsFor - e.goalsAgainst > 0 ? "+" : ""}{e.goalsFor - e.goalsAgainst}</Text>
+                <Text style={[styles.tableNum, { color: theme.colors.textPrimary, fontWeight: "900" }]}>{e.points}</Text>
+              </View>
+            );
+          })}
+        </View>
+
+        {last && (
+          <TouchableOpacity style={styles.card} onPress={() => navigation.navigate("MatchDetail", { matchId: last.id })}>
+            <View style={styles.cardHead}>
+              <Ionicons name="time" size={14} color={theme.colors.violet} />
+              <Text style={styles.cardTitle}>Last Result</Text>
+              <Ionicons name="chevron-forward" size={14} color={theme.colors.textTertiary} />
+            </View>
+            <View style={styles.lastRow}>
+              <Text style={styles.lastTeam} numberOfLines={1}>{state.teams.find((t) => t.id === last.homeTeam)?.name}</Text>
+              <Text style={styles.lastScore}>{last.homeScore} - {last.awayScore}</Text>
+              <Text style={[styles.lastTeam, { textAlign: "right" }]} numberOfLines={1}>{state.teams.find((t) => t.id === last.awayTeam)?.name}</Text>
+            </View>
+          </TouchableOpacity>
+        )}
+
+        {(() => {
+          const cup = cupOverview(state);
+          if (!cup) return null;
+          const nextTie = state.matches.find((m) => m.isCup && !m.played && (m.homeTeam === team.id || m.awayTeam === team.id));
+          const nextOpp = nextTie && state.teams.find((t) => t.id === (nextTie.homeTeam === team.id ? nextTie.awayTeam : nextTie.homeTeam));
+          const live = cup.rounds.find((r) => r.drawn && !r.done);
+          const text = cup.winner
+            ? cup.winner === team.id
+              ? "Champions! 🏆"
+              : `Won by ${state.teams.find((t) => t.id === cup.winner)?.name}`
+            : nextTie
+              ? `${nextTie.round}: ${nextTie.homeTeam === team.id ? "vs" : "@"} ${nextOpp?.name} · week ${nextTie.week}`
+              : cup.userExitRound
+                ? `Out in the ${cup.userExitRound}`
+                : live
+                  ? `Bye — waiting for the ${cup.rounds[live.index + 1]?.name || "next round"} draw`
+                  : "In the next round";
+          return (
+            <TouchableOpacity style={styles.card} testID="cup-card" onPress={() => navigation.navigate("Cup")}>
+              <View style={styles.cardHead}>
+                <Ionicons name="trophy-outline" size={14} color={theme.colors.amber} />
+                <Text style={styles.cardTitle}>{cup.name}</Text>
+                <Ionicons name="chevron-forward" size={14} color={theme.colors.textTertiary} />
+              </View>
+              <Text style={styles.statusText}>{text}</Text>
+            </TouchableOpacity>
+          );
+        })()}
+
+        <View style={styles.row2}>
+          <TouchableOpacity style={[styles.card, { flex: 1 }]} onPress={() => navigation.navigate("Squad")}>
+            <Text style={styles.kicker}>SQUAD STATUS</Text>
+            <View style={styles.statusLine}>
+              <Ionicons name="pulse" size={13} color="#22C55E" />
+              <Text style={styles.statusText}>Fitness {avgFit}%</Text>
+            </View>
+            <View style={styles.statusLine}>
+              <Ionicons name="happy" size={13} color={theme.colors.gold} />
+              <Text style={styles.statusText}>Morale {moraleLabel(avgMorale).label}</Text>
+            </View>
+            <View style={styles.statusLine}>
+              <Ionicons name="medkit" size={13} color={theme.colors.rose} />
+              <Text style={styles.statusText}>{injured.length} injured · {suspended.length} banned</Text>
+            </View>
+          </TouchableOpacity>
+          <View style={[styles.card, { flex: 1 }]}>
+            <Text style={styles.kicker}>TOP SCORERS</Text>
+            {scorers.length ? scorers.map(({ p, g }) => (
+              <View key={p.id} style={styles.scorerRow}>
+                <PlayerFace name={p.name} faceUrl={p.playerFaceUrl} playerId={p.id} size={20} />
+                <Text style={styles.scorerName} numberOfLines={1}>{p.name}</Text>
+                <Text style={styles.scorerGoals}>{g}</Text>
+              </View>
+            )) : <Text style={[styles.dim, { marginTop: 8 }]}>No goals yet</Text>}
+          </View>
+        </View>
+
+        <View style={styles.card}>
+          <View style={styles.cardHead}>
+            <Ionicons name="mail" size={14} color={theme.colors.accent} />
+            <Text style={styles.cardTitle}>Inbox</Text>
+            <TouchableOpacity onPress={() => navigation.navigate("Mailbox")}>
+              <Text style={styles.link}>Open</Text>
+            </TouchableOpacity>
+          </View>
+          {unread.length === 0 ? (
+            <Text style={styles.dim}>You're all caught up.</Text>
+          ) : (
+            unread.map((m) => (
+              <TouchableOpacity key={m.id} style={styles.mailRow} onPress={() => navigation.navigate("Mailbox")}>
+                <View style={styles.unreadDot} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.mailSubject} numberOfLines={1}>{m.subject}</Text>
+                  <Text style={styles.dim} numberOfLines={1}>{m.body}</Text>
+                </View>
+              </TouchableOpacity>
+            ))
+          )}
+        </View>
+
+        {state.weeklyReport && (
+          <TouchableOpacity style={styles.card} onPress={() => navigation.navigate("Finances")}>
+            <View style={styles.cardHead}>
+              <Ionicons name="wallet" size={14} color={theme.colors.gold} />
+              <Text style={styles.cardTitle}>Finances This Week</Text>
+              <Text style={[styles.status, { color: state.weeklyReport.net >= 0 ? "#22C55E" : "#F0526B" }]}>
+                {state.weeklyReport.net >= 0 ? "+" : ""}{formatMoney(state.weeklyReport.net)}
+              </Text>
+            </View>
+            <Text style={styles.dim}>
+              Income {formatMoney(state.weeklyReport.income?.total || 0)} · Costs {formatMoney(Math.abs(state.weeklyReport.costs?.total || 0))}
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        <Text style={styles.section}>Quick Actions</Text>
+        <View style={styles.quickGrid}>
+          {[
+            ["Tactics", "easel", "Tactics", theme.colors.accent],
+            ["Training", "barbell", "Training", theme.colors.amber],
+            ["Stadium", "business", "Stadium", theme.colors.sky],
+            ["Academy", "school", "Academy", theme.colors.violet],
+            ["Ultimate", "albums", "UltimateTeam", theme.colors.rose],
+            ["Awards", "trophy", "Awards", theme.colors.gold],
+            ["Cup", "trophy-outline", "Cup", theme.colors.amber],
+            ["Dressing Room", "people", "Dynamics", theme.colors.accent],
+            ["Objectives", "flag", "Objectives", theme.colors.amber],
+            ["Tickets", "ticket", "Stadium", theme.colors.sky],
+          ].map(([label, icon, route, color]) => (
+            <TouchableOpacity key={label} testID={`quick-${route}`} style={styles.quick} onPress={() => navigation.navigate(route, label === "Tickets" ? { tab: "Tickets" } : undefined)}>
+              <View style={[styles.quickIcon, { backgroundColor: theme.alpha(color, 0.15) }]}>
+                <Ionicons name={icon} size={20} color={color} />
+              </View>
+              <Text style={styles.quickText}>{label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: theme.colors.primary },
+  title: { flex: 1, alignItems: "center", paddingHorizontal: 28 },
+  logoRing: { width: 110, height: 110, borderRadius: 55, borderWidth: 3, borderColor: theme.colors.accent, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.accentSoft },
+  titleKicker: { marginTop: 24, fontSize: 13, fontWeight: "900", letterSpacing: 4, color: theme.colors.textSecondary },
+  titleBig: { fontSize: 72, fontWeight: "900", color: theme.colors.textPrimary, letterSpacing: -2, lineHeight: 80 },
+  titleSub: { fontSize: 14, color: theme.colors.textSecondary, textAlign: "center", lineHeight: 21, marginTop: 6 },
+  titleBtn: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 30, paddingHorizontal: 30, paddingVertical: 16, borderRadius: 14, backgroundColor: theme.colors.accent },
+  titleBtnAlt: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 12, paddingHorizontal: 26, paddingVertical: 13, borderRadius: 14, borderWidth: 1, borderColor: theme.colors.cardBorder, backgroundColor: "rgba(255,255,255,0.06)" },
+  titleBtnAltText: { fontSize: 14, fontWeight: "800", color: theme.colors.textPrimary },
+  titleBtnText: { fontSize: 16, fontWeight: "900", color: "#04120C" },
+  featureRow: { flexDirection: "row", gap: 10, marginTop: 36 },
+  feature: { flex: 1, alignItems: "center", gap: 6, padding: 12, borderRadius: 12, backgroundColor: theme.colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
+  featureText: { fontSize: 10, fontWeight: "700", color: theme.colors.textSecondary, textAlign: "center" },
+  hero: { paddingHorizontal: 16, paddingBottom: 18 },
+  heroRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  kicker: { fontSize: 10, fontWeight: "800", letterSpacing: 1.2, color: theme.colors.textTertiary },
+  clubName: { fontSize: 24, fontWeight: "900", color: theme.colors.textPrimary, letterSpacing: -0.5 },
+  heroMeta: { fontSize: 12, color: theme.colors.textSecondary, marginTop: 2 },
+  iconBtn: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.08)" },
+  body: { paddingHorizontal: 14, gap: 10 },
+  nextCard: { padding: 14, borderRadius: theme.borderRadius.lg, backgroundColor: theme.colors.surface, borderWidth: 1, borderColor: theme.alpha(theme.colors.gold, 0.45) },
+  nextHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  haPill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },
+  haText: { fontSize: 9, fontWeight: "900", letterSpacing: 0.8 },
+  nextRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 12 },
+  vs: { fontSize: 11, fontWeight: "900", color: theme.colors.textTertiary },
+  formRow: { flexDirection: "row", justifyContent: "space-between", marginTop: 4 },
+  formItem: { flex: 1, alignItems: "center", gap: 3 },
+  formScore: { fontSize: 12, fontWeight: "900", color: theme.colors.textPrimary },
+  formOpp: { fontSize: 9, fontWeight: "700", color: theme.colors.textTertiary, maxWidth: 60 },
+  confRow: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 4 },
+  confVal: { fontSize: 13, fontWeight: "900", minWidth: 36, textAlign: "right" },
+  objFoot: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 4, gap: 8 },
+  nextOpp: { fontSize: 16, fontWeight: "800", color: theme.colors.textPrimary },
+  dim: { fontSize: 11, color: theme.colors.textTertiary, lineHeight: 16 },
+  link: { fontSize: 11, fontWeight: "800", color: theme.colors.accent },
+  row2: { flexDirection: "row", gap: 10 },
+  card: { padding: 12, borderRadius: theme.borderRadius.md, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
+  cardHead: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 8 },
+  cardTitle: { flex: 1, fontSize: 13, fontWeight: "800", color: theme.colors.textPrimary },
+  status: { fontSize: 11, fontWeight: "800" },
+  objective: { fontSize: 16, fontWeight: "900", color: theme.colors.textPrimary, marginBottom: 4 },
+  bigNum: { fontSize: 26, fontWeight: "900", marginTop: 4 },
+  meter: { height: 5, borderRadius: 3, backgroundColor: theme.colors.surfaceTertiary, marginTop: 6, overflow: "hidden" },
+  meterFill: { height: "100%", borderRadius: 3 },
+  formPill: { width: 32, height: 26, borderRadius: 6, alignItems: "center", justifyContent: "center" },
+  formText: { fontSize: 12, fontWeight: "900", color: "#06140D" },
+  tableRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 5, paddingHorizontal: 4, borderRadius: 6 },
+  tableRowMine: { backgroundColor: theme.colors.accentSoft },
+  tablePos: { width: 18, fontSize: 11, fontWeight: "800", color: theme.colors.textSecondary, textAlign: "center" },
+  tableName: { flex: 1, fontSize: 12, fontWeight: "700", color: theme.colors.textPrimary },
+  tableNum: { width: 28, fontSize: 11, color: theme.colors.textSecondary, textAlign: "right" },
+  lastRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  lastTeam: { flex: 1, fontSize: 13, fontWeight: "700", color: theme.colors.textPrimary },
+  lastScore: { fontSize: 18, fontWeight: "900", color: theme.colors.textPrimary },
+  statusLine: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 7 },
+  statusText: { fontSize: 12, color: theme.colors.textSecondary },
+  scorerRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 7 },
+  scorerName: { flex: 1, fontSize: 12, color: theme.colors.textPrimary },
+  scorerGoals: { fontSize: 13, fontWeight: "900", color: theme.colors.accent },
+  mailRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 6 },
+  unreadDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: theme.colors.accent },
+  mailSubject: { fontSize: 12, fontWeight: "800", color: theme.colors.textPrimary },
+  section: { fontSize: 11, fontWeight: "800", letterSpacing: 1, color: theme.colors.textTertiary, textTransform: "uppercase", marginTop: 6 },
+  quickGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  quick: { width: "23%", flexGrow: 1, alignItems: "center", gap: 6, paddingVertical: 12, borderRadius: theme.borderRadius.md, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
+  quickIcon: { width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  quickText: { fontSize: 11, fontWeight: "700", color: theme.colors.textPrimary },
+});

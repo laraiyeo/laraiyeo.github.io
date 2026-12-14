@@ -763,7 +763,6 @@ const _milestoneClause = (yards, unit, seed) =>
     `${seed}-${yards}-clause`,
   );
 
-
 // Milestone line for piling up yards
 const _yardageMilestone = (name, yards, unit, seed) =>
   _pick(
@@ -781,7 +780,7 @@ const _touchdownMilestone = (name, tds, kind, seed) =>
   _pick(
     [
       `That's ${_SIMPLE[tds] || tds} ${kind} TDs for ${name}`,
-      `${name} has ${_SIMPLE[tds] || tds} ${kind} scores in this one`,
+      `${name} has ${_SIMPLE[tds] || tds} ${kind} touchdowns in this one`,
       `A ${_ordinalize(tds)} ${kind} touchdown for ${name}`,
       `${name} keeps finding the end zone, that's ${_SIMPLE[tds] || tds} on the game`,
     ],
@@ -840,7 +839,6 @@ const _runningYards = (drivesData, play, athleteId, kind) => {
   return total;
 };
 
-
 // A milestone worth naming, or "" when nothing was crossed
 const _milestoneLine = (play, drivesData, athleteId, kind, name, seed) => {
   if (!athleteId || !name) return "";
@@ -865,10 +863,22 @@ const _capRushingTD = (play, ctx) => {
   const scorer = _findParticipant(play, ["rusher", "scorer"]);
   const scorerId = _athleteIdOf(scorer);
   const [shortName] = _matchShort(play, /^(.+?)\s+\d+\s*Yd\s*Rush/i);
-  const name = _nameOrShort(play, ["rusher", "scorer"], shortName, "The runner");
+  const name = _nameOrShort(
+    play,
+    ["rusher", "scorer"],
+    shortName,
+    "The runner",
+  );
   const yards = ctx.absYards;
   const tds = _countGameTDs(play, drivesData, scorerId, "rushing");
-  const mile = _milestoneLine(play, ctx.drivesData, scorerId, "rushing", name, seed);
+  const mile = _milestoneLine(
+    play,
+    ctx.drivesData,
+    scorerId,
+    "rushing",
+    name,
+    seed,
+  );
 
   if (tds >= 2 && tds <= 7) {
     const base = _touchdownMilestone(name, tds, "rushing", seed);
@@ -975,7 +985,12 @@ const _capDefensiveTD = (play, ctx) => {
     /^(.+?)[\s,]*(?:Interception|Fumble|Punt|Kick)/i,
   );
   const name =
-    _participantName(play, ["returner", "recoverer", "interceptor", "scorer"]) ||
+    _participantName(play, [
+      "returner",
+      "recoverer",
+      "interceptor",
+      "scorer",
+    ]) ||
     shortName ||
     "He";
   const yards = ctx.absYards;
@@ -1031,7 +1046,14 @@ const _capReception = (play, ctx) => {
   const converted = _convertedDown(play);
   const toGo = _distanceToGo(play);
   const prefix = fourth ? _situationPrefix(play) : "";
-  const mile = _milestoneLine(play, ctx.drivesData, targetId, "receiving", targetName, seed);
+  const mile = _milestoneLine(
+    play,
+    ctx.drivesData,
+    targetId,
+    "receiving",
+    targetName,
+    seed,
+  );
 
   if (yards != null && yards <= -1)
     return _pick(
@@ -1114,7 +1136,12 @@ const _capRush = (play, ctx) => {
   const carrier = _findParticipant(play, ["rusher", "scorer"]);
   const carrierId = _athleteIdOf(carrier);
   const [shortName] = _matchShort(play, /^(.+?)\s+(?:\d+\s*Yd\s*)?Rush\b/i);
-  const name = _nameOrShort(play, ["rusher", "scorer"], shortName, "The runner");
+  const name = _nameOrShort(
+    play,
+    ["rusher", "scorer"],
+    shortName,
+    "The runner",
+  );
   const yards = _playYards(play);
   const abs = ctx.absYards;
   const tier = _explosiveTier(abs == null ? 0 : abs);
@@ -1122,7 +1149,14 @@ const _capRush = (play, ctx) => {
   const fourth = _isFourthDown(play);
   const converted = _convertedDown(play);
   const toGo = _distanceToGo(play);
-  const mile = _milestoneLine(play, ctx.drivesData, carrierId, "rushing", name, seed);
+  const mile = _milestoneLine(
+    play,
+    ctx.drivesData,
+    carrierId,
+    "rushing",
+    name,
+    seed,
+  );
 
   if (yards != null && yards <= -1)
     return _pick(
@@ -1227,7 +1261,10 @@ const _capSack = (play, ctx) => {
     ["sackedBy"],
     ["7"],
   );
-  const sacks = Math.max(sackCount, _boxStat(play, _athleteIdOf(sackerPart), "defensive", 2));
+  const sacks = Math.max(
+    sackCount,
+    _boxStat(play, _athleteIdOf(sackerPart), "defensive", 2),
+  );
 
   if (sackerName && sacks >= 2)
     return _pick(
@@ -1241,7 +1278,8 @@ const _capSack = (play, ctx) => {
   if (down >= 3 && toGo > 0 && loss >= toGo) {
     if (sackerName && qbName)
       return `${sackerName} buries ${qbName} on 3rd down, a ${loss}-yard sack that kills the drive`;
-    if (sackerName) return `${sackerName} gets home on 3rd down for a ${loss}-yard sack`;
+    if (sackerName)
+      return `${sackerName} gets home on 3rd down for a ${loss}-yard sack`;
     return `A ${loss}-yard sack on 3rd down kills the drive`;
   }
   if (qbName && sackerName)
@@ -1375,7 +1413,12 @@ const _capKickoff = (play, ctx) => {
 const _capFieldGoal = (play, ctx) => {
   const { seed, scoreSuffix, stakes } = ctx;
   const [shortKicker] = _matchShort(play, /^(.+?)\s+\d+\s*Yd\s*Field Goal/i);
-  const name = _nameOrShort(play, ["kicker", "scorer"], shortKicker, "The kicker");
+  const name = _nameOrShort(
+    play,
+    ["kicker", "scorer"],
+    shortKicker,
+    "The kicker",
+  );
   const typeId = String(play?.type?.id || "");
   // Longer than any kick on record, so ESPN's statYardage here is really
   // the spot of the kick — the distance lives in the text
@@ -1599,7 +1642,9 @@ const buildSmartPlayCaption = (play, drivesData) => {
   if (!play) return "";
 
   const finish = (sentence) =>
-    `${String(sentence || "").trim().replace(/\s+/g, " ")} 🏈`;
+    `${String(sentence || "")
+      .trim()
+      .replace(/\s+/g, " ")} 🏈`;
 
   const typeId = String(play?.type?.id || "");
   const text = String(play?.text || "");
@@ -3446,9 +3491,11 @@ const GameDetailsScreen = ({ route }) => {
       }
 
       if (savedToLibrary) {
-        Alert.alert("Saved", `Image saved to your photos.\n\nCaption copied: “${caption}”`, [
-          { text: "Nice", onPress: () => setShareCardPlay(null) },
-        ]);
+        Alert.alert(
+          "Saved",
+          `Image saved to your photos.\n\nCaption copied: “${caption}”`,
+          [{ text: "Nice", onPress: () => setShareCardPlay(null) }],
+        );
       } else {
         Alert.alert(
           "Caption Copied",
@@ -4885,7 +4932,8 @@ const GameDetailsScreen = ({ route }) => {
     const awayStats = gameDetails.boxscore?.teams?.[0]?.statistics || [];
     const homeStats = gameDetails.boxscore?.teams?.[1]?.statistics || [];
 
-    const isScheduled = gameDetails.header?.competitions?.[0]?.status?.type?.state === "pre";
+    const isScheduled =
+      gameDetails.header?.competitions?.[0]?.status?.type?.state === "pre";
 
     // Parse a stat display value into a number for bar comparison
     const parseStatNum = (val) => {
@@ -4908,7 +4956,7 @@ const GameDetailsScreen = ({ route }) => {
       { key: "fourthDownEff", label: "4th Down Conv" },
       { key: "turnovers", label: "Turnovers", opp: true },
       { key: "totalPenaltiesYards", label: "Penalties", opp: true },
-      { key: "sacksYardsLost", label: "Sacks", opp: true},
+      { key: "sacksYardsLost", label: "Sacks", opp: true },
     ];
 
     const schedBarStats = [
@@ -4916,10 +4964,26 @@ const GameDetailsScreen = ({ route }) => {
       { key: "yardsPerGame", label: "Yards Per Game" },
       { key: "passingYardsPerGame", label: "Passing Yards Per Game" },
       { key: "rushingYardsPerGame", label: "Rushing Yards Per Game" },
-      { key: "totalPointsPerGameAllowed", label: "Points Per Game Allowed", opp: true },
-      { key: "yardsPerGameAllowed", label: "Yards Per Game Allowed", opp: true },
-      { key: "passingYardsPerGameAllowed", label: "Passing Yards Per Game Allowed", opp: true },
-      { key: "rushingYardsPerGameAllowed", label: "Rushing Yards Per Game Allowed", opp: true },
+      {
+        key: "totalPointsPerGameAllowed",
+        label: "Points Per Game Allowed",
+        opp: true,
+      },
+      {
+        key: "yardsPerGameAllowed",
+        label: "Yards Per Game Allowed",
+        opp: true,
+      },
+      {
+        key: "passingYardsPerGameAllowed",
+        label: "Passing Yards Per Game Allowed",
+        opp: true,
+      },
+      {
+        key: "rushingYardsPerGameAllowed",
+        label: "Rushing Yards Per Game Allowed",
+        opp: true,
+      },
     ];
 
     const findStat = (stats, key) => stats.find((s) => s.name === key);
@@ -11291,9 +11355,7 @@ const GameDetailsScreen = ({ route }) => {
                   {Object.keys(availableStreams).map((streamKey, index) => {
                     const entry = availableStreams[streamKey] || {};
                     const label = entry.label || streamKey;
-                    const quality = entry.quality
-                      ? ` · ${entry.quality}`
-                      : "";
+                    const quality = entry.quality ? ` · ${entry.quality}` : "";
 
                     return (
                       <TouchableOpacity
