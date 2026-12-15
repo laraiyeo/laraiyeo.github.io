@@ -18,7 +18,8 @@ const FinancesScreen = ({ navigation }) => {
   const { width } = useWindowDimensions();
   const playerTeam = state.teams.find((t) => t.id === state.playerTeam);
   const season = state.currentSeason;
-  const graphW = Math.min(width, 820) - 60;
+  // First-frame estimate only; LineChart measures the card it sits in.
+  const graphW = width - 56;
   const budget = playerTeam?.budget || 0;
   // The ledger resets every season, so the graph only shows this one.
   const finances = useMemo(
@@ -60,7 +61,9 @@ const FinancesScreen = ({ navigation }) => {
   const peak = weeklyFunds.points.length ? Math.max(...weeklyFunds.points.map((p) => p.value), budget) : budget;
   const trough = weeklyFunds.points.length ? Math.min(...weeklyFunds.points.map((p) => p.value), budget) : 0;
   const span = Math.max(1, peak - trough);
-  const axisMin = Math.max(0, trough - span * 0.15);
+  // Floor at zero only while the club is solvent; once funds dip negative the
+  // axis must reach below zero or the line would fall out of the chart.
+  const axisMin = trough >= 0 ? Math.max(0, trough - span * 0.15) : trough - span * 0.15;
   const axisMax = peak + span * 0.15;
 
   const formatMoney = (amount) => {
@@ -203,8 +206,8 @@ const FinancesScreen = ({ navigation }) => {
                   points={weeklyFunds.points}
                   width={graphW}
                   height={170}
-                  min={axisMin}
-                  max={axisMax}
+                  min={axisMax}
+                  max={axisMin}
                   ticks={[trough, (trough + peak) / 2, peak].map((v) => Math.round(v))}
                   format={shortMoney}
                   color={budget >= 0 ? "#22C55E" : "#F0526B"}
@@ -263,9 +266,10 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: theme.colors.cardBorder,
   },
+  // Sits inside the FlatList, whose listContent already pads 16 each side —
+  // no extra margin, so it lines up with the budget card and the ledger rows.
   graphCard: {
     backgroundColor: theme.colors.surface,
-    marginHorizontal: 16,
     marginTop: 12,
     borderRadius: 14,
     padding: 12,

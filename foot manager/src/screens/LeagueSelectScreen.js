@@ -511,7 +511,9 @@ export default function LeagueSelectScreen({ navigation, route }) {
       if (!realNames) {
         shownRows = rows.map(fictionalizeTeamRow);
         const names = Object.fromEntries(shownRows.map((t) => [String(t.team_id), t.display_name]));
-        players = players.map((p) => fictionalizePlayerRow(p, names));
+        // Generated clubs' squads already have made-up names: only real players get the look-alike treatment
+        const generatedIds = new Set(rows.filter((t) => t.generated).map((t) => String(t.team_id)));
+        players = players.map((p) => (generatedIds.has(String(p.team_id)) ? { ...p, team_name: names[String(p.team_id)] || p.team_name } : fictionalizePlayerRow(p, names)));
       }
       navigation.navigate("CustomTeam", {
         leagueId: selectedLeague.league_id,

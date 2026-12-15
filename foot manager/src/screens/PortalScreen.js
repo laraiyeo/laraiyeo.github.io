@@ -14,6 +14,7 @@ import { cupOverview } from "../utils/cup";
 import { moraleLabel } from "../utils/dynamics";
 import LineChart from "../components/Charts";
 
+import { teamById } from "../utils/teamLookup";
 const ord = (n) => {
   const s = ["th", "st", "nd", "rd"];
   const v = n % 100;
@@ -57,7 +58,9 @@ function SeasonProgressCard({ state, team, navigation, width }) {
 
   const current = points[points.length - 1];
   const best = points.length ? Math.min(...points.map((p) => p.value)) : null;
-  const chartW = Math.min(width, 820) - 32;
+  // First-frame estimate (body 14 + card 12 padding each side); LineChart then
+  // measures the card itself so the line never runs past its edge.
+  const chartW = width - 52;
 
   return (
     <TouchableOpacity
@@ -81,8 +84,14 @@ function SeasonProgressCard({ state, team, navigation, width }) {
         points={points}
         width={chartW}
         min={1}
-        max={Math.max(20, (state.league || []).length || 20)}
-        ticks={[1, 5, 10, 15, 20]}
+        max={(state.league || []).length || 20}
+        ticks={(() => {
+          const n = (state.league || []).length || 20;
+          const step = n <= 12 ? 3 : n <= 20 ? 5 : 6;
+          const t = [1];
+          for (let v = step; v < n; v += step) t.push(v);
+          return [...t, n];
+        })()}
         color={team?.teamColor || theme.colors.accent}
         testID="season-progress-chart"
         emptyLabel="Play a match to start the tracker"
@@ -149,7 +158,7 @@ export default function PortalScreen({ navigation }) {
         const home = m.homeTeam === team.id;
         const my = home ? m.homeScore : m.awayScore;
         const th = home ? m.awayScore : m.homeScore;
-        const opp = state.teams.find((t) => t.id === (home ? m.awayTeam : m.homeTeam));
+        const opp = teamById(state, (home ? m.awayTeam : m.homeTeam));
         return { id: m.id, r: my > th ? "W" : my === th ? "D" : "L", my, th, home, opp };
       });
     const objectives = evaluateAllObjectives(state);
@@ -173,7 +182,7 @@ export default function PortalScreen({ navigation }) {
   if (!team) return <TitleScreen navigation={navigation} />;
 
   const { next, objective, objectives, pos, entry, form, injured, suspended, avgFit, avgMorale, scorers, unread, window, last } = data;
-  const opp = next ? state.teams.find((t) => t.id === (next.homeTeam === team.id ? next.awayTeam : next.homeTeam)) : null;
+  const opp = next ? teamById(state, (next.homeTeam === team.id ? next.awayTeam : next.homeTeam)) : null;
   const isHome = next?.homeTeam === team.id;
   const trust = state.managerTrust ?? 65;
   const trustColor = trust >= 70 ? "#22C55E" : trust >= 45 ? "#F5B942" : "#F0526B";
@@ -309,9 +318,9 @@ export default function PortalScreen({ navigation }) {
               <Ionicons name="chevron-forward" size={14} color={theme.colors.textTertiary} />
             </View>
             <View style={styles.lastRow}>
-              <Text style={styles.lastTeam} numberOfLines={1}>{state.teams.find((t) => t.id === last.homeTeam)?.name}</Text>
+              <Text style={styles.lastTeam} numberOfLines={1}>{teamById(state, last.homeTeam)?.name}</Text>
               <Text style={styles.lastScore}>{last.homeScore} - {last.awayScore}</Text>
-              <Text style={[styles.lastTeam, { textAlign: "right" }]} numberOfLines={1}>{state.teams.find((t) => t.id === last.awayTeam)?.name}</Text>
+              <Text style={[styles.lastTeam, { textAlign: "right" }]} numberOfLines={1}>{teamById(state, last.awayTeam)?.name}</Text>
             </View>
           </TouchableOpacity>
         )}
@@ -320,12 +329,12 @@ export default function PortalScreen({ navigation }) {
           const cup = cupOverview(state);
           if (!cup) return null;
           const nextTie = state.matches.find((m) => m.isCup && !m.played && (m.homeTeam === team.id || m.awayTeam === team.id));
-          const nextOpp = nextTie && state.teams.find((t) => t.id === (nextTie.homeTeam === team.id ? nextTie.awayTeam : nextTie.homeTeam));
+          const nextOpp = nextTie && teamById(state, (nextTie.homeTeam === team.id ? nextTie.awayTeam : nextTie.homeTeam));
           const live = cup.rounds.find((r) => r.drawn && !r.done);
           const text = cup.winner
             ? cup.winner === team.id
               ? "Champions! 🏆"
-              : `Won by ${state.teams.find((t) => t.id === cup.winner)?.name}`
+              : `Won by ${teamById(state, cup.winner)?.name}`
             : nextTie
               ? `${nextTie.round}: ${nextTie.homeTeam === team.id ? "vs" : "@"} ${nextOpp?.name} · week ${nextTie.week}`
               : cup.userExitRound

@@ -5,8 +5,8 @@ const U = h.req("src/ultimate/utCore.js");
 let fails = 0;
 const ok = (c, m) => { if (!c) { fails++; console.log("  FAIL", m); } };
 
-// Mirrors the predicate PackOpening uses to choose walkout vs grid
-const isWalkout = (best) => !!(best && (U.cardRating(best) >= 83 || best.special));
+// The predicate PackOpening uses to choose walkout vs grid
+const isWalkout = U.isWalkoutCard;
 
 console.log("== walkout is chosen for the right cards");
 ok(isWalkout({ ovr: 83 }), "83 rated triggers the walkout");
@@ -47,4 +47,23 @@ const a = U.openPack(pool, "rare_players", 999);
 const b = U.openPack(pool, "rare_players", 999);
 ok(a[0].name === b[0].name, "same seed gives the same headline card");
 
+console.log("== the walkout beats run in FC order and end on the card");
+const keys = U.WALKOUT_STEPS.map((s) => s.key);
+ok(keys.join() === "intro,nation,position,club,walk,card", `beat order ${keys.join()}`);
+ok(U.WALKOUT_STEPS.slice(0, -1).every((s) => s.ms >= 800 && s.ms <= 3000), "every timed beat holds 0.8-3s");
+ok(U.WALKOUT_STEPS[U.WALKOUT_STEPS.length - 1].ms === null, "the card beat waits for a tap");
+const total = U.WALKOUT_STEPS.reduce((t, s) => t + (s.ms || 0), 0);
+ok(total >= 6000 && total <= 12000, `whole walkout lasts ${total}ms before the card`);
+
+console.log("== the walkout source draws the head on the body (no avatar circle)");
+const fsx = require("fs"); const pathx = require("path");
+const src = fsx.readFileSync(pathx.join(h.root, "src/ultimate/Walkout.js"), "utf8");
+ok(/FaceHead/.test(src) && !/<GeneratedFace/.test(src), "Walkout uses the bare FaceHead, not the circular GeneratedFace avatar");
+ok(!/borderRadius: head \/ 2/.test(src), "no circular head frame");
+ok(/testID="walkout-skip"/.test(src), "there is a Skip button");
+ok(["walkout-nation", "walkout-position", "walkout-club", "walkout-figure", "walkout-card"].every((id) => src.includes(`testID="${id}"`)), "every beat has its testID");
+const face = fsx.readFileSync(pathx.join(h.root, "src/components/GeneratedFace.js"), "utf8");
+ok(/export function FaceHead/.test(face) && /export function faceTraits/.test(face), "GeneratedFace exports the head-only drawing and traits");
+
 console.log(fails ? `FAILS: ${fails}` : "all walkout checks passed");
+if (fails) process.exitCode = 1;

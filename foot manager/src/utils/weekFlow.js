@@ -58,7 +58,7 @@ export function getContinueAction(state) {
 
   const seasonLength = getSeasonLength(state);
   const userMatch = getUserMatchForWeek(state);
-  const teamName = (id) => state.teams.find((t) => t.id === id)?.name || "Opponent";
+  const teamName = (id) => state.teams.find((t) => t.id === id)?.name || state.world?.teams?.[id]?.name || "Opponent";
 
   if (userMatch && !userMatch.played) {
     const home = userMatch.homeTeam === state.playerTeam;

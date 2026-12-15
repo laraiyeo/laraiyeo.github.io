@@ -355,7 +355,45 @@ export const STAFF_ROLES = {
     baseWage: 16_000,
     effect: (rating) => `+${staffStars(rating) * 2}% matchday revenue, shorter queues`,
   },
+  pa: {
+    name: "Personal Assistant",
+    icon: "calendar",
+    color: "#00C7BE",
+    description: "Books and runs the club's events for you",
+    baseWage: 9_000,
+    effect: (rating) => `Books 2 events a week · +${staffStars(rating) * 5}% per event`,
+  },
+  mediaOfficer: {
+    name: "Media Team",
+    icon: "phone-portrait",
+    color: "#9B8CFF",
+    description: "Socials, video and the club channel",
+    baseWage: 11_000,
+    effect: (rating) => `+${staffStars(rating) * 6}% follower growth`,
+  },
+  secretary: {
+    name: "Club Secretary",
+    icon: "document-text",
+    color: "#8E99AB",
+    description: "Forms, fixtures and stewarding",
+    baseWage: 8_000,
+    effect: (rating) => `${100 - staffStars(rating) * 3}% stewarding costs, fewer mix-ups`,
+  },
+  welfareOfficer: {
+    name: "Community Officer",
+    icon: "heart-circle",
+    color: "#FF8C42",
+    description: "Community work and the volunteers",
+    baseWage: 7_000,
+    effect: (rating) => `Families +${staffStars(rating)} mood · +${staffStars(rating)} helpers`,
+  },
 };
+
+/** Half-star skill (0.5–5) for the Local Hero style staff cards. */
+export function halfStars(rating) {
+  if (!rating) return 0;
+  return Math.max(0.5, Math.min(5, Math.round(((rating - 40) / 55) * 10) / 2));
+}
 
 /** 1–5 star skill level from a 40–99 staff rating. */
 export function staffStars(rating) {
@@ -522,7 +560,13 @@ export const computeWeeklyIncome = ({
     lines.push({ label: "Food & Drink", amount: Math.round(md.concessionRevenue / 2), icon: "fast-food", color: "#FF9F0A" });
   }
 
-  const merch = Math.round(shopLevel * 45_000 * (0.8 + reputation / 200));
+  // Money scales with the league's wealth: League One merit and merch aren't Premier League money
+  const leagueWageBill =
+    leagueTeams && leagueTeams.length
+      ? leagueTeams.reduce((sum, t) => sum + (t?.players || []).reduce((a, p) => a + (p.wage || 0), 0), 0) / leagueTeams.length
+      : (team?.players || []).reduce((a, p) => a + (p.wage || 0), 0) || 1_800_000;
+  const wealthScale = Math.max(0.12, Math.min(1.3, Math.sqrt(leagueWageBill / 1_800_000)));
+  const merch = Math.round(shopLevel * 45_000 * (0.8 + reputation / 200) * wealthScale);
   if (merch > 0) {
     lines.push({ label: "Merchandise", amount: merch, icon: "cart", color: "#00C7BE" });
   }
@@ -562,7 +606,7 @@ export const computeWeeklyIncome = ({
 
   // League merit payment – better position pays more
   const merit = Math.round(
-    (totalTeams - leaguePosition + 1) * 55_000 * (0.7 + reputation / 150),
+    (totalTeams - leaguePosition + 1) * 55_000 * (0.7 + reputation / 150) * wealthScale,
   );
   lines.push({ label: "League Merit", amount: merit, icon: "trophy", color: "#A78BFA" });
 

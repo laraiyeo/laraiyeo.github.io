@@ -14,10 +14,15 @@ const ok = (c, m) => { if (!c) { fails++; console.log("  FAIL", m); } };
   ok(W.pendingReplies(s).length === 0, "no pending reply in week 1");
 
   // Play into a week that generates must-read mail
+  // (letters are paced — at most one every couple of weeks — so keep going until one lands)
   for (let i = 0; i < 3; i++) s = h.playWeek(s).s;
-  s = gs.gameReducer(s, { type: A.ADVANCE_WEEK });
-  // A random club event can outrank the mail gate, so clear it first
-  if (s.pendingEvent) s = gs.gameReducer(s, { type: A.RESOLVE_EVENT, payload: { event: s.pendingEvent, choiceIndex: 0 } });
+  for (let tries = 0; tries < 7; tries++) {
+    if (tries) s = h.playWeek(s).s;
+    s = gs.gameReducer(s, { type: A.ADVANCE_WEEK });
+    // A random club event can outrank the mail gate, so clear it first
+    if (s.pendingEvent) s = gs.gameReducer(s, { type: A.RESOLVE_EVENT, payload: { event: s.pendingEvent, choiceIndex: 0 } });
+    if (W.pendingReplies(s).length) break;
+  }
 
   console.log("== must-read generated");
   const pending = W.pendingReplies(s);
@@ -71,4 +76,5 @@ const ok = (c, m) => { if (!c) { fails++; console.log("  FAIL", m); } };
   ok(W.pendingReplies(t).length <= 1, `at most one outstanding gate (${W.pendingReplies(t).length})`);
 
   console.log(fails ? `FAILS: ${fails}` : "all mail checks passed");
-})().catch((e) => console.log(e.stack));
+  process.exit(fails ? 1 : 0);
+})().catch((e) => { console.log(e.stack); process.exit(2); });

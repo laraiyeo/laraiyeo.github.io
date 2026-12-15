@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from "react";
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, useWindowDimensions } from "react-native";
-import { Ionicons } from "@expo/vector-icons";
+import { View, Text, StyleSheet, FlatList, ScrollView, TouchableOpacity, useWindowDimensions } from "react-native";
+import { Ionicons, MaterialCommunityIcons, FontAwesome6 } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { PlayerFace } from "../components/UI";
+import PitchPlayerTile, { PitchField, PitchRow } from "../components/PitchPlayerTile";
 import { formatMoney } from "../utils/clubSystems";
 import { getFormationSlots, positionRating, fitLevel, FIT_COLOR, autoPickXI } from "../utils/formations";
 
@@ -20,75 +21,127 @@ const SORTS = [
 const POS_ORDER = { GK: 0, DEF: 1, MID: 2, FWD: 3 };
 const lastName = (n) => String(n || "").trim().split(" ").pop();
 
+/** Career (all seasons) or single-season totals for the stat bubbles. */
+function statTotals(player, season) {
+  const all = player?.statistics || {};
+  const list = season ? [all[season]].filter(Boolean) : Object.values(all);
+  const t = { goals: 0, assists: 0, yellowCards: 0, redCards: 0, cleanSheets: 0, appearances: 0, motm: 0 };
+  for (const st of list) {
+    if (!st) continue;
+    for (const k of Object.keys(t)) t[k] += st[k] || 0;
+  }
+  return t;
+}
+
 /**
- * Pitch view: the same formation layout as the tactics board, but with short
- * cards so the whole XI fits without scrolling. Read-only — tap a card to open
- * the player.
+ * Old-save fallback for man of the match. New results carry a persistent
+ * `motm` stat (and flag the winning match_rating event with `motm: true`);
+ * this-season matches played before that existed have no flag, so their MOTM
+ * is worked out here from the top match_rating instead.
  */
-function FieldView({ team, width, onPressPlayer }) {
+function legacyMotmCounts(matches) {
+  const out = {};
+  for (const m of matches || []) {
+    if (!m?.played || !m.events) continue;
+    let best = null;
+    let flagged = false;
+    for (const e of m.events) {
+      if (e.type !== "match_rating" || e.rating == null || !e.playerId) continue;
+      if (e.motm) flagged = true;
+      if (!best || e.rating > best.rating) best = e;
+    }
+    if (best && !flagged) out[best.playerId] = (out[best.playerId] || 0) + 1;
+  }
+  return out;
+}
+
+/**
+ * Pitch view: the match-sim pitch (same field and player tiles as the match
+ * screen) with the best XI for the formation. The bubbles around each
+ * headshot show the player's career or season stats instead of match events,
+ * and the position sits under the name. Tap a tile to open the player.
+ */
+function FieldView({ team, width, matches, season, onPressPlayer }) {
+  const [mode, setMode] = useState("career");
   const formation = team.formation || "4-3-3";
   const slots = useMemo(() => getFormationSlots(formation), [formation]);
   const xi = useMemo(() => autoPickXI(team.players, formation), [team.players, formation]);
-  const byId = useMemo(() => Object.fromEntries(team.players.map((p) => [p.id, p])), [team.players]);
+  const legacyMotm = useMemo(() => legacyMotmCounts(matches), [matches]);
+
+  // Rows of the formation, attack at the top and the keeper at the bottom.
+  const rows = useMemo(() => {
+    const byDepth = {};
+    slots.forEach((slot, i) => {
+      (byDepth[slot.y] = byDepth[slot.y] || []).push({ slot, player: xi[i]?.player || null, i });
+    });
+    return Object.keys(byDepth)
+      .map(Number)
+      .sort((a, b) => b - a)
+      .map((y) => byDepth[y].sort((a, b) => a.slot.x - b.slot.x));
+  }, [slots, xi]);
 
   const pitchW = Math.min(width, 820) - 28;
-  const pitchH = Math.round(pitchW * 1.16);
-  const cardW = Math.min(74, pitchW / 4.6);
-  const cardH = Math.round(cardW * 0.86);
-
-  const placed = slots.map((s, i) => {
-    const p = xi[i]?.player || byId[xi[i]?.player?.id];
-    const cx = pitchW * 0.1 + (s.x / 100) * pitchW * 0.8;
-    const depth = Math.max(0, Math.min(1, (s.y - 6) / 76));
-    const cy = pitchH * (0.9 - depth * 0.8);
-    return { slot: s, player: p, x: cx - cardW / 2, y: cy - cardH / 2 };
-  });
+  const widest = Math.max(1, ...rows.map((r) => r.length));
+  const faceSize = Math.round(Math.max(38, Math.min(55, (pitchW / widest) * 0.6)));
+  const pitchH = Math.max(420, rows.length * (faceSize + 58));
 
   const rating = Math.round(
-    placed.reduce((s, e) => s + (e.player ? positionRating(e.player, e.slot.role) : 0), 0) / 11,
+    xi.reduce((s, e, i) => s + (e.player ? positionRating(e.player, slots[i].role) : 0), 0) / 11,
   );
 
   return (
-    <View testID="squad-field-view">
+    <ScrollView testID="squad-field-view" contentContainerStyle={{ paddingBottom: 20 }}>
       <View style={styles.fieldHead}>
         <Ionicons name="easel" size={13} color={theme.colors.accent} />
         <Text style={styles.fieldTitle}>{formation}</Text>
-        <Text style={styles.fieldMeta}>Best XI · {rating} rated</Text>
+        <Text style={[styles.fieldMeta, { flex: 1 }]} numberOfLines={1}>Best XI · {rating} rated</Text>
+        {[["career", "Career"], ["season", "Season"]].map(([id, label]) => (
+          <TouchableOpacity
+            key={id}
+            testID={`squad-field-stats-${id}`}
+            style={[styles.modeChip, mode === id && styles.filterActive]}
+            onPress={() => setMode(id)}
+          >
+            <Text style={[styles.filterText, mode === id && { color: theme.colors.accent }]}>{label}</Text>
+          </TouchableOpacity>
+        ))}
       </View>
-      <View style={[styles.fieldWrap, { height: pitchH }]}>
-        <View style={styles.pitch}>
-          {Array.from({ length: 8 }).map((_, i) => (
-            <View key={i} style={[styles.stripe, { top: (pitchH / 8) * i, height: pitchH / 8, opacity: i % 2 ? 0.05 : 0 }]} />
+      <View style={styles.fieldWrap}>
+        <PitchField minHeight={pitchH}>
+          {rows.map((row, r) => (
+            <PitchRow key={`row-${r}`}>
+              {row.map((e) => {
+                const p = e.player;
+                const eff = p ? positionRating(p, e.slot.role) : null;
+                const fit = p ? fitLevel(p, e.slot.role) : "natural";
+                const out = p && (p.injured > 0 || p.suspended > 0);
+                const totals = p ? statTotals(p, mode === "season" ? season : null) : {};
+                return (
+                  <PitchPlayerTile
+                    key={`${e.slot.id}-${e.i}`}
+                    testID={`squad-field-${e.i}`}
+                    player={p}
+                    size={faceSize}
+                    subtitle={e.slot.role}
+                    rating={eff}
+                    ratingColor={FIT_COLOR[fit]}
+                    stats={{
+                      goals: totals.goals,
+                      assists: totals.assists,
+                      yellowCards: totals.yellowCards,
+                      redCards: totals.redCards,
+                      cleanSheets: e.slot.group === "GK" ? totals.cleanSheets : 0,
+                      motm: p ? totals.motm + (legacyMotm[p.id] || 0) : 0,
+                    }}
+                    dimmed={!!out}
+                    flag={out ? (p.injured > 0 ? "medkit" : "card") : undefined}
+                    onPress={p ? onPressPlayer : undefined}
+                  />
+                );
+              })}
+            </PitchRow>
           ))}
-          <View style={styles.halfLine} />
-          <View style={[styles.pitchBox, { height: pitchH * 0.13 }]} />
-          <View style={[styles.pitchBox, { bottom: 0, height: pitchH * 0.13, top: undefined }]} />
-        </View>
-        {placed.map((e, i) => {
-          const p = e.player;
-          const eff = p ? positionRating(p, e.slot.role) : 0;
-          const fit = p ? fitLevel(p, e.slot.role) : "natural";
-          const out = p && (p.injured > 0 || p.suspended > 0);
-          return (
-            <TouchableOpacity
-              key={`${e.slot.id}-${i}`}
-              testID={`squad-field-${i}`}
-              activeOpacity={0.75}
-              onPress={() => p && onPressPlayer(p)}
-              style={[styles.fieldCard, { left: e.x, top: e.y, width: cardW }, out && { opacity: 0.5 }]}
-            >
-              <View style={[styles.fieldCardTop, { borderColor: p ? FIT_COLOR[fit] : theme.colors.cardBorder }]}>
-                <PlayerFace name={p?.name || "?"} playerId={p?.id} size={cardW * 0.42} />
-                <View style={[styles.fieldOvr, { backgroundColor: p ? FIT_COLOR[fit] : theme.colors.surfaceTertiary }]}>
-                  <Text style={styles.fieldOvrText}>{p ? eff : "–"}</Text>
-                </View>
-                {out && <Ionicons name={p.injured > 0 ? "medkit" : "card"} size={9} color="#FF5C7A" style={styles.fieldFlag} />}
-              </View>
-              <Text style={styles.fieldName} numberOfLines={1}>{p ? lastName(p.name) : "Empty"}</Text>
-              <Text style={styles.fieldRole} numberOfLines={1}>{e.slot.role}</Text>
-            </TouchableOpacity>
-          );
-        })}
+        </PitchField>
       </View>
       <View style={styles.fitLegend}>
         {[["natural", "Natural"], ["accomplished", "Accomplished"], ["awkward", "Awkward"], ["unconvincing", "Out of position"]].map(([k, label]) => (
@@ -98,7 +151,24 @@ function FieldView({ team, width, onPressPlayer }) {
           </View>
         ))}
       </View>
-    </View>
+      <View style={styles.fitLegend}>
+        {[
+          [<FontAwesome6 key="g" name="soccer-ball" size={9} color={theme.colors.textTertiary} />, "Goals"],
+          [<MaterialCommunityIcons key="a" name="shoe-cleat" size={10} color={theme.colors.textTertiary} />, "Assists"],
+          [<MaterialCommunityIcons key="c" name="card" size={10} color="#facc15" style={{ transform: [{ rotate: "90deg" }] }} />, "Cards"],
+          [<Ionicons key="m" name="star" size={9} color="#E0A800" />, "Man of the match"],
+          [<MaterialCommunityIcons key="cs" name="hand-back-left" size={10} color={theme.colors.textTertiary} />, "Clean sheets (GK)"],
+        ].map(([icon, label]) => (
+          <View key={label} style={styles.legendItem}>
+            {icon}
+            <Text style={styles.legendText}>{label}</Text>
+          </View>
+        ))}
+      </View>
+      <Text style={styles.fieldNote}>
+        {mode === "career" ? "Career totals" : "This season"}
+      </Text>
+    </ScrollView>
   );
 }
 
@@ -177,18 +247,22 @@ export default function SquadScreen({ navigation }) {
         ))}
       </View>
 
-      <View style={styles.filters}>
-        {FILTERS.map((f) => (
-          <TouchableOpacity key={f} style={[styles.filter, filter === f && styles.filterActive]} onPress={() => setFilter(f)}>
-            <Text style={[styles.filterText, filter === f && { color: theme.colors.accent }]}>{f === "ALL" ? "All" : f}</Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+      {view !== "field" && (
+        <View style={styles.filters}>
+          {FILTERS.map((f) => (
+            <TouchableOpacity key={f} style={[styles.filter, filter === f && styles.filterActive]} onPress={() => setFilter(f)}>
+              <Text style={[styles.filterText, filter === f && { color: theme.colors.accent }]}>{f === "ALL" ? "All" : f}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
 
       {view === "field" ? (
         <FieldView
           team={team}
           width={width}
+          matches={state.matches}
+          season={state.currentSeason}
           onPressPlayer={(p) => navigation.navigate("PlayerDetail", { player: p, team })}
         />
       ) : (
@@ -282,18 +356,9 @@ const styles = StyleSheet.create({
   fieldTitle: { fontSize: 13, fontWeight: "900", color: theme.colors.textPrimary },
   fieldMeta: { fontSize: 10.5, color: theme.colors.textTertiary },
   fieldWrap: { position: "relative", marginHorizontal: 14, borderRadius: 14, overflow: "hidden" },
-  pitch: { ...StyleSheet.absoluteFillObject, backgroundColor: "#2E8B4E", borderRadius: 14, borderWidth: 2, borderColor: "rgba(255,255,255,0.3)", overflow: "hidden" },
-  stripe: { position: "absolute", left: 0, right: 0, backgroundColor: "#FFFFFF" },
-  halfLine: { position: "absolute", left: 0, right: 0, top: "50%", height: 1.5, backgroundColor: "rgba(255,255,255,0.45)" },
-  pitchBox: { position: "absolute", top: 0, left: "22%", right: "22%", borderWidth: 1.5, borderColor: "rgba(255,255,255,0.45)", borderTopWidth: 0 },
-  fieldCard: { position: "absolute", alignItems: "center", gap: 1 },
-  fieldCardTop: { borderWidth: 2, borderRadius: 10, padding: 2, backgroundColor: "rgba(8,16,28,0.72)", alignItems: "center" },
-  fieldOvr: { position: "absolute", bottom: -5, minWidth: 20, paddingHorizontal: 3, height: 15, borderRadius: 8, alignItems: "center", justifyContent: "center" },
-  fieldOvrText: { fontSize: 9.5, fontWeight: "900", color: "#04120C" },
-  fieldFlag: { position: "absolute", top: -3, left: -3 },
-  fieldName: { fontSize: 9.5, fontWeight: "800", color: "#FFFFFF", textShadowColor: "rgba(0,0,0,0.7)", textShadowRadius: 3, maxWidth: 72, textAlign: "center" },
-  fieldRole: { fontSize: 8, fontWeight: "800", color: "rgba(255,255,255,0.7)" },
-  fitLegend: { flexDirection: "row", flexWrap: "wrap", gap: 10, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 20 },
+  modeChip: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
+  fieldNote: { fontSize: 9.5, color: theme.colors.textTertiary, paddingHorizontal: 14 },
+  fitLegend: { flexDirection: "row", flexWrap: "wrap", gap: 10, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 4 },
   legendItem: { flexDirection: "row", alignItems: "center", gap: 4 },
   legendDot: { width: 7, height: 7, borderRadius: 4 },
   legendText: { fontSize: 9, color: theme.colors.textTertiary },

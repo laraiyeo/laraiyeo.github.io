@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, memo } from "react";
 import {
   View,
   Text,
@@ -279,16 +279,16 @@ export const PlayerRating = ({ rating, size = "medium" }) => {
 //   color    – background / border color override
 //   style    – extra container style
 //   children – optional overlay (e.g. OVR badge)
-export const PlayerFace = ({
+// Memoised: faces and badges sit in long lists (squad, table, market) whose
+// parents re-render on every game-state change; their props are primitives.
+export const PlayerFace = memo(function PlayerFace({
   name,
   playerId,
   size = 40,
   color,
   style,
   children,
-}) => {
-  const localUri = null;
-
+}) {
   const initials = (name || "")
     .split(" ")
     .map((n) => n[0])
@@ -310,18 +310,7 @@ export const PlayerFace = ({
 
   return (
     <View style={[containerStyle, style]}>
-      {localUri ? (
-        <Image
-          source={{ uri: localUri }}
-          style={{
-            width: size,
-            height: size,
-            borderRadius: size / 2,
-          }}
-          resizeMode="cover"
-          onError={() => setLocalUri(null)}
-        />
-      ) : playerId || name ? (
+      {playerId || name ? (
         <GeneratedFace seed={playerId || name} size={size} />
       ) : (
         <Text
@@ -337,7 +326,7 @@ export const PlayerFace = ({
       {children}
     </View>
   );
-};
+});
 
 // Keep backward-compatible alias
 export const PlayerAvatar = PlayerFace;
@@ -353,14 +342,14 @@ export const PlayerAvatar = PlayerFace;
 //   size        – diameter in dp (default 40)
 //   style       – extra container style
 //   children    – optional overlay
-export const TeamBadge = ({
+export const TeamBadge = memo(function TeamBadge({
   teamName,
   teamColor,
   logoUrl,
   size = 40,
   style,
   children,
-}) => {
+}) {
   // Initialize from memory cache so already-cached logos render immediately (no initials flash)
   const [localUri, setLocalUri] = useState(() => {
     if (!logoUrl || !teamName) return null;
@@ -424,7 +413,7 @@ export const TeamBadge = ({
       {children}
     </View>
   );
-};
+});
 
 // ─── Stat Row ───
 export const StatRow = ({

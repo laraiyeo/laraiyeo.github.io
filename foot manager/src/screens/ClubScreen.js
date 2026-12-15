@@ -5,15 +5,20 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
-import GroundsView from "../components/GroundsView";
-import { formatMoney, getStadiumCapacity, FACILITY_DEFS } from "../utils/clubSystems";
+import GroundMap from "../components/ground/GroundMap";
+import { formatMoney, getStadiumCapacity, getFloodlightOption, STAFF_ROLES } from "../utils/clubSystems";
+import { sponsorSlots, stadiumDisplayName } from "../utils/sponsors";
+import { overallMood, moodLabel } from "../utils/fans";
+import { helperMood } from "../utils/events";
+import { promotionMeter } from "../utils/grading";
+import { reputationLabel } from "../utils/clubScale";
 
 const SECTIONS = [
   {
     title: "Grounds",
     items: [
-      { id: "Stadium", label: "Stadium", icon: "business", color: "#4DA3FF", desc: "Stands, seats, roof" },
-      { id: "Facilities", label: "Facilities", icon: "construct", color: "#FF5C7A", desc: "Upgrade buildings" },
+      { id: "Stadium", label: "The Ground", icon: "business", color: "#4DA3FF", desc: "Build & stands" },
+      { id: "Clubhouse", label: "Clubhouse", icon: "beer", color: "#E0A458", desc: "Fans, prices, events" },
       { id: "Training", label: "Training", icon: "barbell", color: "#FFA53D", desc: "Weekly focus" },
       { id: "Academy", label: "Academy", icon: "school", color: "#A78BFA", desc: "Youth prospects" },
     ],
@@ -21,7 +26,8 @@ const SECTIONS = [
   {
     title: "Office",
     items: [
-      { id: "Staff", label: "Staff", icon: "people-circle", color: "#00C7BE", desc: "Coaches & scouts" },
+      { id: "Office", label: "Club Office", icon: "briefcase", color: "#00C7BE", desc: "Staff, budgets, loans" },
+      { id: "Facilities", label: "Facilities", icon: "construct", color: "#FF5C7A", desc: "Upgrade buildings" },
       { id: "Finances", label: "Finances", icon: "wallet", color: "#00E08A", desc: "Ledger & budget" },
       { id: "Sponsors", label: "Sponsors", icon: "megaphone", color: "#FFC94A", desc: "Commercial deals" },
       { id: "TeamManagement", label: "Contracts", icon: "document-text", color: "#FF8C42", desc: "Sell & loan" },
@@ -42,7 +48,7 @@ const SECTIONS = [
     title: "Manager",
     items: [
       { id: "Mailbox", label: "Inbox", icon: "mail", color: "#00E08A", desc: "News & offers" },
-      { id: "Stadium", params: { tab: "Tickets" }, key: "Tickets", label: "Tickets", icon: "ticket", color: "#4DA3FF", desc: "Matchday prices" },
+      { id: "Clubhouse", params: { tab: "Prices" }, key: "Tickets", label: "Tickets", icon: "ticket", color: "#4DA3FF", desc: "Matchday prices" },
       { id: "UltimateTeam", label: "Ultimate", icon: "albums", color: "#FF5C7A", desc: "Card minigame" },
       { id: "Settings", label: "Settings", icon: "settings", color: "#8E8E93", desc: "Save & data" },
     ],
@@ -55,9 +61,17 @@ export default function ClubScreen({ navigation }) {
   const { width: winW } = useWindowDimensions();
   const team = state.teams.find((t) => t.id === state.playerTeam);
   const capacity = getStadiumCapacity(state.stadium);
-  const avgFacility = state.facilities
-    ? (Object.keys(FACILITY_DEFS).reduce((s, k) => s + (state.facilities[k]?.level || 1), 0) / Object.keys(FACILITY_DEFS).length).toFixed(1)
-    : "1.0";
+  const staffCount = Object.keys(state.staff || {}).length;
+  const slots = sponsorSlots(state).length;
+  const mood = state.fans ? moodLabel(overallMood(state.fans)) : null;
+  const helpers = state.calendar ? helperMood(state) : null;
+  let meter = null;
+  try {
+    meter = promotionMeter(state);
+  } catch (e) {
+    meter = null;
+  }
+  const teamColors = [team?.teamColor || "#C8102E", team?.teamAwayColor || "#FFFFFF"];
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 24 }} testID="club-screen">
@@ -73,19 +87,47 @@ export default function ClubScreen({ navigation }) {
       </View>
 
       <View style={{ paddingHorizontal: 14, paddingTop: 12 }}>
-        <GroundsView
-          facilities={state.facilities}
-          stadium={state.stadium}
-          teamColor={team?.teamColor}
-          width={Math.min(winW, 820) - 28}
-          onPressBuilding={(key) => navigation.navigate(key === "stadium" ? "Stadium" : key === "trainingGround" ? "Training" : key === "youthAcademy" ? "Academy" : "Facilities")}
-        />
+        <TouchableOpacity activeOpacity={0.9} onPress={() => navigation.navigate("Stadium")} testID="club-ground-preview">
+          <View pointerEvents="none">
+            <GroundMap
+              stadium={state.stadium}
+              ground={state.ground}
+              teamColor={team?.teamColor}
+              teamColors={teamColors}
+              pitchCondition={state.pitch?.condition}
+              lux={getFloodlightOption(state.stadium?.floodlights).lux}
+              height={Math.round(Math.min(winW, 820) * 0.55)}
+              width={Math.min(winW, 820) - 28}
+              interactive={false}
+              initialZoom={1.25}
+            />
+          </View>
+          <View style={styles.groundTag}>
+            <Text style={styles.groundTagText} numberOfLines={1}>{stadiumDisplayName(state)} · tap to build</Text>
+          </View>
+        </TouchableOpacity>
+        {meter && (
+          <View style={styles.meters}>
+            {[
+              [meter.top ? "Grading" : "Promotion", `${meter.filled} of 5`, meter.label, meter.filled >= 4 ? "#22C55E" : meter.filled >= 2 ? "#FFC94A" : "#F0526B", "Stadium", { panel: "grading" }],
+              ["Fans", mood?.label || "—", `${(state.fans?.base || 0).toLocaleString()} fans · ${(state.fans?.followers || 0).toLocaleString()} followers`, mood?.color || "#888", "Clubhouse", { tab: "Fans" }],
+              ["Reputation", reputationLabel(team?.reputation), `${team?.reputation ?? 60}/100`, "#A78BFA", "Clubhouse", { tab: "Honours" }],
+              ["Helpers", helpers?.label || "—", helpers ? `${helpers.energy}/${helpers.max} energy for events` : "", helpers?.color || "#888", "Clubhouse", { tab: "Events" }],
+            ].map(([k, v, sub, color, to, params]) => (
+              <TouchableOpacity key={k} style={styles.meterCard} onPress={() => navigation.navigate(to, params)} activeOpacity={0.85}>
+                <Text style={styles.meterK}>{k}</Text>
+                <Text style={[styles.meterV, { color }]} numberOfLines={1}>{v}</Text>
+                <Text style={styles.meterSub} numberOfLines={2}>{sub}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
         <View style={styles.stats}>
           {[
             ["Capacity", capacity.toLocaleString()],
-            ["Facilities", `Lv ${avgFacility}`],
-            ["Staff", `${Object.keys(state.staff || {}).length}/7`],
-            ["Sponsors", `${(state.sponsors || []).length}/4`],
+            ["Pitch", `${Math.round(state.pitch?.condition ?? 0)}`],
+            ["Staff", `${staffCount}/${Object.keys(STAFF_ROLES).length}`],
+            ["Sponsors", `${(state.sponsors || []).length}/${slots}`],
           ].map(([l, v]) => (
             <View key={l} style={styles.stat}>
               <Text style={styles.statVal}>{v}</Text>
@@ -123,6 +165,13 @@ const styles = StyleSheet.create({
   budget: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: theme.colors.accentSoft, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.accent },
   budgetText: { fontSize: 12, fontWeight: "900", color: theme.colors.accent },
   stats: { flexDirection: "row", gap: 8, marginTop: 10 },
+  groundTag: { position: "absolute", left: 10, bottom: 10, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: "rgba(5,10,20,0.78)", maxWidth: "80%" },
+  groundTagText: { fontSize: 11, fontWeight: "800", color: "#FFFFFF" },
+  meters: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 },
+  meterCard: { width: "48%", flexGrow: 1, padding: 10, borderRadius: 12, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
+  meterK: { fontSize: 9, fontWeight: "900", letterSpacing: 1, color: theme.colors.textTertiary, textTransform: "uppercase" },
+  meterV: { fontSize: 14, fontWeight: "900", marginTop: 2 },
+  meterSub: { fontSize: 10, color: theme.colors.textSecondary, marginTop: 2 },
   stat: { flex: 1, alignItems: "center", paddingVertical: 10, borderRadius: 12, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   statVal: { fontSize: 13, fontWeight: "900", color: theme.colors.textPrimary },
   statLabel: { fontSize: 9, fontWeight: "700", color: theme.colors.textTertiary, marginTop: 2 },

@@ -25,16 +25,16 @@ import Svg, {
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { PlayerFace, TeamBadge } from "../components/UI";
-import { getCompetitionForPosition } from "../utils/clubSystems";
 import WorldLeaguesView from "../components/WorldLeaguesView";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
-const TABS = ["Standings", "World", "Teams", "Stats", "TOTW"];
+const TABS = ["World", "Teams", "Stats", "TOTW"];
 
 const StandingsScreen = ({ navigation, route }) => {
   const { state } = useGame();
-  const [activeTab, setActiveTab] = useState(route?.params?.tab || "Standings");
-  const [viewMode, setViewMode] = useState("short"); // 'full' or 'short'
+  // "World" (every league, Europe, cups) is the main view; it opens on the manager's league
+  const [activeTab, setActiveTab] = useState(TABS.includes(route?.params?.tab) ? route.params.tab : "World");
+  const [statKey, setStatKey] = useState("goals");
 
   const sortedLeague = useMemo(() => {
     return [...state.league].sort(
@@ -48,8 +48,6 @@ const StandingsScreen = ({ navigation, route }) => {
   const playerPosition =
     sortedLeague.findIndex((e) => e.teamId === state.playerTeam) + 1;
 
-  const totalGoals = state.league.reduce((s, t) => s + t.goalsFor, 0);
-  const totalMatches = state.league.reduce((s, t) => s + t.played, 0) / 2;
 
   // ─── Tab Bar ───
   const renderTabs = () => (
@@ -83,384 +81,58 @@ const StandingsScreen = ({ navigation, route }) => {
     </View>
   );
 
-  // Get team abbreviation (3 letters)
-  const getTeamAbbr = (name) => {
-    if (!name) return "???";
-    const words = name.split(" ");
-    if (words.length >= 3)
-      return words
-        .slice(0, 3)
-        .map((w) => w[0])
-        .join("")
-        .toUpperCase();
-    if (words.length === 2)
-      return (words[0][0] + words[1].slice(0, 2)).toUpperCase();
-    return name.slice(0, 3).toUpperCase();
-  };
-
-  // Get last 5 match results for form display
-  const getTeamForm = (teamId) => {
-    const teamMatches = state.matches
-      .filter(
-        (m) => m.played && (m.homeTeam === teamId || m.awayTeam === teamId),
-      )
-      .sort((a, b) => b.week - a.week)
-      .slice(0, 5);
-    return teamMatches.map((m) => {
-      const isHome = m.homeTeam === teamId;
-      const gf = isHome ? m.homeScore : m.awayScore;
-      const ga = isHome ? m.awayScore : m.homeScore;
-      return gf > ga ? "W" : gf < ga ? "L" : "D";
-    });
-  };
-
-  // ─── STANDINGS TAB ───
-  const renderStandingsTab = () => (
-    <View style={styles.tabContent}>
-      <View style={styles.bubble}>
-        {/* View mode toggle */}
-        <View style={styles.viewToggle}>
-          {["short", "full"].map((mode) => (
-            <TouchableOpacity
-              key={mode}
-              style={[
-                styles.viewBtn,
-                viewMode === mode && styles.viewBtnActive,
-              ]}
-              onPress={() => setViewMode(mode)}
-            >
-              <Text
-                style={[
-                  styles.viewBtnText,
-                  {
-                    color:
-                      viewMode === mode
-                        ? theme.colors.accent
-                        : theme.colors.textTertiary,
-                  },
-                ]}
-              >
-                {mode !== "full" ? "Full" : "Short"}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-
-        {/* Table header */}
-        <View style={styles.tableHeader}>
-          <Text style={[styles.colPos]}>#</Text>
-          <Text style={[styles.colTeam, { flex: 1, marginLeft: 4 }]}>Team</Text>
-          <Text style={styles.colNum}>P</Text>
-          <Text style={styles.colNum}>W</Text>
-          <Text style={styles.colNum}>D</Text>
-          <Text style={styles.colNum}>L</Text>
-          {viewMode === "short" ? (
-            <>
-              <Text style={styles.colNum}>GF</Text>
-              <Text style={styles.colNum}>GA</Text>
-              <Text style={styles.colNum}>GD</Text>
-            </>
-          ) : null}
-          <Text style={styles.colPts}>PTS</Text>
-        </View>
-
-        {/* Rows */}
-        {sortedLeague.map((entry, index) => {
-          const isPlayer = entry.teamId === state.playerTeam;
-          const team = state.teams.find((t) => t.id === entry.teamId);
-          const gd = entry.goalsFor - entry.goalsAgainst;
-          const gdColor =
-            gd > 0
-              ? theme.colors.success
-              : gd < 0
-                ? theme.colors.error
-                : theme.colors.textTertiary;
-
-          // Zone colors from league destinations
-          let zoneColor = null;
-          let zoneName = null;
-          const pos = index + 1;
-          const destinations = state.leagueData?.destinations || [];
-          for (const dest of destinations) {
-            if (pos >= dest.position_start && pos <= dest.position_end) {
-              zoneColor = dest.color || "#58a6ff";
-              zoneName = dest.destination_name;
-              break;
-            }
-          }
-
-          // Fallback zone colours + competition reasoning
-          if (!zoneColor) {
-            const comp = getCompetitionForPosition(
-              pos,
-              sortedLeague.length,
-              destinations,
-            );
-            if (comp) {
-              zoneColor = comp.color;
-              zoneName = comp.name;
-            }
-          }
-
-          // Form (last 5 matches)
-          const form = viewMode === "full" ? getTeamForm(entry.teamId) : [];
-
-          return (
-            <TouchableOpacity
-              key={entry.teamId}
-              style={[styles.tableRow, isPlayer && styles.playerRow]}
-              onPress={() => {}}
-              activeOpacity={0.7}
-            >
-              <View
-                style={[
-                  styles.posIndicator,
-                  zoneColor && { backgroundColor: zoneColor },
-                ]}
-              >
-                <Text style={styles.posText}>{index + 1}</Text>
-              </View>
-              <View
-                style={{
-                  flex: 1,
-                  marginLeft: 4,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 6,
-                }}
-              >
-                <View style={{ flex: 1 }}>
-                  <Text
-                    style={{
-                      fontSize: 13,
-                      fontWeight: isPlayer ? "700" : "600",
-                      color: isPlayer
-                        ? theme.colors.accent
-                        : theme.colors.textPrimary,
-                    }}
-                    numberOfLines={1}
-                  >
-                    {team?.shortName ||
-                      team?.symbolicName ||
-                      (viewMode === "short"
-                        ? getTeamAbbr(entry.name)
-                        : entry.name)}
-                  </Text>
-                  {viewMode === "full" && form.length > 0 && (
-                    <View
-                      style={{ flexDirection: "row", gap: 2, marginTop: 3 }}
-                    >
-                      {form.map((r, fi) => (
-                        <View
-                          key={fi}
-                          style={{
-                            width: 14,
-                            height: 14,
-                            borderRadius: 3,
-                            justifyContent: "center",
-                            alignItems: "center",
-                            backgroundColor:
-                              r === "W"
-                                ? theme.colors.success
-                                : r === "L"
-                                  ? theme.colors.error
-                                  : theme.colors.warning,
-                          }}
-                        >
-                          <Text
-                            style={{
-                              fontSize: 8,
-                              fontWeight: "800",
-                              color: "#fff",
-                            }}
-                          >
-                            {r}
-                          </Text>
-                        </View>
-                      ))}
-                    </View>
-                  )}
-                </View>
-              </View>
-              <Text style={styles.colNum}>{entry.played}</Text>
-              <Text style={[styles.colNum, { color: theme.colors.success }]}>
-                {entry.won}
-              </Text>
-              <Text style={[styles.colNum, { color: theme.colors.warning }]}>
-                {entry.drawn}
-              </Text>
-              <Text style={[styles.colNum, { color: theme.colors.error }]}>
-                {entry.lost}
-              </Text>
-              {viewMode === "short" ? (
-                <>
-                  <Text style={styles.colNum}>{entry.goalsFor}</Text>
-                  <Text style={styles.colNum}>{entry.goalsAgainst}</Text>
-                  <Text style={[styles.colNum, { color: gdColor }]}>
-                    {gd > 0 ? `+${gd}` : gd}
-                  </Text>
-                </>
-              ) : null}
-              <Text
-                style={[
-                  styles.colPts,
-                  { fontWeight: isPlayer ? "800" : "700" },
-                ]}
-              >
-                {entry.points}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-
-      {/* Legend — uses actual league destinations */}
-      <View style={styles.bubble}>
-        <View style={styles.sectionBubble}>
-          <Text style={styles.sectionBubbleText}>Qualification</Text>
-        </View>
-        {(state.leagueData?.destinations || []).length > 0
-          ? state.leagueData.destinations.map((dest, i) => (
-              <View key={i} style={styles.legendRow}>
-                <View
-                  style={[
-                    styles.legendDot,
-                    { backgroundColor: dest.color || "#58a6ff" },
-                  ]}
-                />
-                <Text style={styles.legendText}>
-                  {dest.destination_name}: Positions {dest.position_start}
-                  {dest.position_end !== dest.position_start
-                    ? `-${dest.position_end}`
-                    : ""}
-                </Text>
-              </View>
-            ))
-          : [
-              { c: "#22c55e", l: "Champions League (Top 4)" },
-              { c: "#3b82f6", l: "Europa League (5th-6th)" },
-              { c: "#ef4444", l: "Relegation Zone (18th-20th)" },
-            ].map((item, i) => (
-              <View key={i} style={styles.legendRow}>
-                <View style={[styles.legendDot, { backgroundColor: item.c }]} />
-                <Text style={styles.legendText}>{item.l}</Text>
-              </View>
-            ))}
-      </View>
-
-      {/* League stats */}
-      <View style={styles.bubble}>
-        <View style={styles.sectionBubble}>
-          <Text style={styles.sectionBubbleText}>League Stats</Text>
-        </View>
-        <View style={styles.leagueStatsGrid}>
-          {[
-            { v: totalGoals, l: "Total Goals" },
-            { v: Math.round(totalMatches), l: "Matches Played" },
-            {
-              v: `${state.currentWeek}/${state.matches.length > 0 ? Math.max(...state.matches.map((m) => m.week)) : 38}`,
-              l: "Current Week",
-            },
-            {
-              v:
-                totalMatches > 0 ? (totalGoals / totalMatches).toFixed(2) : "0",
-              l: "Goals/Match",
-            },
-          ].map((s, i) => (
-            <View key={i} style={styles.leagueStatCard}>
-              <Text style={styles.leagueStatValue}>{s.v}</Text>
-              <Text style={styles.leagueStatLabel}>{s.l}</Text>
-            </View>
-          ))}
-        </View>
-      </View>
-    </View>
-  );
-
   // ─── TEAMS TAB ───
   const renderTeamsTab = () => {
-    // Order teams by league standing
-    const teamsByStanding = sortedLeague
-      .map((entry) => state.teams.find((t) => t.id === entry.teamId))
+    const rows = sortedLeague
+      .map((entry, i) => {
+        const team = state.teams.find((t) => t.id === entry.teamId);
+        if (!team) return null;
+        const players = team.players || [];
+        const best = [...players].sort((a, b) => b.overall - a.overall).slice(0, 16);
+        const ovr = best.length ? Math.round(best.reduce((s, p) => s + p.overall, 0) / best.length) : 0;
+        const age = players.length ? (players.reduce((s, p) => s + (p.age || 0), 0) / players.length).toFixed(1) : "–";
+        return { team, pos: i + 1, ovr, age, squad: players.length, star: best[0] };
+      })
       .filter(Boolean);
+    const ranked = [...rows].sort((a, b) => b.ovr - a.ovr);
+    const strengthRank = (id) => ranked.findIndex((r) => r.team.id === id) + 1;
 
     return (
       <View style={styles.tabContent}>
         <View style={styles.bubble}>
-          <View style={styles.sectionBubble}>
-            <Text style={styles.sectionBubbleText}>
-              All Teams ({state.teams.length})
-            </Text>
+          <View style={styles.cardHeadRow}>
+            <Text style={styles.cardTitle}>Clubs</Text>
+            <Text style={styles.cardMeta}>{rows.length} teams · by league position</Text>
           </View>
-          {teamsByStanding.map((team, i) => {
-            const avgOVR = Math.round(
-              team.players.reduce((s, p) => s + p.overall, 0) /
-                team.players.length,
-            );
+          <View style={styles.listHead}>
+            <Text style={[styles.listHeadText, styles.cRank]}>#</Text>
+            <Text style={[styles.listHeadText, { flex: 1 }]}>Club</Text>
+            <Text style={[styles.listHeadText, styles.cNum]}>Squad</Text>
+            <Text style={[styles.listHeadText, styles.cNum]}>Age</Text>
+            <Text style={[styles.listHeadText, styles.cOvr]}>OVR</Text>
+          </View>
+          {rows.map(({ team, pos, ovr, age, squad, star }, i) => {
             const isPlayer = team.id === state.playerTeam;
-            const standing =
-              sortedLeague.findIndex((e) => e.teamId === team.id) + 1;
+            const rc = theme.getRatingColor(ovr / 10);
             return (
-              <TouchableOpacity
-                key={team.id}
-                style={[
-                  styles.teamRow,
-                  isPlayer && { borderLeftColor: theme.colors.accent },
-                ]}
-                activeOpacity={0.7}
-              >
-                <View
-                  style={[
-                    styles.posIndicator,
-                    { backgroundColor: theme.colors.textTertiary },
-                  ]}
-                >
-                  <Text style={styles.posText}>{standing}</Text>
-                </View>
-                <TeamBadge
-                  teamName={team.name}
-                  teamColor={team.teamColor}
-                  logoUrl={team.teamLogoUrl}
-                  size={36}
-                  style={[
-                    styles.teamBadgeSmall,
-                    {
-                      borderColor: team.teamColor || theme.colors.accent + "44",
-                    },
-                  ]}
-                />
-                <View style={{ flex: 1 }}>
-                  <Text
-                    style={[
-                      styles.teamRowName,
-                      isPlayer && { color: theme.colors.accent },
-                    ]}
-                  >
+              <View key={team.id} style={[styles.listRow, isPlayer && styles.listRowMine, i === rows.length - 1 && { borderBottomWidth: 0 }]}>
+                <Text style={[styles.cRank, styles.rankText]}>{pos}</Text>
+                <TeamBadge teamName={team.name} teamColor={team.teamColor} logoUrl={team.teamLogoUrl} size={28} />
+                <View style={{ flex: 1, minWidth: 0, marginLeft: 10 }}>
+                  <Text style={[styles.rowTitle, isPlayer && { color: theme.colors.accent }]} numberOfLines={1}>
                     {team.displayName || team.name}
                   </Text>
-                  <Text style={styles.teamRowInfo}>
-                    {team.shortName || team.symbolicName} | OVR {avgOVR}
+                  <Text style={styles.rowSub} numberOfLines={1}>
+                    {strengthRank(team.id)}
+                    {getOrdinal(strengthRank(team.id))} strongest{star ? ` · ★ ${star.name} ${star.overall}` : ""}
                   </Text>
                 </View>
-                <View
-                  style={[
-                    styles.teamOVRBadge,
-                    {
-                      backgroundColor: theme.getRatingColor(avgOVR / 10) + "22",
-                      borderColor: theme.getRatingColor(avgOVR / 10) + "44",
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.teamOVRText,
-                      { color: theme.getRatingColor(avgOVR / 10) },
-                    ]}
-                  >
-                    {avgOVR}
-                  </Text>
+                <Text style={[styles.cNum, styles.numText]}>{squad}</Text>
+                <Text style={[styles.cNum, styles.numText]}>{age}</Text>
+                <View style={[styles.cOvr, styles.ovrPill, { backgroundColor: rc + "22", borderColor: rc + "55" }]}>
+                  <Text style={[styles.ovrPillText, { color: rc }]}>{ovr}</Text>
                 </View>
-              </TouchableOpacity>
+              </View>
             );
           })}
         </View>
@@ -469,93 +141,88 @@ const StandingsScreen = ({ navigation, route }) => {
   };
 
   // ─── STATS TAB ───
+  const STAT_BOARDS = [
+    { key: "goals", label: "Goals", head: "G", color: theme.colors.success },
+    { key: "assists", label: "Assists", head: "A", color: theme.colors.accent },
+    { key: "rating", label: "Avg rating", head: "Avg", color: theme.colors.gold },
+    { key: "cleanSheets", label: "Clean sheets", head: "CS", color: theme.colors.sky || theme.colors.accent },
+  ];
   const renderStatsTab = () => {
-    // Collect top scorers, assisters across all teams
-    const allPlayers = state.teams.flatMap((t) =>
-      t.players.map((p) => ({ ...p, teamName: t.name, teamId: t.id })),
+    const board = STAT_BOARDS.find((b) => b.key === statKey) || STAT_BOARDS[0];
+    const all = state.teams.filter((t) => !t.guest).flatMap((t) =>
+      (t.players || []).map((p) => {
+        const st = p.statistics?.[state.currentSeason] || {};
+        return {
+          p,
+          team: t,
+          apps: st.appearances || 0,
+          goals: st.goals || 0,
+          assists: st.assists || 0,
+          cleanSheets: p.position === "GK" ? st.cleanSheets || 0 : 0,
+          rating: st.matchRatingCount ? st.matchRating / st.matchRatingCount : 0,
+        };
+      }),
     );
-    const topScorers = allPlayers
-      .map((p) => ({
-        ...p,
-        goals: p.statistics?.[state.currentSeason]?.goals || 0,
-      }))
-      .filter((p) => p.goals > 0)
-      .sort((a, b) => b.goals - a.goals)
-      .slice(0, 10);
-    const topAssists = allPlayers
-      .map((p) => ({
-        ...p,
-        assists: p.statistics?.[state.currentSeason]?.assists || 0,
-      }))
-      .filter((p) => p.assists > 0)
-      .sort((a, b) => b.assists - a.assists)
-      .slice(0, 10);
+    const maxApps = Math.max(0, ...all.map((r) => r.apps));
+    const minApps = Math.max(1, Math.round(maxApps * 0.4));
+    const list = all
+      .filter((r) => (board.key === "rating" ? r.apps >= minApps && r.rating > 0 : r[board.key] > 0))
+      .sort((a, b) => b[board.key] - a[board.key] || b.rating - a.rating)
+      .slice(0, 15);
 
     return (
       <View style={styles.tabContent}>
-        {/* Top Scorers */}
-        <View style={styles.bubble}>
-          <View style={styles.sectionBubble}>
-            <Text style={styles.sectionBubbleText}>Top Scorers</Text>
-          </View>
-          {topScorers.length === 0 ? (
-            <Text style={styles.noData}>No goals scored yet</Text>
-          ) : (
-            topScorers.map((p, i) => (
-              <TouchableOpacity
-                key={i}
-                style={styles.statsRow}
-                onPress={() => {
-                  const t = state.teams.find((t) => t.id === p.teamId);
-                  if (t)
-                    navigation.navigate("PlayerDetail", { player: p, team: t });
-                }}
-              >
-                <Text style={styles.statsRank}>{i + 1}</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.statsPlayerName}>{p.name}</Text>
-                  <Text style={styles.statsTeamName}>{p.teamName}</Text>
-                </View>
-                <Text
-                  style={[styles.statsValue, { color: theme.colors.success }]}
-                >
-                  {p.goals}
-                </Text>
-              </TouchableOpacity>
-            ))
-          )}
+        <View style={styles.statChips}>
+          {STAT_BOARDS.map((b) => (
+            <TouchableOpacity key={b.key} testID={`stats-${b.key}`} style={[styles.statChip, b.key === board.key && styles.statChipOn]} onPress={() => setStatKey(b.key)}>
+              <Text style={[styles.statChipText, b.key === board.key && { color: theme.colors.accent }]}>{b.label}</Text>
+            </TouchableOpacity>
+          ))}
         </View>
-
-        {/* Top Assists */}
         <View style={styles.bubble}>
-          <View style={styles.sectionBubble}>
-            <Text style={styles.sectionBubbleText}>Top Assists</Text>
+          <View style={styles.cardHeadRow}>
+            <Text style={styles.cardTitle}>{board.label}</Text>
+            <Text style={styles.cardMeta}>
+              Season {state.currentSeason}
+              {board.key === "rating" ? ` · min ${minApps} apps` : ""}
+            </Text>
           </View>
-          {topAssists.length === 0 ? (
-            <Text style={styles.noData}>No assists recorded yet</Text>
+          <View style={styles.listHead}>
+            <Text style={[styles.listHeadText, styles.cRank]}>#</Text>
+            <Text style={[styles.listHeadText, { flex: 1 }]}>Player</Text>
+            <Text style={[styles.listHeadText, styles.cNum]}>Apps</Text>
+            <Text style={[styles.listHeadText, styles.cVal]}>{board.head}</Text>
+          </View>
+          {list.length === 0 ? (
+            <Text style={styles.noData}>Nothing recorded yet this season</Text>
           ) : (
-            topAssists.map((p, i) => (
-              <TouchableOpacity
-                key={i}
-                style={styles.statsRow}
-                onPress={() => {
-                  const t = state.teams.find((t) => t.id === p.teamId);
-                  if (t)
-                    navigation.navigate("PlayerDetail", { player: p, team: t });
-                }}
-              >
-                <Text style={styles.statsRank}>{i + 1}</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.statsPlayerName}>{p.name}</Text>
-                  <Text style={styles.statsTeamName}>{p.teamName}</Text>
-                </View>
-                <Text
-                  style={[styles.statsValue, { color: theme.colors.accent }]}
+            list.map((r, i) => {
+              const mine = r.team.id === state.playerTeam;
+              return (
+                <TouchableOpacity
+                  key={r.p.id}
+                  style={[styles.listRow, mine && styles.listRowMine, i === list.length - 1 && { borderBottomWidth: 0 }]}
+                  onPress={() => navigation.navigate("PlayerDetail", { player: r.p, team: r.team })}
+                  activeOpacity={0.7}
                 >
-                  {p.assists}
-                </Text>
-              </TouchableOpacity>
-            ))
+                  <Text style={[styles.cRank, styles.rankText, i < 3 && { color: ["#FFD23F", "#C9D2E3", "#D08A4A"][i] }]}>{i + 1}</Text>
+                  <PlayerFace name={r.p.name} faceUrl={r.p.playerFaceUrl} playerId={r.p.id} size={30} />
+                  <View style={{ flex: 1, minWidth: 0, marginLeft: 10 }}>
+                    <Text style={styles.rowTitle} numberOfLines={1}>
+                      {r.p.name}
+                    </Text>
+                    <View style={styles.rowSubLine}>
+                      <TeamBadge teamName={r.team.name} teamColor={r.team.teamColor} logoUrl={r.team.teamLogoUrl} size={12} />
+                      <Text style={[styles.rowSub, mine && { color: theme.colors.accent }]} numberOfLines={1}>
+                        {r.team.name} · {r.p.position}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={[styles.cNum, styles.numText]}>{r.apps}</Text>
+                  <Text style={[styles.cVal, styles.valText, { color: board.color }]}>{board.key === "rating" ? r.rating.toFixed(2) : r[board.key]}</Text>
+                </TouchableOpacity>
+              );
+            })
           )}
         </View>
       </View>
@@ -1117,8 +784,7 @@ const StandingsScreen = ({ navigation, route }) => {
 
       <ScrollView showsVerticalScrollIndicator={false}>
         {renderTabs()}
-        {activeTab === "Standings" && renderStandingsTab()}
-        {activeTab === "World" && <WorldLeaguesView state={state} initialKey={route?.params?.leagueKey} />}
+        {activeTab === "World" && <WorldLeaguesView state={state} initialKey={route?.params?.leagueKey} initialSection={route?.params?.section} />}
         {activeTab === "Teams" && renderTeamsTab()}
         {activeTab === "Stats" && renderStatsTab()}
         {activeTab === "TOTW" && renderTOTWTab()}
@@ -1397,6 +1063,54 @@ const styles = StyleSheet.create({
     textAlign: "center",
     paddingVertical: 20,
   },
+
+  // Teams / Stats lists
+  cardHeadRow: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", marginBottom: 8 },
+  cardTitle: { fontSize: 15, fontWeight: "900", color: theme.colors.textPrimary },
+  cardMeta: { fontSize: 11, fontWeight: "600", color: theme.colors.textTertiary },
+  listHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingVertical: 6,
+    paddingHorizontal: 6,
+    borderRadius: 8,
+    backgroundColor: theme.colors.primary,
+    marginBottom: 2,
+  },
+  listHeadText: { fontSize: 10, fontWeight: "900", letterSpacing: 0.6, textTransform: "uppercase", color: theme.colors.textTertiary },
+  listRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 50,
+    paddingVertical: 8,
+    paddingHorizontal: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: theme.colors.cardBorder,
+  },
+  listRowMine: { backgroundColor: theme.colors.accent + "14", borderRadius: 8 },
+  cRank: { width: 26, textAlign: "center" },
+  cNum: { width: 42, textAlign: "center" },
+  cVal: { width: 46, textAlign: "right" },
+  cOvr: { width: 42, marginLeft: 4, alignItems: "center", textAlign: "center" },
+  rankText: { fontSize: 12, fontWeight: "900", color: theme.colors.textTertiary },
+  rowTitle: { fontSize: 13.5, fontWeight: "800", color: theme.colors.textPrimary },
+  rowSub: { fontSize: 11, color: theme.colors.textTertiary, marginTop: 2, flexShrink: 1 },
+  rowSubLine: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 2 },
+  numText: { fontSize: 12, fontWeight: "600", color: theme.colors.textSecondary, fontVariant: ["tabular-nums"] },
+  valText: { fontSize: 16, fontWeight: "900", fontVariant: ["tabular-nums"] },
+  ovrPill: { paddingVertical: 3, borderRadius: 8, borderWidth: 1 },
+  ovrPillText: { fontSize: 13, fontWeight: "900" },
+  statChips: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginHorizontal: 12, marginTop: 14 },
+  statChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: theme.colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.cardBorder,
+  },
+  statChipOn: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accent + "1F" },
+  statChipText: { fontSize: 12, fontWeight: "800", color: theme.colors.textSecondary },
 
   // TOTW — PlayerTile + pitch styles
   totwPitch: {

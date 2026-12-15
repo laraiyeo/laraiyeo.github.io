@@ -129,7 +129,9 @@ export default function SeasonOverviewScreen({ navigation }) {
   }, [state, team]);
 
   if (!team) return <View style={styles.container} />;
-  const chartW = Math.min(width, 820) - 32;
+  // First-frame estimate (body 14 + section 12 padding each side); LineChart
+  // then measures the section itself.
+  const chartW = width - 52;
 
   const formPoints = data.form.map((f) => ({ label: `W${f.week}`, value: f.r === "W" ? 3 : f.r === "D" ? 1 : 0 }));
 

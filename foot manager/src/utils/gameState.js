@@ -31,12 +31,16 @@ import { generateSeasonObjectives } from "./objectives";
 import { closeSeason } from "./seasonClose";
 import { defaultTicketing } from "./ticketing";
 import { progressCup } from "./cup";
+import { progressPlayoffs, seasonQualificationText } from "./playoffs";
+import { progressEurope, applyEuroSquads } from "./europeFlow";
 import { checkJobSecurity, appealBoard, takeJob } from "./jobSecurity";
 import { weeklyDynamics, playerTalk, applyPressConference, fanSentiment } from "./dynamics";
-import { clubActions, isClubAction, clubReducer, clubHooks } from "./clubReducer";
+import { clubActions, isClubAction, clubReducer, clubHooks, pay } from "./clubReducer";
 import { buildWorld, advanceWorld, planRollover, applyRollover, generatedSquadRows, squadRating, tierDestinations, findTierForTeams } from "./world";
-import { fictionalizeTeamRow, fictionalizePlayerRow } from "./fictional";
-import { getSeasonLength } from "./weekFlow";
+import { fictionalizeTeamRow, fictionalizePlayerRow, hashStr } from "./fictional";
+import { getSeasonLength, pendingReplies } from "./weekFlow";
+import { isLoanAction, loanReducer, endLoans } from "./loans";
+import { doubleRoundRobin, seeded, seededShuffle } from "./sim";
 
 // Only these stat types are read back from a player's per-match game log.
 // High-volume types (every pass, dribble, sprint…) are still counted in the
@@ -585,6 +589,9 @@ export const gameActions = {
   TAKE_JOB: "TAKE_JOB",
   APPEAL_BOARD: "APPEAL_BOARD",
   INIT_WORLD: "INIT_WORLD",
+  SET_WORLD_STARS: "SET_WORLD_STARS",
+  SET_EURO_SQUADS: "SET_EURO_SQUADS",
+  UT_CAREER_REWARD: "UT_CAREER_REWARD",
   ...clubActions,
 };
 
@@ -652,7 +659,15 @@ const coreReducer = (state, action) => {
       if (!realNames) {
         dbTeams = dbTeams.map((t) => (String(t.team_id) === customId || t.isCustom ? t : fictionalizeTeamRow(t)));
         const names = Object.fromEntries(dbTeams.map((t) => [String(t.team_id), t.display_name || t.team_name]));
-        dbPlayers = dbPlayers.map((p) => (String(p.team_id) === customId ? p : fictionalizePlayerRow(p, names)));
+        // Generated clubs get look-alike names too; their squads are already
+        // made-up names, so only the club name on each player follows.
+        const generatedIds = new Set(dbTeams.filter((t) => t.generated).map((t) => String(t.team_id)));
+        dbPlayers = dbPlayers.map((p) => {
+          const tid = String(p.team_id);
+          if (tid === customId) return p;
+          if (generatedIds.has(tid)) return { ...p, team_name: names[tid] || p.team_name };
+          return fictionalizePlayerRow(p, names);
+        });
         if (String(selectedTeam.team_id) !== customId && !selectedTeam.isCustom) selectedTeam = fictionalizeTeamRow(selectedTeam);
       }
 
@@ -729,7 +744,7 @@ const coreReducer = (state, action) => {
         t.id === selectedTeamId ? { ...t, academyPlayers } : t,
       );
 
-      const realMatches = generateSeasonFixtures(teamsWithAcademy);
+      const realMatches = generateSeasonFixtures(teamsWithAcademy, `1|${selectedLeague?.league_id ?? ""}`);
 
       // Welcome mail about academy players
       const academyNames = academyPlayers
@@ -824,6 +839,8 @@ const coreReducer = (state, action) => {
       return state;
 
     case gameActions.ADVANCE_WEEK: {
+      // Must-reply mail blocks the week, whichever button tried to advance it
+      if (pendingReplies(state).length > 0) return state;
       // Bye weeks (odd-sized leagues): settle the round before moving on
       if (
         !action._roundSettled &&
@@ -865,6 +882,7 @@ const coreReducer = (state, action) => {
               subject: `Player Sold: ${t.playerName}`,
               body: `${t.playerName} (${t.position}, ${t.overall} OVR) has been sold to ${t.toTeamName} for $${(t.fee / 1000000).toFixed(1)}M.`,
               type: "transfer",
+              playerId: t.playerId,
               read: false,
               week: state.currentWeek + 1,
               season: state.currentSeason,
@@ -887,7 +905,10 @@ const coreReducer = (state, action) => {
           ];
         }
       });
-      // Grow academy players each week
+      // Grow academy players each week. Mail replies that back the youngsters
+      // (state.academyBoost) speed growth up: +5% per point, capped at +50%.
+      const academyBoost = Math.max(0, Number(state.academyBoost) || 0);
+      const academyBoostMult = 1 + Math.min(academyBoost, 10) * 0.05;
       const teamsWithGrownAcademy = teamsAfterTransfers.map((team) => {
         if (team.id !== state.playerTeam || !team.academyPlayers?.length)
           return team;
@@ -919,6 +940,7 @@ const coreReducer = (state, action) => {
             remaining *
             decayRate *
             traitMultiplier *
+            academyBoostMult *
             (0.8 + Math.random() * 0.4);
           const newExact = Math.min(
             potential,
@@ -1064,6 +1086,8 @@ const coreReducer = (state, action) => {
         finances: [...financeEntries, ...newFinances].slice(0, 400),
         teams: teamsWithFinances,
         pendingEvent: rolledEvent || state.pendingEvent || null,
+        // The academy boost fades slowly (~4% a week) until it runs out
+        academyBoost: academyBoost * 0.96 < 0.1 ? 0 : Math.round(academyBoost * 0.96 * 1000) / 1000,
         weeklyReport: {
           week: state.currentWeek + 1,
           season: state.currentSeason,
@@ -1119,7 +1143,7 @@ const coreReducer = (state, action) => {
         }
       }
       const finishedLevel = state.world?.meta?.[state.world.userLeague]?.level || state.leagueData?.level || 1;
-      const newSeasonMatches = generateSeasonFixtures(leagueTeams);
+      const newSeasonMatches = generateSeasonFixtures(leagueTeams, `${state.currentSeason + 1}|${rollover?.plan.newUserLeague || state.leagueData?.leagueId || ""}`);
       const resetLeague = leagueTeams.map((team) => ({
         teamId: team.id,
         name: team.name,
@@ -1246,9 +1270,7 @@ const coreReducer = (state, action) => {
             id: `mail_season_${state.currentSeason}_${Date.now()}`,
             subject: `Season ${state.currentSeason} Review`,
             body: `You finished ${finalPos}${ordinalSuffix(finalPos)} with ${seasonRecord.points} points.${
-              competition
-                ? ` Qualification: ${competition.name}.`
-                : " No European qualification this season."
+              seasonQualificationText(state, { competition, finalPos, userMove })
             }${competitionPrize > 0 ? ` Prize money: $${(competitionPrize / 1000000).toFixed(1)}M.` : ""}`,
             type: "general",
             read: false,
@@ -1407,6 +1429,7 @@ const coreReducer = (state, action) => {
       );
       const buyPlayerWithHistory = {
         ...buyPlayer,
+        teamId: state.playerTeam,
         teamHistory: [
           ...closedHistory,
           (() => {
@@ -1422,13 +1445,21 @@ const coreReducer = (state, action) => {
           })(),
         ],
       };
+      const buyFee = action.payload.fee ?? buyPlayer.value;
+      if (state.teams.find((t) => t.id === state.playerTeam)?.players.some((p) => String(p.id) === String(buyPlayer.id))) return state;
+      // The selling club loses him (and is paid); a short squad gets a replacement
+      const { sellerAfterSale } = require("./aiTransfers");
       const buyUpdatedTeams = state.teams.map((team) => {
         if (team.id === state.playerTeam) {
           return {
             ...team,
             players: [...team.players, buyPlayerWithHistory],
-            budget: team.budget - buyPlayer.value,
+            // A loan passes its fee; a transfer charges the (agreed) value
+            budget: team.budget - buyFee,
           };
+        }
+        if (team.players?.some((p) => String(p.id) === String(buyPlayer.id))) {
+          return sellerAfterSale(team, buyPlayer, buyFee, { makePlayer: generateRandomPlayer, season: state.currentSeason, week: state.currentWeek });
         }
         return team;
       });
@@ -1444,7 +1475,8 @@ const coreReducer = (state, action) => {
             position: action.payload.player.position,
             overall: action.payload.player.overall,
             age: action.payload.player.age,
-            amount: action.payload.player.value,
+            amount: action.payload.fee ?? action.payload.player.value,
+            ...(action.payload.player.isLoan ? { loan: true } : {}),
             week: state.currentWeek,
             season: state.currentSeason,
             timestamp: Date.now(),
@@ -1464,6 +1496,7 @@ const coreReducer = (state, action) => {
       const soldPlayer = state.teams
         .find((t) => t.id === state.playerTeam)
         ?.players.find((p) => p.id === action.payload.playerId);
+      if (soldPlayer?.isLoan) return state; // loanees belong to their parent club
       // Close the current team history entry
       const soldPlayerWithHistory = soldPlayer
         ? {
@@ -1687,6 +1720,9 @@ const coreReducer = (state, action) => {
                 break;
               case "captain_game":
                 seasonStats.captainGames = (seasonStats.captainGames || 0) + 1;
+                break;
+              case "motm":
+                seasonStats.motm = (seasonStats.motm || 0) + 1;
                 break;
               case "clean_sheet":
                 seasonStats.cleanSheets = (seasonStats.cleanSheets || 0) + 1;
@@ -1917,6 +1953,9 @@ const coreReducer = (state, action) => {
               case "captain_game":
                 seasonStats.captainGames++;
                 break;
+              case "motm":
+                seasonStats.motm = (seasonStats.motm || 0) + 1;
+                break;
               case "clean_sheet":
                 seasonStats.cleanSheets++;
                 break;
@@ -2087,7 +2126,8 @@ const coreReducer = (state, action) => {
         training: action.payload.training || defaultTraining(),
         ticketing: action.payload.ticketing || defaultTicketing(),
         awardsHistory: action.payload.awardsHistory || [],
-        teams: compactTeamsStats(action.payload.teams),
+        // (dedupe: older saves could list a signed player at both clubs)
+        teams: require("./aiTransfers").dedupeSquads(compactTeamsStats(action.payload.teams), action.payload.playerTeam),
         realNames: action.payload.realNames !== false,
         world: action.payload.world || null,
         initialized: true,
@@ -2098,6 +2138,14 @@ const coreReducer = (state, action) => {
               ? generateSeasonObjectives({ ...initialGameState, ...action.payload })
               : null,
       };
+
+    // Star players of the other big leagues (Golden Ball pool), loaded from the DB
+    // Database squads for the manager's upcoming European opponents (europeFlow.js)
+    case gameActions.SET_EURO_SQUADS:
+      return applyEuroSquads(state, action.payload, buildIncomingTeam);
+
+    case gameActions.SET_WORLD_STARS:
+      return state.world && action.payload ? { ...state, world: { ...state.world, stars: action.payload } } : state;
 
     case gameActions.INIT_WORLD: {
       // Saves from before the multi-league world: build it around the current league
@@ -2222,6 +2270,15 @@ const coreReducer = (state, action) => {
             : m,
         ),
       };
+
+    // Ultimate Team season bonus paid into the club (ledgered; idempotent per reward id)
+    case gameActions.UT_CAREER_REWARD: {
+      const { id, amount, description, subject, body } = action.payload || {};
+      if (!state.playerTeam || !(amount > 0) || (state.finances || []).some((f) => f.utRewardId === id)) return state;
+      const paid = pay(state, amount, "prize", description || "Ultimate Team season bonus", { utRewardId: id });
+      const note = { id: `mail_ut_reward_${id}`, subject: subject || "Ultimate Team bonus", body: body || description || "", type: "finance", read: false, week: state.currentWeek, season: state.currentSeason, timestamp: Date.now(), link: { screen: "Finances" } };
+      return { ...paid, mailbox: [note, ...(paid.mailbox || [])].slice(0, 200) };
+    }
 
     case gameActions.ADD_FINANCE:
       return {
@@ -2711,80 +2768,18 @@ const coreReducer = (state, action) => {
   }
 };
 
-// Generate season fixtures (proper round-robin)
-export const generateSeasonFixtures = (teams) => {
+// Generate season fixtures: double round robin with balanced home/away (no club
+// plays more than two home or two away games in a row; see sim.doubleRoundRobin)
+export const generateSeasonFixtures = (teams, seedKey = null) => {
   const fixtures = [];
   let matchId = 1;
-  const BYE = "__bye__";
-  const teamIds = teams.map((team) => team.id);
-  // Odd-sized leagues get a phantom opponent: whoever draws it rests that week
-  if (teamIds.length % 2 !== 0) teamIds.push(BYE);
-  const numTeams = teamIds.length;
-  const rounds = numTeams - 1;
-
-  // First, generate the first half of the season (weeks 1-19)
-  // Each team plays every other team exactly once
-  const firstHalfFixtures = [];
-
-  // Use round-robin algorithm with rotating teams
-  const teams_copy = [...teamIds];
-  const fixedTeam = teams_copy.pop(); // Last team stays fixed
-
-  for (let round = 0; round < rounds; round++) {
-    const week = round + 1;
-    const roundMatches = [];
-
-    // First match: fixed team vs first rotating team
-    roundMatches.push({
-      homeTeam: fixedTeam,
-      awayTeam: teams_copy[0],
-      week,
+  // A new calendar every season: the draw order is seeded by season + league
+  const teamIds = seedKey != null ? seededShuffle(teams.map((team) => team.id), seeded(hashStr(`fixtures|${seedKey}`))) : teams.map((team) => team.id);
+  doubleRoundRobin(teamIds.length).forEach((round, r) => {
+    round.forEach(([h, a]) => {
+      fixtures.push(createMatch({ id: matchId++, homeTeam: teamIds[h], awayTeam: teamIds[a], week: r + 1, season: 1 }));
     });
-
-    // Other matches: pair up remaining teams symmetrically
-    for (let i = 1; i < numTeams / 2; i++) {
-      roundMatches.push({
-        homeTeam: teams_copy[i],
-        awayTeam: teams_copy[teams_copy.length - i],
-        week,
-      });
-    }
-
-    firstHalfFixtures.push(
-      ...roundMatches.filter((m) => m.homeTeam !== BYE && m.awayTeam !== BYE),
-    );
-
-    // Rotate teams (move last to first)
-    const lastTeam = teams_copy.pop();
-    teams_copy.unshift(lastTeam);
-  }
-
-  // Create fixture objects for first half
-  firstHalfFixtures.forEach((match) => {
-    fixtures.push(
-      createMatch({
-        id: matchId++,
-        homeTeam: match.homeTeam,
-        awayTeam: match.awayTeam,
-        week: match.week,
-        season: 1,
-      }),
-    );
   });
-
-  // Second half of season: reverse fixtures from the first half
-  firstHalfFixtures.forEach((match) => {
-    fixtures.push(
-      createMatch({
-        id: matchId++,
-        homeTeam: match.awayTeam, // Swap home and away
-        awayTeam: match.homeTeam,
-        week: match.week + rounds,
-        season: 1,
-      }),
-    );
-  });
-
   return fixtures;
 };
 
@@ -3234,6 +3229,9 @@ const HOOKED_ACTIONS = new Set([
 export const gameReducer = (state, action) => {
   // Ground builder, stands, sponsors, fans and staff live in clubReducer.js
   if (isClubAction(action.type)) return clubReducer(state, action);
+  // Loans in (loans.js); season-long loans end after the awards, before the rollover
+  if (isLoanAction(action.type)) return loanReducer(state, action);
+  if (action.type === gameActions.ADVANCE_SEASON && action._closed && state?.playerTeam) state = endLoans(state, { seasonEnd: true });
   const next = clubHooks(state, coreReducer(state, action), action);
   if (!HOOKED_ACTIONS.has(action.type) || next === state || !next?.playerTeam) return next;
   let s = next;
@@ -3244,6 +3242,12 @@ export const gameReducer = (state, action) => {
       console.warn("Cup update failed:", e);
     }
   }
+  // Promotion play-offs once the league is over (manager's club in 3rd–6th)
+  try {
+    s = progressPlayoffs(s);
+  } catch (e) {
+    console.warn("Play-off update failed:", e);
+  }
   // Other leagues keep pace with the manager's matchday
   if (action.type === gameActions.FINALIZE_MATCHDAY && s.world) {
     try {
@@ -3252,7 +3256,14 @@ export const gameReducer = (state, action) => {
       console.warn("World update failed:", e);
     }
   }
+  // The manager's European campaign: fixtures, results into the competition, prize money
+  try {
+    s = progressEurope(s, { buildTeam: buildIncomingTeam });
+  } catch (e) {
+    console.warn("Europe update failed:", e);
+  }
   if (action.type === gameActions.ADVANCE_WEEK) {
+    s = endLoans(s); // half-season loans that are over
     try {
       s = weeklyDynamics(s);
     } catch (e) {

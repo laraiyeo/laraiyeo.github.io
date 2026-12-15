@@ -12,6 +12,9 @@
 import { autoTicketPrice, autoConcessionPrice, defaultTicketing } from "./ticketing";
 import { getStadiumRevenueMultiplier, getSeatTier, getPitchOption, staffStars } from "./clubSystems";
 import { groundEffects, stadiumMood, roofCoverage, fanBaseFor, execBoxCount, FAN_SEGMENT_KEYS } from "./groundBuilder";
+import { followerEffects, initialFollowers } from "./media";
+import { budgetIndex, COMMUNITY_MOOD } from "./budgets";
+import { pitchHomeEdge } from "./pitch";
 
 export const SEGMENTS = {
   ultras: { name: "Ultras", icon: "flame", color: "#FF5C7A", share: 0.06, rate: 0.95, price: 0.5, result: 1.4, comfort: 0.2, star: 0.4, transfer: 1.2, atmosphere: 1.5, desc: "Drums, flags, every away day. Want a loud end and a winning side." },
@@ -60,7 +63,8 @@ export const moodLabel = (m) =>
 export function createFans(team) {
   const segments = {};
   FAN_SEGMENT_KEYS.forEach((k) => (segments[k] = { mood: 58 }));
-  return { v: 1, base: fanBaseFor(team?.reputation ?? 60), segments, attendance: [], moodHistory: [], drivers: [], seenTransfers: [], seasons: [] };
+  const base = fanBaseFor(team?.reputation ?? 60);
+  return { v: 1, base, followers: initialFollowers({ base }), segments, attendance: [], moodHistory: [], drivers: [], seenTransfers: [], seasons: [] };
 }
 
 export function overallMood(fans) {
@@ -159,6 +163,8 @@ export function attendanceContext(state, match) {
     { key: "comfort", label: "Stadium comfort (seats, roof)", icon: "umbrella", f: (comfort - 1) * 0.025 + cover * 0.05 - 0.02, w: "comfort" },
     { key: "facilities", label: "Bars, food & facilities", icon: "beer", f: ge.attendance.access + ge.attendance.fanZone + Math.min(0.06, (ge.servingCapacity - 6000) / 300000) + stadiumStars * 0.004, w: "comfort" },
     { key: "weather", label: `Weather: ${weather.name}`, icon: weather.icon, f: weather.f * (1 - cover * 0.85), w: "comfort" },
+    { key: "followers", label: "Online following", icon: "phone-portrait", f: followerEffects(fans).crowdF, w: "star" },
+    { key: "heritage", label: "Statues & gates", icon: "ribbon", f: ge.heritage || 0, w: "atmosphere", base: 0.6 },
   ];
   const promoKey = state.ticketing?.promo || "none";
   return {
@@ -169,6 +175,9 @@ export function attendanceContext(state, match) {
     stadiumStars,
     execBoxes: execBoxCount(state.stadium),
     pitch: getPitchOption(state.stadium?.pitch).quality,
+    sideServing: (state.sideIncome || []).reduce((a, x) => a + (x.serving || 0), 0),
+    secretaryStars: staffStars(state.staff?.secretary?.rating || 0),
+    toiletCapacity: ge.toiletCapacity,
   };
 }
 
@@ -183,7 +192,6 @@ export function attendanceFromContext(ctx, ticketing) {
   const autoConc = autoConcessionPrice(ctx.wealth);
   const conc = t.concessionMode === "manual" && t.concessionPrice > 0 ? t.concessionPrice : autoConc;
   const promo = PROMOTIONS[t.promo || ctx.promoKey] || PROMOTIONS.none;
-  const priceF = Math.pow(autoPrice / price, 1.15) - 1;
 
   const reasons = {};
   const addReason = (key, label, icon, v) => {
@@ -196,10 +204,12 @@ export function attendanceFromContext(ctx, ticketing) {
     const d = SEGMENTS[k];
     const mood = ctx.fans.segments?.[k]?.mood ?? 55;
     const B = ctx.fans.base * d.share * d.rate;
-    let mult = moodMult(mood) + priceF * d.price;
+    let mult = moodMult(mood);
+    // Price bites multiplicatively, harder on price-sensitive groups, so takings peak and then fall
+    const priceMul = Math.pow(autoPrice / price, 1.25 * (0.35 + d.price));
     addReason("regulars", "Regular support", "people", B);
     addReason("mood", "Fan mood", "heart", B * (moodMult(mood) - 1));
-    addReason("price", price > autoPrice ? "Ticket price (above going rate)" : price < autoPrice ? "Ticket price (bargain)" : "Ticket price", "pricetag", B * priceF * d.price);
+
     ctx.factors.forEach((f) => {
       if (!f.f) return;
       const w = f.base != null ? Math.max(f.base, d[f.w] || 0) : d[f.w] || 0;
@@ -214,7 +224,9 @@ export function attendanceFromContext(ctx, ticketing) {
       mult += pf;
       addReason("promo", `Promotion: ${promo.name}`, "megaphone", B * pf);
     }
-    const v = B * Math.max(0.04, mult);
+    const base = B * Math.max(0.04, mult);
+    const v = base * priceMul;
+    addReason("price", price > autoPrice ? "Ticket price (above going rate)" : price < autoPrice ? "Ticket price (bargain)" : "Ticket price", "pricetag", v - base);
     segments[k] = v;
     demand += v;
   });
@@ -238,7 +250,7 @@ export function attendanceFromContext(ctx, ticketing) {
   );
   const spendRate = Math.max(0.1, 1.6 - (conc / autoConc) * 0.8);
   const perFan = conc * spendRate * ctx.ge.foodSpendMult;
-  const serving = ctx.ge.servingCapacity + ctx.stadiumStars * 1500;
+  const serving = ctx.ge.servingCapacity + ctx.capacity * 0.6 + ctx.stadiumStars * 1500 + (ctx.sideServing || 0);
   const served = Math.min(attendance, serving);
   const queue = attendance > 0 ? served / attendance : 1;
   const concessionRevenue = Math.round((served * perFan + (attendance - served) * perFan * 0.25) * (1 + ctx.stadiumStars * 0.02));
@@ -251,7 +263,13 @@ export function attendanceFromContext(ctx, ticketing) {
   const museum = Math.round(ctx.ge.museumLevel * 300 * 15);
   const buildingsRevenue = parking + fanZone + shop + museum;
   const ratio = price / autoPrice;
+  // Stewards, police and turnstile staff: paid per head, less with a good secretary
+  const stewarding = Math.round(attendance * price * 0.06 * (1 - (ctx.secretaryStars || 0) * 0.03));
   return {
+    stewarding,
+    toilets: ctx.toiletCapacity ? Math.min(1, (ctx.toiletCapacity + ctx.capacity * 0.75) / Math.max(1, attendance)) : 1,
+    servingCapacity: Math.round(serving),
+    toiletCapacity: Math.round((ctx.toiletCapacity || 0) + ctx.capacity * 0.75),
     price,
     autoPrice,
     concessionPrice: conc,
@@ -309,6 +327,11 @@ export function matchdayMoodEffects(fans, att) {
     bump("families", -2.5);
     bump("casuals", -1.5);
     drivers.push({ label: "Long food queues", delta: -2 });
+  }
+  if ((att.toilets ?? 1) < 1) {
+    bump("families", -1.5);
+    bump("corporate", -1);
+    drivers.push({ label: "Toilet queues", delta: -1.5 });
   }
   if (att.turnedAway > att.capacity * 0.08) {
     bump("casuals", -1);
@@ -392,6 +415,9 @@ export function weeklyFans(state, doneWeek) {
     }
   });
 
+  const welfare = staffStars(state.staff?.welfareOfficer?.rating || 0);
+  const community = COMMUNITY_MOOD[budgetIndex(state, "community")] + welfare * 0.04;
+  if (community > 0.2) drivers.push({ label: "Community work", delta: Math.round(community * 10) / 10 });
   FAN_SEGMENT_KEYS.forEach((k) => {
     const d = SEGMENTS[k];
     const cur = fans.segments?.[k]?.mood ?? 55;
@@ -399,6 +425,8 @@ export function weeklyFans(state, doneWeek) {
     let m = cur;
     m += resultDelta * d.result + tableDelta * d.result + priceDelta * d.price + transferDelta * d.transfer;
     m += (baseline - m) * 0.07;
+    if (k === "families") m += community;
+    if (k === "core") m += community * 0.5;
     seg[k] = { mood: Math.round(clamp(m, 0, 100) * 10) / 10 };
   });
 
@@ -455,3 +483,38 @@ export function seasonFans(fans, { position, totalTeams, competition, season }) 
 
 /** Fan mood (-0.5..0.5) for dynamics.fanMood / ticketing form. */
 export const fansSentiment = (fans) => clamp((overallMood(fans) - 55) / 80, -0.5, 0.5);
+
+/**
+ * Home advantage as named parts (shown before kick-off): the crowd you
+ * actually pull, how loud they are, the pitch and the dressing rooms.
+ * Away sides get a flat 0.4 like before.
+ */
+export function homeAdvantage(state, match) {
+  let att = 0;
+  try {
+    att = computeAttendance(state, match).attendance;
+  } catch (e) {
+    att = capacityOf(state.stadium) * 0.8;
+  }
+  const seg = state.fans?.segments || {};
+  const loud = ((seg.ultras?.mood ?? 55) * 0.4 + (seg.core?.mood ?? 55) * 0.6 - 55) / 45;
+  const sm = stadiumMood(state.stadium);
+  const ge = groundEffects(state.ground);
+  const parts = [
+    { key: "crowd", label: "Crowd", value: clamp(att / 40000, 0, 1.25) },
+    { key: "atmosphere", label: "Atmosphere", value: clamp(loud * 0.35 + (sm.ultras || 0) / 60, -0.35, 0.45) },
+    { key: "pitch", label: "Pitch", value: pitchHomeEdge(state) },
+    { key: "changing", label: "Dressing rooms", value: (ge.changingRooms || 0) * 0.05 },
+  ].map((p) => ({ ...p, value: Math.round(p.value * 100) / 100 }));
+  const total = Math.round(clamp(parts.reduce((s, p) => s + p.value, 0), 0, 2.4) * 100) / 100;
+  return { total, parts, attendance: att };
+}
+
+/** Fans the toilets and food stalls can cope with on a matchday (ground buildings + the stands' own concourses). */
+export function matchdayCapacities(state) {
+  const ge = groundEffects(state.ground);
+  const cap = capacityOf(state.stadium);
+  const stars = staffStars(state.staff?.stadiumManager?.rating || 0);
+  const side = (state.sideIncome || []).reduce((a, x) => a + (x.serving || 0), 0);
+  return { toilets: Math.round(ge.toiletCapacity + cap * 0.75), serving: Math.round(ge.servingCapacity + cap * 0.6 + stars * 1500 + side) };
+}

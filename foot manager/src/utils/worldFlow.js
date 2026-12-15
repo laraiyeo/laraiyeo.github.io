@@ -3,7 +3,52 @@
  */
 import { gameActions } from "./gameState";
 import { planRollover } from "./world";
+import { GOLDEN_BALL_LEAGUES } from "./awards";
+import { fictionalizePlayerRow } from "./fictional";
+import { euroSquadsNeeded } from "./europeFlow";
 import { getAllTeams, getPlayersForTeams } from "./database";
+
+const STARS_PER_CLUB = 4;
+
+/**
+ * Best players of every club in the Golden Ball leagues (other than the
+ * manager's own league, whose players are fully simulated). Loaded once per
+ * season into `world.stars`.
+ */
+export async function ensureAwardStars(state, dispatch) {
+  const world = state?.world;
+  if (!world || world.stars?.season === world.season) return world?.stars || null;
+  try {
+    const clubs = GOLDEN_BALL_LEAGUES.filter((k) => world.leagues?.[k] && k !== world.userLeague)
+      .flatMap((k) => world.leagues[k].teams)
+      .map((id) => world.teams[id])
+      .filter((c) => c && c.dbId != null);
+    const rows = clubs.length ? (await getPlayersForTeams(clubs.map((c) => c.dbId))) || [] : [];
+    const byTeam = {};
+    for (const c of clubs) {
+      const mine = rows
+        .filter((p) => String(p.team_id) === String(c.dbId))
+        .sort((a, b) => (b.overall || 0) - (a.overall || 0))
+        .slice(0, STARS_PER_CLUB)
+        .map((p) => (world.realNames === false ? fictionalizePlayerRow(p, { [String(c.dbId)]: c.name }) : p));
+      if (mine.length)
+        byTeam[c.id] = mine.map((p) => ({
+          id: String(p.player_id),
+          name: p.short_name || p.long_name || "Unknown",
+          position: p.position || "MID",
+          age: p.age || 25,
+          overall: p.overall || 70,
+          face: world.realNames === false ? "" : p.player_face_url || "",
+        }));
+    }
+    const stars = { season: world.season, byTeam };
+    dispatch({ type: gameActions.SET_WORLD_STARS, payload: stars });
+    return stars;
+  } catch (e) {
+    console.warn("Could not load award stars:", e);
+    return null;
+  }
+}
 
 /**
  * Close the season. Clubs joining the manager's league after promotion /
@@ -13,6 +58,8 @@ import { getAllTeams, getPlayersForTeams } from "./database";
 export async function startNextSeason(state, dispatch) {
   let incomingPlayers = [];
   if (state.world) {
+    // The Golden Ball gala needs the other leagues' stars
+    await ensureAwardStars(state, dispatch);
     try {
       const plan = planRollover(state);
       const dbIds = plan.incoming.map((id) => plan.world.teams[id]).filter((c) => c && c.dbId != null).map((c) => c.dbId);
@@ -22,6 +69,21 @@ export async function startNextSeason(state, dispatch) {
     }
   }
   dispatch({ type: gameActions.ADVANCE_SEASON, payload: { incomingPlayers } });
+}
+
+/** Real (database) squads for the manager's upcoming European opponents. */
+export async function ensureEuroSquads(state, dispatch) {
+  const ids = euroSquadsNeeded(state);
+  if (!ids.length) return;
+  let rows = [];
+  try {
+    const dbIds = ids.map((id) => state.world.teams[id]?.dbId).filter((x) => x != null);
+    rows = (await getPlayersForTeams(dbIds)) || [];
+  } catch (e) {
+    console.warn("Could not load European opponents:", e);
+  }
+  // Marks the ids as tried either way, so a club the database lacks keeps its generated squad
+  dispatch({ type: gameActions.SET_EURO_SQUADS, payload: { ids, rows } });
 }
 
 /** Older saves have no world – build it around their league. */

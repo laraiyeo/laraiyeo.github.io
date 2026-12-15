@@ -19,7 +19,8 @@ import {
   getFacilityLevel,
   formatMoney,
 } from "../utils/clubSystems";
-import GroundsView from "../components/GroundsView";
+import GroundMap from "../components/ground/GroundMap";
+import { getFloodlightOption } from "../utils/clubSystems";
 
 export default function FacilitiesScreen({ navigation }) {
   const { state, dispatch } = useGame();
@@ -82,16 +83,22 @@ export default function FacilitiesScreen({ navigation }) {
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
-        <GroundsView
-          facilities={facilities}
-          stadium={state.stadium}
-          teamColor={state.stadium?.primaryColor || playerTeam?.teamColor}
-          width={Math.min(winW, 820) - 32}
-          onPressBuilding={(key) => {
-            if (key === "stadium") navigation.navigate("Stadium");
-            else if (FACILITY_DEFS[key]) handleUpgrade(key);
-          }}
-        />
+        <TouchableOpacity activeOpacity={0.9} onPress={() => navigation.navigate("Stadium")}>
+          <View pointerEvents="none">
+            <GroundMap
+              stadium={state.stadium}
+              ground={state.ground}
+              teamColor={playerTeam?.teamColor}
+              teamColors={[playerTeam?.teamColor || "#C8102E", "#FFFFFF"]}
+              pitchCondition={state.pitch?.condition}
+              lux={getFloodlightOption(state.stadium?.floodlights).lux}
+              width={Math.min(winW, 820) - 32}
+              height={Math.round((Math.min(winW, 820) - 32) * 0.6)}
+              interactive={false}
+              initialZoom={1.3}
+            />
+          </View>
+        </TouchableOpacity>
 
         <LinearGradient
           colors={theme.gradients.hero}

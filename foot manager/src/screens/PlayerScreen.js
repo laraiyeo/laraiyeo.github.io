@@ -2117,6 +2117,10 @@ const PlayerScreen = ({ route, navigation }) => {
       (s, k) => s + (player.statistics[k]?.cleanSheets || 0),
       0,
     );
+    const totalMotm = allSeasons.reduce(
+      (s, k) => s + (player.statistics[k]?.motm || 0),
+      0,
+    );
 
     // Average rating across all games
     const allRatings = [];
@@ -2162,6 +2166,7 @@ const PlayerScreen = ({ route, navigation }) => {
           { label: "RTG", value: rtgStr, color: rtgColor },
           { label: "GC", value: String(totalGoalsAgainst) },
           { label: "CS", value: String(totalCleanSheets) },
+          { label: "MOTM", value: String(totalMotm) },
           {
             label: "APP",
             value: String(careerStats.appearances),
@@ -2175,6 +2180,7 @@ const PlayerScreen = ({ route, navigation }) => {
           { label: "RTG", value: rtgStr, color: rtgColor },
           { label: "GLS", value: String(totalGoals) },
           { label: "AST", value: String(totalAssists) },
+          { label: "MOTM", value: String(totalMotm) },
           {
             label: "APP",
             value: String(careerStats.appearances),
@@ -2689,17 +2695,12 @@ const PlayerScreen = ({ route, navigation }) => {
                 { paddingTop: insets.top + 10 },
               ]}
             >
-              <TeamBadge
-                teamName={player?.name
-                  ?.split(" ")
-                  .map((w) => w[0])
-                  .join("")
-                  .toUpperCase()
-                  .slice(0, 2)}
-                teamColor={theme.getPositionColor(player.position)}
-                logoUrl={player?.playerFaceUrl}
+              {/* Generated portrait only — real photos are never shown */}
+              <PlayerFace
+                name={player?.name}
+                playerId={player?.id}
                 size={32}
-                style={[styles.stickyMiniBadge]}
+                color={theme.getPositionColor(player.position) + "33"}
               />
               <View style={{ flex: 1 }}>
                 <Text

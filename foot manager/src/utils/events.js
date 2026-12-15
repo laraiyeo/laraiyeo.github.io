@@ -1,0 +1,239 @@
+/**
+ * events.js — the club calendar: fundraisers, community days and business.
+ *
+ * Local Hero's time economy: you (the manager) have 2 slots a week, the club
+ * has a pool of helpers (staff and volunteers) whose energy runs down as they
+ * put events on, events must be booked a few weeks ahead, can't be repeated
+ * too often, and the bigger ones need the clubhouse renovated first. Results
+ * come in at the end of the week. A Personal Assistant books events for you
+ * (without using your slots) within the events budget.
+ */
+import { moneyScale, niceMoney, absWeek, myTeam, hash01 } from "./clubScale";
+import { groundEffects, buildingLevel, BUILDINGS } from "./groundBuilder";
+import { staffStars } from "./clubSystems";
+import { budgetAmount } from "./budgets";
+import { weatherFor, WEATHER } from "./fans";
+
+/** Events a week can hold in total (yours, the PA's and office business share them). */
+export const CHAIRMAN_SLOTS = 2;
+/** The PA fills at most this many of a week's slots, leaving the rest for you. */
+export const PA_SLOTS = 1;
+export const CALENDAR_WEEKS = 8;
+
+const CLUBHOUSE = BUILDINGS.clubhouse.levelNames;
+
+/**
+ * money: [lo, hi] at top-flight scale · cost at top-flight scale ·
+ * helpers: energy used · lead: weeks ahead it must be booked · cooldown: weeks
+ */
+export const EVENTS = [
+  { id: "pubCollection", name: "Collection round the pubs", icon: "beer", kind: "Fundraiser", cost: 0, helpers: 1, lead: 0, cooldown: 2, money: [30_000, 60_000], desc: "Buckets in every pub near the ground on a Friday night.", effects: { fans: { core: 0.5 } } },
+  { id: "bagPack", name: "Supermarket bag pack", icon: "bag-handle", kind: "Fundraiser", cost: 0, helpers: 2, lead: 0, cooldown: 4, money: [25_000, 60_000], desc: "Players and volunteers pack bags for tips. Families love it.", effects: { fans: { families: 1 } } },
+  { id: "stadiumTours", name: "Stadium tours", icon: "walk", kind: "Fundraiser", cost: 0, helpers: 1, lead: 0, cooldown: 1, money: [50_000, 110_000], museumBonus: 0.2, desc: "Dressing rooms, tunnel and dugouts. Better with a museum.", effects: {} },
+  { id: "openTraining", name: "Open training day", icon: "football", kind: "Community", cost: 0, helpers: 1, lead: 1, cooldown: 4, money: [40_000, 90_000], outdoor: true, desc: "Fans watch the squad train and queue for autographs.", effects: { fans: { families: 2, casuals: 1 }, followers: 0.01 } },
+  { id: "pitchHire", name: "Hire out the pitch", icon: "football-outline", kind: "Fundraiser", cost: 0, helpers: 1, lead: 0, cooldown: 2, money: [20_000, 60_000], outdoor: true, pitchWear: 3, desc: "Corporate five-a-side and Sunday league finals. The pitch takes a few divots.", effects: {} },
+  { id: "pressDay", name: "Media day", icon: "camera", kind: "Community", cost: 0, helpers: 1, lead: 0, cooldown: 4, money: [0, 0], desc: "Open doors for the press and the club channel.", effects: { followers: 0.015 } },
+  { id: "fanForum", name: "Fan forum", icon: "chatbubbles", kind: "Community", cost: 0, helpers: 1, lead: 0, cooldown: 6, money: [0, 0], desc: "Q&A with supporters' groups. They like being asked.", effects: { fans: { ultras: 2, core: 2, families: 1, casuals: 1 } } },
+  { id: "communityVisit", name: "Community visits", icon: "heart", kind: "Community", cost: 5_000, helpers: 1, lead: 0, cooldown: 3, money: [0, 0], desc: "Hospitals, schools and care homes.", effects: { fans: { families: 2, core: 1 }, reputation: 0.5 } },
+  { id: "crowdfunder", name: "Crowdfunder", icon: "people-circle", kind: "Fundraiser", cost: 0, helpers: 1, lead: 1, cooldown: 12, money: [30_000, 140_000], moodScaled: true, desc: "Ask the fans to chip in. How much depends how they feel.", effects: {} },
+  { id: "quizNight", name: "Quiz night", icon: "help-circle", kind: "Fundraiser", cost: 5_000, helpers: 2, lead: 1, cooldown: 3, money: [90_000, 180_000], needs: { clubhouse: 1 }, desc: "Teams of six, a raffle and a bar.", effects: { fans: { core: 1 } } },
+  { id: "raceNight", name: "Race night", icon: "trophy", kind: "Fundraiser", cost: 15_000, helpers: 2, lead: 1, cooldown: 4, money: [100_000, 240_000], needs: { clubhouse: 3 }, desc: "Recorded horse racing and a tote.", effects: { fans: { core: 0.5, casuals: 1 } } },
+  { id: "comedyNight", name: "Comedy night", icon: "happy", kind: "Fundraiser", cost: 20_000, helpers: 2, lead: 1, cooldown: 4, money: [120_000, 260_000], needs: { clubhouse: 3 }, desc: "A circuit comic and a full bar.", effects: { fans: { casuals: 1 } } },
+  { id: "sponsorsEvening", name: "Sponsors' evening", icon: "wine", kind: "Business", cost: 40_000, helpers: 2, lead: 1, cooldown: 6, money: [150_000, 420_000], needs: { clubhouse: 2 }, desc: "Wine, canapés and the rate card. New deals come quicker for a while.", effects: { sponsorBoost: 6 } },
+  { id: "golfDay", name: "Corporate golf day", icon: "golf", kind: "Business", cost: 30_000, helpers: 2, lead: 2, cooldown: 8, money: [120_000, 300_000], needs: { hospitality: 2 }, outdoor: true, desc: "Eighteen holes with the club's partners.", effects: { fans: { corporate: 2 }, sponsorBoost: 3 } },
+  { id: "kitLaunch", name: "Kit launch party", icon: "shirt", kind: "Fundraiser", cost: 60_000, helpers: 2, lead: 2, cooldown: 20, money: [200_000, 520_000], desc: "Players model next season's shirt. Shop tills ring all week.", effects: { fans: { casuals: 2 }, followers: 0.02 } },
+  { id: "seasonTicketDrive", name: "Season-ticket drive", icon: "card", kind: "Community", cost: 25_000, helpers: 1, lead: 2, cooldown: 20, money: [60_000, 140_000], desc: "Early-bird prices and a stall in town.", effects: { fans: { core: 3 }, fanBase: 0.005 } },
+  { id: "youthTournament", name: "Youth tournament", icon: "medal", kind: "Community", cost: 30_000, helpers: 2, lead: 3, cooldown: 12, money: [60_000, 150_000], needs: { youthAcademy: 1 }, outdoor: true, desc: "Thirty-two local junior teams on the training pitches. You might spot one.", effects: { fans: { families: 3 }, trialist: 0.4 } },
+  { id: "trialDay", name: "Academy trial day", icon: "school", kind: "Football", cost: 10_000, helpers: 1, lead: 1, cooldown: 8, money: [0, 0], needs: { youthAcademy: 1 }, desc: "Open trials for 13–16 year olds. The Head of Youth picks the best.", effects: { trialist: 1 } },
+  { id: "legendsMatch", name: "Legends match", icon: "star", kind: "Fundraiser", cost: 100_000, helpers: 3, lead: 3, cooldown: 16, money: [300_000, 900_000], outdoor: true, pitchWear: 8, desc: "Old favourites pull their boots back on. The pitch suffers.", effects: { fans: { core: 2, ultras: 2 }, followers: 0.01 } },
+  { id: "galaDinner", name: "Gala dinner", icon: "restaurant", kind: "Business", cost: 150_000, helpers: 3, lead: 2, cooldown: 10, money: [400_000, 1_100_000], needs: { clubhouse: 4 }, desc: "Black tie, an auction and a guest speaker.", effects: { fans: { corporate: 3 }, reputation: 1 } },
+  { id: "summerConcert", name: "Concert at the ground", icon: "musical-notes", kind: "Fundraiser", cost: 500_000, helpers: 3, lead: 4, cooldown: 30, money: [1_500_000, 3_500_000], outdoor: true, pitchWear: 25, desc: "A headline act on a stage over the pitch. Huge money — and a ruined pitch.", effects: { followers: 0.02 } },
+  { id: "boardLunch", name: "Lunch with the board", icon: "briefcase", kind: "Business", cost: 0, helpers: 0, lead: 0, cooldown: 6, money: [0, 0], desc: "Keep the people who pay you on side.", effects: { trust: 3 } },
+];
+export const getEvent = (id) => EVENTS.find((e) => e.id === id);
+
+export const createCalendar = () => ({ energy: 10, bookings: [], cooldowns: {}, history: [], boost: 0 });
+
+/** Helper pool: volunteers plus stewards (stadium manager) and the community officer's people. */
+export function helpersMax(state) {
+  const sm = staffStars(state.staff?.stadiumManager?.rating || 0);
+  const wf = staffStars(state.staff?.welfareOfficer?.rating || 0);
+  return 10 + sm + wf;
+}
+
+export function helperMood(state) {
+  const max = helpersMax(state);
+  const e = state.calendar?.energy ?? max;
+  const r = e / max;
+  if (r >= 0.7) return { label: "Raring to go", color: "#22C55E", mult: 1.1, energy: e, max };
+  if (r >= 0.4) return { label: "Willing", color: "#4DA3FF", mult: 1, energy: e, max };
+  return { label: "Tiring", color: "#FFA53D", mult: 0.8, energy: e, max };
+}
+
+const wk = (season, week) => season * 60 + week;
+const bookingsIn = (state, week, season = state.currentSeason) => (state.calendar?.bookings || []).filter((b) => b.status === "booked" && b.season === season && b.week === week);
+/** Every booking that takes up one of a week's slots (booked or already run). */
+export const weekBookings = (state, week, season = state.currentSeason) => (state.calendar?.bookings || []).filter((b) => b.status !== "cancelled" && b.season === season && b.week === week);
+export const weekSlotsFree = (state, week = state.currentWeek) => Math.max(0, CHAIRMAN_SLOTS - weekBookings(state, week).length);
+
+export const eventCost = (state, ev) => niceMoney((ev.cost || 0) * moneyScale(state));
+
+/** Expected money range now (scaled for league, reputation and buildings). */
+export function eventEstimate(state, ev) {
+  if (!ev.money[1]) return { lo: 0, hi: 0 };
+  const rep = myTeam(state)?.reputation ?? 60;
+  const repF = 0.7 + (rep - 50) / 100;
+  const ge = groundEffects(state.ground);
+  const bonus = 1 + (ev.museumBonus ? ev.museumBonus * ge.museumLevel : 0) + (ev.needs?.clubhouse ? (ge.clubhouseLevel - ev.needs.clubhouse) * 0.1 : 0);
+  const k = moneyScale(state) * repF * bonus;
+  return { lo: niceMoney(ev.money[0] * k), hi: niceMoney(ev.money[1] * k) };
+}
+
+/** Why an event can't be booked for a week (null = it can). */
+export function cantBook(state, evId, week, by = "you") {
+  const ev = getEvent(evId);
+  if (!ev) return "Unknown event";
+  const season = state.currentSeason;
+  const ahead = week - state.currentWeek;
+  if (ahead < 0) return "That week has gone";
+  if (ahead < ev.lead) return `Needs booking ${ev.lead} week${ev.lead > 1 ? "s" : ""} ahead`;
+  if (ahead >= CALENDAR_WEEKS) return "Too far ahead to plan";
+  const ge = groundEffects(state.ground);
+  if (ev.needs?.clubhouse && ge.clubhouseLevel < ev.needs.clubhouse) return `Needs the clubhouse renovated to its ${CLUBHOUSE[ev.needs.clubhouse - 1].toLowerCase()}`;
+  if (ev.needs?.hospitality && buildingLevel(state.ground, "hospitality") < ev.needs.hospitality) return `Needs the hospitality lounge at level ${ev.needs.hospitality}`;
+  if (ev.needs?.youthAcademy && buildingLevel(state.ground, "youthAcademy") < ev.needs.youthAcademy) return "Needs a youth academy";
+  const until = state.calendar?.cooldowns?.[evId] || 0;
+  if (wk(season, week) < until) return `Too soon after last time (again from week ${until - season * 60})`;
+  const that = bookingsIn(state, week);
+  if (that.some((b) => b.eventId === evId)) return "Already on that week";
+  // Lead-time cooldown also counts bookings that haven't happened yet
+  const lastBooked = (state.calendar?.bookings || []).filter((b) => b.status === "booked" && b.eventId === evId).map((b) => wk(b.season, b.week));
+  if (lastBooked.some((w) => Math.abs(wk(season, week) - w) < ev.cooldown)) return `Already booked within ${ev.cooldown} weeks`;
+  if (weekSlotsFree(state, week) <= 0) return `That week is full (${CHAIRMAN_SLOTS} events a week)`;
+  if (by === "pa" && that.filter((b) => b.by === "pa").length >= PA_SLOTS) return "The PA's diary is full that week";
+  const cost = eventCost(state, ev);
+  const budget = myTeam(state)?.budget || 0;
+  if (cost > budget) return "Costs more than the bank has";
+  return null;
+}
+
+/** Book an event; `pay` comes from the reducer. Cost is paid on booking. */
+export function bookEvent(state, evId, week, by, pay) {
+  if (cantBook(state, evId, week, by)) return state;
+  const ev = getEvent(evId);
+  const cal = state.calendar || createCalendar();
+  const booking = { id: `bk_${evId}_${state.currentSeason}_${week}_${Math.floor(Math.random() * 9999)}`, eventId: evId, season: state.currentSeason, week, by, status: "booked", bookedWeek: state.currentWeek };
+  let s = { ...state, calendar: { ...cal, bookings: [...cal.bookings, booking] } };
+  const cost = eventCost(state, ev);
+  if (cost) s = pay(s, -cost, "events", `${ev.name}: putting it on (week ${week})`, { bookingId: booking.id });
+  return s;
+}
+
+export function cancelBooking(state, bookingId, pay) {
+  const cal = state.calendar || createCalendar();
+  const b = cal.bookings.find((x) => x.id === bookingId);
+  if (!b || b.status !== "booked") return state;
+  const ev = getEvent(b.eventId);
+  if (!ev) return { ...state, calendar: { ...cal, bookings: cal.bookings.map((x) => (x.id === bookingId ? { ...x, status: "cancelled" } : x)) } };
+  let s = { ...state, calendar: { ...cal, bookings: cal.bookings.map((x) => (x.id === bookingId ? { ...x, status: "cancelled" } : x)) } };
+  const refund = Math.round(eventCost(state, ev) * 0.5);
+  if (refund) s = pay(s, refund, "events", `${ev.name} called off (half the cost back)`);
+  return s;
+}
+
+/**
+ * Run every booking for the week just finished. Returns { results, energy }
+ * where each result is { booking, ev, money, text, effects } — the reducer
+ * applies money and effects (so the ledger stays in one place).
+ */
+export function runWeekEvents(state, doneWeek) {
+  const cal = state.calendar || createCalendar();
+  const mood = helperMood(state);
+  let energy = cal.energy ?? mood.max;
+  const pa = state.staff?.pa;
+  const fundraising = pa ? 1 + (pa.sub?.fundraising ?? staffStars(pa.rating)) * 0.05 : 1;
+  const results = [];
+  bookingsIn(state, doneWeek).forEach((b) => {
+    const ev = getEvent(b.eventId);
+    if (!ev) return;
+    const short = energy < ev.helpers;
+    energy = Math.max(0, energy - ev.helpers);
+    const est = eventEstimate(state, ev);
+    const roll = hash01(`${b.id}_${doneWeek}`);
+    const weatherKey = ev.outdoor ? weatherFor({ id: `ev_${b.id}` }, doneWeek) : null;
+    const wet = weatherKey === "rain" || weatherKey === "cold";
+    let money = est.lo + (est.hi - est.lo) * roll;
+    money *= mood.mult * (short ? 0.6 : 1) * fundraising * (wet ? 0.45 : 1);
+    if (ev.moodScaled) {
+      const fansMood = Object.values(state.fans?.segments || {}).reduce((s, x) => s + (x.mood || 55), 0) / 5;
+      money *= 0.5 + fansMood / 100;
+    }
+    money = niceMoney(money);
+    const bits = [];
+    if (money) bits.push(`raised ${money}`);
+    if (wet) bits.push(`${WEATHER[weatherKey].name.toLowerCase()} kept numbers down`);
+    if (short) bits.push("not enough helpers");
+    const trialist = ev.effects?.trialist && roll < ev.effects.trialist + 0.0001;
+    results.push({ booking: b, ev, money, wet, short, trialist, effects: ev.effects || {}, pitchWear: ev.pitchWear || 0 });
+  });
+  return { results, energy };
+}
+
+/** Energy recovers every week; a good PA keeps the helpers fresh. */
+export function recoverEnergy(state, energy) {
+  const max = helpersMax(state);
+  const pa = state.staff?.pa;
+  const org = pa ? (pa.sub?.organising ?? staffStars(pa.rating)) : 0;
+  return Math.min(max, energy + 3 + Math.round(org * 0.4));
+}
+
+/** Expected value of an event for the PA's planning. */
+const eventValue = (state, ev) => {
+  const e = eventEstimate(state, ev);
+  const mid = (e.lo + e.hi) / 2 - eventCost(state, ev);
+  const fansV = Object.values(ev.effects?.fans || {}).reduce((a, b) => a + b, 0) * 20_000 * moneyScale(state);
+  return mid + fansV + (ev.effects?.reputation || 0) * 60_000 * moneyScale(state) - (ev.pitchWear || 0) * 25_000 * moneyScale(state);
+};
+
+/**
+ * The PA fills their own diary (2 a week, up to 3 weeks ahead) with the best
+ * events the events budget allows, keeping the helpers willing.
+ */
+export function paAutoBook(state, pay) {
+  const pa = state.staff?.pa;
+  if (!pa) return state;
+  const cap = budgetAmount(state, "events") * 4;
+  let s = state;
+  const org = pa.sub?.organising ?? staffStars(pa.rating);
+  for (let ahead = 1; ahead <= 3; ahead++) {
+    const week = s.currentWeek + ahead;
+    const planned = bookingsIn(s, week).reduce((a, b) => a + (getEvent(b.eventId)?.helpers || 0), 0);
+    let room = Math.max(0, helpersMax(s) * (0.45 + org * 0.05) - planned);
+    const options = EVENTS.filter((ev) => ev.kind !== "Football" && ev.id !== "boardLunch" && eventCost(s, ev) <= cap && ev.helpers <= room && !cantBook(s, ev.id, week, "pa"))
+      .map((ev) => ({ ev, v: eventValue(s, ev) * (0.85 + hash01(`${ev.id}${week}${s.currentSeason}`) * 0.3) }))
+      .filter((o) => o.v > 0)
+      .sort((a, b) => b.v - a.v);
+    for (const o of options) {
+      if (bookingsIn(s, week).filter((b) => b.by === "pa").length >= PA_SLOTS || weekSlotsFree(s, week) <= 0) break;
+      if (o.ev.helpers > room || cantBook(s, o.ev.id, week, "pa")) continue;
+      s = bookEvent(s, o.ev.id, week, "pa", pay);
+      room -= o.ev.helpers;
+    }
+  }
+  return s;
+}
+
+/** "Every fundraiser is yours to book" / "Books two events a week…" */
+export function paSentence(state) {
+  const pa = state.staff?.pa;
+  if (!pa) return `Nobody in the chair: every event is yours to book, ${CHAIRMAN_SLOTS} a week.`;
+  const cap = budgetAmount(state, "events") * 4;
+  const allowed = EVENTS.filter((e) => e.kind !== "Football" && eventCost(state, e) <= cap).length;
+  return `${pa.name.split(" ")[0]} fills ${PA_SLOTS === 1 ? "one" : PA_SLOTS} of each week's ${CHAIRMAN_SLOTS} slots up to 3 weeks ahead (the other stays yours), keeps the helpers willing, and can put on ${allowed} of the ${EVENTS.length - 2} events with this budget.`;
+}
+
+/** Season total raised (for the Clubhouse and the treasurer). */
+export const raisedThisSeason = (state) => (state.calendar?.history || []).filter((h) => h.season === state.currentSeason).reduce((s, h) => s + (h.money || 0), 0);
+
+export const calendarAbs = wk;
+export { absWeek };

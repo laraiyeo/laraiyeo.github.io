@@ -74,12 +74,19 @@ export function applyWeeklyTraining(teams, { playerTeamId, training, facilityLev
           const chance = 0.11 * inten.growth * facilityMult * coachMult * ageFactor(p.age || 25);
           if (rng() < chance) {
             const attr = focus.attrs[Math.floor(rng() * focus.attrs.length)];
-            next[attr] = Math.min(99, (p[attr] || 50) + 1);
-            next.trainingDelta = { attr, week: true };
+            const from = p[attr] || 50;
+            next[attr] = Math.min(99, from + 1);
+            // Record how far the attribute (and overall) moved so the
+            // Training tab can show "Passing +1 (64 → 65)".
+            next.trainingDelta = { attr, from, to: next[attr], amount: next[attr] - from, week: true };
             if (rng() < 0.38) {
               next.overall = Math.min(pot, p.overall + 1);
               next.value = Math.round((p.value || 100000) * 1.06);
-              report.improved.push({ name: p.name, overall: next.overall });
+              if (next.overall > p.overall) {
+                next.trainingDelta.overallFrom = p.overall;
+                next.trainingDelta.overallTo = next.overall;
+              }
+              report.improved.push({ name: p.name, overall: next.overall, attr, amount: next[attr] - from });
             }
           }
         }

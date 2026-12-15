@@ -1,585 +1,757 @@
-import React, { useState } from "react";
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  Alert,
-  useWindowDimensions,
-} from "react-native";
+/**
+ * StadiumScreen — "The ground" (Local Hero build mode).
+ *
+ * A 2.5D map of the whole ground you can drag, zoom and rotate. Tap a plot
+ * to buy the houses on it, build on it or upgrade what's there; tap a stand
+ * to redesign it. Every job goes to a builder (three quotes, deposit, stage
+ * payments). The Grading panel shows what the inspector wants for this
+ * league and the one above. Sandbox mode is a free playground: unlimited
+ * money, instant builders, nothing touches the career.
+ */
+import React, { useEffect, useMemo, useState, useCallback } from "react";
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, TextInput, useWindowDimensions } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { LinearGradient } from "expo-linear-gradient";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
-import { gameActions } from "../utils/gameState";
 import { theme } from "../styles/theme";
-import GroundsView from "../components/GroundsView";
-import TicketingPanel from "../components/TicketingPanel";
+import { formatMoney, FLOODLIGHT_OPTIONS, PITCH_OPTIONS, SEAT_TIERS, getStadiumCapacity, getFloodlightOption, getPitchOption, getSeatTier } from "../utils/clubSystems";
 import {
-  STADIUM_STANDS,
-  SEAT_TIERS,
-  ROOF_OPTIONS,
-  FLOODLIGHT_OPTIONS,
-  PITCH_OPTIONS,
-  STADIUM_PATTERNS,
-  getStandUpgradeCost,
-  getStadiumCapacity,
-  getSeatTier,
-  getRoofOption,
-  getFloodlightOption,
-  getPitchOption,
-  getStadiumRevenueMultiplier,
-  formatMoney,
-} from "../utils/clubSystems";
+  BUILDINGS, BUILDING_CATEGORIES, buildCost, upgradeCost, upkeepOf, buildWeeksFor, canBuild, countOf, buildingName, groundBuildings, tickConstruction, facilitiesFromGround,
+  STAND_DEFS, STAND_KEYS, CORNER_KEYS, CORNER_STANDS, normalizeStand, getStandType, getRoof, getRoofStyle, cornerCost, cornerSeats, roofCoverage, boardSpaces,
+} from "../utils/groundBuilder";
+import { clubReducer } from "../utils/clubReducer";
+import { activeContracts, weeksLeft, stageOf, PAYMENT_PLAN, jobOn } from "../utils/construction";
+import { gradingStatus, promotionMeter, gradingChecks, groundStats, GRADING, projectedClub } from "../utils/grading";
+import { PITCH_KIT, kitPrice, pitchLabel, groundsmanSentence, pitchModel } from "../utils/pitch";
+import { stadiumDisplayName, standDisplayName } from "../utils/sponsors";
+import GroundMap from "../components/ground/GroundMap";
+import StandEditor from "../components/ground/StandEditor";
+import QuotePicker from "../components/ground/QuotePicker";
+import LineChart from "../components/Charts";
 
-const TABS = ["Overview", "Stands", "Upgrades", "Tickets", "Branding"];
+const PANELS = ["Build", "Stands", "Works", "Grading", "Pitch"];
+const CORNER_NAMES = { nw: "North-west corner", ne: "North-east corner", se: "South-east corner", sw: "South-west corner" };
+const SANDBOX_BUDGET = 9_999_999_999;
 
-const COLOR_PRESETS = [
-  "#00E08A", "#4DA3FF", "#FFC94A", "#FF5C7A", "#A78BFA",
-  "#FFA53D", "#00C7BE", "#FFFFFF", "#0B1220", "#8E8E93",
-];
+/** Sandbox: run the same reducer on a throwaway copy, builders finish at once. */
+function sandboxApply(s, a) {
+  if (a.type === "SET_STADIUM_OPTION") return { ...s, stadium: { ...s.stadium, [a.payload.option]: a.payload.value } };
+  let n = clubReducer(s, a);
+  for (let i = 0; i < 16 && groundBuildings(n.ground).some((b) => b.work); i++) {
+    const r = tickConstruction(n.ground);
+    n = { ...n, ground: r.ground, facilities: facilitiesFromGround(r.ground, n.facilities) };
+  }
+  return { ...n, teams: n.teams.map((t) => (t.id === n.playerTeam ? { ...t, budget: SANDBOX_BUDGET } : t)) };
+}
 
 export default function StadiumScreen({ navigation, route }) {
-  const { state, dispatch } = useGame();
-  const [tab, setTab] = useState(route?.params?.tab || "Overview");
-  const { width: winW } = useWindowDimensions();
-  const playerTeam = state.teams.find((t) => t.id === state.playerTeam);
-  const stadium = state.stadium;
-  const facilities = state.facilities;
+  const { state: career, dispatch: careerDispatch } = useGame();
+  const insets = useSafeAreaInsets();
+  const { width: winW, height: winH } = useWindowDimensions();
+  const [sandbox, setSandbox] = useState(null);
+  const state = sandbox || career;
+  const dispatch = useCallback((a) => (sandbox ? setSandbox((s) => sandboxApply(s, a)) : careerDispatch(a)), [sandbox, careerDispatch]);
 
-  const capacity = getStadiumCapacity(stadium);
-  const revenueMult = getStadiumRevenueMultiplier(stadium);
-  const seatTier = getSeatTier(stadium?.seatTier);
-  const roof = getRoofOption(stadium?.roof);
-  const flood = getFloodlightOption(stadium?.floodlights);
-  const pitch = getPitchOption(stadium?.pitch);
+  const [panel, setPanel] = useState(route?.params?.panel === "works" ? "Works" : route?.params?.panel === "grading" ? "Grading" : "Build");
+  const [rot, setRot] = useState(0);
+  const [night, setNight] = useState(false);
+  const [crowd, setCrowd] = useState(false);
+  const [plan, setPlan] = useState(false);
+  const [selected, setSelected] = useState(null);
+  const [placing, setPlacing] = useState(route?.params?.build || null);
+  const [editor, setEditor] = useState(null);
+  const [quote, setQuote] = useState(null);
+  const [focus, setFocus] = useState(null);
+  const [mapBusy, setMapBusy] = useState(false); // locks the page scroll while the map is being dragged
 
-  const handleUpgradeStand = (key) => {
-    const stand = stadium?.stands?.[key];
-    if (!stand) return;
-    if (stand.level >= 10) {
-      Alert.alert("Max Level", `${STADIUM_STANDS[key].name} is fully expanded.`);
-      return;
+  // Tickets moved to the Clubhouse
+  useEffect(() => {
+    if (route?.params?.tab === "Tickets") navigation.replace("Clubhouse", { tab: "Prices" });
+  }, [route?.params?.tab]);
+  useEffect(() => {
+    if (route?.params?.build) {
+      setPlacing(route.params.build);
+      setPlan(true);
+      setPanel("Build");
     }
-    const cost = getStandUpgradeCost(key, stand.level);
-    if (!playerTeam || playerTeam.budget < cost) {
-      Alert.alert("Insufficient Funds", `You need ${formatMoney(cost)}.`);
-      return;
-    }
-    Alert.alert(
-      `Expand ${STADIUM_STANDS[key].name}?`,
-      `Level ${stand.level} → ${stand.level + 1}\nSeats: ${stand.seats.toLocaleString()} → ${Math.round(6000 * Math.pow(1.18, stand.level)).toLocaleString()}\nCost: ${formatMoney(cost)}`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Expand",
-          onPress: () =>
-            dispatch({ type: gameActions.UPGRADE_STAND, payload: { standKey: key } }),
-        },
-      ],
-    );
+  }, [route?.params?.build]);
+
+  const team = state.teams.find((t) => t.id === state.playerTeam);
+  const budget = team?.budget || 0;
+  const teamColors = useMemo(() => [team?.teamColor || "#C8102E", team?.teamAwayColor || "#FFFFFF"], [team?.teamColor, team?.teamAwayColor]);
+  const boardColors = useMemo(() => (state.sponsors || []).filter((s) => s.slot?.startsWith("board_")).map((s) => s.color).filter(Boolean), [state.sponsors]);
+  const standNames = useMemo(() => Object.fromEntries(STAND_KEYS.map((k) => [k, standDisplayName(state, k, STAND_DEFS[k].name)])), [state.sponsors]);
+  const meter = useMemo(() => promotionMeter(state), [state.stadium, state.ground, state.league, state.contracts, state.grading]);
+  const lastHome = useMemo(() => [...(state.fans?.attendance || [])].reverse()[0], [state.fans?.attendance]);
+  const crowdFill = crowd ? Math.max(0.35, Math.min(1, lastHome ? lastHome.attendance / Math.max(1, lastHome.capacity) : 0.8)) : false;
+  const works = activeContracts(state);
+  const mapH = Math.max(300, Math.min(560, Math.round(winH * 0.48)));
+
+  const pickPlot = (id) => state.ground?.plots.find((p) => p.id === id);
+  const onPick = useCallback(
+    (pick) => {
+      setQuote(null);
+      if (pick.kind === "stand") {
+        setSelected(pick);
+        setEditor(pick.id);
+        return;
+      }
+      if (pick.kind === "corner") {
+        setSelected(pick);
+        setPanel("Stands");
+        return;
+      }
+      if (pick.kind === "pitch") {
+        setSelected(null);
+        setPanel("Pitch");
+        return;
+      }
+      if (pick.kind === "plot") {
+        const p = pickPlot(pick.id);
+        if (!p) return;
+        setSelected(pick);
+        setPanel("Build");
+        if (placing && p.owned && !p.building) {
+          const err = canBuild(state.ground, p.id, placing);
+          if (!err) setQuote({ kind: "build", plotId: p.id, type: placing });
+        }
+      }
+    },
+    [placing, state.ground],
+  );
+
+  const startBuild = (q, builder) => {
+    if (q.kind === "build") dispatch({ type: "BUILD_ON_PLOT", payload: { plotId: q.plotId, type: q.type, builder: sandbox ? undefined : builder } });
+    if (q.kind === "upgrade") dispatch({ type: "UPGRADE_BUILDING", payload: { plotId: q.plotId, builder: sandbox ? undefined : builder } });
+    if (q.kind === "corner") dispatch({ type: "TOGGLE_CORNER", payload: { corner: q.corner, builder: sandbox ? undefined : builder } });
+    setQuote(null);
+    setPlacing(null);
   };
 
-  const handleSetOption = (option, value, label, cost) => {
-    if (playerTeam && playerTeam.budget < cost) {
-      Alert.alert("Insufficient Funds", `You need ${formatMoney(cost)}.`);
+  const toggleSandbox = () => {
+    if (sandbox) {
+      setSandbox(null);
+      setSelected(null);
+      setQuote(null);
       return;
     }
-    Alert.alert(
-      `Install ${label}?`,
-      cost > 0 ? `Cost: ${formatMoney(cost)}` : "No cost.",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Confirm",
-          onPress: () =>
-            dispatch({
-              type: gameActions.SET_STADIUM_OPTION,
-              payload: { option, value },
-            }),
-        },
-      ],
-    );
+    const s = { ...career, contracts: [], teams: career.teams.map((t) => (t.id === career.playerTeam ? { ...t, budget: SANDBOX_BUDGET } : t)), finances: [] };
+    setSandbox(s);
   };
 
-  const renderOptionRow = (optionKey, options, currentId, costFn, labelFn) => (
-    <View style={styles.optionList}>
-      {options.map((o) => {
-        const active = currentId === o.id;
-        const cost = costFn(o);
-        return (
-          <TouchableOpacity
-            key={o.id}
-            style={[styles.optionRow, active && styles.optionRowActive]}
-            onPress={() => !active && handleSetOption(optionKey, o.id, o.name, cost)}
-            activeOpacity={0.8}
-          >
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.optionName, active && { color: theme.colors.accent }]}>
-                {o.name}
-              </Text>
-              <Text style={styles.optionMeta}>{labelFn(o)}</Text>
+  const sel = selected?.kind === "plot" ? pickPlot(selected.id) : null;
+
+  return (
+    <View style={styles.container} testID="stadium-screen">
+      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+        <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()}>
+          <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
+        </TouchableOpacity>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.kicker}>{sandbox ? "SANDBOX MODE" : "THE GROUND"}</Text>
+          <Text style={styles.title} numberOfLines={1}>{stadiumDisplayName(state)}</Text>
+        </View>
+        <View style={[styles.budget, sandbox && { borderColor: theme.colors.violet, backgroundColor: theme.colors.violetSoft }]}>
+          <Text style={[styles.budgetText, sandbox && { color: theme.colors.violet }]}>{sandbox ? "∞" : formatMoney(budget)}</Text>
+        </View>
+      </View>
+
+      <ScrollView contentContainerStyle={{ paddingBottom: 30 }} nestedScrollEnabled scrollEnabled={!mapBusy}>
+        <TouchableOpacity style={styles.meter} activeOpacity={0.85} onPress={() => setPanel("Grading")} testID="promotion-meter">
+          <Text style={styles.meterLabel}>{meter.top ? "GRADING" : "PROMOTION"}</Text>
+          <View style={styles.meterBars}>
+            {Array.from({ length: 5 }).map((_, i) => (
+              <View key={i} style={[styles.meterSeg, { backgroundColor: i < meter.filled ? (meter.filled >= 4 ? theme.colors.success : meter.filled >= 2 ? theme.colors.gold : theme.colors.error) : theme.colors.surfaceTertiary }]} />
+            ))}
+          </View>
+          <Text style={styles.meterText} numberOfLines={1}>{meter.filled} of 5 · {meter.label}</Text>
+        </TouchableOpacity>
+
+        <View style={{ paddingHorizontal: 12 }}>
+          <View>
+            <GroundMap
+              stadium={state.stadium}
+              ground={state.ground}
+              teamColor={team?.teamColor}
+              teamColors={teamColors}
+              boardColors={boardColors}
+              ledBoards={boardSpaces(state.stadium).led > 0}
+              pitchCondition={state.pitch?.condition}
+              lux={getFloodlightOption(state.stadium?.floodlights).lux}
+              crowd={crowdFill}
+              night={night}
+              rot={rot}
+              plan={plan || !!placing}
+              selected={selected}
+              onPick={onPick}
+              standNames={standNames}
+              height={mapH}
+              focus={focus}
+              onGesture={setMapBusy}
+            />
+            <View style={styles.tools} pointerEvents="box-none">
+              {[
+                ["refresh", "Rotate", () => setRot((r) => (r + 1) % 4), false, "rotate"],
+                [night ? "moon" : "sunny", night ? "Night" : "Day", () => setNight((x) => !x), night, "night"],
+                ["people", "Crowd", () => setCrowd((x) => !x), crowd, "crowd"],
+                ["grid", "Plan", () => setPlan((x) => !x), plan, "plan"],
+                ["flask", "Sandbox", toggleSandbox, !!sandbox, "sandbox"],
+              ].map(([icon, label, fn, on, id]) => (
+                <TouchableOpacity key={id} style={[styles.tool, on && styles.toolOn]} onPress={fn} testID={`map-tool-${id}`}>
+                  <Ionicons name={icon} size={15} color={on ? "#04120C" : "#FFFFFF"} />
+                  <Text style={[styles.toolText, on && { color: "#04120C" }]}>{label}</Text>
+                </TouchableOpacity>
+              ))}
             </View>
-            {active ? (
-              <View style={styles.installedPill}>
-                <Ionicons name="checkmark" size={12} color={theme.colors.accent} />
-                <Text style={styles.installedText}>Installed</Text>
+            {placing && (
+              <View style={styles.placing}>
+                <Ionicons name={BUILDINGS[placing]?.icon || "hammer"} size={14} color="#04120C" />
+                <Text style={styles.placingText} numberOfLines={1}>Placing {BUILDINGS[placing]?.name}: tap an empty green plot</Text>
+                <TouchableOpacity onPress={() => setPlacing(null)}>
+                  <Ionicons name="close-circle" size={18} color="#04120C" />
+                </TouchableOpacity>
               </View>
-            ) : (
-              <Text style={styles.optionCost}>
-                {cost > 0 ? formatMoney(cost) : "Free"}
-              </Text>
             )}
+          </View>
+          {sandbox && (
+            <View style={styles.sandboxBar}>
+              <Ionicons name="flask" size={14} color={theme.colors.violet} />
+              <Text style={styles.sandboxText}>Sandbox: unlimited money and instant builders. Try anything — leave sandbox and it all goes back as it was.</Text>
+            </View>
+          )}
+        </View>
+
+        <View style={styles.statsRow}>
+          {[
+            ["Capacity", getStadiumCapacity(state.stadium).toLocaleString()],
+            ["Under cover", `${Math.round(roofCoverage(state.stadium) * 100)}%`],
+            ["Pitch", `${Math.round(state.pitch?.condition ?? 0)}`],
+            ["Jobs", `${works.length}`],
+          ].map(([l, v]) => (
+            <View key={l} style={styles.stat}>
+              <Text style={styles.statVal}>{v}</Text>
+              <Text style={styles.statLabel}>{l}</Text>
+            </View>
+          ))}
+        </View>
+
+        <View style={styles.panelTabs}>
+          {PANELS.map((p) => (
+            <TouchableOpacity key={p} style={[styles.panelTab, panel === p && styles.panelTabOn]} onPress={() => setPanel(p)} testID={`stadium-tab-${p}`}>
+              <Text style={[styles.panelTabText, panel === p && styles.panelTabTextOn]}>{p}{p === "Works" && works.length ? ` (${works.length})` : ""}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        <View style={styles.panel}>
+          {panel === "Build" && (quote && quote.kind !== "corner" ? (
+            <BuildQuote state={state} q={quote} sandbox={!!sandbox} onCancel={() => setQuote(null)} onStart={(b) => startBuild(quote, b)} />
+          ) : sel ? (
+            <PlotSheet state={state} plot={sel} sandbox={!!sandbox} dispatch={dispatch} onBuild={(type) => setQuote({ kind: "build", plotId: sel.id, type })} onUpgrade={() => setQuote({ kind: "upgrade", plotId: sel.id })} onClose={() => setSelected(null)} />
+          ) : (
+            <Catalogue state={state} placing={placing} onPlace={(t) => { setPlacing(t); setPlan(true); }} />
+          ))}
+          {panel === "Stands" && (
+            <StandsPanel
+              state={state}
+              sandbox={!!sandbox}
+              dispatch={dispatch}
+              selectedCorner={selected?.kind === "corner" ? selected.id : null}
+              quote={quote?.kind === "corner" ? quote : null}
+              onCornerQuote={(ck) => setQuote({ kind: "corner", corner: ck })}
+              onCancelQuote={() => setQuote(null)}
+              onStartCorner={(b) => startBuild(quote, b)}
+              onEdit={(k) => { setSelected({ kind: "stand", id: k }); setEditor(k); }}
+              standNames={standNames}
+            />
+          )}
+          {panel === "Works" && <WorksPanel state={state} dispatch={dispatch} />}
+          {panel === "Grading" && <GradingPanel state={state} />}
+          {panel === "Pitch" && <PitchPanel state={state} dispatch={dispatch} width={Math.min(winW, 820) - 56} />}
+        </View>
+      </ScrollView>
+
+      {editor && (
+        <StandEditor
+          visible={!!editor}
+          standKey={editor}
+          state={state}
+          sandbox={!!sandbox}
+          teamColors={teamColors}
+          standName={standNames[editor]}
+          onClose={() => setEditor(null)}
+          onRepaint={(key, draft) => {
+            dispatch({ type: "APPLY_STAND_DRAFT", payload: { stand: key, draft } });
+            setEditor(null);
+          }}
+          onBuild={(key, draft, builder) => {
+            if (sandbox) dispatch({ type: "APPLY_STAND_DRAFT", payload: { stand: key, draft } });
+            else dispatch({ type: "START_STAND_JOB", payload: { stand: key, draft, builder } });
+            setEditor(null);
+            if (!sandbox) setPanel("Works");
+          }}
+        />
+      )}
+    </View>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Build
+// ─────────────────────────────────────────────────────────────────────────────
+
+function Catalogue({ state, placing, onPlace }) {
+  const [cat, setCat] = useState("Matchday");
+  const types = Object.entries(BUILDINGS).filter(([, d]) => (d.category || "Football") === cat);
+  const free = (state.ground?.plots || []).filter((p) => p.owned && !p.building).length;
+  return (
+    <View>
+      <Text style={styles.lead}>Tap any plot on the map. Green plots are yours and empty ({free}); the houses round the edge can be bought out (turn on Plan to see prices).</Text>
+      <View style={styles.chips}>
+        {BUILDING_CATEGORIES.map((c) => (
+          <TouchableOpacity key={c} style={[styles.chip, cat === c && styles.chipOn]} onPress={() => setCat(c)}>
+            <Text style={[styles.chipText, cat === c && styles.chipTextOn]}>{c}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+      {types.map(([type, d]) => {
+        const have = countOf(state.ground, type);
+        const max = d.maxCount || 1;
+        const full = have >= max;
+        return (
+          <TouchableOpacity key={type} style={[styles.card, placing === type && styles.cardOn, full && { opacity: 0.55 }]} disabled={full} onPress={() => onPlace(type)} testID={`build-${type}`}>
+            <View style={[styles.iconWrap, { backgroundColor: theme.alpha(d.color || "#888", 0.18) }]}>
+              <Ionicons name={d.icon || "cube"} size={18} color={d.color || "#888"} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.cardTitle}>{d.name} <Text style={styles.muted}>{have}/{max}</Text></Text>
+              <Text style={styles.cardDesc}>{d.desc}</Text>
+              <Text style={styles.cardMeta}>{d.describe(1)} · upkeep {formatMoney(upkeepOf(type, 1))}/wk · ~{buildWeeksFor(type, 1) + 1} wks</Text>
+            </View>
+            <Text style={styles.cardCost}>{full ? "Built" : formatMoney(buildCost(type))}</Text>
           </TouchableOpacity>
         );
       })}
     </View>
   );
+}
 
+function BuildQuote({ state, q, sandbox, onCancel, onStart }) {
+  const p = state.ground.plots.find((x) => x.id === q.plotId);
+  const type = q.kind === "build" ? q.type : p?.building?.type;
+  const level = q.kind === "build" ? 1 : (p?.building?.level || 0) + 1;
+  const cost = q.kind === "build" ? buildCost(type) : upgradeCost(type, p?.building?.level || 0);
+  const weeks = buildWeeksFor(type, level) + 1;
   return (
-    <View style={styles.container}>
-      <View style={styles.header}>
-        <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()}>
-          <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Stadium</Text>
-        <View style={{ width: 40 }} />
-      </View>
+    <View>
+      <Text style={styles.h}>{q.kind === "build" ? `Build: ${BUILDINGS[type]?.name}` : `Upgrade to ${buildingName(type, level)} (level ${level})`}</Text>
+      <Text style={styles.lead}>{BUILDINGS[type]?.describe(level)} · upkeep {formatMoney(upkeepOf(type, level))}/wk</Text>
+      <QuotePicker state={state} job={{ cost, weeks }} sandbox={sandbox} onCancel={onCancel} onStart={onStart} />
+    </View>
+  );
+}
 
-      <View style={styles.tabBar}>
-        {TABS.map((t) => (
-          <TouchableOpacity
-            key={t}
-            testID={`stadium-tab-${t}`}
-            style={[styles.tab, tab === t && styles.tabActive]}
-            onPress={() => setTab(t)}
-          >
-            <Text style={[styles.tabText, tab === t && styles.tabTextActive]}>{t}</Text>
+function PlotSheet({ state, plot, sandbox, dispatch, onBuild, onUpgrade, onClose }) {
+  const b = plot.building;
+  const budget = state.teams.find((t) => t.id === state.playerTeam)?.budget || 0;
+  const head = (
+    <View style={styles.sheetHead}>
+      <Text style={styles.h}>{b ? buildingName(b.type, Math.max(1, b.level)) : plot.owned ? "Empty plot" : "Houses"}</Text>
+      <TouchableOpacity onPress={onClose}><Ionicons name="close" size={18} color={theme.colors.textTertiary} /></TouchableOpacity>
+    </View>
+  );
+  if (!plot.owned) {
+    return (
+      <View>
+        {head}
+        <Text style={styles.lead}>Terraced houses on the edge of the ground. Buy the owners out and the plot is yours to build on.</Text>
+        <TouchableOpacity style={[styles.go, budget < plot.price && styles.goOff]} disabled={budget < plot.price} onPress={() => dispatch({ type: "BUY_PLOT", payload: { plotId: plot.id } })} testID="buy-plot">
+          <Ionicons name="home" size={15} color="#04120C" />
+          <Text style={styles.goText}>Buy the houses · {formatMoney(plot.price)}</Text>
+        </TouchableOpacity>
+        {budget < plot.price && <Text style={styles.err}>{formatMoney(plot.price - budget)} short</Text>}
+      </View>
+    );
+  }
+  if (!b) {
+    const options = Object.entries(BUILDINGS).filter(([t]) => !canBuild(state.ground, plot.id, t));
+    return (
+      <View>
+        {head}
+        <Text style={styles.lead}>What should go here? Every job goes to a builder for quotes.</Text>
+        {options.map(([t, d]) => (
+          <TouchableOpacity key={t} style={styles.rowItem} onPress={() => onBuild(t)} testID={`plot-build-${t}`}>
+            <Ionicons name={d.icon || "cube"} size={16} color={d.color || "#888"} />
+            <Text style={styles.rowText}>{d.name}</Text>
+            <Text style={styles.rowCost}>{formatMoney(buildCost(t))}</Text>
+            <Ionicons name="chevron-forward" size={14} color={theme.colors.textTertiary} />
           </TouchableOpacity>
         ))}
       </View>
+    );
+  }
+  const def = BUILDINGS[b.type];
+  const nextCost = upgradeCost(b.type, b.level);
+  const job = jobOn(state, { plotId: plot.id });
+  return (
+    <View>
+      {head}
+      <Text style={styles.lead}>{def.desc}</Text>
+      <View style={styles.kv}>
+        <Text style={styles.kvK}>Level</Text>
+        <Text style={styles.kvV}>{b.level} of {def.maxLevel}</Text>
+      </View>
+      {b.level > 0 && (
+        <View style={styles.kv}>
+          <Text style={styles.kvK}>Now</Text>
+          <Text style={styles.kvV}>{def.describe(b.level)}</Text>
+        </View>
+      )}
+      <View style={styles.kv}>
+        <Text style={styles.kvK}>Upkeep</Text>
+        <Text style={styles.kvV}>{formatMoney(upkeepOf(b.type, Math.max(1, b.level)))}/wk</Text>
+      </View>
+      {b.work ? (
+        <View style={styles.workBox}>
+          <Ionicons name="construct" size={14} color={theme.colors.warning} />
+          <Text style={styles.workText}>{job ? `${job.builderName}: ${stageOf(job.progress)}, ${Math.round(job.progress * 100)}% built, ~${weeksLeft(job)} wks to go${job.status === "stalled" ? " — stopped, a payment is due" : ""}` : `Being built: ${b.work.weeksLeft} wk${b.work.weeksLeft > 1 ? "s" : ""} to go`}</Text>
+        </View>
+      ) : Number.isFinite(nextCost) ? (
+        <>
+          <View style={styles.kv}>
+            <Text style={styles.kvK}>Next</Text>
+            <Text style={styles.kvV}>{buildingName(b.type, b.level + 1)}: {def.describe(b.level + 1)}</Text>
+          </View>
+          <TouchableOpacity style={styles.go} onPress={onUpgrade} testID="plot-upgrade">
+            <Ionicons name="arrow-up-circle" size={15} color="#04120C" />
+            <Text style={styles.goText}>Get quotes to upgrade · {formatMoney(nextCost)}</Text>
+          </TouchableOpacity>
+        </>
+      ) : (
+        <Text style={styles.muted}>Fully upgraded.</Text>
+      )}
+      {!b.work && (
+        <TouchableOpacity
+          style={styles.danger}
+          onPress={() => Alert.alert(`Knock down ${def.name}?`, "You'll get a quarter of the build cost back for the materials.", [{ text: "Cancel", style: "cancel" }, { text: "Knock it down", style: "destructive", onPress: () => dispatch({ type: "DEMOLISH_BUILDING", payload: { plotId: plot.id } }) }])}
+        >
+          <Text style={styles.dangerText}>Knock down</Text>
+        </TouchableOpacity>
+      )}
+    </View>
+  );
+}
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {tab === "Overview" && (
-          <>
-            <GroundsView facilities={facilities} stadium={stadium} teamColor={stadium?.primaryColor} width={Math.min(winW, 820) - 32} onPressBuilding={(key) => { if (key === "stadium") setTab("Stands"); else navigation.navigate("Facilities"); }} />
+// ─────────────────────────────────────────────────────────────────────────────
+// Stands, corners and stadium-wide options
+// ─────────────────────────────────────────────────────────────────────────────
 
-            <LinearGradient
-              colors={theme.gradients.hero}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.heroCard}
-            >
-              <View style={styles.heroRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.heroLabel}>CAPACITY</Text>
-                  <Text style={styles.heroValue}>{capacity.toLocaleString()}</Text>
-                </View>
-                <View style={{ alignItems: "flex-end" }}>
-                  <Text style={styles.heroLabel}>REVENUE MULT</Text>
-                  <Text style={[styles.heroValue, { color: theme.colors.accent }]}>
-                    ×{revenueMult.toFixed(2)}
-                  </Text>
-                </View>
+function StandsPanel({ state, sandbox, dispatch, selectedCorner, quote, onCornerQuote, onCancelQuote, onStartCorner, onEdit, standNames }) {
+  const [name, setName] = useState(state.stadium?.name || "");
+  const budget = state.teams.find((t) => t.id === state.playerTeam)?.budget || 0;
+  const option = (key, list, label, costOf, meta) => (
+    <View>
+      <Text style={styles.label}>{label}</Text>
+      {list.map((o) => {
+        const on = state.stadium?.[key] === o.id;
+        const c = costOf(o);
+        return (
+          <TouchableOpacity
+            key={o.id}
+            style={[styles.rowItem, on && styles.rowItemOn]}
+            disabled={on || budget < c}
+            onPress={() => Alert.alert(`${label}: ${o.name}?`, c ? `Cost ${formatMoney(c)}` : "No cost.", [{ text: "Cancel", style: "cancel" }, { text: "Confirm", onPress: () => dispatch({ type: "SET_STADIUM_OPTION", payload: { option: key, value: o.id } }) }])}
+          >
+            <Text style={[styles.rowText, on && { color: theme.colors.accent }]}>{o.name}</Text>
+            <Text style={styles.rowMeta}>{meta(o)}</Text>
+            <Text style={styles.rowCost}>{on ? "In place" : c ? formatMoney(c) : "Free"}</Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+  if (quote) {
+    const on = !state.stadium.corners?.[quote.corner];
+    return (
+      <View>
+        <Text style={styles.h}>{CORNER_NAMES[quote.corner]}: {on ? "fill it in" : "clear it"}</Text>
+        <Text style={styles.lead}>{on ? `About ${cornerSeats(state.stadium, quote.corner).toLocaleString()} more places joining ${CORNER_STANDS[quote.corner].map((k) => STAND_DEFS[k].name).join(" and ")}.` : "Take the corner back down to open ground."}</Text>
+        <QuotePicker state={state} job={{ cost: on ? cornerCost(state.stadium, quote.corner) : 200_000, weeks: on ? 8 : 2 }} sandbox={sandbox} onCancel={onCancelQuote} onStart={onStartCorner} />
+      </View>
+    );
+  }
+  return (
+    <View>
+      <Text style={styles.lead}>Tap a stand on the map (or below) to redesign it: type, tiers, rows, roof, seats and extras.</Text>
+      {STAND_KEYS.map((k) => {
+        const st = normalizeStand(state.stadium?.stands?.[k]);
+        const job = jobOn(state, { standKey: k });
+        return (
+          <TouchableOpacity key={k} style={styles.card} onPress={() => onEdit(k)} testID={`stand-${k}`}>
+            <View style={[styles.swatchBig, { backgroundColor: st.seatColor }]}>
+              <View style={[styles.swatchHalf, { backgroundColor: st.seatColor2 }]} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.cardTitle}>{standNames?.[k] || STAND_DEFS[k].name}</Text>
+              <Text style={styles.cardDesc}>
+                {(st.seats || 0).toLocaleString()} places · {getStandType(st.type).name} · {st.tiers} tier{st.tiers > 1 ? "s" : ""} · {st.roof === "none" ? "open" : `${getRoof(st.roof).name.toLowerCase()} (${getRoofStyle(st.roofStyle).name.toLowerCase()})`}
+              </Text>
+              {job && <Text style={[styles.cardMeta, { color: theme.colors.warning }]}>{job.builderName} on site · {Math.round(job.progress * 100)}% · {st.works?.closed ? `${Math.round(st.works.closed * 100)}% closed` : "open"}</Text>}
+            </View>
+            <Ionicons name="create-outline" size={18} color={theme.colors.textTertiary} />
+          </TouchableOpacity>
+        );
+      })}
+      <Text style={styles.label}>Corners</Text>
+      {CORNER_KEYS.map((ck) => {
+        const on = !!state.stadium?.corners?.[ck];
+        const job = jobOn(state, { corner: ck });
+        return (
+          <View key={ck} style={[styles.rowItem, selectedCorner === ck && styles.rowItemOn]}>
+            <Ionicons name={on ? "square" : "square-outline"} size={16} color={on ? theme.colors.accent : theme.colors.textTertiary} />
+            <Text style={styles.rowText}>{CORNER_NAMES[ck]}</Text>
+            <Text style={styles.rowMeta}>{on ? `${cornerSeats(state.stadium, ck).toLocaleString()} places` : job ? "Being built" : "Open"}</Text>
+            <TouchableOpacity disabled={!!job} style={[styles.smallBtn, job && { opacity: 0.4 }]} onPress={() => onCornerQuote(ck)}>
+              <Text style={styles.smallBtnText}>{on ? "Clear" : `Fill ${formatMoney(cornerCost(state.stadium, ck))}`}</Text>
+            </TouchableOpacity>
+          </View>
+        );
+      })}
+      {option("floodlights", FLOODLIGHT_OPTIONS, "Floodlights", (o) => o.cost, (o) => `${o.lux.toLocaleString()} lux${o.lux >= 1600 ? " · 4 pylons" : " · 2 pylons"}`)}
+      {option("seatTier", SEAT_TIERS, "Seat comfort", (o) => getStadiumCapacity(state.stadium) * o.costPerSeat, (o) => `Comfort ${o.comfort}/4`)}
+      <Text style={styles.label}>Stadium name</Text>
+      <View style={styles.nameRow}>
+        <TextInput value={name} onChangeText={setName} placeholder={stadiumDisplayName(state)} placeholderTextColor={theme.colors.textMuted} style={styles.input} maxLength={40} />
+        <TouchableOpacity style={styles.smallBtn} onPress={() => dispatch({ type: "SET_STADIUM_NAME", payload: { name } })}>
+          <Text style={styles.smallBtnText}>Save</Text>
+        </TouchableOpacity>
+      </View>
+      {(state.sponsors || []).some((s) => s.slot === "stadiumNaming") && <Text style={styles.muted}>A naming-rights sponsor's name is shown while their deal runs.</Text>}
+    </View>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Works, grading, pitch
+// ─────────────────────────────────────────────────────────────────────────────
+
+function WorksPanel({ state, dispatch }) {
+  // Only work still going (or stopped for money) is listed; finished, called-off
+  // and abandoned jobs drop off — the mailbox and finance ledger keep the record.
+  const list = (state.contracts || []).filter((c) => c.status === "active" || c.status === "stalled").reverse();
+  if (!list.length) return <Text style={styles.lead}>No building work on. Every job you start goes to a builder: deposit now, the rest at "frame up" and on completion.</Text>;
+  return (
+    <View>
+      {list.map((c) => {
+        const live = c.status === "active" || c.status === "stalled";
+        const paid = PAYMENT_PLAN.reduce((s, p, i) => s + (c.paid[i] ? Math.round(c.price * p.pct) : 0), 0);
+        return (
+          <View key={c.id} style={styles.card}>
+            <View style={{ flex: 1 }}>
+              <View style={styles.sheetHead}>
+                <Text style={styles.cardTitle}>{c.label}</Text>
+                <Text style={[styles.badge, { color: c.status === "stalled" ? theme.colors.error : c.status === "done" ? theme.colors.success : c.status === "active" ? theme.colors.sky : theme.colors.textTertiary }]}>
+                  {c.status === "stalled" ? "WORK STOPPED" : c.status.toUpperCase()}
+                </Text>
               </View>
-              <View style={styles.heroDivider} />
-              <View style={styles.heroRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.heroLabel}>BUDGET</Text>
-                  <Text style={styles.heroSub}>{formatMoney(playerTeam?.budget || 0)}</Text>
-                </View>
-                <View style={{ alignItems: "flex-end" }}>
-                  <Text style={styles.heroLabel}>SEATS</Text>
-                  <Text style={styles.heroSub}>{seatTier.name}</Text>
-                </View>
+              <Text style={styles.cardDesc}>{c.builderName} · {formatMoney(c.price)} · paid {formatMoney(paid)}</Text>
+              <View style={styles.progress}>
+                <View style={[styles.progressFill, { width: `${Math.round(c.progress * 100)}%`, backgroundColor: c.status === "stalled" ? theme.colors.error : theme.colors.accent }]} />
               </View>
-            </LinearGradient>
-
-            <View style={styles.summaryGrid}>
-              {[
-                { label: "Roof", value: roof.name, icon: "home", color: "#4DA3FF" },
-                { label: "Floodlights", value: flood.name, icon: "flash", color: "#FFC94A" },
-                { label: "Pitch", value: pitch.name, icon: "leaf", color: "#00E08A" },
-                { label: "Pattern", value: stadium?.pattern || "solid", icon: "color-palette", color: "#A78BFA" },
-              ].map((s) => (
-                <View key={s.label} style={styles.summaryCard}>
-                  <Ionicons name={s.icon} size={16} color={s.color} />
-                  <Text style={styles.summaryLabel}>{s.label}</Text>
-                  <Text style={styles.summaryValue} numberOfLines={1}>
-                    {s.value}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          </>
-        )}
-
-        {tab === "Stands" && (
-          <>
-            <Text style={styles.sectionLabel}>Expand each stand to grow capacity</Text>
-            {Object.entries(STADIUM_STANDS).map(([key, def]) => {
-              const stand = stadium?.stands?.[key] || { level: 1, seats: 6000 };
-              const cost = getStandUpgradeCost(key, stand.level);
-              const maxed = stand.level >= 10;
-              return (
-                <View key={key} style={styles.card}>
-                  <View style={styles.cardTop}>
-                    <View style={[styles.iconWrap, { backgroundColor: theme.alpha("#4DA3FF", 0.16) }]}>
-                      <Ionicons name={def.icon} size={18} color="#4DA3FF" />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.cardTitle}>{def.name}</Text>
-                      <Text style={styles.cardDesc}>
-                        {stand.seats.toLocaleString()} seats · Level {stand.level}
-                      </Text>
-                    </View>
-                    <TouchableOpacity
-                      style={[styles.upgradeBtn, maxed && styles.upgradeBtnMaxed]}
-                      onPress={() => handleUpgradeStand(key)}
-                      disabled={maxed}
-                    >
-                      <Text style={[styles.upgradeBtnText, maxed && { color: theme.colors.textTertiary }]}>
-                        {maxed ? "MAX" : formatMoney(cost)}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                  <View style={styles.pips}>
-                    {Array.from({ length: 10 }).map((_, i) => (
-                      <View
-                        key={i}
-                        style={[
-                          styles.pip,
-                          {
-                            backgroundColor:
-                              i < stand.level ? "#4DA3FF" : theme.colors.surfaceTertiary,
-                          },
-                        ]}
-                      />
-                    ))}
-                  </View>
-                </View>
-              );
-            })}
-          </>
-        )}
-
-        {tab === "Upgrades" && (
-          <>
-            <Text style={styles.sectionLabel}>Seating</Text>
-            {renderOptionRow(
-              "seatTier",
-              SEAT_TIERS,
-              stadium?.seatTier,
-              (o) => capacity * o.costPerSeat,
-              (o) => `Comfort ${o.comfort}/4 · ${formatMoney(o.costPerSeat)}/seat`,
-            )}
-
-            <Text style={styles.sectionLabel}>Roof</Text>
-            {renderOptionRow(
-              "roof",
-              ROOF_OPTIONS,
-              stadium?.roof,
-              (o) => o.cost,
-              (o) => `Weather protection ${o.weatherProtection}/3`,
-            )}
-
-            <Text style={styles.sectionLabel}>Floodlights</Text>
-            {renderOptionRow(
-              "floodlights",
-              FLOODLIGHT_OPTIONS,
-              stadium?.floodlights,
-              (o) => o.cost,
-              (o) => `${o.lux.toLocaleString()} lux`,
-            )}
-
-            <Text style={styles.sectionLabel}>Pitch</Text>
-            {renderOptionRow(
-              "pitch",
-              PITCH_OPTIONS,
-              stadium?.pitch,
-              (o) => o.cost,
-              (o) => `Quality ${o.quality}/4`,
-            )}
-          </>
-        )}
-
-        {tab === "Tickets" && <TicketingPanel />}
-
-        {tab === "Branding" && (
-          <>
-            <Text style={styles.sectionLabel}>Primary Colour</Text>
-            <View style={styles.colorGrid}>
-              {COLOR_PRESETS.map((c) => (
+              <Text style={styles.cardMeta}>
+                {live ? `${stageOf(c.progress)} · ${Math.round(c.progress * 100)}% built · about ${weeksLeft(c)} weeks to go` : c.status === "done" ? "Finished" : c.status === "abandoned" ? "The crew left — job off" : "Called off"}
+                {c.status === "stalled" ? ` · ${formatMoney(c.owed)} due — taken as soon as the bank can cover it (${c.stalledWeeks} wk${c.stalledWeeks > 1 ? "s" : ""} waiting)` : ""}
+              </Text>
+              {live && (
                 <TouchableOpacity
-                  key={`p-${c}`}
-                  style={[
-                    styles.swatch,
-                    { backgroundColor: c },
-                    stadium?.primaryColor === c && styles.swatchActive,
-                  ]}
-                  onPress={() =>
-                    dispatch({
-                      type: gameActions.SET_STADIUM_COSMETIC,
-                      payload: { primaryColor: c },
-                    })
-                  }
-                />
-              ))}
-            </View>
-
-            <Text style={styles.sectionLabel}>Seat Colour</Text>
-            <View style={styles.colorGrid}>
-              {COLOR_PRESETS.map((c) => (
-                <TouchableOpacity
-                  key={`s-${c}`}
-                  style={[
-                    styles.swatch,
-                    { backgroundColor: c },
-                    stadium?.seatColor === c && styles.swatchActive,
-                  ]}
-                  onPress={() =>
-                    dispatch({
-                      type: gameActions.SET_STADIUM_COSMETIC,
-                      payload: { seatColor: c },
-                    })
-                  }
-                />
-              ))}
-            </View>
-
-            <Text style={styles.sectionLabel}>Seat Pattern</Text>
-            <View style={styles.patternRow}>
-              {STADIUM_PATTERNS.map((p) => (
-                <TouchableOpacity
-                  key={p.id}
-                  style={[
-                    styles.patternChip,
-                    stadium?.pattern === p.id && styles.patternChipActive,
-                  ]}
-                  onPress={() =>
-                    dispatch({
-                      type: gameActions.SET_STADIUM_COSMETIC,
-                      payload: { pattern: p.id },
-                    })
-                  }
+                  style={[styles.danger, { marginTop: 8 }]}
+                  onPress={() => Alert.alert(`Call off ${c.label.toLowerCase()}?`, "What you've paid so far is gone, and anything half-built comes down.", [{ text: "Keep going", style: "cancel" }, { text: "Call it off", style: "destructive", onPress: () => dispatch({ type: "CANCEL_CONTRACT", payload: { id: c.id } }) }])}
                 >
-                  <Text
-                    style={[
-                      styles.patternText,
-                      stadium?.pattern === p.id && { color: theme.colors.accent },
-                    ]}
-                  >
-                    {p.name}
-                  </Text>
+                  <Text style={styles.dangerText}>Call it off</Text>
                 </TouchableOpacity>
-              ))}
+              )}
             </View>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
 
-            <View style={styles.previewCard}>
-              <Text style={styles.previewLabel}>PREVIEW</Text>
-              <View style={styles.previewRow}>
-                {Array.from({ length: 12 }).map((_, i) => {
-                  const pattern = stadium?.pattern || "solid";
-                  let color = stadium?.seatColor || "#8E8E93";
-                  if (pattern === "stripes" && i % 2 === 0) color = stadium?.primaryColor;
-                  if (pattern === "halves" && i >= 6) color = stadium?.primaryColor;
-                  if (pattern === "sash" && (i === 4 || i === 5 || i === 6)) color = stadium?.primaryColor;
-                  if (pattern === "hoops" && i % 3 === 0) color = stadium?.primaryColor;
-                  return (
-                    <View key={i} style={[styles.previewSeat, { backgroundColor: color }]} />
-                  );
-                })}
-              </View>
+function GradingPanel({ state }) {
+  const g = useMemo(() => gradingStatus(state), [state]);
+  const stats = g.stats;
+  const block = (title, gs) => (
+    <View style={styles.card}>
+      <View style={{ flex: 1 }}>
+        <View style={styles.sheetHead}>
+          <Text style={styles.cardTitle}>{title}</Text>
+          <Text style={[styles.badge, { color: gs.ok ? theme.colors.success : theme.colors.error }]}>{gs.ok ? "WOULD PASS" : `${gs.short} SHORT`}</Text>
+        </View>
+        {gs.checks.map((c) => (
+          <View key={c.key} style={styles.checkRow}>
+            <Ionicons name={c.ok ? "checkmark-circle" : "close-circle"} size={14} color={c.ok ? theme.colors.success : theme.colors.error} />
+            <Text style={styles.checkLabel}>{c.label}</Text>
+            <Text style={[styles.checkVal, !c.ok && { color: theme.colors.error }]}>
+              {c.kind === "number" ? `${Math.round(c.have).toLocaleString()} / ${Math.round(c.need).toLocaleString()}` : `${c.have}${c.ok ? "" : ` → ${c.need}`}`}
+            </Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+  return (
+    <View>
+      <Text style={styles.lead}>
+        The inspector comes in week {g.inspectionWeek}. Building work due to finish by the end of the season counts.
+        {g.result ? ` This season: ${g.result.passedUp === false ? "the ground FAILED for promotion" : g.result.passedUp ? "the ground PASSED for promotion" : "inspected"}${g.result.passedStay === false ? ", and fell short of this league's own grading" : ""}.` : ""}
+      </Text>
+      {g.up && block(`To go up to ${g.up.name}`, g.up)}
+      {block(`To stay in ${g.stay.name}`, g.stay)}
+      <Text style={styles.label}>Every level</Text>
+      {[3, 2, 1].map((lv) => {
+        const checks = gradingChecks(stats, lv);
+        const short = checks.filter((c) => !c.ok).length;
+        return (
+          <View key={lv} style={styles.rowItem}>
+            <Ionicons name={short ? "ellipse-outline" : "checkmark-circle"} size={15} color={short ? theme.colors.textTertiary : theme.colors.success} />
+            <Text style={styles.rowText}>{lv === 1 ? "Top flight" : lv === 2 ? "Second tier" : "Third tier"}</Text>
+            <Text style={styles.rowMeta}>{GRADING[lv].capacity.toLocaleString()} capacity{GRADING[lv].allSeater ? " · all-seater" : ""}</Text>
+            <Text style={[styles.rowCost, { color: short ? theme.colors.warning : theme.colors.success }]}>{short ? `${short} short` : "Met"}</Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+function PitchPanel({ state, dispatch, width }) {
+  const c = state.pitch?.condition ?? 60;
+  const lab = pitchLabel(c);
+  const m = pitchModel(state);
+  const budget = state.teams.find((t) => t.id === state.playerTeam)?.budget || 0;
+  const hist = (state.pitch?.history || []).filter((h) => h.season === state.currentSeason).map((h) => ({ label: `W${h.week}`, value: h.c }));
+  return (
+    <View>
+      <View style={styles.pitchHead}>
+        <Text style={[styles.pitchBig, { color: lab.color }]}>{Math.round(c)}</Text>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.cardTitle, { color: lab.color }]}>{lab.label}</Text>
+          <Text style={styles.cardDesc}>{groundsmanSentence(state)}</Text>
+        </View>
+      </View>
+      <Text style={styles.muted}>A better pitch makes home games count for more; a poor one levels things out and turns ankles. Matches, rain and events wear it down. Set the pitch budget in the Club Office.</Text>
+      {hist.length > 1 && <LineChart points={hist} width={width} height={140} min={100} max={0} ticks={[25, 50, 75, 100]} color={lab.color} />}
+      <Text style={styles.label}>Kit (raises the best it can be: {m.ceiling})</Text>
+      {PITCH_KIT.map((k) => {
+        const own = !!state.pitch?.kit?.[k.id];
+        const price = kitPrice(state, k.id);
+        return (
+          <View key={k.id} style={styles.rowItem}>
+            <Ionicons name={k.icon} size={15} color={own ? theme.colors.success : theme.colors.textSecondary} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.rowText}>{k.name}</Text>
+              <Text style={styles.rowMeta}>{k.desc}</Text>
             </View>
-          </>
-        )}
-
-        <View style={{ height: 40 }} />
-      </ScrollView>
+            {own ? <Text style={[styles.rowCost, { color: theme.colors.success }]}>Owned</Text> : (
+              <TouchableOpacity style={[styles.smallBtn, budget < price && { opacity: 0.4 }]} disabled={budget < price} onPress={() => dispatch({ type: "BUY_PITCH_KIT", payload: { kit: k.id } })}>
+                <Text style={styles.smallBtnText}>{formatMoney(price)}</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        );
+      })}
+      <Text style={styles.label}>Surface</Text>
+      {PITCH_OPTIONS.map((o) => {
+        const on = (state.stadium?.pitch || "natural") === o.id;
+        return (
+          <TouchableOpacity key={o.id} style={[styles.rowItem, on && styles.rowItemOn]} disabled={on || budget < o.cost} onPress={() => Alert.alert(`Relay the pitch as ${o.name}?`, o.cost ? `Cost ${formatMoney(o.cost)}` : "No cost.", [{ text: "Cancel", style: "cancel" }, { text: "Relay it", onPress: () => dispatch({ type: "SET_STADIUM_OPTION", payload: { option: "pitch", value: o.id } }) }])}>
+            <Text style={[styles.rowText, on && { color: theme.colors.accent }]}>{o.name}</Text>
+            <Text style={styles.rowMeta}>Quality {o.quality}/4</Text>
+            <Text style={styles.rowCost}>{on ? "Laid" : o.cost ? formatMoney(o.cost) : "Free"}</Text>
+          </TouchableOpacity>
+        );
+      })}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.colors.primary },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingTop: 56,
-    paddingBottom: 14,
-    paddingHorizontal: 16,
-    backgroundColor: theme.colors.secondary,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: theme.colors.cardBorder,
-  },
-  iconBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: theme.colors.surfaceSecondary,
-  },
-  headerTitle: {
-    fontSize: 19,
-    fontWeight: "800",
-    color: theme.colors.textPrimary,
-    letterSpacing: -0.3,
-  },
-  tabBar: { flexDirection: "row", paddingHorizontal: 16, paddingTop: 12, gap: 6 },
-  tab: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: theme.borderRadius.pill,
-    backgroundColor: theme.colors.surfaceSecondary,
-    alignItems: "center",
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: theme.colors.cardBorder,
-  },
-  tabActive: { backgroundColor: theme.colors.accentSoft, borderColor: theme.colors.accent },
-  tabText: { fontSize: 11, fontWeight: "700", color: theme.colors.textSecondary },
-  tabTextActive: { color: theme.colors.accent },
-  content: { padding: 16 },
-  heroCard: {
-    borderRadius: theme.borderRadius.lg,
-    padding: 16,
-    marginTop: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: theme.colors.borderStrong,
-  },
-  heroRow: { flexDirection: "row", alignItems: "center" },
-  heroLabel: {
-    fontSize: 9,
-    fontWeight: "800",
-    letterSpacing: 1.1,
-    color: theme.colors.textTertiary,
-  },
-  heroValue: {
-    fontSize: 24,
-    fontWeight: "900",
-    color: theme.colors.textPrimary,
-    letterSpacing: -0.6,
-    marginTop: 2,
-  },
-  heroSub: { fontSize: 13, fontWeight: "700", color: theme.colors.textSecondary, marginTop: 3 },
-  heroDivider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: theme.colors.borderStrong,
-    marginVertical: 12,
-  },
-  summaryGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 12 },
-  summaryCard: {
-    width: "48%",
-    backgroundColor: theme.colors.cardBackground,
-    borderRadius: theme.borderRadius.sm,
-    padding: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: theme.colors.cardBorder,
-    gap: 4,
-  },
-  summaryLabel: {
-    fontSize: 9,
-    fontWeight: "800",
-    letterSpacing: 0.8,
-    color: theme.colors.textTertiary,
-    textTransform: "uppercase",
-  },
-  summaryValue: { fontSize: 12, fontWeight: "700", color: theme.colors.textPrimary },
-  sectionLabel: {
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 1.1,
-    color: theme.colors.textTertiary,
-    textTransform: "uppercase",
-    marginTop: 18,
-    marginBottom: 8,
-  },
-  card: {
-    backgroundColor: theme.colors.cardBackground,
-    borderRadius: theme.borderRadius.md,
-    padding: 14,
-    marginBottom: 8,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: theme.colors.cardBorder,
-  },
-  cardTop: { flexDirection: "row", alignItems: "center", gap: 12 },
-  iconWrap: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  cardTitle: { fontSize: 14, fontWeight: "700", color: theme.colors.textPrimary },
-  cardDesc: { fontSize: 11, color: theme.colors.textTertiary, marginTop: 2 },
-  upgradeBtn: {
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: theme.borderRadius.pill,
-    backgroundColor: theme.colors.accent,
-  },
-  upgradeBtnMaxed: { backgroundColor: theme.colors.surfaceSecondary },
-  upgradeBtnText: { fontSize: 11, fontWeight: "800", color: "#04120C" },
-  pips: { flexDirection: "row", gap: 3, marginTop: 12 },
-  pip: { flex: 1, height: 4, borderRadius: 2 },
-  optionList: { gap: 6 },
-  optionRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: theme.colors.cardBackground,
-    borderRadius: theme.borderRadius.sm,
-    padding: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: theme.colors.cardBorder,
-  },
-  optionRowActive: {
-    borderColor: theme.colors.accent,
-    backgroundColor: theme.colors.accentSoft,
-  },
-  optionName: { fontSize: 13, fontWeight: "700", color: theme.colors.textPrimary },
-  optionMeta: { fontSize: 10, color: theme.colors.textTertiary, marginTop: 2 },
-  optionCost: { fontSize: 12, fontWeight: "800", color: theme.colors.textSecondary },
-  installedPill: { flexDirection: "row", alignItems: "center", gap: 3 },
-  installedText: { fontSize: 10, fontWeight: "800", color: theme.colors.accent },
-  colorGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-  swatch: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    borderWidth: 3,
-    borderColor: "transparent",
-  },
-  swatchActive: { borderColor: "#FFFFFF" },
-  patternRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  patternChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: theme.borderRadius.pill,
-    backgroundColor: theme.colors.surfaceSecondary,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: theme.colors.cardBorder,
-  },
-  patternChipActive: {
-    backgroundColor: theme.colors.accentSoft,
-    borderColor: theme.colors.accent,
-  },
-  patternText: { fontSize: 11, fontWeight: "700", color: theme.colors.textSecondary },
-  previewCard: {
-    marginTop: 18,
-    backgroundColor: theme.colors.cardBackground,
-    borderRadius: theme.borderRadius.md,
-    padding: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: theme.colors.cardBorder,
-  },
-  previewLabel: {
-    fontSize: 9,
-    fontWeight: "800",
-    letterSpacing: 1.1,
-    color: theme.colors.textTertiary,
-    marginBottom: 10,
-  },
-  previewRow: { flexDirection: "row", gap: 4 },
-  previewSeat: { flex: 1, height: 26, borderRadius: 3 },
+  header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingBottom: 10, backgroundColor: theme.colors.secondary, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder },
+  iconBtn: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
+  kicker: { fontSize: 9, fontWeight: "900", letterSpacing: 1.2, color: theme.colors.textTertiary },
+  title: { fontSize: 18, fontWeight: "900", color: theme.colors.textPrimary },
+  budget: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: theme.colors.accentSoft, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.accent },
+  budgetText: { fontSize: 12, fontWeight: "900", color: theme.colors.accent },
+  meter: { flexDirection: "row", alignItems: "center", gap: 8, marginHorizontal: 12, marginVertical: 10, padding: 10, borderRadius: 12, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
+  meterLabel: { fontSize: 9, fontWeight: "900", letterSpacing: 1, color: theme.colors.textTertiary, width: 66 },
+  meterBars: { flexDirection: "row", gap: 3 },
+  meterSeg: { width: 14, height: 8, borderRadius: 2 },
+  meterText: { flex: 1, fontSize: 11, fontWeight: "700", color: theme.colors.textPrimary },
+  tools: { position: "absolute", top: 8, left: 8, flexDirection: "row", flexWrap: "wrap", gap: 5, right: 50 },
+  tool: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 999, backgroundColor: "rgba(8,14,28,0.72)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.25)" },
+  toolOn: { backgroundColor: theme.colors.accent },
+  toolText: { fontSize: 10, fontWeight: "800", color: "#FFFFFF" },
+  placing: { position: "absolute", left: 8, right: 52, bottom: 8, flexDirection: "row", alignItems: "center", gap: 6, padding: 8, borderRadius: 10, backgroundColor: theme.colors.gold },
+  placingText: { flex: 1, fontSize: 11, fontWeight: "800", color: "#04120C" },
+  sandboxBar: { flexDirection: "row", gap: 8, alignItems: "center", marginTop: 8, padding: 10, borderRadius: 10, backgroundColor: theme.colors.violetSoft },
+  sandboxText: { flex: 1, fontSize: 11, color: theme.colors.violet, fontWeight: "700" },
+  statsRow: { flexDirection: "row", gap: 8, paddingHorizontal: 12, marginTop: 10 },
+  stat: { flex: 1, alignItems: "center", paddingVertical: 8, borderRadius: 10, backgroundColor: theme.colors.cardBackground },
+  statVal: { fontSize: 13, fontWeight: "900", color: theme.colors.textPrimary },
+  statLabel: { fontSize: 9, fontWeight: "700", color: theme.colors.textTertiary },
+  panelTabs: { flexDirection: "row", gap: 5, paddingHorizontal: 12, marginTop: 12 },
+  panelTab: { flex: 1, alignItems: "center", paddingVertical: 8, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary },
+  panelTabOn: { backgroundColor: theme.colors.accentSoft, borderWidth: 1, borderColor: theme.colors.accent },
+  panelTabText: { fontSize: 11, fontWeight: "800", color: theme.colors.textSecondary },
+  panelTabTextOn: { color: theme.colors.accent },
+  panel: { padding: 12, maxWidth: 860, width: "100%", alignSelf: "center" },
+  lead: { fontSize: 12, color: theme.colors.textSecondary, lineHeight: 17, marginBottom: 10 },
+  h: { fontSize: 16, fontWeight: "900", color: theme.colors.textPrimary, marginBottom: 4 },
+  label: { fontSize: 10, fontWeight: "900", letterSpacing: 1, color: theme.colors.textTertiary, textTransform: "uppercase", marginTop: 16, marginBottom: 6 },
+  muted: { fontSize: 11, color: theme.colors.textTertiary, marginVertical: 6 },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 10 },
+  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary },
+  chipOn: { backgroundColor: theme.colors.accentSoft, borderWidth: 1, borderColor: theme.colors.accent },
+  chipText: { fontSize: 11, fontWeight: "800", color: theme.colors.textSecondary },
+  chipTextOn: { color: theme.colors.accent },
+  card: { flexDirection: "row", alignItems: "center", gap: 10, padding: 12, borderRadius: 12, backgroundColor: theme.colors.cardBackground, borderWidth: 1, borderColor: theme.colors.cardBorder, marginBottom: 6 },
+  cardOn: { borderColor: theme.colors.gold },
+  cardTitle: { fontSize: 13, fontWeight: "800", color: theme.colors.textPrimary },
+  cardDesc: { fontSize: 11, color: theme.colors.textSecondary, marginTop: 2 },
+  cardMeta: { fontSize: 10, color: theme.colors.textTertiary, marginTop: 3 },
+  cardCost: { fontSize: 12, fontWeight: "900", color: theme.colors.textPrimary },
+  iconWrap: { width: 36, height: 36, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  swatchBig: { width: 30, height: 30, borderRadius: 8, overflow: "hidden", justifyContent: "flex-end" },
+  swatchHalf: { height: 10 },
+  sheetHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  kv: { flexDirection: "row", gap: 10, paddingVertical: 5, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder },
+  kvK: { width: 60, fontSize: 11, fontWeight: "800", color: theme.colors.textTertiary },
+  kvV: { flex: 1, fontSize: 12, color: theme.colors.textPrimary },
+  workBox: { flexDirection: "row", gap: 6, alignItems: "center", marginTop: 10, padding: 10, borderRadius: 10, backgroundColor: theme.colors.amberSoft },
+  workText: { flex: 1, fontSize: 11, fontWeight: "700", color: theme.colors.warning },
+  go: { flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", paddingVertical: 12, borderRadius: 999, backgroundColor: theme.colors.accent, marginTop: 12 },
+  goOff: { opacity: 0.4 },
+  goText: { fontSize: 13, fontWeight: "900", color: "#04120C" },
+  err: { fontSize: 11, fontWeight: "800", color: theme.colors.error, marginTop: 6 },
+  danger: { alignSelf: "flex-start", marginTop: 12, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, backgroundColor: theme.colors.roseSoft },
+  dangerText: { fontSize: 11, fontWeight: "800", color: theme.colors.error },
+  rowItem: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 10, paddingHorizontal: 10, borderRadius: 10, backgroundColor: theme.colors.cardBackground, marginBottom: 5 },
+  rowItemOn: { borderWidth: 1, borderColor: theme.colors.accent },
+  rowText: { fontSize: 12, fontWeight: "800", color: theme.colors.textPrimary, flexShrink: 1 },
+  rowMeta: { flex: 1, fontSize: 10, color: theme.colors.textTertiary },
+  rowCost: { fontSize: 11, fontWeight: "900", color: theme.colors.textSecondary },
+  smallBtn: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: theme.colors.accentSoft, borderWidth: 1, borderColor: theme.colors.accent },
+  smallBtnText: { fontSize: 11, fontWeight: "800", color: theme.colors.accent },
+  badge: { fontSize: 9, fontWeight: "900", letterSpacing: 0.8 },
+  progress: { height: 6, borderRadius: 3, backgroundColor: theme.colors.surfaceTertiary, marginTop: 8, overflow: "hidden" },
+  progressFill: { height: 6, borderRadius: 3 },
+  checkRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 3 },
+  checkLabel: { flex: 1, fontSize: 12, color: theme.colors.textSecondary },
+  checkVal: { fontSize: 12, fontWeight: "800", color: theme.colors.textPrimary },
+  nameRow: { flexDirection: "row", gap: 8, alignItems: "center" },
+  input: { flex: 1, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 10, backgroundColor: theme.colors.surfaceSecondary, color: theme.colors.textPrimary, fontSize: 13 },
+  pitchHead: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 6 },
+  pitchBig: { fontSize: 40, fontWeight: "900" },
 });

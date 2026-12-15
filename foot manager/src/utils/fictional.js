@@ -159,18 +159,27 @@ export function fakePlayerName(name) {
   if (!name) return name;
   const parts = String(name).split(/\s+/);
   if (parts.length === 1) return mutateWord(parts[0], "p");
+  // Suffixes ("Jr.", "Júnior", "II") don't count as a surname: with only a
+  // suffix after it, the first word is the name to change ("Vini Jr.").
+  const SUFFIX = /^(jr\.?|j[uú]nior|sr\.?|filho|neto|ii|iii|iv)$/i;
+  const named = parts.filter((w, i) => i > 0 && !SUFFIX.test(w) && !/^[A-Z]\.$/.test(w) && w.length > 2).length;
   return parts
     .map((w, i) => {
-      if (i === 0 && parts.length > 1) return w;
-      if (/^[A-Z]\.$/.test(w) || w.length <= 2) return w;
+      if (i === 0) return named ? w : mutateWord(w, "p");
+      if (SUFFIX.test(w) || /^[A-Z]\.$/.test(w) || w.length <= 2) return w;
       return mutateWord(w, "p");
     })
     .join(" ");
 }
 
-/** Apply unlicensed naming to a raw DB team row. */
+/**
+ * Apply unlicensed naming to a raw DB team row. Generated clubs (tiers the
+ * database doesn't cover) carry real club names too, so they get look-alikes
+ * as well — the same names world.js compactTeam gives them in the World view.
+ * Idempotent: a row that already has `real_name` is returned unchanged.
+ */
 export function fictionalizeTeamRow(row) {
-  if (!row || row.generated) return row;
+  if (!row || row.real_name !== undefined) return row;
   const base = row.display_name || row.team_name;
   const name = fakeTeamName(base);
   return {

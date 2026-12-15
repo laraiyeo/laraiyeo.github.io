@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import UTCard from "./UTCard";
 import Walkout from "./Walkout";
-import { cardRating, quickSellValue } from "./utCore";
+import { cardRating, quickSellValue, isWalkoutCard } from "./utCore";
 
 const useNative = Platform.OS !== "web";
 
@@ -21,7 +21,7 @@ export default function PackOpening({ visible, pack, cards, ownedPids, onFinish 
   const glow = useRef(new Animated.Value(0)).current;
   const reveal = useRef(new Animated.Value(0)).current;
   const best = cards?.[0];
-  const walkout = best && (cardRating(best) >= 83 || best.special);
+  const walkout = isWalkoutCard(best);
 
   useEffect(() => {
     if (!visible) return;

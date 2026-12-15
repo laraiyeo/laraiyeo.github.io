@@ -25,34 +25,104 @@ import {
   initDatabase,
 } from "../utils/database";
 import { PlayerFace } from "../components/UI";
+import GeneratedCrest from "../components/GeneratedCrest";
 import { getScoutAccuracy } from "../utils/staffSystem";
+import { fakePlayerName, fakeTeamName } from "../utils/fictional";
+import {
+  valuationRange,
+  ratingRange,
+  askingPrice,
+  marketLoanTerms,
+  sortMarket,
+  offerHint,
+} from "../utils/scouting";
+import { loanActions, loanAsk, loanedIn, MAX_LOANS_IN, MIN_WAGE_SHARE } from "../utils/loans";
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get("window");
 
+// Scouting bands and market order live in utils/scouting.js (pure, tested)
+export { valuationRange, ratingRange, marketLoanTerms, sortMarket };
+
+/** The six face attributes shown on market cards. */
+const FACE_STATS = [
+  ["PAC", "pace"],
+  ["SHO", "shooting"],
+  ["PAS", "passing"],
+  ["DEF", "defending"],
+  ["DRI", "dribbling"],
+  ["PHY", "physical"],
+];
+
 /**
- * What the club's scouts think a player is worth. The accuracy of the estimate
- * comes from the scout's rating and the scouting-network level, so upgrading
- * both narrows the band until it is a single number.
- *
- * Also returns the minimum fee the selling club would accept: some clubs are
- * motivated sellers and will take less than the headline value, others hold out
- * for more.
+ * One scouted attribute: the label, the value (a "62–70" band unless scouting
+ * is elite or the player is ours) and a bar that is solid up to the low end and
+ * a lighter shade from the low to the high end.
  */
-export function valuationRange(player, state) {
-  const accuracy = getScoutAccuracy(state);
-  const value = player.value || 0;
-  // Wider band when scouting is poor, tight when it is elite
-  const spread = Math.max(0.04, 0.55 * (1 - accuracy) - 0.04);
-  const lo = Math.max(0, Math.round(value * (1 - spread)));
-  const hi = Math.round(value * (1 + spread));
-  // Deterministic per player, so the range does not jump between renders
-  const seedStr = String(player.id || player.name || "x");
-  let h = 0;
-  for (let i = 0; i < seedStr.length; i++) h = (h * 31 + seedStr.charCodeAt(i)) % 100000;
-  const sellerMood = (h % 1000) / 1000; // 0 = motivated seller, 1 = hard bargainer
-  const minFactor = 0.68 + sellerMood * 0.35;
-  const minAsk = Math.max(0, Math.round((value * minFactor) / 100000) * 100000);
-  return { lo, hi, minAsk, exact: spread < 0.06, sellerMood };
+function ScoutedStat({ player, state, label, statKey, style }) {
+  const rr = ratingRange(player, state, statKey);
+  const color = theme.getRatingColor(rr.mid / 10);
+  return (
+    <View style={style}>
+      <Text style={styles.expandedStatLabel}>{label}</Text>
+      <Text
+        style={[
+          styles.expandedStatValue,
+          { color },
+          !rr.exact && styles.expandedStatValueRange,
+        ]}
+      >
+        {rr.label}
+      </Text>
+      <View style={styles.expandedBarBg}>
+        <View
+          style={[
+            styles.expandedBarFill,
+            { width: `${Math.min(100, rr.lo)}%`, backgroundColor: color },
+          ]}
+        />
+        {!rr.exact && (
+          <View
+            testID={`stat-band-${statKey}`}
+            style={[
+              styles.expandedBarBand,
+              {
+                left: `${Math.min(100, rr.lo)}%`,
+                width: `${Math.max(0, Math.min(100, rr.hi) - rr.lo)}%`,
+                backgroundColor: color,
+              },
+            ]}
+          />
+        )}
+      </View>
+    </View>
+  );
+}
+
+const fmtM = (n) => `$${((n || 0) / 1000000).toFixed(n > 0 && n < 1000000 ? 2 : 1)}M`;
+function loanFeeLabel(t) {
+  return t.exact ? fmtM(t.fee) : `${fmtM(t.lo)}–${fmtM(t.hi).slice(1)}`;
+}
+function wageLabel(w) {
+  return `$${Math.round((w || 0) / 1000)}K/wk`;
+}
+
+/**
+ * Club crest shown on a market player. With real names on, the club's real
+ * logo (current behaviour); otherwise the generated crest the rest of the game
+ * draws for that look-alike club.
+ */
+function MarketCrest({ player, logoUrl, realNames, size, style }) {
+  if (realNames) {
+    return logoUrl ? (
+      <Image source={{ uri: logoUrl }} style={[style, { width: size, height: size }]} resizeMode="contain" />
+    ) : null;
+  }
+  if (!player?.teamName) return null;
+  return (
+    <View style={[style, { width: size, height: size }]} pointerEvents="none">
+      <GeneratedCrest name={player.teamName} color={player.teamColor} size={size} />
+    </View>
+  );
 }
 
 // ── Team logo cache (query DB once, reuse across renders) ──
@@ -149,11 +219,15 @@ const FOCUS_HEIGHT = 200;
 const FOCUS_INDEX = 0;
 const PAGE_SIZE = 50;
 const GRID_CARD_WIDTH = (SCREEN_WIDTH - 36) / 2;
+const GRID_FACE = 48;
 const REFRESH_RESET_MATCHES = 3;
 const REFRESH_STEP = 500;
 
 const TransferScreen = ({ navigation }) => {
   const { state, dispatch } = useGame();
+  // Unlicensed saves (no licence code) show look-alike names and crests
+  const realNames = state.realNames !== false;
+  const [listHeight, setListHeight] = useState(0);
   const [transferMarket, setTransferMarket] = useState([]);
   const [filteredPlayers, setFilteredPlayers] = useState([]);
   const [searchQuery, setSearchQuery] = useState("");
@@ -178,7 +252,9 @@ const TransferScreen = ({ navigation }) => {
   const [showRecentTransfers, setShowRecentTransfers] = useState(false);
   const [inspectPlayer, setInspectPlayer] = useState(null);
   const [transferMode, setTransferMode] = useState("buy"); // 'buy' | 'loan'
-  const [loanDuration, setLoanDuration] = useState("1");
+  const [loanDuration, setLoanDuration] = useState("season"); // 'season' | 'half'
+  const [loanWageShare, setLoanWageShare] = useState(1); // share of his wage you pay
+  const scoutAccuracy = getScoutAccuracy(state);
   const [loanFee, setLoanFee] = useState("");
 
   // Load team logos from DB once
@@ -214,11 +290,26 @@ const TransferScreen = ({ navigation }) => {
         });
         // Load team data for logos and colors
         const teamDataMap = await getTeamLogoMap();
+        // Unlicensed: the same look-alike names the league/world use
+        const leagueTeams = Object.fromEntries((state.teams || []).map((t) => [String(t.id), t]));
+        const worldTeams = state.world?.teams || {};
         return dbPlayers.map((p) => {
-          const teamData = teamDataMap[p.team_id] || {};
+          const tid = String(p.team_id || 0);
+          const dbTeam = teamDataMap[tid] || {};
+          const live = leagueTeams[tid];
+          const wt = worldTeams[tid];
+          const realTeamName = p.team_name || dbTeam.teamName || "";
+          const teamData = {
+            teamName: realNames
+              ? realTeamName || "Unknown"
+              : live?.name || wt?.name || fakeTeamName(realTeamName) || "Unknown",
+            teamColor: live?.teamColor || dbTeam.teamColor || wt?.color || "",
+            logoUrl: realNames ? dbTeam.logoUrl || "" : "",
+          };
+          const realName = p.short_name || p.long_name || "Unknown";
           return {
             id: String(p.player_id),
-            name: p.short_name || p.long_name || "Unknown",
+            name: realNames ? realName : fakePlayerName(realName),
             position: p.position || "MID",
             age: p.age || 25,
             overall: p.overall || 50,
@@ -244,7 +335,7 @@ const TransferScreen = ({ navigation }) => {
             weightKg: p.weight_kg || 75,
             skillMoves: p.skill_moves || 2,
             weakFoot: p.weak_foot || 3,
-            playerFaceUrl: p.player_face_url || "",
+            playerFaceUrl: "", // generated portraits only
             playerTags: p.player_tags || "",
             playerTraits: p.player_traits || "",
             originalPositions: p.original_positions || "",
@@ -256,14 +347,14 @@ const TransferScreen = ({ navigation }) => {
               }
             })(),
             jerseyNumber: p.jersey_number || 0,
-            teamId: String(p.team_id || 0),
-            teamName: p.team_name || teamData.teamName || "Unknown",
+            teamId: tid,
+            teamName: teamData.teamName,
             teamColor: teamData.teamColor || "",
             teamLogoUrl: teamData.logoUrl || "",
             teamHistory: [
               {
-                teamId: String(p.team_id || 0),
-                teamName: p.team_name || teamData.teamName || "Unknown",
+                teamId: tid,
+                teamName: teamData.teamName,
                 teamColor: teamData.teamColor || "",
                 teamLogoUrl: teamData.logoUrl || "",
                 startSeason: 1,
@@ -291,7 +382,7 @@ const TransferScreen = ({ navigation }) => {
       setTransferMarket(players);
       setIsLoading(false);
     });
-  }, [state.currentSeason]);
+  }, [state.currentSeason, realNames]);
 
   // Sync transferMarket with live team data — runs on market load and team changes.
   // Guarded by a cheap signature so the 18k-player scan only happens when the
@@ -323,7 +414,8 @@ const TransferScreen = ({ navigation }) => {
     // Build map of most recent transfer fee per player
     const transferFeeMap = new Map();
     for (const t of state.transferHistory || []) {
-      if (t.playerId && t.amount) {
+      // A loan fee says nothing about what a player is worth
+      if (t.playerId && t.amount && !t.loan) {
         transferFeeMap.set(t.playerId, t.amount);
       }
     }
@@ -380,35 +472,11 @@ const TransferScreen = ({ navigation }) => {
       filtered = filtered.filter((p) => p.position === positionFilter);
     }
 
-    switch (sortBy) {
-      case "overall":
-        filtered.sort(
-          (a, b) =>
-            b.overall - a.overall ||
-            a.value - b.value ||
-            a.name.localeCompare(b.name),
-        );
-        break;
-      case "value":
-        filtered.sort(
-          (a, b) =>
-            a.value - b.value ||
-            b.overall - a.overall ||
-            a.name.localeCompare(b.name),
-        );
-        break;
-      case "age":
-        filtered.sort(
-          (a, b) =>
-            a.age - b.age ||
-            b.overall - a.overall ||
-            a.name.localeCompare(b.name),
-        );
-        break;
-    }
+    // Order by what the scouts report, never the true rating or value
+    filtered = sortMarket(filtered, sortBy, state);
 
     setFilteredPlayers(filtered);
-  }, [transferMarket, searchQuery, positionFilter, sortBy]);
+  }, [transferMarket, searchQuery, positionFilter, sortBy, scoutAccuracy, state.playerTeam]);
 
   // Get expected wage based on overall
   const getExpectedWage = (ovr) => {
@@ -452,21 +520,24 @@ const TransferScreen = ({ navigation }) => {
       setPatience((prev) => ({ ...prev, [player.id]: 3 }));
     }
     setNegotiationPlayer(player);
-    setOfferFee(String(Math.round((player.value * 0.9) / 10000) / 100)); // 90% of value in M
+    // Open at 90% of the scouts' estimate, not of the (hidden) true value
+    setOfferFee(String(Math.round((valuationRange(player, state).mid * 0.9) / 10000) / 100));
     setOfferWage(String(getExpectedWage(player.overall)));
     setOfferContract("3");
     setNegotiationResult(null);
     setNegotiationMessage("");
   };
 
-  // Sign immediately at listed price
+  // Pay the asking price: the top of the scouts' band (always at or above the
+  // true value, so the club accepts), never the hidden minimum
   const signImmediately = (player) => {
     const team = getCurrentTeam();
     if (!team) return;
-    if (team.budget < player.value) {
+    const price = askingPrice(player, state);
+    if (team.budget < price) {
       Alert.alert(
         "Insufficient Funds",
-        `You need $${(player.value / 1000000).toFixed(1)}M but only have $${(team.budget / 1000000).toFixed(1)}M.`,
+        `You need $${(price / 1000000).toFixed(1)}M but only have $${(team.budget / 1000000).toFixed(1)}M.`,
       );
       return;
     }
@@ -476,7 +547,7 @@ const TransferScreen = ({ navigation }) => {
     }
     dispatch({
       type: "BUY_PLAYER",
-      payload: { playerId: player.id, player },
+      payload: { playerId: player.id, player, fee: price },
     });
     // Record finance entry
     dispatch({
@@ -485,8 +556,8 @@ const TransferScreen = ({ navigation }) => {
         id: `fin_${player.id}_${Date.now()}`,
         type: "transfer_in",
         description: `Signed ${player.name} (${player.position})`,
-        amount: -player.value,
-        balance: getCurrentTeam().budget - player.value,
+        amount: -price,
+        balance: getCurrentTeam().budget - price,
         week: state.currentWeek,
         season: state.currentSeason,
         timestamp: Date.now(),
@@ -498,8 +569,9 @@ const TransferScreen = ({ navigation }) => {
       payload: {
         id: `mail_transfer_${player.id}_${Date.now()}`,
         subject: `Transfer Complete: ${player.name}`,
-        body: `${player.name} (${player.position}, ${player.overall} OVR) has signed for your team at $${(player.value / 1000000).toFixed(1)}M. Welcome to the squad!`,
+        body: `${player.name} (${player.position}, ${player.overall} OVR) has signed for your team at $${(price / 1000000).toFixed(1)}M. Welcome to the squad!`,
         type: "transfer",
+        playerId: player.id,
         read: false,
         week: state.currentWeek,
         season: state.currentSeason,
@@ -555,7 +627,7 @@ const TransferScreen = ({ navigation }) => {
     const floorBonus = belowFloor ? 0 : 0.1 + (hardSeller ? 0.05 : 0);
 
     let accepted = false;
-    if (belowFloor && feeNum < floorFee * 0.85) {
+    if (belowFloor) {
       accepted = false;
     } else if (score + floorBonus >= 1.0) {
       accepted = true;
@@ -601,6 +673,7 @@ const TransferScreen = ({ navigation }) => {
           subject: `Transfer Complete: ${player.name}`,
           body: `${player.name} (${player.position}, ${player.overall} OVR) has accepted your offer and signed for your team at $${(feeNum / 1000000).toFixed(1)}M on a ${contractNum}-year contract. Welcome to the squad!`,
           type: "transfer",
+          playerId: player.id,
           read: false,
           week: state.currentWeek,
           season: state.currentSeason,
@@ -638,11 +711,8 @@ const TransferScreen = ({ navigation }) => {
               `"You'll need to do better than that."`,
               `"I'm worth more than that."`,
             ];
-        const hint = belowFloor
-          ? ` Their minimum is around $${(range.minAsk / 1000000).toFixed(1)}M.`
-          : hardSeller
-            ? " They are holding firm on their valuation."
-            : "";
+        // Scout-based feedback only: no hidden minimum, no exact figures
+        const hint = ` ${offerHint(feeNum, player, state)}`;
         setNegotiationMessage(
           `${responses[Math.floor(Math.random() * responses.length)]}${hint} (${newPatience} patience remaining)`,
         );
@@ -666,17 +736,18 @@ const TransferScreen = ({ navigation }) => {
       Alert.alert("Squad Full", "Maximum squad size is 30 players.");
       return;
     }
-    // Check not already loaning too many players
-    const currentLoaned = (state.loanedPlayers || []).filter(
-      (l) => l.active && l.onLoan,
-    ).length;
-    if (currentLoaned >= 5) {
-      Alert.alert("Loan Limit", "You can only have 5 players on loan.");
+    // Players you have borrowed (not the ones you have lent out)
+    if (loanedIn(state).length >= MAX_LOANS_IN) {
+      Alert.alert("Loan Limit", `You can only have ${MAX_LOANS_IN} players in on loan.`);
       return;
     }
     setNegotiationPlayer(player);
-    setLoanFee(String(Math.round((player.value * 0.15) / 10000) / 100)); // 15% of value in M as loan fee
-    setLoanDuration("1");
+    setLoanDuration("season");
+    setLoanWageShare(1);
+    // Open a little under the fee the parent club takes outright (see
+    // loanAsk) so there is room to negotiate up.
+    const ask = loanAsk(player, state, { length: "season", wageShare: 1 });
+    setLoanFee(String(Math.max(0.01, Math.round((ask.safeFee * 0.94) / 10000) / 100)));
     setNegotiationResult(null);
     setNegotiationMessage("");
     // Use patience from buy logic, but loan is easier
@@ -690,8 +761,12 @@ const TransferScreen = ({ navigation }) => {
     const team = getCurrentTeam();
     if (!team) return;
 
-    const feeNum = (parseFloat(loanFee) || 0) * 1000000;
-    const durationNum = parseInt(loanDuration) || 1;
+    const feeNum = Math.round((parseFloat(loanFee) || 0) * 1000000);
+    if (loanedIn(state).length >= MAX_LOANS_IN) {
+      setNegotiationResult("rejected");
+      setNegotiationMessage(`You already have ${MAX_LOANS_IN} players in on loan.`);
+      return;
+    }
 
     if (feeNum <= 0) {
       setNegotiationResult("rejected");
@@ -706,8 +781,10 @@ const TransferScreen = ({ navigation }) => {
     }
 
     const player = negotiationPlayer;
-    const expectedFee = player.value * 0.2; // 20% of value is max expected
-    const feeRatio = Math.min(feeNum / expectedFee, 2);
+    // The parent club wants a share of his value for the time he's away,
+    // plus any wage it still pays; 80% of that is accepted outright.
+    const ask = loanAsk(player, state, { length: loanDuration, wageShare: loanWageShare });
+    const feeRatio = Math.min(feeNum / Math.max(1, ask.expectedFee), 2);
 
     // Loan acceptance is easier than buying
     let accepted = false;
@@ -720,46 +797,11 @@ const TransferScreen = ({ navigation }) => {
     }
 
     if (accepted) {
-      // Complete loan
-      const loanedPlayer = {
-        ...player,
-        isLoan: true,
-        loanFee: feeNum,
-        loanDuration: durationNum,
-        loanStartWeek: state.currentWeek,
-        loanStartSeason: state.currentSeason,
-      };
+      // Moves him from the parent squad, charges only the fee, sets his wage
+      // to your share and records when he goes back (utils/loans.js)
       dispatch({
-        type: "BUY_PLAYER",
-        payload: { playerId: player.id, player: loanedPlayer },
-      });
-      // Record finance
-      dispatch({
-        type: "ADD_FINANCE",
-        payload: {
-          id: `fin_loan_in_${player.id}_${Date.now()}`,
-          type: "loan_income",
-          description: `Loaned in ${player.name} for ${durationNum} season${durationNum > 1 ? "s" : ""}`,
-          amount: -feeNum,
-          balance: team.budget - feeNum,
-          week: state.currentWeek,
-          season: state.currentSeason,
-          timestamp: Date.now(),
-        },
-      });
-      // Send mail
-      dispatch({
-        type: "ADD_MAIL",
-        payload: {
-          id: `mail_loan_in_${player.id}_${Date.now()}`,
-          subject: `Loan Complete: ${player.name}`,
-          body: `${player.name} (${player.position}, ${player.overall} OVR) has joined your team on loan for ${durationNum} season${durationNum > 1 ? "s" : ""} at $${(feeNum / 1000000).toFixed(1)}M. They'll be with you through the end of the loan period.`,
-          type: "loan",
-          read: false,
-          week: state.currentWeek,
-          season: state.currentSeason,
-          timestamp: Date.now(),
-        },
+        type: loanActions.LOAN_IN_PLAYER,
+        payload: { player, fee: feeNum, wageShare: ask.wageShare, length: loanDuration },
       });
       setTransferMarket((prev) => prev.filter((p) => p.id !== player.id));
       setNegotiationResult("accepted");
@@ -786,6 +828,20 @@ const TransferScreen = ({ navigation }) => {
 
   const currentTeam = getCurrentTeam();
 
+  /**
+   * The headline price on a card: the scouted transfer value when buying, or
+   * the loan fee (what attemptLoan will accept outright) when loaning.
+   * `wide` puts spaces and a second "$" in the range.
+   */
+  const priceLabel = (player, wide = false) => {
+    if (transferMode === "loan") return `Loan ${loanFeeLabel(marketLoanTerms(player, state))}`;
+    const r = valuationRange(player, state);
+    if (r.exact) return `$${(player.value / 1000000).toFixed(1)}M`;
+    return wide
+      ? `$${(r.lo / 1000000).toFixed(1)}M – $${(r.hi / 1000000).toFixed(1)}M`
+      : `$${(r.lo / 1000000).toFixed(1)}–${(r.hi / 1000000).toFixed(1)}M`;
+  };
+
   // Pagination
   const totalPages = Math.ceil(filteredPlayers.length / PAGE_SIZE);
   const pagedPlayers = filteredPlayers.slice(
@@ -808,45 +864,27 @@ const TransferScreen = ({ navigation }) => {
           onPress={() => buyPlayer(player)}
           activeOpacity={0.7}
         >
-          <PlayerFace
-            name={player.name}
-            faceUrl={player.playerFaceUrl}
-            playerId={player.id}
-            size={48}
-            color={posColor + "22"}
-          />
-          {/* Country flag bottom-left of avatar */}
-          {player.nationality ? (
-            <Text
-              style={[
-                styles.gridCountryFlag,
-                {
-                  position: "absolute",
-                  bottom: 12 - 2,
-                  left: 12 - 2,
-                  zIndex: 10,
-                },
-              ]}
-            >
-              {getCountryFlag(player.nationality)}
-            </Text>
-          ) : null}
-          {/* Team logo bottom-right of avatar */}
-          {teamLogoMap[player.teamId]?.logoUrl ? (
-            <Image
-              source={{ uri: teamLogoMap[player.teamId].logoUrl }}
-              style={[
-                styles.gridTeamLogo,
-                {
-                  position: "absolute",
-                  bottom: 12 - 2,
-                  left: 12 + 48 - 12,
-                  zIndex: 10,
-                },
-              ]}
-              resizeMode="contain"
+          {/* Picture with the flag (bottom-left) and crest (bottom-right) on its corners */}
+          <View style={styles.gridFaceWrap}>
+            <PlayerFace
+              name={player.name}
+              playerId={player.id}
+              size={GRID_FACE}
+              color={posColor + "22"}
             />
-          ) : null}
+            {player.nationality ? (
+              <Text style={styles.gridCountryFlag}>
+                {getCountryFlag(player.nationality)}
+              </Text>
+            ) : null}
+            <MarketCrest
+              player={player}
+              logoUrl={teamLogoMap[player.teamId]?.logoUrl}
+              realNames={realNames}
+              size={16}
+              style={styles.gridTeamLogo}
+            />
+          </View>
           <Text
             style={[styles.gridPlayerName, { color: theme.colors.textPrimary }]}
             numberOfLines={1}
@@ -867,27 +905,31 @@ const TransferScreen = ({ navigation }) => {
                   player.position}
               </Text>
             </View>
-            <Text
-              style={[
-                styles.gridOvr,
-                { color: theme.getRatingColor(player.overall / 10) },
-              ]}
-            >
-              {player.overall}
-            </Text>
-          </View>
-          <Text style={[styles.gridValue, { color: theme.colors.success }]}>
             {(() => {
-              const r = valuationRange(player, state);
-              return r.exact
-                ? `$${(player.value / 1000000).toFixed(1)}M`
-                : `$${(r.lo / 1000000).toFixed(1)}–${(r.hi / 1000000).toFixed(1)}M`;
+              const rr = ratingRange(player, state);
+              return (
+                <Text
+                  style={[
+                    styles.gridOvr,
+                    { color: theme.getRatingColor(rr.mid / 10) },
+                  ]}
+                >
+                  {rr.label}
+                </Text>
+              );
             })()}
+          </View>
+          <Text
+            style={[styles.gridValue, { color: theme.colors.success }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+          >
+            {priceLabel(player)}
           </Text>
         </TouchableOpacity>
       );
     },
-    [buyPlayer],
+    [buyPlayer, transferMode, state],
   );
 
   // Pagination controls
@@ -988,7 +1030,6 @@ const TransferScreen = ({ navigation }) => {
         >
           <PlayerFace
             name={player.name}
-            faceUrl={player.playerFaceUrl}
             playerId={player.id}
             size={44}
             color={posColor + "22"}
@@ -1010,22 +1051,22 @@ const TransferScreen = ({ navigation }) => {
               {getCountryFlag(player.nationality)}
             </Text>
           ) : null}
-          {/* Team logo bottom-right of avatar */}
-          {teamLogoMap[player.teamId]?.logoUrl ? (
-            <Image
-              source={{ uri: teamLogoMap[player.teamId].logoUrl }}
-              style={[
-                styles.listTeamLogo,
-                {
-                  position: "absolute",
-                  left: 12 + 44 - 12,
-                  top: 12 + 44 - 12,
-                  zIndex: 10,
-                },
-              ]}
-              resizeMode="contain"
-            />
-          ) : null}
+          {/* Team crest bottom-right of avatar */}
+          <MarketCrest
+            player={player}
+            logoUrl={teamLogoMap[player.teamId]?.logoUrl}
+            realNames={realNames}
+            size={14}
+            style={[
+              styles.listTeamLogo,
+              {
+                position: "absolute",
+                left: 12 + 44 - 12,
+                top: 12 + 44 - 12,
+                zIndex: 10,
+              },
+            ]}
+          />
 
           {/* Basic info */}
           <View style={styles.playerInfo}>
@@ -1046,61 +1087,48 @@ const TransferScreen = ({ navigation }) => {
                 </Text>
               </View>
               <Text style={styles.playerAge}>Age {player.age}</Text>
-              <Text style={styles.playerValue}>
-                {(() => {
-                  const r = valuationRange(player, state);
-                  return r.exact
-                    ? `$${(player.value / 1000000).toFixed(1)}M`
-                    : `$${(r.lo / 1000000).toFixed(1)}M – $${(r.hi / 1000000).toFixed(1)}M`;
-                })()}
-              </Text>
+              <Text style={styles.playerValue}>{priceLabel(player, true)}</Text>
             </View>
           </View>
 
-          {/* OVR */}
-          <View
-            style={[
-              styles.ovrBadge,
-              { borderColor: theme.getRatingColor(player.overall / 10) },
-            ]}
-          >
-            <Text
-              style={[
-                styles.ovrText,
-                { color: theme.getRatingColor(player.overall / 10) },
-              ]}
-            >
-              {player.overall}
-            </Text>
-          </View>
+          {/* OVR (a scouted range unless scouting is elite) */}
+          {(() => {
+            const rr = ratingRange(player, state);
+            const c = theme.getRatingColor(rr.mid / 10);
+            return (
+              <View
+                style={[
+                  styles.ovrBadge,
+                  { borderColor: c },
+                  !rr.exact && styles.ovrBadgeRange,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.ovrText,
+                    { color: c },
+                    !rr.exact && styles.ovrTextRange,
+                  ]}
+                >
+                  {rr.label}
+                </Text>
+              </View>
+            );
+          })()}
 
           {/* Expanded details (only when focused) */}
           {isFocused && (
             <View style={styles.expandedSection}>
               <View style={styles.expandedStats}>
-                {[
-                  { l: "PAC", v: player.pace },
-                  { l: "SHO", v: player.shooting },
-                  { l: "PAS", v: player.passing },
-                  { l: "DEF", v: player.defending },
-                  { l: "DRI", v: player.dribbling },
-                  { l: "PHY", v: player.physical },
-                ].map((s, i) => (
-                  <View key={i} style={styles.expandedStat}>
-                    <Text style={styles.expandedStatLabel}>{s.l}</Text>
-                    <Text style={styles.expandedStatValue}>{s.v}</Text>
-                    <View style={styles.expandedBarBg}>
-                      <View
-                        style={[
-                          styles.expandedBarFill,
-                          {
-                            width: `${s.v}%`,
-                            backgroundColor: theme.getRatingColor(s.v / 10),
-                          },
-                        ]}
-                      />
-                    </View>
-                  </View>
+                {FACE_STATS.map(([l, k]) => (
+                  <ScoutedStat
+                    key={k}
+                    player={player}
+                    state={state}
+                    label={l}
+                    statKey={k}
+                    style={styles.expandedStat}
+                  />
                 ))}
               </View>
 
@@ -1112,7 +1140,8 @@ const TransferScreen = ({ navigation }) => {
                     color={theme.colors.success}
                   />
                   <Text style={styles.expandedFooterText}>
-                    ${(player.value / 1000000).toFixed(1)}M
+                    {priceLabel(player)}
+                    {transferMode === "loan" ? ` + ${wageLabel(player.wage)}` : ""}
                   </Text>
                 </View>
                 <View style={styles.expandedFooterItem}>
@@ -1148,7 +1177,7 @@ const TransferScreen = ({ navigation }) => {
         </TouchableOpacity>
       );
     },
-    [focusedIndex, buyPlayer],
+    [focusedIndex, buyPlayer, transferMode, state],
   );
 
   if (!currentTeam) {
@@ -1335,6 +1364,19 @@ const TransferScreen = ({ navigation }) => {
           showsVerticalScrollIndicator={false}
           onScroll={handleScroll}
           scrollEventThrottle={16}
+          onLayout={(e) => setListHeight(e.nativeEvent.layout.height)}
+          // Room for the last rows to reach the focus slot at the top and show
+          // their in-depth stats above the bottom bar.
+          ListFooterComponent={
+            <View
+              style={{
+                height: Math.max(
+                  FOCUS_HEIGHT,
+                  (listHeight || SCREEN_HEIGHT * 0.6) - ITEM_HEIGHT,
+                ),
+              }}
+            />
+          }
         />
       ) : (
         <FlatList
@@ -1472,36 +1514,28 @@ const TransferScreen = ({ navigation }) => {
                     <View>
                       <PlayerFace name={p.name} playerId={p.id} size={64} color={posColor + "22"} />
                       {p.nationality ? <Text style={styles.inspectFlag}>{getCountryFlag(p.nationality)}</Text> : null}
-                      {teamLogoMap[p.teamId]?.logoUrl ? (
-                        <Image source={{ uri: teamLogoMap[p.teamId].logoUrl }} style={styles.inspectLogo} resizeMode="contain" />
-                      ) : null}
+                      <MarketCrest player={p} logoUrl={teamLogoMap[p.teamId]?.logoUrl} realNames={realNames} size={20} style={styles.inspectLogo} />
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={styles.modalPlayerName} numberOfLines={1}>{p.name}</Text>
                       <Text style={styles.modalPlayerInfo}>
-                        {p.position} · {p.age} yrs · {p.overall} OVR · POT {p.potential || p.overall}
+                        {p.position} · {p.age} yrs · {ratingRange(p, state).label} OVR · POT {ratingRange({ ...p, potential: p.potential || p.overall }, state, "potential").label}
                       </Text>
                       <Text style={styles.inspectTeam} numberOfLines={1}>{p.teamName || "Free agent"}</Text>
                       <View style={[styles.inspectPriceRow]}>
-                        <Text style={styles.inspectPrice}>
-                          {r.exact
-                            ? `$${(p.value / 1000000).toFixed(1)}M`
-                            : `$${(r.lo / 1000000).toFixed(1)}M – $${(r.hi / 1000000).toFixed(1)}M`}
+                        <Text style={styles.inspectPrice}>{priceLabel(p, true)}</Text>
+                        <Text style={styles.inspectAsk}>
+                          {transferMode === "loan"
+                            ? `+ ${wageLabel(p.wage)} wages`
+                            : `asking $${(askingPrice(p, state) / 1000000).toFixed(1)}M`}
                         </Text>
-                        <Text style={styles.inspectAsk}>min ${(r.minAsk / 1000000).toFixed(1)}M</Text>
                       </View>
                     </View>
                   </View>
 
                   <View style={styles.inspectStats}>
-                    {[["PAC", p.pace], ["SHO", p.shooting], ["PAS", p.passing], ["DEF", p.defending], ["DRI", p.dribbling], ["PHY", p.physical]].map(([l, v]) => (
-                      <View key={l} style={styles.inspectStat}>
-                        <Text style={styles.expandedStatLabel}>{l}</Text>
-                        <Text style={[styles.expandedStatValue, { color: theme.getRatingColor((v || 0) / 10) }]}>{v}</Text>
-                        <View style={styles.expandedBarBg}>
-                          <View style={[styles.expandedBarFill, { width: `${Math.min(100, v || 0)}%`, backgroundColor: theme.getRatingColor((v || 0) / 10) }]} />
-                        </View>
-                      </View>
+                    {FACE_STATS.map(([l, k]) => (
+                      <ScoutedStat key={k} player={p} state={state} label={l} statKey={k} style={styles.inspectStat} />
                     ))}
                   </View>
 
@@ -1587,7 +1621,6 @@ const TransferScreen = ({ navigation }) => {
                   <View style={styles.modalAvatarWrap}>
                     <PlayerFace
                       name={negotiationPlayer.name}
-                      faceUrl={negotiationPlayer.playerFaceUrl}
                       playerId={negotiationPlayer.id}
                       size={56}
                       color={
@@ -1600,15 +1633,13 @@ const TransferScreen = ({ navigation }) => {
                         {getCountryFlag(negotiationPlayer.nationality)}
                       </Text>
                     ) : null}
-                    {teamLogoMap[negotiationPlayer.teamId]?.logoUrl ? (
-                      <Image
-                        source={{
-                          uri: teamLogoMap[negotiationPlayer.teamId].logoUrl,
-                        }}
-                        style={styles.modalTeamLogo}
-                        resizeMode="contain"
-                      />
-                    ) : null}
+                    <MarketCrest
+                      player={negotiationPlayer}
+                      logoUrl={teamLogoMap[negotiationPlayer.teamId]?.logoUrl}
+                      realNames={realNames}
+                      size={18}
+                      style={styles.modalTeamLogo}
+                    />
                   </View>
                   <View style={{ flex: 1, marginLeft: 12 }}>
                     <Text style={styles.modalPlayerName} numberOfLines={1}>
@@ -1616,24 +1647,35 @@ const TransferScreen = ({ navigation }) => {
                     </Text>
                     <Text style={styles.modalPlayerInfo}>
                       {negotiationPlayer.position} · {negotiationPlayer.age} yrs
-                      · {negotiationPlayer.overall} OVR
+                      · {ratingRange(negotiationPlayer, state).label} OVR
                     </Text>
-                    <View style={styles.modalPriceTag}>
-                      {(() => {
-                        const r = valuationRange(negotiationPlayer, state);
+                    {(() => {
+                      if (transferMode !== "loan") {
                         return (
-                          <Text style={styles.modalPriceText}>
-                            {r.exact
-                              ? `$${(negotiationPlayer.value / 1000000).toFixed(1)}M`
-                              : `$${(r.lo / 1000000).toFixed(1)}M – $${(r.hi / 1000000).toFixed(1)}M`}
-                          </Text>
+                          <>
+                            <View style={styles.modalPriceTag}>
+                              <Text style={styles.modalPriceText}>
+                                {priceLabel(negotiationPlayer, true)}
+                              </Text>
+                            </View>
+                            <Text style={styles.modalAskHint}>
+                              Scout estimate of his value. Asking price {"$"}{(askingPrice(negotiationPlayer, state) / 1000000).toFixed(1)}M; the club may take less.
+                            </Text>
+                          </>
                         );
-                      })()}
-                    </View>
-                    <Text style={styles.modalAskHint}>
-                      Scout estimate · selling club would want at least $
-                      {(valuationRange(negotiationPlayer, state).minAsk / 1000000).toFixed(1)}M
-                    </Text>
+                      }
+                      const t = marketLoanTerms(negotiationPlayer, state, { length: loanDuration, wageShare: loanWageShare });
+                      return (
+                        <>
+                          <View style={styles.modalPriceTag}>
+                            <Text style={styles.modalPriceText}>Loan {loanFeeLabel(t)}</Text>
+                          </View>
+                          <Text style={styles.modalAskHint}>
+                            Scout estimate of the fee his club takes without haggling. You pay {Math.round(loanWageShare * 100)}% of his wage ({wageLabel(t.wage)}) until {t.endWeek ? `week ${t.endWeek}` : "the end of the season"}; he then goes back.
+                          </Text>
+                        </>
+                      );
+                    })()}
                   </View>
                 </TouchableOpacity>
 
@@ -1727,25 +1769,39 @@ const TransferScreen = ({ navigation }) => {
                           />
                           <Text style={styles.modalInputSuffix}>$M</Text>
                         </View>
-                        <View
-                          style={[styles.modalInputWrapper, { maxWidth: 100 }]}
-                        >
-                          <Text style={styles.modalInputLabel}>Duration</Text>
-                          <TextInput
-                            style={styles.modalInput}
-                            value={loanDuration}
-                            onChangeText={setLoanDuration}
-                            keyboardType="numeric"
-                            placeholder="1"
-                            placeholderTextColor={theme.colors.textTertiary}
-                          />
-                          <Text style={styles.modalInputSuffix}>
-                            Season{parseInt(loanDuration || 1) > 1 ? "s" : ""}
-                          </Text>
-                        </View>
                       </>
                     )}
                   </View>
+                  {transferMode === "loan" && (
+                    <View style={styles.loanOptions}>
+                      <Text style={styles.modalInputLabel}>Length</Text>
+                      <View style={styles.loanChipRow}>
+                        {[["season", "Rest of season"], ["half", "Half season"]].map(([k, l]) => (
+                          <TouchableOpacity
+                            key={k}
+                            testID={`loan-length-${k}`}
+                            style={[styles.loanChip, loanDuration === k && styles.loanChipActive]}
+                            onPress={() => setLoanDuration(k)}
+                          >
+                            <Text style={[styles.loanChipText, loanDuration === k && styles.loanChipTextActive]}>{l}</Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                      <Text style={[styles.modalInputLabel, { marginTop: 8 }]}>Wage you pay</Text>
+                      <View style={styles.loanChipRow}>
+                        {[1, 0.75, 0.5, MIN_WAGE_SHARE].map((v) => (
+                          <TouchableOpacity
+                            key={v}
+                            testID={`loan-share-${Math.round(v * 100)}`}
+                            style={[styles.loanChip, loanWageShare === v && styles.loanChipActive]}
+                            onPress={() => setLoanWageShare(v)}
+                          >
+                            <Text style={[styles.loanChipText, loanWageShare === v && styles.loanChipTextActive]}>{Math.round(v * 100)}%</Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    </View>
+                  )}
                 </View>
 
                 {/* Buttons */}
@@ -1762,6 +1818,7 @@ const TransferScreen = ({ navigation }) => {
                     </TouchableOpacity>
                   ) : (
                     <>
+                      {transferMode !== "loan" && (
                       <TouchableOpacity
                         style={[
                           styles.modalBtn,
@@ -1779,13 +1836,11 @@ const TransferScreen = ({ navigation }) => {
                             { color: theme.colors.accent },
                           ]}
                         >
-                          Sign at $
-                          {((negotiationPlayer?.value || 0) / 1000000).toFixed(
-                            1,
-                          )}
-                          M
+                          Pay asking $
+                          {(askingPrice(negotiationPlayer, state) / 1000000).toFixed(1)}M
                         </Text>
                       </TouchableOpacity>
+                      )}
                       <TouchableOpacity
                         style={[
                           styles.modalBtn,
@@ -1983,6 +2038,8 @@ const styles = StyleSheet.create({
     marginLeft: 8,
   },
   ovrText: { fontSize: 16, fontWeight: "800" },
+  ovrBadgeRange: { width: "auto", minWidth: 40, paddingHorizontal: 4 },
+  ovrTextRange: { fontSize: 12 },
 
   // Expanded section
   expandedSection: {
@@ -2014,6 +2071,15 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   expandedBarFill: { height: "100%", borderRadius: 2 },
+  loanOptions: { marginTop: 10 },
+  loanChipRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 },
+  loanChip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: theme.colors.cardBorder },
+  loanChipActive: { backgroundColor: theme.colors.accent, borderColor: theme.colors.accent },
+  loanChipText: { fontSize: 12, fontWeight: "700", color: theme.colors.textSecondary },
+  loanChipTextActive: { color: "#fff" },
+  // Scouting uncertainty: lighter shade from the low to the high estimate
+  expandedBarBand: { position: "absolute", top: 0, bottom: 0, opacity: 0.35 },
+  expandedStatValueRange: { fontSize: 13, letterSpacing: -0.2 },
 
   expandedFooter: {
     flexDirection: "row",
@@ -2063,6 +2129,11 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "600",
     marginTop: 4,
+  },
+  gridFaceWrap: {
+    position: "relative",
+    width: GRID_FACE,
+    height: GRID_FACE,
   },
   gridCountryFlag: {
     position: "absolute",

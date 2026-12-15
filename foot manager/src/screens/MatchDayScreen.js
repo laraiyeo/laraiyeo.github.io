@@ -39,10 +39,17 @@ import {
   getPitchOption,
 } from "../utils/clubSystems";
 import { getTrainingMatchBoost } from "../utils/training";
+import { homeAdvantage, computeAttendance } from "../utils/fans";
+import { getMatchLook } from "../utils/groundBuilder";
+import { estimateCapacity, generatedGroundModel, userGroundModel, hashStr } from "../components/match/stadiumModel";
+import { winBonusBoost } from "../utils/budgets";
+import { pitchInjuryMult } from "../utils/pitch";
 import { MENTALITIES as TAC_MENTALITIES, SLIDERS, TOGGLES, teamTactics } from "../utils/tactics";
 import { FIT_COLOR, fitLevel } from "../utils/formations";
 import { pressDue, buildPressConference } from "../utils/dynamics";
+import { preMatchTalkEffect } from "../utils/matchSimulation";
 
+import { teamById } from "../utils/teamLookup";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MENTALITIES = TAC_MENTALITIES.map((m) => ({ id: m.id, label: m.short, icon: m.icon }));
 const PRE_TALKS = [
@@ -51,12 +58,30 @@ const PRE_TALKS = [
   { id: "encouraging", label: "Encouraging", icon: "thumbs-up" },
   { id: "calm", label: "Calm", icon: "leaf" },
 ];
-// How a pre-match team talk lands, by whether we're favourites
-const TALK_EFFECT = {
-  favourite: { assertive: 1.0, calm: 0.6, passionate: 0.2, encouraging: 0 },
-  even: { encouraging: 0.8, calm: 0.6, passionate: 0.4, assertive: 0 },
-  underdog: { passionate: 1.1, encouraging: 0.6, calm: 0.2, assertive: -0.4 },
-};
+// One pre-match talk per fixture — remembered if the manager pops out to the tactics board and back
+const TALKS_GIVEN = new Map();
+/** The line-ups each side started with: formation, slot per starter, named bench. */
+function snapshotLineups(eng) {
+  const out = {};
+  ["home", "away"].forEach((k) => {
+    const s = eng[k];
+    out[s.teamId] = {
+      formation: s.formation,
+      slots: s.onPitch.map((p) => ({ slotId: p.slotId, role: p.role, playerId: p.id })),
+      bench: s.bench.map((p) => p.id),
+    };
+  });
+  return out;
+}
+function withKickoffLineups(result, eng) {
+  const snap = eng._kickoffLineups;
+  if (!snap || !result.lineups) return result;
+  const lineups = { ...result.lineups };
+  Object.keys(snap).forEach((id) => {
+    lineups[id] = { ...(lineups[id] || {}), ...snap[id] };
+  });
+  return { ...result, lineups };
+}
 const fmtMin = (e) => `${e.minute}${e.added ? `+${e.added}` : ""}'`;
 const TABS = ["Commentary", "Stats", "Squad", "Tactics"];
 
@@ -214,8 +239,8 @@ export default function MatchDayScreen({ route, navigation }) {
   const pitchH = Math.round(width * 0.6);
 
   const match = state.matches.find((m) => m.id === matchId);
-  const homeTeam = state.teams.find((t) => t.id === match?.homeTeam);
-  const awayTeam = state.teams.find((t) => t.id === match?.awayTeam);
+  const homeTeam = teamById(state, match?.homeTeam);
+  const awayTeam = teamById(state, match?.awayTeam);
   const userSide = match?.homeTeam === state.playerTeam ? "home" : "away";
   const oppSide = userSide === "home" ? "away" : "home";
   const kits = useMemo(() => kitColors(homeTeam, awayTeam), [homeTeam?.id, awayTeam?.id]);
@@ -225,8 +250,8 @@ export default function MatchDayScreen({ route, navigation }) {
     (userSide === "home" ? homeTeam : awayTeam)?.mentality || "neutral",
   );
   const [tab, setTab] = useState("Commentary");
-  const [preTalk, setPreTalk] = useState(null);
-  const preTalkBoost = useRef(0);
+  const [preTalk, setPreTalk] = useState(() => TALKS_GIVEN.get(matchId) || null);
+  const preTalkBoost = useRef(preTalk?.boost || 0);
   const [paused, setPaused] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [highlights, setHighlights] = useState("extended");
@@ -266,63 +291,91 @@ export default function MatchDayScreen({ route, navigation }) {
 
   // ── Stadium look & club boosts ──
   const isUserHome = userSide === "home";
-  const look = useMemo(() => {
-    if (isUserHome && state.stadium) {
-      const st = state.stadium;
-      const cap = getStadiumCapacity(st);
-      const avgLevel =
-        Object.values(st.stands || {}).reduce((s, x) => s + (x?.level || 1), 0) /
-        Math.max(1, Object.keys(st.stands || {}).length);
-      return {
-        seatColor: st.seatColor || getSeatTier(st.seatTier).color,
-        standHeight: Math.max(2, Math.min(9, cap / 7000)),
-        tiers: avgLevel >= 7 ? 3 : avgLevel >= 4 ? 2 : 1,
-        roof: getRoofOption(st.roof).weatherProtection > 0,
-        floodlights: getFloodlightOption(st.floodlights).lux >= 1600 ? 4 : 2,
-        pitchQuality: getPitchOption(st.pitch).quality,
-      };
-    }
-    const rep = homeTeam?.reputation ?? 60;
-    return {
-      seatColor: "#3A4660",
-      standHeight: Math.max(2, Math.min(8, (rep - 40) / 6)),
-      tiers: rep >= 85 ? 3 : rep >= 70 ? 2 : 1,
-      roof: rep >= 80,
-      floodlights: rep >= 70 ? 4 : 2,
-      pitchQuality: rep >= 85 ? 3 : 2,
-    };
-  }, [isUserHome, state.stadium, homeTeam?.reputation]);
-
   const venueName = isUserHome
     ? state.stadium?.name || `${homeTeam?.name} Stadium`
     : `${homeTeam?.name} Stadium`;
-  // Same effective capacity the finances and ticketing use
+  // Same effective capacity the finances and ticketing use; other clubs' grounds scale with their standing
   const capacity = isUserHome
     ? Math.max(getStadiumCapacity(state.stadium) || 0, 20000 + getFacilityLevel(state.facilities, "stadium") * 8000)
-    : 20000 + (homeTeam?.reputation || 60) * 450;
+    : estimateCapacity(homeTeam);
+
+  const look = useMemo(() => {
+    const clamp01 = (v) => Math.max(0.05, Math.min(1, v));
+    const jitter = (hashStr(match?.id) % 1000) / 1000;
+    const awayRep = awayTeam?.reputation ?? 60;
+    const awayFill = clamp01(0.35 + (awayRep - 50) / 70 + jitter * 0.15);
+    if (isUserHome && state.stadium) {
+      // The ground you built: stands, roofs, lights, sponsor boards — and the pitch as it really is
+      const base = getMatchLook(state.stadium, { staff: state.staff, sponsors: state.sponsors });
+      const c = state.pitch?.condition;
+      const withPitch = c == null ? base : { ...base, pitchQuality: c >= 80 ? 4 : c >= 62 ? 3 : c >= 42 ? 2 : 1 };
+      // The crowd you actually pull fills the stands
+      let fill = 0.85;
+      try {
+        const att = computeAttendance(state, match)?.attendance;
+        const seats = getStadiumCapacity(state.stadium) || capacity;
+        if (att != null && seats > 0) fill = clamp01(att / seats);
+      } catch (e) {
+        fill = 0.85;
+      }
+      const model = userGroundModel(base, state.stadium, { fill, awayFill, homeColor: homeTeam?.teamColor });
+      if (Object.keys(model.stands).length) return { ...withPitch, model };
+    }
+    // Everyone else: a ground of their own, generated from the club (same every visit)
+    const rep = homeTeam?.reputation ?? 60;
+    const fill = clamp01(0.58 + (rep - 55) / 110 + (awayRep - 60) / 200 + (match?.isCup ? 0.08 : 0) + (jitter - 0.5) * 0.12);
+    const model = generatedGroundModel(homeTeam, { capacity, fill, awayFill });
+    return {
+      floodlights: model.floodlights,
+      pitchQuality: rep >= 85 ? 3 : 2,
+      model,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isUserHome, state.stadium, homeTeam?.id, homeTeam?.reputation, awayTeam?.id, capacity, match?.id]);
 
   const createEngine = useCallback(() => {
     const coach = state.staff?.headCoach?.rating || 0;
     const assistant = state.staff?.assistantManager?.rating || 0;
     const pressBoost = state.dynamics?.pressDone === match.id ? state.dynamics?.pressBoost || 0 : 0;
-    const userBoost = coach * 0.03 + assistant * 0.015 + getTrainingMatchBoost(state.training) + preTalkBoost.current + pressBoost;
+    // Win bonus (Club Office budget) lifts effort a little, with diminishing returns
+    const userBoost = coach * 0.03 + assistant * 0.015 + getTrainingMatchBoost(state.training) + preTalkBoost.current + pressBoost + winBonusBoost(state);
     const medical = getFacilityLevel(state.facilities, "medicalCentre");
-    const homeEdge = isUserHome ? Math.max(0, Math.min(2.2, (capacity - 20000) / 30000)) : 0.4;
+    // Home advantage from the crowd you actually pull, its noise, the pitch and the dressing rooms
+    let homeEdge = 0.4;
+    if (isUserHome) {
+      try {
+        homeEdge = homeAdvantage(state, match).total;
+      } catch (e) {
+        homeEdge = Math.max(0, Math.min(2.2, (capacity - 20000) / 30000));
+      }
+    }
     const userTeam = userSide === "home" ? homeTeam : awayTeam;
     const eng = createLiveMatch({
       match,
       homeTeam: userSide === "home" ? { ...userTeam, mentality: preMentality, tactics: { ...teamTactics(userTeam), mentality: preMentality } } : homeTeam,
       awayTeam: userSide === "away" ? { ...userTeam, mentality: preMentality, tactics: { ...teamTactics(userTeam), mentality: preMentality } } : awayTeam,
       playerTeamId: state.playerTeam,
-      boosts: { [userSide]: { strength: userBoost, injuryMult: Math.max(0.5, 1 - (medical - 1) * 0.05) } },
+      boosts: { [userSide]: { strength: userBoost, injuryMult: Math.max(0.5, 1 - (medical - 1) * 0.05) * (isUserHome ? pitchInjuryMult(state) : 1) } },
       homeEdge,
       seed: (Date.now() ^ (match.week * 7919)) >>> 0,
     });
     const roster = {};
     [homeTeam, awayTeam].forEach((t) => t?.players.forEach((p) => (roster[p.id] = p)));
     rosterRef.current = roster;
+    if (preTalk) {
+      const userName = (userSide === "home" ? homeTeam : awayTeam)?.name;
+      eng.commentary.push({
+        minute: 0,
+        period: "PRE",
+        text: `${userName}'s team talk: ${preTalk.reaction}`,
+        kind: "tactic",
+        side: userSide,
+      });
+    }
+    // Remember the XI (with slots) and bench each side kicked off with, for the full report
+    eng._kickoffLineups = snapshotLineups(eng);
     return eng;
-  }, [state, match, homeTeam, awayTeam, userSide, preMentality, isUserHome, capacity]);
+  }, [state, match, homeTeam, awayTeam, userSide, preMentality, isUserHome, capacity, preTalk]);
 
   const makeCtx = useCallback((eng, period) => ({
     dirs: { home: attackDir("home", period), away: attackDir("away", period) },
@@ -339,7 +392,7 @@ export default function MatchDayScreen({ route, navigation }) {
     if (finishedRef.current) return;
     finishedRef.current = true;
     const eng = engineRef.current;
-    const result = buildMatchResult(eng);
+    const result = withKickoffLineups(buildMatchResult(eng), eng);
     dispatch({ type: gameActions.FINALIZE_MATCHDAY, payload: result });
     setStage("post");
   }, [dispatch]);
@@ -550,6 +603,20 @@ export default function MatchDayScreen({ route, navigation }) {
                   ? `Assistant: "Tough one. A compact shape could frustrate them."`
                   : `Assistant: "This is finely balanced — small details will decide it."`}
             </Text>
+            {isUserHome && (() => {
+              let ha = null;
+              try {
+                ha = homeAdvantage(state, match);
+              } catch (e) {
+                ha = null;
+              }
+              return ha ? (
+                <Text style={[styles.assistant, { marginTop: 4 }]} testID="home-advantage">
+                  <Ionicons name="home" size={11} color={theme.colors.gold} />{"  "}
+                  Home advantage +{ha.total.toFixed(1)}: {ha.parts.filter((p) => Math.abs(p.value) >= 0.05).map((p) => `${p.label.toLowerCase()} ${p.value >= 0 ? "+" : ""}${p.value.toFixed(1)}`).join(" · ")}
+                </Text>
+              ) : null;
+            })()}
           </View>
         </LinearGradient>
 
@@ -571,34 +638,50 @@ export default function MatchDayScreen({ route, navigation }) {
             ))}
           </View>
 
-          <Text style={styles.section}>Pre-match team talk</Text>
+          <View style={styles.sectionRow}>
+            <Text style={styles.section}>Pre-match team talk</Text>
+            {preTalk && (
+              <Text style={[styles.dim, { marginBottom: 2 }]} testID="pre-talk-locked">
+                <Ionicons name="lock-closed" size={11} color={theme.colors.textSecondary} /> Talk given
+              </Text>
+            )}
+          </View>
           <View style={styles.chipRow}>
-            {PRE_TALKS.map((t) => (
-              <TouchableOpacity
-                key={t.id}
-                testID={`pre-talk-${t.id}`}
-                style={[styles.chip, preTalk === t.id && styles.chipActive]}
-                onPress={() => {
-                  const ctxKey = userWin > 0.55 ? "favourite" : userLoss > 0.45 ? "underdog" : "even";
-                  preTalkBoost.current = TALK_EFFECT[ctxKey][t.id];
-                  setPreTalk(t.id);
-                }}
-              >
-                <Ionicons name={t.icon} size={14} color={preTalk === t.id ? theme.colors.accent : theme.colors.textSecondary} />
-                <Text style={[styles.chipText, preTalk === t.id && { color: theme.colors.accent }]}>{t.label}</Text>
-              </TouchableOpacity>
-            ))}
+            {PRE_TALKS.map((t) => {
+              const chosen = preTalk?.talk === t.id;
+              const locked = !!preTalk && !chosen;
+              return (
+                <TouchableOpacity
+                  key={t.id}
+                  testID={`pre-talk-${t.id}`}
+                  disabled={!!preTalk}
+                  accessibilityState={{ disabled: !!preTalk, selected: chosen }}
+                  style={[styles.chip, chosen && styles.chipActive, locked && { opacity: 0.35 }]}
+                  onPress={() => {
+                    // One talk per match — once the players have heard it, it's done
+                    if (preTalk) return;
+                    const effect = preMatchTalkEffect(t.id, { winProb: userWin, lossProb: userLoss, isHome: isUserHome });
+                    preTalkBoost.current = effect.boost;
+                    TALKS_GIVEN.set(matchId, effect);
+                    setPreTalk(effect);
+                  }}
+                >
+                  <Ionicons name={chosen ? "checkmark-circle" : t.icon} size={14} color={chosen ? theme.colors.accent : theme.colors.textSecondary} />
+                  <Text style={[styles.chipText, chosen && { color: theme.colors.accent }]}>{t.label}</Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
           {preTalk && (
-            <Text style={[styles.dim, { marginTop: 6 }]} testID="pre-talk-reaction">
-              {preTalkBoost.current >= 0.8
-                ? "The players look fired up and focused."
-                : preTalkBoost.current >= 0.4
-                  ? "The squad respond well to your words."
-                  : preTalkBoost.current >= 0
-                    ? "The message gets a lukewarm reaction."
-                    : "Some players look unconvinced — that may have backfired."}
-            </Text>
+            <View style={{ marginTop: 6 }} testID="pre-talk-reaction">
+              <Text style={styles.dim}>{preTalk.reaction}</Text>
+              <Text
+                testID="pre-talk-effect"
+                style={[styles.dim, { marginTop: 2, fontWeight: "700", color: preTalk.boost > 0 ? "#22C55E" : preTalk.boost < 0 ? "#F0526B" : theme.colors.textSecondary }]}
+              >
+                {preTalk.summary}
+              </Text>
+            </View>
           )}
 
           <View style={styles.sectionRow}>
@@ -772,8 +855,8 @@ export default function MatchDayScreen({ route, navigation }) {
                 <Text style={styles.section}>Other Results</Text>
                 <View style={styles.card}>
                   {weekResults.map((m) => {
-                    const h = state.teams.find((t) => t.id === m.homeTeam);
-                    const a = state.teams.find((t) => t.id === m.awayTeam);
+                    const h = teamById(state, m.homeTeam);
+                    const a = teamById(state, m.awayTeam);
                     return (
                       <View key={m.id} style={styles.resultRow}>
                         <Text style={[styles.resultTeam, { textAlign: "right" }]} numberOfLines={1}>{h?.name}</Text>

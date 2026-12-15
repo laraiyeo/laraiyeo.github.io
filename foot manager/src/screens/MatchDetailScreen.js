@@ -44,7 +44,10 @@ import { theme } from "../styles/theme";
 import { PlayerFace, TeamBadge } from "../components/UI";
 import MatchPitchView from "../components/MatchPitchView";
 import { updatePlayerBadges } from "../utils/badgeSystem";
+import { getMatchLineup } from "../engine/liveMatchEngine";
+import { getFormationSlots } from "../utils/formations";
 
+import { teamById } from "../utils/teamLookup";
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const TABS = ["Main", "Commentary", "Stats"];
 
@@ -951,7 +954,7 @@ const PlayerTile = React.memo(function PlayerTile({
               {subMinute}'
             </Text>
             <MaterialCommunityIcons
-              name="arrow-left-bold-circle"
+              name="arrow-right-bold-circle"
               size={15}
               color="#2a9d4b"
             />
@@ -970,7 +973,7 @@ const PlayerTile = React.memo(function PlayerTile({
               {subOutMinute}'
             </Text>
             <MaterialCommunityIcons
-              name="arrow-right-bold-circle"
+              name="arrow-left-bold-circle"
               size={15}
               color="#d62828"
             />
@@ -995,99 +998,87 @@ const PlayerTile = React.memo(function PlayerTile({
   );
 });
 
-// ─── Pitch Display (Top5-style grid layout) ───────────────────────────────────
-function PitchDisplay({
-  team,
-  teamColor,
-  events,
-  formation,
-  onPlayerPress,
-  matchEnergy = null,
-}) {
+// ─── The XI and bench a team actually used in this match ─────────────────────
+/**
+ * Live-engine matches store the line-up they kicked off with (slots, formation,
+ * bench). Older saves only have starter ids; unplayed or quick-simmed games use
+ * the same picker the match engine uses, so the report always shows the XI the
+ * manager chose on the tactics board / pre-match screen.
+ * @returns {{ formation, entries: [{ slot, player }], bench: Player[] }|null}
+ */
+function getReportLineup(match, team) {
   if (!team) return null;
-
-  const formationDef = FORMATIONS[formation] || FORMATIONS["4-4-2"];
-  const posArray = formationDef.positions;
-
-  // Build row mapping from y positions
-  const rowMap = {};
-  posArray.forEach((pos) => {
-    let row;
-    if (pos.y >= 85) row = 5;
-    else if (pos.y >= 65) row = 4;
-    else if (pos.y >= 40) row = 3;
-    else if (pos.y >= 15) row = 2;
-    else row = 1;
-    if (!rowMap[row]) rowMap[row] = [];
-    rowMap[row].push(pos);
-  });
-
-  const sortedRows = Object.keys(rowMap).sort((a, b) => b - a);
-
-  // Map players to positions using savedLineup (same logic as TeamScreen)
-  const getPlayersForFormation = () => {
-    const lineup = {};
-    const usedIds = new Set();
-
-    // Use the savedLineup formation to get matching position keys
-    const savedFormation = team.savedLineup?.formation;
-    const effectivePositions =
-      savedFormation && FORMATIONS[savedFormation]
-        ? FORMATIONS[savedFormation].positions
-        : posArray;
-
-    if (team.savedLineup && team.savedLineup.starting11) {
-      const positionMap = team.savedLineup.starting11;
-      effectivePositions.forEach((pos) => {
-        const playerId = positionMap[pos.id];
-        if (playerId) {
-          const player = team.players.find(
-            (p) => p.id === playerId && !p.suspended && !p.injured,
-          );
-          if (player && !usedIds.has(player.id)) {
-            lineup[pos.id] = player;
-            usedIds.add(player.id);
-          }
+  const byId = new Map((team.players || []).map((p) => [p.id, p]));
+  const lu = match?.lineups?.[team.id];
+  if (lu && Array.isArray(lu.starters) && lu.starters.length) {
+    const formation = lu.formation || team.savedLineup?.formation || team.formation || "4-4-2";
+    const slots = getFormationSlots(formation);
+    const placed = new Set();
+    const entries = slots.map((slot) => ({ slot, player: null }));
+    if (Array.isArray(lu.slots) && lu.slots.length) {
+      lu.slots.forEach((s) => {
+        const e = entries.find((x) => !x.player && x.slot.id === s.slotId);
+        const p = byId.get(s.playerId);
+        if (e && p && !placed.has(p.id)) {
+          e.player = p;
+          placed.add(p.id);
         }
       });
     }
-
-    // Second pass: fill remaining with best available by position
-    posArray.forEach((pos) => {
-      if (!lineup[pos.id]) {
-        const available = team.players
-          .filter(
-            (p) =>
-              p.position === pos.position &&
-              !usedIds.has(p.id) &&
-              !p.suspended &&
-              !p.injured,
-          )
-          .sort((a, b) => b.overall - a.overall);
-        if (available.length > 0) {
-          lineup[pos.id] = available[0];
-          usedIds.add(available[0].id);
-        }
+    // Starters without a stored slot go into the free slots in kick-off order
+    lu.starters.forEach((id) => {
+      const p = byId.get(id);
+      if (!p || placed.has(id)) return;
+      const e = entries.find((x) => !x.player);
+      if (e) {
+        e.player = p;
+        placed.add(id);
       }
     });
+    let bench;
+    if (Array.isArray(lu.bench)) {
+      bench = lu.bench.map((id) => byId.get(id)).filter(Boolean);
+    } else {
+      // Older results: who came on, then the rest of the matchday squad
+      const subIds = (lu.subs || []).map((s) => s.playerId);
+      bench = subIds.map((id) => byId.get(id)).filter(Boolean);
+      getMatchLineup(team).bench.forEach((p) => {
+        if (!placed.has(p.id) && !bench.some((b) => b.id === p.id)) bench.push(p);
+      });
+      bench = bench.slice(0, Math.max(9, subIds.length));
+    }
+    return { formation, entries: entries.filter((e) => e.player), bench: bench.filter((p) => !placed.has(p.id)) };
+  }
+  const { starters, bench, formation } = getMatchLineup(team);
+  const slots = getFormationSlots(formation);
+  const entries = starters.map((p, i) => ({
+    slot: slots.find((s) => s.id === p.slotId) || slots[i] || { id: `S${i}`, role: p.role, x: 50, y: 50 },
+    player: byId.get(p.id) || p,
+  }));
+  return { formation, entries, bench: bench.map((p) => byId.get(p.id) || p) };
+}
 
-    // Third pass: fill any still-empty slots with best unused player regardless of position
-    posArray.forEach((pos) => {
-      if (!lineup[pos.id]) {
-        const available = team.players
-          .filter((p) => !usedIds.has(p.id) && !p.suspended && !p.injured)
-          .sort((a, b) => b.overall - a.overall);
-        if (available.length > 0) {
-          lineup[pos.id] = available[0];
-          usedIds.add(available[0].id);
-        }
-      }
-    });
+// ─── Pitch Display (Top5-style grid layout) ───────────────────────────────────
+function PitchDisplay({
+  lineup,
+  teamColor,
+  events,
+  onPlayerPress,
+  matchEnergy = null,
+}) {
+  if (!lineup || !lineup.entries?.length) return null;
 
-    return lineup;
-  };
-
-  const lineupMap = getPlayersForFormation();
+  // One row per line of the formation: goalkeeper at the top, attack at the bottom,
+  // each line ordered left → right exactly as it was set up on the tactics board
+  const rowMap = new Map();
+  lineup.entries.forEach((e) => {
+    const key = Math.round(e.slot.y ?? 50);
+    if (!rowMap.has(key)) rowMap.set(key, []);
+    rowMap.get(key).push(e);
+  });
+  const rows = [...rowMap.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([key, list]) => [key, list.sort((a, b) => (a.slot.x ?? 50) - (b.slot.x ?? 50))]);
 
   return (
     <View style={[styles.pitchContainer, { backgroundColor: "#1a5c2a" }]}>
@@ -1101,48 +1092,21 @@ function PitchDisplay({
       </View>
 
       <View style={styles.pitchPlayersOverlay}>
-        {sortedRows.map((rowKey) => {
-          const positions = rowMap[rowKey];
-          return (
-            <View key={`row-${rowKey}`} style={styles.pitchGridRow}>
-              {positions.map((pos) => {
-                const player = lineupMap[pos.id];
-                return (
-                  <View key={pos.id} style={styles.pitchGridCell}>
-                    {player ? (
-                      <PlayerTile
-                        player={player}
-                        teamColor={teamColor}
-                        events={events}
-                        onPress={onPlayerPress}
-                        matchEnergyPercent={matchEnergy?.[player.id] ?? null}
-                      />
-                    ) : (
-                      <View
-                        style={[
-                          styles.playerTileAvatar,
-                          {
-                            backgroundColor: theme.colors.surface,
-                            borderColor: theme.colors.cardBorder,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.playerTileInitial,
-                            { color: theme.colors.textTertiary },
-                          ]}
-                        >
-                          {pos.id}
-                        </Text>
-                      </View>
-                    )}
-                  </View>
-                );
-              })}
-            </View>
-          );
-        })}
+        {rows.map(([key, list]) => (
+          <View key={`row-${key}`} style={styles.pitchGridRow}>
+            {list.map((e) => (
+              <View key={e.slot.id} style={styles.pitchGridCell}>
+                <PlayerTile
+                  player={e.player}
+                  teamColor={teamColor}
+                  events={events}
+                  onPress={onPlayerPress}
+                  matchEnergyPercent={matchEnergy?.[e.player.id] ?? null}
+                />
+              </View>
+            ))}
+          </View>
+        ))}
       </View>
     </View>
   );
@@ -1890,7 +1854,7 @@ function EventsSection({
                     }}
                   >
                     <MaterialCommunityIcons
-                      name="arrow-right-bold-circle"
+                      name="arrow-left-bold-circle"
                       size={14}
                       color="#d62828"
                     />
@@ -1912,7 +1876,7 @@ function EventsSection({
                     }}
                   >
                     <MaterialCommunityIcons
-                      name="arrow-left-bold-circle"
+                      name="arrow-right-bold-circle"
                       size={14}
                       color="#2a9d4b"
                     />
@@ -1957,7 +1921,7 @@ function EventsSection({
                       {ev.playerOut || "?"}
                     </Text>
                     <MaterialCommunityIcons
-                      name="arrow-right-bold-circle"
+                      name="arrow-left-bold-circle"
                       size={14}
                       color="#d62828"
                     />
@@ -1982,7 +1946,7 @@ function EventsSection({
                       {ev.playerIn || ev.player || "?"}
                     </Text>
                     <MaterialCommunityIcons
-                      name="arrow-left-bold-circle"
+                      name="arrow-right-bold-circle"
                       size={14}
                       color="#2a9d4b"
                     />
@@ -3024,52 +2988,13 @@ function CommentarySection({
   );
 }
 
-// ─── Helper: get starting 11 for a team (same logic as PitchDisplay) ──────
-function getStartingEleven(team, formation) {
+// ─── Helper: get starting 11 for a team (the engine's own line-up picker) ──
+function getStartingEleven(team) {
   if (!team) return [];
-  // Use the savedLineup formation to get matching position keys
-  const savedFormation = team.savedLineup?.formation || formation;
-  const formationDef =
-    FORMATIONS[savedFormation] || FORMATIONS[formation] || FORMATIONS["4-4-2"];
-  const posArray = formationDef.positions;
-  const lineup = {};
-  const usedIds = new Set();
-
-  if (team.savedLineup && team.savedLineup.starting11) {
-    const positionMap = team.savedLineup.starting11;
-    posArray.forEach((pos) => {
-      const playerId = positionMap[pos.id];
-      if (playerId) {
-        const player = team.players.find(
-          (p) => p.id === playerId && !p.suspended && !p.injured,
-        );
-        if (player && !usedIds.has(player.id)) {
-          lineup[pos.id] = player;
-          usedIds.add(player.id);
-        }
-      }
-    });
-  }
-
-  posArray.forEach((pos) => {
-    if (!lineup[pos.id]) {
-      const available = team.players
-        .filter(
-          (p) =>
-            p.position === pos.position &&
-            !usedIds.has(p.id) &&
-            !p.suspended &&
-            !p.injured,
-        )
-        .sort((a, b) => b.overall - a.overall);
-      if (available.length > 0) {
-        lineup[pos.id] = available[0];
-        usedIds.add(available[0].id);
-      }
-    }
-  });
-
-  return Object.values(lineup);
+  // Same XI the match engine fields: the tactics-board slots, gaps filled by role fit
+  return getMatchLineup(team).starters.map(
+    (p) => team.players.find((x) => x.id === p.id) || p,
+  );
 }
 
 // ─── Main Component ───────────────────────────────────────────────────────────
@@ -3111,8 +3036,8 @@ const MatchDetailScreen = ({ route, navigation }) => {
   useEffect(() => {
     if (startSimulation && match && !match.played && !simMode) {
       // Compute starting 11 for both teams so simulation only uses starters
-      const ht = state.teams.find((t) => t.id === match.homeTeam);
-      const at = state.teams.find((t) => t.id === match.awayTeam);
+      const ht = teamById(state, match.homeTeam);
+      const at = teamById(state, match.awayTeam);
       simStartersRef.current = {
         home: getStartingEleven(ht, ht?.formation || "4-4-2"),
         away: getStartingEleven(at, at?.formation || "4-4-2"),
@@ -3191,8 +3116,8 @@ const MatchDetailScreen = ({ route, navigation }) => {
 
     simInterval.current = setInterval(() => {
       // Team data + intensity/mentality (used by event gen, logging, AND energy drain)
-      const homeTeamObj = state.teams.find((t) => t.id === match.homeTeam);
-      const awayTeamObj = state.teams.find((t) => t.id === match.awayTeam);
+      const homeTeamObj = teamById(state, match.homeTeam);
+      const awayTeamObj = teamById(state, match.awayTeam);
       const homeIntensity = homeTeamObj?.intensity ?? 50;
       const awayIntensity = awayTeamObj?.intensity ?? 50;
       const homeMentality = homeTeamObj?.mentality || "neutral";
@@ -4440,8 +4365,8 @@ const MatchDetailScreen = ({ route, navigation }) => {
     });
 
     // Track appearance, captain, passes, and match rating for BOTH teams
-    const homeTeamObj = state.teams.find((t) => t.id === match.homeTeam);
-    const awayTeamObj = state.teams.find((t) => t.id === match.awayTeam);
+    const homeTeamObj = teamById(state, match.homeTeam);
+    const awayTeamObj = teamById(state, match.awayTeam);
     const allRatingEvents = [];
     [homeTeamObj, awayTeamObj].forEach((team) => {
       if (!team) return;
@@ -4673,7 +4598,7 @@ const MatchDetailScreen = ({ route, navigation }) => {
 
     // Apply 2-game bans for players sent off (red card or 2 yellows)
     bannedPlayersRef.current.forEach(({ teamId }, playerId) => {
-      const team = state.teams.find((t) => t.id === teamId);
+      const team = teamById(state, teamId);
       if (team) {
         const player = team.players.find((p) => p.id === playerId);
         if (player) {
@@ -4811,7 +4736,7 @@ const MatchDetailScreen = ({ route, navigation }) => {
       [am.homeTeam, am.awayTeam].forEach((teamId) => {
         // Skip the user match teams (already drained above)
         if (teamId === match.homeTeam || teamId === match.awayTeam) return;
-        const team = state.teams.find((t) => t.id === teamId);
+        const team = teamById(state, teamId);
         if (!team) return;
 
         const subEvents = (am.events || []).filter(
@@ -4890,7 +4815,7 @@ const MatchDetailScreen = ({ route, navigation }) => {
     });
 
     aiTeamIds.forEach((teamId) => {
-      const team = state.teams.find((t) => t.id === teamId);
+      const team = teamById(state, teamId);
       if (team?.formation) {
         dispatch({
           type: gameActions.UPDATE_FORMATION,
@@ -4960,7 +4885,7 @@ const MatchDetailScreen = ({ route, navigation }) => {
           (e) => e.type === "match_rating",
         );
         ratingEvents.forEach((e) => {
-          const team = state.teams.find((t) => t.id === e.teamId);
+          const team = teamById(state, e.teamId);
           const player = team?.players?.find((p) => p.id === e.playerId);
           allWeekRatings.push({
             playerId: e.playerId,
@@ -5053,8 +4978,8 @@ const MatchDetailScreen = ({ route, navigation }) => {
     );
   }
 
-  const homeTeam = state.teams.find((t) => t.id === match.homeTeam);
-  const awayTeam = state.teams.find((t) => t.id === match.awayTeam);
+  const homeTeam = teamById(state, match.homeTeam);
+  const awayTeam = teamById(state, match.awayTeam);
   const playerTeam = state.teams.find((t) => t.id === state.playerTeam);
   const isPlayerHome = match.homeTeam === state.playerTeam;
   const isPlayerMatch =
@@ -5334,23 +5259,10 @@ const MatchDetailScreen = ({ route, navigation }) => {
     const matchEnergy = match?.playerEnergy || null;
 
     // Build sub box for a team
-    const renderSubBox = (tObj, tColor, tFormation) => {
-      if (!tObj) return null;
-      const starters = getStartingEleven(tObj, tFormation);
-      const starterIds = new Set(starters.map((p) => p.id));
-      // Use savedLineup.substitutes for the 10 bench players, fallback to non-starters
-      const savedSubIds = tObj.savedLineup?.substitutes || [];
-      let benchPlayers;
-      if (savedSubIds.length > 0) {
-        benchPlayers = savedSubIds
-          .map((id) => tObj.players.find((p) => p.id === id))
-          .filter((p) => p && !starterIds.has(p.id) && !p.injured);
-      } else {
-        benchPlayers = tObj.players
-          .filter((p) => !starterIds.has(p.id) && !p.injured)
-          .sort((a, b) => b.overall - a.overall)
-          .slice(0, 10);
-      }
+    const renderSubBox = (tObj, tColor, lineup) => {
+      if (!tObj || !lineup) return null;
+      // The bench this team actually named for the match
+      const benchPlayers = [...lineup.bench];
       if (benchPlayers.length === 0) return null;
 
       // Sort: subbed-in players first (by minute subbed in), then alphabetical
@@ -5441,9 +5353,8 @@ const MatchDetailScreen = ({ route, navigation }) => {
         : awayTeam
       : homeTeam;
     const homePitchColor = isPlayerMatch ? theme.colors.accent : homeColor;
-    const homePitchFormation = isPlayerMatch
-      ? playerTeam?.savedLineup?.formation || playerTeam?.formation || "4-4-2"
-      : homeTeam?.savedLineup?.formation || homeTeam?.formation || "4-4-2";
+    const homePitchLineup = getReportLineup(match, homePitchTeam);
+    const homePitchFormation = homePitchLineup?.formation || "4-4-2";
 
     const awayPitchTeam = isPlayerMatch
       ? isPlayerHome
@@ -5451,11 +5362,8 @@ const MatchDetailScreen = ({ route, navigation }) => {
         : homeTeam
       : awayTeam;
     const awayPitchColor = awayColor;
-    const awayPitchFormation = isPlayerMatch
-      ? opponentTeam?.savedLineup?.formation ||
-        opponentTeam?.formation ||
-        "4-4-2"
-      : awayTeam?.savedLineup?.formation || awayTeam?.formation || "4-4-2";
+    const awayPitchLineup = getReportLineup(match, awayPitchTeam);
+    const awayPitchFormation = awayPitchLineup?.formation || "4-4-2";
 
     return (
       <View style={{ paddingTop: 6 }}>
@@ -5478,33 +5386,22 @@ const MatchDetailScreen = ({ route, navigation }) => {
             <Text
               style={[styles.sectionTitle, { color: theme.colors.textPrimary }]}
             >
-              {isPlayerMatch
-                ? "YOUR TEAM" +
-                  " \u2014 " +
-                  (playerTeam?.savedLineup?.formation ||
-                    playerTeam?.formation ||
-                    "4-4-2")
-                : (homeTeam?.name || "Home") +
-                  " \u2014 " +
-                  (homeTeam?.formation || "4-4-2")}
+              {(isPlayerMatch ? "YOUR TEAM" : homeTeam?.name || "Home") +
+                " \u2014 " +
+                homePitchFormation}
             </Text>
           </View>
           <PitchDisplay
-            team={homePitchTeam}
+            lineup={homePitchLineup}
             teamColor={homePitchColor}
             events={sortedEvents}
-            formation={homePitchFormation}
             onPlayerPress={handlePlayerPress}
             matchEnergy={displayIsFinished ? matchEnergy : null}
           />
         </View>
 
         {/* Home team substitutes */}
-        {renderSubBox(
-          isPlayerMatch ? (isPlayerHome ? homeTeam : awayTeam) : homeTeam,
-          homePitchColor,
-          homePitchFormation,
-        )}
+        {renderSubBox(homePitchTeam, homePitchColor, homePitchLineup)}
 
         {/* Opponent toggle */}
         {isPlayerMatch && (
@@ -5556,31 +5453,24 @@ const MatchDetailScreen = ({ route, navigation }) => {
                 ]}
               >
                 <Text style={[styles.sectionTitle, { color: awayColor }]}>
-                  {isPlayerMatch
-                    ? (opponentTeam?.name || "Opponent") +
-                      " \u2014 " +
-                      (opponentTeam?.formation || "4-4-2")
-                    : (awayTeam?.name || "Away") +
-                      " \u2014 " +
-                      (awayTeam?.formation || "4-4-2")}
+                  {(isPlayerMatch
+                    ? opponentTeam?.name || "Opponent"
+                    : awayTeam?.name || "Away") +
+                    " \u2014 " +
+                    awayPitchFormation}
                 </Text>
               </View>
               <PitchDisplay
-                team={awayPitchTeam}
+                lineup={awayPitchLineup}
                 teamColor={awayPitchColor}
                 events={sortedEvents}
-                formation={awayPitchFormation}
                 onPlayerPress={handlePlayerPress}
                 matchEnergy={displayIsFinished ? matchEnergy : null}
               />
             </View>
 
             {/* Opponent substitutes */}
-            {renderSubBox(
-              isPlayerMatch ? (isPlayerHome ? awayTeam : homeTeam) : awayTeam,
-              awayPitchColor,
-              awayPitchFormation,
-            )}
+            {renderSubBox(awayPitchTeam, awayPitchColor, awayPitchLineup)}
           </>
         )}
 

@@ -150,6 +150,15 @@ const assert = require("assert");
   console.log("odds rare_players", JSON.stringify(od.atLeast.map((x) => `${x.ovr}+:${(x.p * 100).toFixed(0)}%`)), "rares", od.rares.toFixed(1), "inform", (od.inform * 100).toFixed(0) + "%", "best", od.best.toFixed(1), `${dt}ms`);
   check(od.atLeast.find((x) => x.ovr === 80).p === 1 && U.packOdds(pool, "rare_players", 300) === od, "guaranteed 82+ → 100% 80+, memoised");
 
+  // Per-card OVR bands from the real pool: sum to 100, stay inside each pack's tier
+  for (const p of U.PACKS) {
+    const b = U.packOdds(pool, p.id, 300).bands;
+    console.log("bands", p.id, b.map((x) => `${x.label}:${x.pct}%`).join(" "));
+    check(Math.round(b.reduce((sum, x) => sum + x.pct, 0) * 10) === 1000, `${p.id} bands add up to 100%`);
+  }
+  check(U.packBandOdds(pool, "bronze").every((x) => x.lo >= 50 && x.hi <= 64), "bronze buckets are bronze ratings");
+  check(U.packBandOdds(pool, "silver").every((x) => x.lo >= 65 && x.hi <= 74), "silver buckets are silver ratings");
+
   console.log(`ut_league: ${ok} checks passed`);
 })().catch((e) => {
   console.error(e);

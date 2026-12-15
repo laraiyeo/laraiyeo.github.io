@@ -7,6 +7,7 @@ import { theme } from "../styles/theme";
 import { useUT } from "./UTContext";
 import UTCard from "./UTCard";
 import PackOpening from "./PackOpening";
+import { formatMoney } from "../utils/clubSystems";
 import { SquadTab, ClubTab, SbcTab, MarketTab } from "./UTTabs";
 import {
   PACKS,
@@ -68,6 +69,8 @@ function StandingsTable({ rows, division, testID }) {
 function OddsModal({ pack, pool, onClose }) {
   const odds = useMemo(() => (pack ? packOdds(pool, pack.id, 300) : null), [pack, pool]);
   const pct = (p) => (p >= 0.995 ? "100%" : p > 0 && p < 0.01 ? "<1%" : `${Math.round(p * 100)}%`);
+  // Band percentages are pre-rounded to one decimal so they add up to exactly 100
+  const bandPct = (v) => (v >= 100 ? "100%" : `${v.toFixed(1)}%`);
   return (
     <Modal visible={!!pack} transparent animationType="fade" onRequestClose={onClose}>
       <TouchableOpacity activeOpacity={1} style={styles.modalBack} onPress={onClose}>
@@ -84,15 +87,17 @@ function OddsModal({ pack, pool, onClose }) {
               </TouchableOpacity>
             </LinearGradient>
             <View style={{ padding: 14 }}>
-              {odds.atLeast.map((x) => (
-                <View key={x.ovr} style={styles.oddsRow}>
-                  <Text style={styles.oddsLabel}>At least one {x.ovr}+</Text>
+              <Text style={styles.oddsHint}>Rating of each card pulled</Text>
+              {odds.bands.map((b) => (
+                <View key={b.label} style={styles.oddsRow} testID={`ut-odds-band-${b.lo}`}>
+                  <Text style={styles.oddsLabel}>{b.label} OVR</Text>
                   <View style={styles.oddsTrack}>
-                    <View style={[styles.oddsFill, { width: `${Math.round(x.p * 100)}%` }]} />
+                    <View style={[styles.oddsFill, { width: `${Math.min(100, b.pct)}%` }]} />
                   </View>
-                  <Text style={styles.oddsVal}>{pct(x.p)}</Text>
+                  <Text style={styles.oddsVal}>{bandPct(b.pct)}</Text>
                 </View>
               ))}
+              <View style={styles.oddsDivider} />
               <View style={styles.oddsRow}>
                 <Text style={styles.oddsLabel}>In-form player</Text>
                 <View style={{ flex: 1 }} />
@@ -113,7 +118,7 @@ function OddsModal({ pack, pool, onClose }) {
                 <View style={{ flex: 1 }} />
                 <Text style={styles.oddsVal}>{odds.avg.toFixed(1)}</Text>
               </View>
-              <Text style={styles.dim}>Estimated from {odds.sims} simulated openings of the real player pool.</Text>
+              <Text style={styles.dim}>Rating bands are the exact chance for any single card in the pack and add up to 100%. Pack stats below the line come from {odds.sims} simulated openings of the real player pool.</Text>
             </View>
           </TouchableOpacity>
         )}
@@ -301,6 +306,15 @@ export default function UltimateTeamScreen({ navigation }) {
                   <Text style={styles.dim}>
                     Rewards: {ut.seasonEnd.bonus.toLocaleString()} coins + {PACK_BY_ID[ut.seasonEnd.pack]?.name}. Now in {divisionLabel(ut.seasonEnd.newDivision)}.
                   </Text>
+                  {ut.seasonEnd.careerPaid ? (
+                    <Text style={[styles.dim, { color: theme.colors.gold }]} testID="ut-career-bonus">
+                      Career bonus: {formatMoney(ut.seasonEnd.careerPaid.amount)} added to {ut.seasonEnd.careerPaid.club || "your club"}'s budget.
+                    </Text>
+                  ) : ut.seasonEnd.careerReward && ut.pendingCareerRewards?.length ? (
+                    <Text style={[styles.dim, { color: theme.colors.gold }]} testID="ut-career-bonus">
+                      Career bonus earned: it will be paid into your club's budget when you load a career.
+                    </Text>
+                  ) : null}
                 </View>
                 <Ionicons name="close" size={16} color={theme.colors.textTertiary} />
               </TouchableOpacity>
@@ -535,6 +549,8 @@ const styles = StyleSheet.create({
   oddsCard: { width: "100%", maxWidth: 420, borderRadius: 16, overflow: "hidden", backgroundColor: theme.colors.cardBackground, borderWidth: 1, borderColor: theme.colors.cardBorder },
   oddsHead: { flexDirection: "row", alignItems: "center", gap: 10, padding: 14 },
   oddsRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 6 },
+  oddsHint: { fontSize: 11, fontWeight: "800", letterSpacing: 1, color: theme.colors.textTertiary, textTransform: "uppercase", marginBottom: 2 },
+  oddsDivider: { height: 1, backgroundColor: theme.colors.surfaceTertiary, marginVertical: 6 },
   oddsLabel: { width: 130, fontSize: 12, fontWeight: "700", color: theme.colors.textPrimary },
   oddsTrack: { flex: 1, height: 6, borderRadius: 3, backgroundColor: theme.colors.surfaceTertiary, overflow: "hidden" },
   oddsFill: { height: "100%", borderRadius: 3, backgroundColor: theme.colors.gold },

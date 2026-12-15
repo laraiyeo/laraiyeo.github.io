@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, TouchableOpacity, Animated, Easing, Image, Platform, useWindowDimensions } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import Svg, { Path, Rect, Ellipse, Circle, G } from "react-native-svg";
-import GeneratedFace from "../components/GeneratedFace";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Path, Rect, Ellipse, Circle, G, Defs, LinearGradient as SvgGradient, Stop } from "react-native-svg";
+import { FaceHead, faceTraits } from "../components/GeneratedFace";
 import UTCard from "./UTCard";
-import { cardRating, RARITY_STYLE, styleKey } from "./utCore";
+import { cardRating, RARITY_STYLE, styleKey, WALKOUT_STEPS } from "./utCore";
 
 const useNative = Platform.OS !== "web";
 
@@ -28,18 +29,6 @@ const NATION_ISO = {
 };
 export const nationIso = (nat) => NATION_ISO[nat] || null;
 
-// Same hash/palette as GeneratedFace so arms and legs match the generated head
-const SKIN = ["#F5D0B5", "#E8B894", "#D49A6A", "#B97A4E", "#8D5A3B", "#5E3A24"];
-function hashSeed(seed) {
-  const s = String(seed ?? "x");
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
-
 const initials = (name) =>
   String(name || "?")
     .split(/\s+/)
@@ -49,82 +38,150 @@ const initials = (name) =>
     .join("")
     .toUpperCase() || "FC";
 
-/** Full-body kit figure (SVG body, generated face as the head). */
-function PlayerFigure({ card, kit, height = 260 }) {
+// The generated face's head (100×100 space) is scaled onto the body's neck
+const HEAD_SCALE = 0.64;
+const HEAD_TRANSFORM = `translate(${60 - 50 * HEAD_SCALE} ${33 - 42 * HEAD_SCALE}) scale(${HEAD_SCALE})`;
+const SHADOW = "#04060B";
+
+/**
+ * Full-body kit figure drawn as ONE svg: the generated face's head sits on a
+ * neck under the shirt collar (no avatar circle or background). With
+ * `silhouette` everything is drawn dark, for the backlit tunnel walk.
+ */
+export function PlayerFigure({ card, kit, height = 260, silhouette = false, rim = "#FFFFFF" }) {
   const w = height * 0.5;
-  const skin = SKIN[hashSeed(card.pid || card.name) % SKIN.length];
-  const head = height * 0.25;
+  const seed = card.pid || card.name;
+  const skin = silhouette ? SHADOW : faceTraits(seed).skin;
+  const c = (col) => (silhouette ? SHADOW : col);
+  const num = String(((faceTraits(seed).hash >>> 20) % 23) + 1);
   return (
-    <View style={{ width: w, height }}>
-      <Svg width={w} height={height} viewBox="0 0 120 240">
-        <Ellipse cx="60" cy="234" rx="38" ry="5" fill="rgba(0,0,0,0.45)" />
+    <Svg width={w} height={height} viewBox="0 0 120 240">
+      {!silhouette && (
+        <Defs>
+          <SvgGradient id="woShade" x1="0" y1="0" x2="1" y2="0">
+            <Stop offset="0" stopColor="#000000" stopOpacity="0.28" />
+            <Stop offset="0.45" stopColor="#000000" stopOpacity="0" />
+            <Stop offset="1" stopColor="#000000" stopOpacity="0.32" />
+          </SvgGradient>
+        </Defs>
+      )}
+      {!silhouette && <Ellipse cx="60" cy="234" rx="38" ry="5" fill="rgba(0,0,0,0.45)" />}
+      {/* legs */}
+      <Rect x="40" y="146" width="15" height="52" rx="6" fill={skin} />
+      <Rect x="65" y="146" width="15" height="52" rx="6" fill={skin} />
+      {/* socks */}
+      <Rect x="39" y="186" width="17" height="38" rx="5" fill={c(kit.socks)} />
+      <Rect x="64" y="186" width="17" height="38" rx="5" fill={c(kit.socks)} />
+      {!silhouette && <Rect x="39" y="190" width="17" height="4" fill="rgba(255,255,255,0.35)" />}
+      {!silhouette && <Rect x="64" y="190" width="17" height="4" fill="rgba(255,255,255,0.35)" />}
+      {/* boots */}
+      <Path d="M36 222 L57 222 L58 232 L32 232 Q31 225 36 222 Z" fill={c(kit.boots)} />
+      <Path d="M63 222 L84 222 Q89 225 88 232 L62 232 Z" fill={c(kit.boots)} />
+      {/* arms */}
+      <Rect x="16" y="86" width="13" height="54" rx="6" fill={skin} />
+      <Rect x="91" y="86" width="13" height="54" rx="6" fill={skin} />
+      <Circle cx="22.5" cy="142" r="6.5" fill={skin} />
+      <Circle cx="97.5" cy="142" r="6.5" fill={skin} />
+      {/* neck: runs under the collar so the head joins the body */}
+      <Path d="M52.5 38 L67.5 38 L68 60 Q60 64 52 60 Z" fill={skin} />
+      {!silhouette && <Path d="M53 50 Q60 55 67 50 L67.5 56 Q60 60 52.5 56 Z" fill="rgba(0,0,0,0.16)" />}
+      {/* shorts */}
+      <Path d="M34 126 L86 126 L90 162 L64 164 L60 150 L56 164 L30 162 Z" fill={c(kit.shorts)} />
+      {/* shirt + sleeves */}
+      <Path
+        d="M44 56 Q60 64 76 56 L98 66 L108 96 L92 102 L88 90 L88 132 L32 132 L32 90 L28 102 L12 96 L22 66 Z"
+        fill={c(kit.shirt)}
+        stroke={rim}
+        strokeOpacity={silhouette ? 0.9 : 0.35}
+        strokeWidth={silhouette ? 1.6 : 1}
+      />
+      {!silhouette && (
         <G>
-          {/* legs */}
-          <Rect x="40" y="146" width="15" height="52" rx="6" fill={skin} />
-          <Rect x="65" y="146" width="15" height="52" rx="6" fill={skin} />
-          {/* socks */}
-          <Rect x="39" y="186" width="17" height="38" rx="5" fill={kit.socks} />
-          <Rect x="64" y="186" width="17" height="38" rx="5" fill={kit.socks} />
-          <Rect x="39" y="190" width="17" height="4" fill="rgba(255,255,255,0.35)" />
-          <Rect x="64" y="190" width="17" height="4" fill="rgba(255,255,255,0.35)" />
-          {/* boots */}
-          <Path d="M36 222 L57 222 L58 232 L32 232 Q31 225 36 222 Z" fill={kit.boots} />
-          <Path d="M63 222 L84 222 Q89 225 88 232 L62 232 Z" fill={kit.boots} />
-          {/* arms */}
-          <Rect x="16" y="86" width="13" height="54" rx="6" fill={skin} />
-          <Rect x="91" y="86" width="13" height="54" rx="6" fill={skin} />
-          <Circle cx="22.5" cy="142" r="6.5" fill={skin} />
-          <Circle cx="97.5" cy="142" r="6.5" fill={skin} />
-          {/* shorts */}
-          <Path d="M34 126 L86 126 L90 162 L64 164 L60 150 L56 164 L30 162 Z" fill={kit.shorts} />
-          {/* shirt + sleeves */}
-          <Path d="M44 56 Q60 64 76 56 L98 66 L108 96 L92 102 L88 90 L88 132 L32 132 L32 90 L28 102 L12 96 L22 66 Z" fill={kit.shirt} />
+          <Path d="M44 56 Q60 64 76 56 L98 66 L108 96 L92 102 L88 90 L88 132 L32 132 L32 90 L28 102 L12 96 L22 66 Z" fill="url(#woShade)" />
           <Path d="M50 57 Q60 66 70 57" fill="none" stroke={kit.trim} strokeWidth="3" />
           <Path d="M32 128 L88 128" stroke={kit.trim} strokeWidth="3" />
-          <Path d="M60 64 L60 132" stroke="rgba(0,0,0,0.08)" strokeWidth="10" />
+          <Path d="M22 66 L12 96 M98 66 L108 96" stroke={kit.trim} strokeWidth="2" opacity="0.7" />
           <Circle cx="74" cy="80" r="5" fill={kit.trim} opacity="0.9" />
+          <Path d="M44 80 L50 80" stroke={kit.trim} strokeWidth="2" opacity="0.7" />
+          <Path d="M66 148 L70 160" stroke="rgba(0,0,0,0.12)" strokeWidth="1.5" />
         </G>
-      </Svg>
-      <View style={[styles.head, { width: head, height: head, borderRadius: head / 2, left: (w - head) / 2, top: height * 0.02, borderColor: kit.trim }]}>
-        <GeneratedFace seed={card.pid || card.name} size={head - 4} shirtColor={kit.shirt} />
-      </View>
-    </View>
+      )}
+      {/* shorts number */}
+      {!silhouette && <SvgNumber value={num} color={kit.shirt} />}
+      {/* head */}
+      {silhouette ? (
+        <G>
+          <Ellipse cx="60" cy="33" rx={20 * HEAD_SCALE + 1} ry={23 * HEAD_SCALE + 1} fill={SHADOW} stroke={rim} strokeOpacity="0.9" strokeWidth="1.4" />
+        </G>
+      ) : (
+        <FaceHead seed={seed} transform={HEAD_TRANSFORM} />
+      )}
+    </Svg>
   );
 }
 
-const STEP_MS = [1100, 1500, 1300, 1500];
+// Tiny shorts number built from strokes (Text in SVG renders inconsistently on web/native)
+const DIGITS = {
+  0: "M0 0 H4 V7 H0 Z", 1: "M2 0 V7", 2: "M0 0 H4 V3.5 H0 V7 H4", 3: "M0 0 H4 V7 H0 M0 3.5 H4", 4: "M0 0 V3.5 H4 M4 0 V7",
+  5: "M4 0 H0 V3.5 H4 V7 H0", 6: "M4 0 H0 V7 H4 V3.5 H0", 7: "M0 0 H4 V7", 8: "M0 0 H4 V7 H0 Z M0 3.5 H4", 9: "M4 3.5 H0 V0 H4 V7 H0",
+};
+function SvgNumber({ value, color }) {
+  return (
+    <G>
+      {String(value).split("").map((d, i, all) => (
+        <Path key={i} d={DIGITS[d]} transform={`translate(${40 + i * 6 - (all.length - 1) * 1} 142)`} fill="none" stroke={color} strokeWidth="1.4" opacity="0.9" />
+      ))}
+    </G>
+  );
+}
+
+const STEP = Object.fromEntries(WALKOUT_STEPS.map((s, i) => [s.key, i]));
+const LAST = WALKOUT_STEPS.length - 1;
+const SPARKS = Array.from({ length: 14 }, (_, i) => (i / 14) * Math.PI * 2);
 
 /**
- * FUT-style walkout: stadium lights in the rarity colour, then nation →
- * position → club reveals, then the player walks out beside his card.
+ * EA FC-style walkout: a dark stadium, light beams and a flare in the rarity
+ * colour, then the nation flag → position → club crest beats, then the
+ * player walks out of the tunnel (backlit silhouette that steps into the
+ * light) and his card lands beside him. Tap moves on one beat; Skip jumps to
+ * the card.
  */
 export default function Walkout({ card, onDone }) {
   const { width: winW, height: winH } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const [step, setStep] = useState(0);
+  const [flagFailed, setFlagFailed] = useState(false);
   const sweep = useRef(new Animated.Value(0)).current;
   const pulse = useRef(new Animated.Value(0)).current;
-  const zoom = useRef(new Animated.Value(0)).current;
+  const lights = useRef(new Animated.Value(0)).current;
+  const rise = useRef(new Animated.Value(0)).current;
+  const burst = useRef(new Animated.Value(0)).current;
+  const beat = useRef(new Animated.Value(0)).current;
   const walk = useRef(new Animated.Value(0)).current;
   const bob = useRef(new Animated.Value(0)).current;
-  const slide = useRef(new Animated.Value(0)).current;
+  const reveal = useRef(new Animated.Value(0)).current;
   const flash = useRef(new Animated.Value(0)).current;
-  const [flagFailed, setFlagFailed] = useState(false);
 
   const st = RARITY_STYLE[styleKey(card)] || RARITY_STYLE.gold;
   const color = card.special === "inform" ? "#F4D27A" : st.colors[0];
   const kit = { shirt: st.colors[0], shorts: st.colors[1], socks: st.colors[0], boots: "#111418", trim: card.special ? st.text : st.colors[1] };
   const iso = nationIso(card.nat);
-  const pos = String(card.roles || card.pos).split(",")[0].trim();
+  const pos = String(card.roles || card.pos).split(",")[0].trim() || card.pos;
   const ovr = cardRating(card);
   const narrow = winW < 520;
-  const figH = Math.min(winH * 0.48, narrow ? 250 : 320);
+  const figH = Math.min(winH * 0.5, narrow ? 260 : 330);
+  const cardW = narrow ? Math.min(150, winW * 0.42) : 170;
+  const gap = narrow ? 6 : 18;
+  const stage = step >= STEP.walk;
 
+  // Ambient: beams sweep, floodlights pulse; the stage starts dark and lights up
   useEffect(() => {
+    const ease = Easing.inOut(Easing.sin);
     const loops = [
       Animated.loop(
         Animated.sequence([
-          Animated.timing(sweep, { toValue: 1, duration: 2600, easing: Easing.inOut(Easing.sin), useNativeDriver: useNative }),
-          Animated.timing(sweep, { toValue: 0, duration: 2600, easing: Easing.inOut(Easing.sin), useNativeDriver: useNative }),
+          Animated.timing(sweep, { toValue: 1, duration: 2600, easing: ease, useNativeDriver: useNative }),
+          Animated.timing(sweep, { toValue: 0, duration: 2600, easing: ease, useNativeDriver: useNative }),
         ]),
       ),
       Animated.loop(
@@ -138,114 +195,223 @@ export default function Walkout({ card, onDone }) {
     return () => loops.forEach((l) => l.stop());
   }, [sweep, pulse]);
 
-  useEffect(() => {
-    zoom.setValue(0);
-    Animated.spring(zoom, { toValue: 1, friction: 7, tension: 50, useNativeDriver: useNative }).start();
-    if (step < 4) {
-      const t = setTimeout(() => setStep((s) => s + 1), STEP_MS[step]);
-      return () => clearTimeout(t);
-    }
-    walk.setValue(0);
-    slide.setValue(0);
-    Animated.parallel([
-      Animated.timing(walk, { toValue: 1, duration: 1500, easing: Easing.out(Easing.cubic), useNativeDriver: useNative }),
-      Animated.sequence([Animated.delay(700), Animated.spring(slide, { toValue: 1, friction: 8, tension: 45, useNativeDriver: useNative })]),
-    ]).start();
-    const bobLoop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(bob, { toValue: 1, duration: 260, useNativeDriver: useNative }),
-        Animated.timing(bob, { toValue: 0, duration: 260, useNativeDriver: useNative }),
-      ]),
-      { iterations: 3 },
-    );
-    const flashLoop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(flash, { toValue: 1, duration: 320, useNativeDriver: useNative }),
-        Animated.timing(flash, { toValue: 0.25, duration: 420, useNativeDriver: useNative }),
-      ]),
-    );
-    bobLoop.start();
-    flashLoop.start();
-    return () => {
-      bobLoop.stop();
-      flashLoop.stop();
-    };
-  }, [step, zoom, walk, slide, bob, flash]);
+  const fireBurst = () => {
+    burst.setValue(0);
+    Animated.timing(burst, { toValue: 1, duration: 900, easing: Easing.out(Easing.cubic), useNativeDriver: useNative }).start();
+  };
 
-  const zoomStyle = {
-    opacity: zoom.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 1, 1] }),
-    transform: [{ scale: zoom.interpolate({ inputRange: [0, 1], outputRange: [2.8, 1] }) }],
+  useEffect(() => {
+    const running = [];
+    const run = (a) => {
+      running.push(a);
+      a.start();
+      return a;
+    };
+    let timer = null;
+    const key = WALKOUT_STEPS[step]?.key;
+    if (key === "intro") {
+      lights.setValue(0);
+      rise.setValue(0);
+      run(
+        Animated.sequence([
+          Animated.timing(lights, { toValue: 1, duration: 700, easing: Easing.out(Easing.quad), useNativeDriver: useNative }),
+          Animated.timing(rise, { toValue: 1, duration: 550, easing: Easing.in(Easing.quad), useNativeDriver: useNative }),
+        ]),
+      );
+      timer = setTimeout(fireBurst, 1250);
+    } else {
+      lights.setValue(1);
+      rise.setValue(1);
+    }
+    if (step < STEP.walk) {
+      beat.setValue(0);
+      run(Animated.spring(beat, { toValue: 1, friction: 7, tension: 50, useNativeDriver: useNative }));
+    }
+    if (key === "walk") {
+      walk.setValue(0);
+      reveal.setValue(0);
+      run(Animated.timing(walk, { toValue: 1, duration: 2000, easing: Easing.inOut(Easing.quad), useNativeDriver: useNative }));
+      run(
+        Animated.loop(
+          Animated.sequence([
+            Animated.timing(bob, { toValue: 1, duration: 250, easing: Easing.inOut(Easing.sin), useNativeDriver: useNative }),
+            Animated.timing(bob, { toValue: 0, duration: 250, easing: Easing.inOut(Easing.sin), useNativeDriver: useNative }),
+          ]),
+          { iterations: 4 },
+        ),
+      );
+    }
+    if (key === "card") {
+      // Finish the walk quickly (also when Skip jumped straight here), then land the card
+      run(
+        Animated.parallel([
+          Animated.timing(walk, { toValue: 1, duration: 300, useNativeDriver: useNative }),
+          Animated.timing(bob, { toValue: 0, duration: 150, useNativeDriver: useNative }),
+          Animated.sequence([Animated.delay(200), Animated.spring(reveal, { toValue: 1, friction: 8, tension: 50, useNativeDriver: useNative })]),
+        ]),
+      );
+      timer = setTimeout(fireBurst, 380);
+      run(
+        Animated.loop(
+          Animated.sequence([
+            Animated.timing(flash, { toValue: 1, duration: 320, useNativeDriver: useNative }),
+            Animated.timing(flash, { toValue: 0.35, duration: 520, useNativeDriver: useNative }),
+          ]),
+        ),
+      );
+    }
+    const ms = WALKOUT_STEPS[step]?.ms;
+    const next = ms ? setTimeout(() => setStep((s) => Math.min(LAST, s + 1)), ms) : null;
+    return () => {
+      clearTimeout(timer);
+      clearTimeout(next);
+      running.forEach((a) => a.stop());
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step]);
+
+  const advance = () => (step < LAST ? setStep(step + 1) : onDone());
+  const skip = () => (step < LAST ? setStep(LAST) : onDone());
+
+  const beatStyle = {
+    opacity: beat.interpolate({ inputRange: [0, 0.35, 1], outputRange: [0, 1, 1] }),
+    transform: [{ scale: beat.interpolate({ inputRange: [0, 1], outputRange: [2.6, 1] }) }],
   };
   const beamLen = Math.max(winH, winW) * 1.1;
-  const beams = [-38, -18, 0, 18, 38];
+  const beams = [-40, -22, -8, 8, 22, 40];
+  const spark = Math.min(winW, winH) * 0.42;
+  // Figure starts centred in the stage row, then slides left as the card lands
+  const centreShift = (cardW + gap) / 2;
 
   return (
-    <TouchableOpacity testID="walkout" activeOpacity={1} style={StyleSheet.absoluteFill} onPress={() => (step < 4 ? setStep(4) : onDone())}>
-      <LinearGradient colors={["#010204", "#060B18", "#02040A"]} style={StyleSheet.absoluteFill} />
-      {/* floodlights */}
-      {[0.12, 0.88].map((x) => (
-        <Animated.View key={x} style={[styles.flood, { left: winW * x - 40, opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.5, 0.95] }) }]}>
-          <View style={[styles.floodCore, { shadowColor: color }]} />
-        </Animated.View>
-      ))}
-      {/* light beams from the tunnel */}
-      <View style={[styles.pivot, { left: winW / 2, top: winH * 0.92 }]} pointerEvents="none">
-        {beams.map((a, i) => (
-          <Animated.View
-            key={a}
-            style={{
-              position: "absolute",
-              left: -28,
-              top: -beamLen,
-              width: 56,
-              height: beamLen * 2,
-              opacity: step >= 4 ? 0.55 : 0.8,
-              transform: [{ rotate: sweep.interpolate({ inputRange: [0, 1], outputRange: [`${a - (i % 2 ? 9 : -9)}deg`, `${a + (i % 2 ? 9 : -9)}deg`] }) }],
-            }}
-          >
-            <LinearGradient colors={["transparent", `${color}55`, `${color}CC`, "transparent"]} locations={[0, 0.3, 0.5, 0.5]} style={{ flex: 1, borderRadius: 28 }} />
+    <TouchableOpacity testID="walkout" activeOpacity={1} style={StyleSheet.absoluteFill} onPress={advance}>
+      <LinearGradient colors={["#000000", "#050914", "#010204"]} style={StyleSheet.absoluteFill} />
+      {/* stage lights come up out of the dark */}
+      <Animated.View style={[StyleSheet.absoluteFill, { opacity: lights }]} pointerEvents="none">
+        {[0.12, 0.88].map((x) => (
+          <Animated.View key={x} style={[styles.flood, { left: winW * x - 40, opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.5, 0.95] }) }]}>
+            <View style={[styles.floodCore, { shadowColor: color }]} />
           </Animated.View>
         ))}
-      </View>
-      {/* flare */}
+        <View style={[styles.pivot, { left: winW / 2, top: winH * 0.92 }]}>
+          {beams.map((a, i) => (
+            <Animated.View
+              key={a}
+              style={{
+                position: "absolute",
+                left: -26,
+                top: -beamLen,
+                width: 52,
+                height: beamLen * 2,
+                opacity: stage ? 0.5 : 0.85,
+                transform: [{ rotate: sweep.interpolate({ inputRange: [0, 1], outputRange: [`${a - (i % 2 ? 10 : -10)}deg`, `${a + (i % 2 ? 10 : -10)}deg`] }) }],
+              }}
+            >
+              <LinearGradient colors={["transparent", `${color}44`, `${color}DD`, "transparent"]} locations={[0, 0.3, 0.5, 0.5]} style={{ flex: 1, borderRadius: 26 }} />
+            </Animated.View>
+          ))}
+        </View>
+        <Animated.View
+          style={[
+            styles.glow,
+            {
+              backgroundColor: color,
+              left: winW / 2 - 170,
+              top: winH * 0.45 - 170,
+              opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.1, 0.26] }),
+              transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1.15] }) }],
+            },
+          ]}
+        />
+      </Animated.View>
+      {/* the flare: a ball of light rises from the tunnel and bursts */}
       <Animated.View
         pointerEvents="none"
         style={[
-          styles.flare,
+          styles.flareBall,
           {
-            backgroundColor: color,
-            left: winW / 2 - 160,
-            top: winH * 0.45 - 160,
-            opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.12, 0.3] }),
-            transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1.15] }) }],
+            left: winW / 2 - 22,
+            top: winH * 0.45 - 22,
+            backgroundColor: "#FFFFFF",
+            shadowColor: color,
+            opacity: step === 0 ? Animated.multiply(rise.interpolate({ inputRange: [0, 0.1, 1], outputRange: [0, 1, 1] }), burst.interpolate({ inputRange: [0, 0.15, 1], outputRange: [1, 0, 0] })) : 0,
+            transform: [{ translateY: rise.interpolate({ inputRange: [0, 1], outputRange: [winH * 0.45, 0] }) }],
           },
         ]}
       />
-      <LinearGradient colors={["transparent", "rgba(0,0,0,0.85)"]} style={[styles.crowd, { height: winH * 0.22 }]} pointerEvents="none" />
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.streak,
+          {
+            top: winH * 0.45 - 2,
+            left: winW * 0.05,
+            width: winW * 0.9,
+            shadowColor: color,
+            opacity: burst.interpolate({ inputRange: [0, 0.12, 1], outputRange: [0, 1, 0] }),
+            transform: [{ scaleX: burst.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0.05, 1, 1.2] }) }],
+          },
+        ]}
+      />
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.burstRing,
+          {
+            borderColor: color,
+            left: winW / 2 - 60,
+            top: winH * 0.45 - 60,
+            opacity: burst.interpolate({ inputRange: [0, 0.1, 1], outputRange: [0, 0.9, 0] }),
+            transform: [{ scale: burst.interpolate({ inputRange: [0, 1], outputRange: [0.2, 4] }) }],
+          },
+        ]}
+      />
+      {SPARKS.map((a, i) => (
+        <Animated.View
+          key={i}
+          pointerEvents="none"
+          style={[
+            styles.spark,
+            {
+              backgroundColor: i % 3 ? color : "#FFFFFF",
+              left: winW / 2 - 3,
+              top: winH * 0.45 - 3,
+              opacity: burst.interpolate({ inputRange: [0, 0.1, 0.8, 1], outputRange: [0, 1, 0.6, 0] }),
+              transform: [
+                { translateX: burst.interpolate({ inputRange: [0, 1], outputRange: [0, Math.cos(a) * spark * (0.7 + (i % 4) * 0.12)] }) },
+                { translateY: burst.interpolate({ inputRange: [0, 1], outputRange: [0, Math.sin(a) * spark * (0.7 + (i % 4) * 0.12) + spark * 0.25] }) },
+              ],
+            },
+          ]}
+        />
+      ))}
+      <LinearGradient colors={["transparent", "rgba(0,0,0,0.88)"]} style={[styles.crowd, { height: winH * 0.24 }]} pointerEvents="none" />
 
       <View style={styles.center} pointerEvents="none">
-        {step === 0 && (
-          <Animated.View style={[{ alignItems: "center" }, zoomStyle]}>
-            <Text style={[styles.walkHint, { color }]}>WALKOUT</Text>
+        {step === STEP.intro && (
+          <Animated.View style={[{ alignItems: "center", marginTop: winH * 0.3 }, beatStyle]}>
+            <Text style={[styles.walkHint, { color }]}>{(st.label || "").toUpperCase()}</Text>
           </Animated.View>
         )}
-        {step === 1 && (
-          <Animated.View style={[{ alignItems: "center" }, zoomStyle]} testID="walkout-nation">
+        {step === STEP.nation && (
+          <Animated.View style={[{ alignItems: "center" }, beatStyle]} testID="walkout-nation">
             {iso && !flagFailed ? (
-              <Image source={{ uri: `https://flagcdn.com/w160/${iso}.png` }} style={styles.flag} resizeMode="contain" onError={() => setFlagFailed(true)} />
+              <View style={[styles.flagWrap, { shadowColor: color }]}>
+                <Image source={{ uri: `https://flagcdn.com/w320/${iso}.png` }} style={styles.flag} resizeMode="cover" onError={() => setFlagFailed(true)} />
+              </View>
             ) : null}
             <Text style={styles.walkBig}>{card.nat || "—"}</Text>
             <Text style={styles.walkLabel}>NATION</Text>
           </Animated.View>
         )}
-        {step === 2 && (
-          <Animated.View style={[{ alignItems: "center" }, zoomStyle]} testID="walkout-position">
+        {step === STEP.position && (
+          <Animated.View style={[{ alignItems: "center" }, beatStyle]} testID="walkout-position">
             <Text style={[styles.walkHuge, { color }]}>{pos}</Text>
             <Text style={styles.walkLabel}>POSITION</Text>
           </Animated.View>
         )}
-        {step === 3 && (
-          <Animated.View style={[{ alignItems: "center" }, zoomStyle]} testID="walkout-club">
+        {step === STEP.club && (
+          <Animated.View style={[{ alignItems: "center" }, beatStyle]} testID="walkout-club">
             <LinearGradient colors={st.colors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.crest}>
               <View style={[styles.crestInner, { borderColor: st.text }]}>
                 <Text style={[styles.crestText, { color: st.text }]}>{initials(card.club)}</Text>
@@ -255,40 +421,62 @@ export default function Walkout({ card, onDone }) {
             <Text style={styles.walkLabel}>{(card.league || "CLUB").toUpperCase()}</Text>
           </Animated.View>
         )}
-        {step >= 4 && (
+        {stage && (
           <View style={{ alignItems: "center" }} testID="walkout-final">
-            <Animated.Text style={[styles.flashRating, { color, opacity: flash, transform: [{ scale: flash.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1.08] }) }] }]}>
+            <Animated.Text
+              style={[
+                styles.flashRating,
+                { color, opacity: Animated.multiply(reveal, flash), transform: [{ scale: flash.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1.08] }) }] },
+              ]}
+            >
               {ovr}
             </Animated.Text>
-            <View style={[styles.finalRow, narrow && { gap: 4 }]}>
+            <View style={[styles.finalRow, { gap }]}>
               <Animated.View
                 testID="walkout-figure"
                 style={{
-                  opacity: walk.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0, 1, 1] }),
+                  opacity: walk.interpolate({ inputRange: [0, 0.15, 1], outputRange: [0, 1, 1] }),
                   transform: [
-                    { translateY: Animated.add(walk.interpolate({ inputRange: [0, 1], outputRange: [90, 0] }), bob.interpolate({ inputRange: [0, 1], outputRange: [0, -5] })) },
-                    { scale: walk.interpolate({ inputRange: [0, 1], outputRange: [0.45, 1] }) },
-                    { rotate: bob.interpolate({ inputRange: [0, 1], outputRange: ["-2deg", "2deg"] }) },
+                    { translateX: reveal.interpolate({ inputRange: [0, 1], outputRange: [centreShift, 0] }) },
+                    { translateY: Animated.add(walk.interpolate({ inputRange: [0, 1], outputRange: [-figH * 0.22, 0] }), bob.interpolate({ inputRange: [0, 1], outputRange: [0, -4] })) },
+                    { scale: walk.interpolate({ inputRange: [0, 1], outputRange: [0.32, 1] }) },
+                    { rotate: bob.interpolate({ inputRange: [0, 1], outputRange: ["-1.5deg", "1.5deg"] }) },
                   ],
                 }}
               >
-                <PlayerFigure card={card} kit={kit} height={figH} />
+                {/* tunnel light behind him */}
+                <Animated.View
+                  style={[
+                    styles.tunnel,
+                    { width: figH * 0.42, height: figH * 0.95, left: figH * 0.04, top: figH * 0.02, opacity: walk.interpolate({ inputRange: [0, 0.6, 1], outputRange: [0.95, 0.5, 0] }) },
+                  ]}
+                >
+                  <LinearGradient colors={["#FFFFFF", `${color}AA`, "transparent"]} style={{ flex: 1, borderRadius: figH * 0.2 }} />
+                </Animated.View>
+                <PlayerFigure card={card} kit={kit} height={figH} rim={color} />
+                {/* backlit silhouette fades as he steps into the light */}
+                <Animated.View style={[StyleSheet.absoluteFill, { opacity: walk.interpolate({ inputRange: [0, 0.55, 0.9], outputRange: [1, 0.6, 0] }) }]}>
+                  <PlayerFigure card={card} kit={kit} height={figH} rim={color} silhouette />
+                </Animated.View>
               </Animated.View>
               <Animated.View
+                testID="walkout-card"
                 style={{
-                  opacity: slide,
-                  transform: [{ translateX: slide.interpolate({ inputRange: [0, 1], outputRange: [winW * 0.6, 0] }) }, { scale: slide.interpolate({ inputRange: [0, 1], outputRange: [0.7, 1] }) }],
+                  opacity: reveal,
+                  transform: [{ translateX: reveal.interpolate({ inputRange: [0, 1], outputRange: [winW * 0.5, 0] }) }, { scale: reveal.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1] }) }],
                 }}
               >
-                <UTCard card={card} size="lg" width={narrow ? Math.min(150, winW * 0.42) : 170} />
+                <UTCard card={card} size="lg" width={cardW} />
               </Animated.View>
             </View>
-            <Text style={styles.walkName}>{card.name}</Text>
-            <Text style={styles.tapText}>Tap to continue</Text>
+            <Animated.Text style={[styles.walkName, { opacity: reveal }]}>{card.name}</Animated.Text>
+            <Animated.Text style={[styles.tapText, { opacity: reveal }]}>Tap to continue</Animated.Text>
           </View>
         )}
       </View>
-      {step < 4 && <Text style={styles.skip}>Tap to skip</Text>}
+      <TouchableOpacity testID="walkout-skip" onPress={skip} style={[styles.skipBtn, { top: insets.top + 14 }]} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
+        <Text style={styles.skipText}>{step < LAST ? "SKIP ›" : "CONTINUE ›"}</Text>
+      </TouchableOpacity>
     </TouchableOpacity>
   );
 }
@@ -297,21 +485,27 @@ const styles = StyleSheet.create({
   pivot: { position: "absolute", width: 0, height: 0 },
   flood: { position: "absolute", top: 30, width: 80, height: 80, alignItems: "center", justifyContent: "center" },
   floodCore: { width: 26, height: 26, borderRadius: 13, backgroundColor: "#FFFFFF", shadowOpacity: 1, shadowRadius: 30, shadowOffset: { width: 0, height: 0 }, elevation: 12 },
-  flare: { position: "absolute", width: 320, height: 320, borderRadius: 160 },
+  glow: { position: "absolute", width: 340, height: 340, borderRadius: 170 },
+  flareBall: { position: "absolute", width: 44, height: 44, borderRadius: 22, shadowOpacity: 1, shadowRadius: 28, shadowOffset: { width: 0, height: 0 }, elevation: 16 },
+  streak: { position: "absolute", height: 4, borderRadius: 2, backgroundColor: "#FFFFFF", shadowOpacity: 1, shadowRadius: 14, shadowOffset: { width: 0, height: 0 } },
+  burstRing: { position: "absolute", width: 120, height: 120, borderRadius: 60, borderWidth: 3 },
+  spark: { position: "absolute", width: 6, height: 6, borderRadius: 3 },
   crowd: { position: "absolute", left: 0, right: 0, bottom: 0 },
   center: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center", paddingHorizontal: 16 },
-  walkHint: { fontSize: 30, fontWeight: "900", letterSpacing: 8 },
-  walkBig: { fontSize: 34, fontWeight: "900", color: "#FFFFFF", textAlign: "center", letterSpacing: 1, marginTop: 10, textShadowColor: "rgba(0,0,0,0.8)", textShadowRadius: 8 },
-  walkHuge: { fontSize: 96, fontWeight: "900", letterSpacing: 2, textShadowColor: "rgba(0,0,0,0.8)", textShadowRadius: 10 },
+  walkHint: { fontSize: 14, fontWeight: "900", letterSpacing: 6, opacity: 0.85 },
+  walkBig: { fontSize: 34, fontWeight: "900", color: "#FFFFFF", textAlign: "center", letterSpacing: 1, marginTop: 12, textShadowColor: "rgba(0,0,0,0.8)", textShadowRadius: 8 },
+  walkHuge: { fontSize: 104, fontWeight: "900", letterSpacing: 2, textShadowColor: "rgba(0,0,0,0.8)", textShadowRadius: 10 },
   walkLabel: { marginTop: 6, fontSize: 12, fontWeight: "900", letterSpacing: 4, color: "rgba(255,255,255,0.6)" },
-  flag: { width: 160, height: 107, borderRadius: 6 },
+  flagWrap: { borderRadius: 8, overflow: "hidden", shadowOpacity: 0.9, shadowRadius: 24, shadowOffset: { width: 0, height: 0 }, elevation: 10, borderWidth: 1, borderColor: "rgba(255,255,255,0.4)" },
+  flag: { width: 200, height: 133 },
   crest: { width: 130, height: 130, borderRadius: 65, alignItems: "center", justifyContent: "center", borderWidth: 3, borderColor: "rgba(255,255,255,0.7)" },
   crestInner: { width: 98, height: 98, borderRadius: 49, borderWidth: 2, alignItems: "center", justifyContent: "center" },
   crestText: { fontSize: 34, fontWeight: "900", letterSpacing: 1 },
-  head: { position: "absolute", borderWidth: 2, overflow: "hidden", alignItems: "center", justifyContent: "center", backgroundColor: "#1C2942" },
+  tunnel: { position: "absolute" },
   flashRating: { fontSize: 64, fontWeight: "900", textShadowColor: "rgba(0,0,0,0.8)", textShadowRadius: 12 },
-  finalRow: { flexDirection: "row", alignItems: "flex-end", gap: 16 },
+  finalRow: { flexDirection: "row", alignItems: "flex-end" },
   walkName: { marginTop: 12, fontSize: 20, fontWeight: "900", color: "#FFFFFF" },
   tapText: { marginTop: 10, fontSize: 13, fontWeight: "800", color: "rgba(255,255,255,0.7)" },
-  skip: { position: "absolute", bottom: 40, alignSelf: "center", fontSize: 12, fontWeight: "800", color: "rgba(255,255,255,0.5)" },
+  skipBtn: { position: "absolute", top: 18, right: 18, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 18, borderWidth: 1, borderColor: "rgba(255,255,255,0.35)", backgroundColor: "rgba(0,0,0,0.45)" },
+  skipText: { fontSize: 12, fontWeight: "900", letterSpacing: 2, color: "#FFFFFF" },
 });

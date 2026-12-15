@@ -7,6 +7,7 @@
  * Real Football Manager Tycoon-style card levelling/merge layer.
  */
 import { getFormationSlots, isNaturalIn, ROLE_GROUP } from "../utils/formations";
+import { fakePlayerName, fakeTeamName } from "../utils/fictional";
 
 export const UT_FORMATIONS = ["4-3-3", "4-4-2", "4-2-3-1", "3-5-2", "4-5-1", "3-4-3", "5-3-2"];
 export const MAX_LEVEL = 5;
@@ -60,17 +61,21 @@ export function makeCard(row, opts = {}) {
   return {
     uid: newUid(),
     pid: String(row.player_id),
-    name: row.short_name,
+    // Unlicensed by default: look-alike player/club names, generated faces.
+    // The real names are kept so a licensed career can show them (see UTContext).
+    name: fakePlayerName(row.short_name || row.long_name || ""),
+    realName: row.short_name || row.long_name || "",
     ovr,
     baseOvr: row.overall,
     pos: row.position || "MID",
     roles: row.original_positions || "",
     nat: row.nationality || "",
-    club: row.team_name || "",
+    club: fakeTeamName(row.team_name || "") || "",
+    realClub: row.team_name || "",
     clubId: String(row.team_id || ""),
     league: row.league_name || "",
     leagueId: String(row.league_id || ""),
-    face: row.player_face_url || "",
+    face: "",
     age: row.age,
     pac: sb(row.pace),
     sho: sb(row.shooting),
@@ -98,6 +103,27 @@ export function makeCard(row, opts = {}) {
     level: 0,
     untradeable: !!opts.untradeable,
   };
+}
+
+/** Older saves stored real names on cards: give them look-alikes (idempotent). */
+export function fictionalizeCard(c) {
+  if (!c || c.realName !== undefined) return c;
+  return { ...c, realName: c.name || "", realClub: c.club || "", name: fakePlayerName(c.name || ""), club: fakeTeamName(c.club || "") || "", face: "" };
+}
+
+/** Licensed view of a card: the real names stored alongside the look-alikes. */
+export function realNameCard(c) {
+  if (!c || c.realName === undefined) return c;
+  return { ...c, name: c.realName || c.name, club: c.realClub || c.club };
+}
+
+/** Apply a card transform to every stored card (collection + market listings). */
+export function mapUTCards(state, fn) {
+  if (!state?.cards) return state;
+  const cards = {};
+  for (const [k, c] of Object.entries(state.cards)) cards[k] = fn(c);
+  const market = state.market?.listings ? { ...state.market, listings: state.market.listings.map((l) => (l?.card ? { ...l, card: fn(l.card) } : l)) } : state.market;
+  return { ...state, cards, market };
 }
 
 /** Effective rating including training levels. */
@@ -154,17 +180,34 @@ export const PACKS = [
 export const PACK_BY_ID = Object.fromEntries(PACKS.map((p) => [p.id, p]));
 export const FREE_PACK_ID = "gold";
 
+const TIER_FLOOR = { bronze: 50, silver: 65, gold: 75 };
+const TIER_CEIL = { bronze: 64, silver: 74, gold: 99 };
+const PICK_TRIES = 12;
+/** Chance a drawn candidate is kept: higher-rated players are rarer (falls per OVR point above the tier floor). */
+const keepChance = (tier, ovr) => Math.pow(0.84, Math.max(0, ovr - (TIER_FLOOR[tier] ?? 50) - 2));
+const tierList = (pool, tier) => (pool.byTier?.[tier]?.length ? pool.byTier[tier] : pool.rows || []);
+
 function pickRow(pool, tier, r, minOvr = 0) {
-  const list = pool.byTier[tier]?.length ? pool.byTier[tier] : pool.rows;
-  // Higher-rated players are rarer: accept with probability falling per OVR point
-  for (let tries = 0; tries < 12; tries++) {
+  const list = tierList(pool, tier);
+  for (let tries = 0; tries < PICK_TRIES; tries++) {
     const row = list[Math.floor(r() * list.length)];
     if (!row || row.overall < minOvr) continue;
-    const floor = tier === "gold" ? 75 : tier === "silver" ? 65 : 50;
-    const keep = Math.pow(0.84, Math.max(0, row.overall - floor - 2));
-    if (r() < keep || tries === 11) return row;
+    if (r() < keepChance(tier, row.overall) || tries === PICK_TRIES - 1) return row;
   }
   return list[0];
+}
+
+/** Probability of each tier exactly as openPack's rollTier draws it (u ∈ [0,1), first tier catches any leftover). */
+function tierChances(def) {
+  const tiers = Object.entries(def.tiers);
+  let cum = 0;
+  const out = tiers.map(([t, w]) => {
+    const lo = Math.min(1, cum);
+    cum += w;
+    return [t, Math.min(1, cum) - lo];
+  });
+  if (cum < 1 && out.length) out[0][1] += 1 - cum;
+  return out;
 }
 
 /** @returns card[] (best first) */
@@ -195,10 +238,146 @@ export function openPack(pool, packId, seed = Date.now()) {
   return cards.sort((a, b) => cardRating(b) - cardRating(a));
 }
 
+// ── Walkout ──────────────────────────────────────────────────────────────────
+/** 83+ (training levels included) or any special card gets the FC-style walkout. */
+export const isWalkoutCard = (best) => !!(best && (cardRating(best) >= 83 || best.special));
+
+/**
+ * The walkout beats, in order (ms = how long the beat holds before moving on;
+ * the last beat waits for a tap): lights/flare → nation flag → position →
+ * club crest → the player walks out of the tunnel → the card lands beside him.
+ */
+export const WALKOUT_STEPS = [
+  { key: "intro", ms: 1500 },
+  { key: "nation", ms: 1600 },
+  { key: "position", ms: 1300 },
+  { key: "club", ms: 1600 },
+  { key: "walk", ms: 2200 },
+  { key: "card", ms: null },
+];
+
+// ── Exact pack odds (mirrors openPack/pickRow step by step) ──────────────────
+const addTo = (dist, ovr, p) => p > 0 && dist.set(ovr, (dist.get(ovr) || 0) + p);
+
+/** OVR → probability of the row pickRow(pool, tier) returns. */
+function pickRowDist(pool, tier) {
+  const list = tierList(pool, tier);
+  const dist = new Map();
+  if (!list.length) return dist;
+  const counts = new Map();
+  for (const row of list) counts.set(row.overall, (counts.get(row.overall) || 0) + 1);
+  // Each try draws a row uniformly and keeps it with keepChance; the last try always keeps
+  let accept = 0;
+  for (const [ovr, n] of counts) accept += (n / list.length) * keepChance(tier, ovr);
+  const miss = 1 - accept;
+  const lastTry = Math.pow(miss, PICK_TRIES - 1);
+  const kept = accept > 0 ? (1 - lastTry) / accept : PICK_TRIES - 1;
+  for (const [ovr, n] of counts) {
+    const w = n / list.length;
+    addTo(dist, ovr, w * keepChance(tier, ovr) * kept + w * lastTry);
+  }
+  return dist;
+}
+
+/**
+ * OVR distribution of ONE card pulled from the pack (each of its slots equally
+ * likely), including in-form boosts. Probabilities sum to 1.
+ */
+export function packCardDistribution(pool, packId) {
+  const def = PACK_BY_ID[packId];
+  const dist = new Map();
+  if (!def || !pool?.rows?.length) return dist;
+  const guarantees = def.guarantee ? def.guarantees || 1 : 0;
+  const tierDists = {};
+  const tierDist = (t) => tierDists[t] || (tierDists[t] = pickRowDist(pool, t));
+  const regular = new Map();
+  for (const [t, p] of tierChances(def)) for (const [ovr, q] of tierDist(t)) addTo(regular, ovr, p * q);
+  let guaranteed = new Map();
+  if (guarantees) {
+    const hi = (pool.hi || []).filter((x) => x.overall >= def.guarantee);
+    if (hi.length) hi.forEach((row) => addTo(guaranteed, row.overall, 1 / hi.length));
+    else guaranteed = tierDist("gold");
+  }
+  const inform = def.inform || 0;
+  const slot = (base, share) => {
+    for (const [ovr, q] of base) {
+      addTo(dist, ovr, share * q * (1 - inform));
+      // In-forms get +2..+4 with equal chance
+      for (let b = 2; b <= 4; b++) addTo(dist, Math.min(99, ovr + b), (share * q * inform) / 3);
+    }
+  };
+  const g = Math.min(guarantees, def.items);
+  if (g) slot(guaranteed, g / def.items);
+  if (def.items - g) slot(regular, (def.items - g) / def.items);
+  // Normalise away any rounding drift
+  const total = [...dist.values()].reduce((a, b) => a + b, 0);
+  if (total > 0) for (const [k, v] of dist) dist.set(k, v / total);
+  return dist;
+}
+
+// Band edges per card tier; a pack shows the bands of the tiers it draws from
+const TIER_BANDS = { bronze: [50, 55, 60], silver: [65, 68, 71], gold: [75, 80, 83, 85, 88] };
+
+/** Mutually exclusive OVR bands for a pack (lo/hi inclusive). */
+export function packBands(packId) {
+  const def = PACK_BY_ID[packId];
+  if (!def) return [];
+  const tiers = Object.entries(def.tiers).filter(([, w]) => w > 0);
+  if (def.guarantee && !tiers.some(([t]) => t === "gold")) tiers.push(["gold", 0]);
+  const edges = new Set();
+  for (const [t, w] of tiers) {
+    // A minority tier (e.g. the 15% silver in a gold pack) is shown as one band
+    const minor = tiers.length > 1 && w < 0.5 && !(def.guarantee && t === "gold");
+    (minor ? [TIER_FLOOR[t]] : TIER_BANDS[t]).forEach((e) => edges.add(e));
+  }
+  const sorted = [...edges].sort((a, b) => a - b);
+  const top = Math.max(...tiers.map(([t]) => TIER_CEIL[t]));
+  return sorted.map((lo, i) => ({ lo, hi: i + 1 < sorted.length ? sorted[i + 1] - 1 : top }));
+}
+
+const bandLabel = (b) => (b.hi >= 99 ? `${b.lo}+` : b.lo <= 0 ? `≤${b.hi}` : b.lo === b.hi ? `${b.lo}` : `${b.lo}–${b.hi}`);
+
+/** Round probabilities to percentages with `dp` decimals that sum to exactly 100 (largest remainder). */
+export function roundTo100(ps, dp = 1) {
+  const scale = 100 * Math.pow(10, dp);
+  const raw = ps.map((p) => Math.max(0, p) * scale);
+  const total = raw.reduce((a, b) => a + b, 0);
+  if (!total) return ps.map(() => 0);
+  const norm = raw.map((v) => (v * scale) / total);
+  const fl = norm.map(Math.floor);
+  let left = scale - fl.reduce((a, b) => a + b, 0);
+  const order = norm.map((v, i) => [v - fl[i], i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+  for (let k = 0; left > 0 && k < order.length; k++, left--) fl[order[k][1]]++;
+  return fl.map((v) => v / Math.pow(10, dp));
+}
+
+/**
+ * Per-card OVR odds for a pack: each band is the chance that one pulled card
+ * lands in it. Bands never overlap, so `p` sums to 1 and `pct` to exactly 100.
+ */
+export function packBandOdds(pool, packId) {
+  const dist = packCardDistribution(pool, packId);
+  if (!dist.size) return [];
+  const bands = packBands(packId).map((b) => ({ ...b }));
+  const ovrs = [...dist.keys()];
+  const min = Math.min(...ovrs);
+  const max = Math.max(...ovrs);
+  // Keep every pulled rating inside a band (fallback pools can reach outside the tier)
+  if (min < bands[0].lo) bands.unshift({ lo: 0, hi: bands[0].lo - 1 });
+  const last = bands[bands.length - 1];
+  if (max > last.hi) bands.push({ lo: last.hi + 1, hi: 99 });
+  const ps = bands.map((b) => ovrs.reduce((s, o) => s + (o >= b.lo && o <= b.hi ? dist.get(o) : 0), 0));
+  const pcts = roundTo100(ps, 1);
+  return bands.map((b, i) => ({ ...b, label: bandLabel(b), p: ps[i], pct: pcts[i] }));
+}
+
 export const ODDS_THRESHOLDS = [75, 80, 83, 85, 88];
 const oddsCache = new WeakMap();
 
-/** Monte-Carlo pack odds (memoised per pool + pack). */
+/**
+ * Pack odds (memoised per pool + pack): exact per-card OVR bands plus
+ * Monte-Carlo pack-level stats from `sims` deterministic openings.
+ */
 export function packOdds(pool, packId, sims = 300) {
   if (!pool || !PACK_BY_ID[packId]) return null;
   let byPool = oddsCache.get(pool);
@@ -217,10 +396,11 @@ export function packOdds(pool, packId, sims = 300) {
     rares += cards.filter((c) => c.rare).length;
     if (cards.some((c) => c.special)) informs++;
     best += top;
-    avg += cards.reduce((s, c) => s + cardRating(c), 0) / cards.length;
+    avg += cards.length ? cards.reduce((s, c) => s + cardRating(c), 0) / cards.length : 0;
   }
   const res = {
     sims,
+    bands: packBandOdds(pool, packId),
     atLeast: ODDS_THRESHOLDS.map((t) => ({ ovr: t, p: hits[t] / sims })),
     rares: rares / sims,
     inform: informs / sims,
@@ -549,6 +729,38 @@ export function seasonReward(pos, division) {
   const mult = 0.4 + ((LEAGUE_SIZE - pos) / (LEAGUE_SIZE - 1)) * 1.6;
   const lower = divisionInfo(Math.min(BOTTOM_DIVISION, division + 1)).pack;
   return { bonus: Math.round((info.reward * mult) / 50) * 50, pack: pos > LEAGUE_SIZE - RELEGATION_SPOTS ? lower : info.pack };
+}
+
+// ── Career bonus for a top-3 / promotion finish ──────────────────────────────
+const CAREER_PLACE_MULT = { 1: 1, 2: 0.75, 3: 0.6 };
+
+/**
+ * Share of the career league's typical club budget paid into the manager's
+ * career club for a top-3 finish: 1% (Division 10) up to 6% (Elite), scaled
+ * by placing. Null when the finish earns nothing.
+ */
+export function careerSeasonPrize(pos, division) {
+  const mult = CAREER_PLACE_MULT[pos];
+  if (!mult) return null;
+  const d = Math.max(TOP_DIVISION, Math.min(BOTTOM_DIVISION, division));
+  const share = (0.01 + (BOTTOM_DIVISION - d) * 0.005) * mult;
+  return { share: Math.round(share * 10000) / 10000, ...seasonOutcome(pos, division) };
+}
+
+/** Typical club budget in the career league (median, so one rich club or a broke user doesn't skew it). */
+export function careerWealth(gameState) {
+  const budgets = (gameState?.teams || []).map((t) => t?.budget).filter((b) => Number.isFinite(b) && b > 0).sort((a, b) => a - b);
+  if (!budgets.length) return 10000000;
+  const m = Math.floor(budgets.length / 2);
+  return budgets.length % 2 ? budgets[m] : (budgets[m - 1] + budgets[m]) / 2;
+}
+
+/** Money for a pending UT career reward in this career (rounded, at least 10k). */
+export function careerPrizeAmount(reward, gameState) {
+  if (!reward?.share) return 0;
+  const raw = careerWealth(gameState) * reward.share;
+  const step = raw >= 100000 ? 5000 : 1000;
+  return Math.max(10000, Math.round(raw / step) * step);
 }
 
 export const ordinal = (n) => {

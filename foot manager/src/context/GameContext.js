@@ -5,12 +5,15 @@ import React, {
   useEffect,
   useCallback,
   useState,
+  useMemo,
+  useRef,
 } from "react";
-import { View, Text, ActivityIndicator, StyleSheet } from "react-native";
+import { View, Text, ActivityIndicator, StyleSheet, InteractionManager, AppState } from "react-native";
 import { initialGameState, gameReducer, gameActions } from "../utils/gameState";
 import { saveGame, loadGame, autoSave } from "../utils/saveSystem";
 import { initDatabase } from "../utils/database";
-import { ensureWorld } from "../utils/worldFlow";
+import { ensureWorld, ensureEuroSquads } from "../utils/worldFlow";
+import { euroSquadsNeeded } from "../utils/europeFlow";
 
 const GameContext = createContext();
 
@@ -56,14 +59,49 @@ export const GameProvider = ({ children }) => {
     if (!booting && state.playerTeam && !state.world) ensureWorld(state, dispatch);
   }, [booting, state.playerTeam, !!state.world]);
 
-  // Auto-save after state changes (debounced)
+  // Real squads for the manager's European opponents (generated ones until then)
+  const euroNeed = state.euro ? euroSquadsNeeded(state).join(",") : "";
+  useEffect(() => {
+    if (!booting && euroNeed) ensureEuroSquads(state, dispatch);
+  }, [booting, euroNeed]);
+
+  // Auto-save after state changes. Debounced, run only once animations and
+  // touches have settled, never two at once (a request made mid-save is folded
+  // into one more save of the newest state), and flushed when the app is sent
+  // to the background. Compression yields between segments (saveSystem).
+  const latest = useRef(state);
+  latest.current = state;
+  const saving = useRef(false);
+  const again = useRef(false);
+  const runSave = useCallback(async () => {
+    if (saving.current) {
+      again.current = true;
+      return;
+    }
+    saving.current = true;
+    try {
+      do {
+        again.current = false;
+        const st = latest.current;
+        if (st.initialized && st.playerTeam) await autoSave(st);
+      } while (again.current);
+    } finally {
+      saving.current = false;
+    }
+  }, []);
+
   useEffect(() => {
     if (state.initialized && state.playerTeam) {
+      let task = null;
       const timer = setTimeout(() => {
-        autoSave(state);
-      }, 2000);
-      return () => clearTimeout(timer);
+        task = InteractionManager.runAfterInteractions(() => runSave());
+      }, 3000);
+      return () => {
+        clearTimeout(timer);
+        task?.cancel?.();
+      };
     }
+    return undefined;
   }, [
     state.currentWeek,
     state.currentSeason,
@@ -77,6 +115,13 @@ export const GameProvider = ({ children }) => {
     state.mailbox,
   ]);
 
+  useEffect(() => {
+    const sub = AppState.addEventListener?.("change", (s) => {
+      if (s === "background" || s === "inactive") runSave();
+    });
+    return () => sub?.remove?.();
+  }, [runSave]);
+
   // Enhanced dispatch with save capability
   const enhancedDispatch = useCallback((action) => {
     dispatch(action);
@@ -88,6 +133,8 @@ export const GameProvider = ({ children }) => {
     },
     [state],
   );
+
+  const value = useMemo(() => ({ state, dispatch: enhancedDispatch, saveGame: saveGameManually }), [state, enhancedDispatch, saveGameManually]);
 
   if (booting) {
     return (
@@ -102,7 +149,7 @@ export const GameProvider = ({ children }) => {
 
   return (
     <GameContext.Provider
-      value={{ state, dispatch: enhancedDispatch, saveGame: saveGameManually }}
+      value={value}
     >
       {children}
     </GameContext.Provider>

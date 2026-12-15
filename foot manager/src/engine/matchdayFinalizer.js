@@ -20,6 +20,7 @@ import {
   generateTOTW,
 } from "../utils/matchSimulation";
 import { updatePlayerBadges } from "../utils/badgeSystem";
+import { buildMatchReport } from "../utils/mailReport";
 
 const INJURY_TYPES = [
   "Hamstring strain",
@@ -240,6 +241,9 @@ export function finalizeMatchday(state, result, helpers) {
       finalMatch.isCup ? ` ${finalMatch.round} of the ${finalMatch.competition}.` : ` You are now ${ordinal(posAfter || 0)} in the table.`
     }`,
     type: "match",
+    // Compact report for the mail sheet: score, top/bottom ratings, line averages, key stats
+    matchId: match.id,
+    report: buildMatchReport(matches.find((m) => m.id === match.id), state.playerTeam, s.teams),
   });
 
   const now = Date.now();

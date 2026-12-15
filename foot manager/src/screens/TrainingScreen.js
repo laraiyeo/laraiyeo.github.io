@@ -86,13 +86,33 @@ export default function TrainingScreen({ navigation }) {
           <>
             <Text style={styles.section}>Improved Last Week</Text>
             <View style={styles.card}>
-              {improving.map((p) => (
-                <View key={p.id} style={styles.row}>
-                  <PlayerFace name={p.name} faceUrl={p.playerFaceUrl} playerId={p.id} size={26} />
-                  <Text style={styles.name} numberOfLines={1}>{p.name}</Text>
-                  <Text style={styles.up}>▲ {p.trainingDelta.attr}</Text>
-                </View>
-              ))}
+              {improving.map((p) => {
+                const d = p.trainingDelta;
+                // Older saves only stored the attribute name — show it as before.
+                const hasAmount = typeof d.amount === "number" && d.amount > 0;
+                const ovrUp = d.overallTo != null && d.overallFrom != null && d.overallTo > d.overallFrom;
+                return (
+                  <View key={p.id} style={styles.row}>
+                    <PlayerFace name={p.name} faceUrl={p.playerFaceUrl} playerId={p.id} size={26} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.name} numberOfLines={1}>{p.name}</Text>
+                      {ovrUp && (
+                        <Text style={styles.dim}>
+                          OVR {d.overallFrom} → <Text style={{ color: theme.colors.accent, fontWeight: "800" }}>{d.overallTo}</Text>
+                        </Text>
+                      )}
+                    </View>
+                    <View style={{ alignItems: "flex-end" }}>
+                      <Text testID={`training-delta-${p.id}`} style={styles.up}>
+                        ▲ {d.attr}{hasAmount ? ` +${d.amount}` : ""}
+                      </Text>
+                      {hasAmount && d.from != null && d.to != null && (
+                        <Text style={styles.dim}>{d.from} → {d.to}</Text>
+                      )}
+                    </View>
+                  </View>
+                );
+              })}
             </View>
           </>
         )}

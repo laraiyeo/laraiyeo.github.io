@@ -7,8 +7,12 @@ const { req, career, playWeek } = require("./h");
   s = { ...s, managerTrust: 20 };
   s = playWeek(s).s;
   console.log("trust", s.managerTrust, "warned", s.boardWarnedSeason, "sacked", !!s.sacked, s.mailbox.slice(0, 3).map((m) => m.subject));
-  s = { ...s, managerTrust: 0 };
-  s = playWeek(s).s;
+  // A win can lift trust back over the line, so keep the board unhappy until they act
+  for (let i = 0; i < 6 && !s.sacked; i++) {
+    s = { ...s, managerTrust: 0 };
+    s = playWeek(s).s;
+  }
+  if (!s.sacked) throw new Error("never sacked at zero trust");
   console.log("sacked", JSON.stringify(s.sacked), "continue", JSON.stringify(W.getContinueAction(s)));
   const a = gs.gameReducer(s, { type: gs.gameActions.APPEAL_BOARD });
   console.log("appeal -> trust", a.managerTrust, "sacked", a.sacked, "used", a.secondChanceUsed);

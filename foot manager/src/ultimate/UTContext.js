@@ -1,8 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getCardPool } from "../utils/database";
-import { indexPool, starterCards, todayKey, makeMarket, cardRating, marketRefreshInfo } from "./utCore";
+import { indexPool, starterCards, todayKey, makeMarket, cardRating, marketRefreshInfo, mapUTCards, fictionalizeCard, realNameCard, careerPrizeAmount, divisionLabel, ordinal } from "./utCore";
 import { reducer } from "./utReducer";
+import { useGame } from "../context/GameContext";
+import { gameActions } from "../utils/gameState";
+import { formatMoney } from "../utils/clubSystems";
 
 export { reducer };
 
@@ -21,7 +24,8 @@ export function UTProvider({ children }) {
     (async () => {
       try {
         const raw = await AsyncStorage.getItem(KEY);
-        if (raw) dispatch({ type: "LOAD", payload: JSON.parse(raw) });
+        // Older saves stored real names on cards: convert them to look-alikes
+        if (raw) dispatch({ type: "LOAD", payload: mapUTCards(JSON.parse(raw), fictionalizeCard) });
       } catch (e) {
         console.warn("UT load failed", e);
       }
@@ -72,7 +76,48 @@ export function UTProvider({ children }) {
     return true;
   }, [state]);
 
-  const value = useMemo(() => ({ ut: state, dispatch, loaded, pool, loadPool, createClub, refreshMarket }), [state, loaded, pool, loadPool, createClub, refreshMarket]);
+  // Cards carry look-alike names; only a career started with the licence code
+  // (state.realNames === true) shows the real names stored on each card.
+  let game = null;
+  try {
+    game = useGame();
+  } catch {
+    game = null;
+  }
+  const realNames = !!(game?.state?.initialized && game.state.realNames === true);
+
+  // UT top-3 / promotion finishes also pay the career club. Rewards wait in
+  // UT state until a career is loaded, then go through the game's ledger.
+  const pending = state?.pendingCareerRewards;
+  const careerReady = !!(game?.state?.initialized && game.state.playerTeam && game.dispatch);
+  useEffect(() => {
+    if (!pending?.length || !careerReady) return;
+    const gs = game.state;
+    const club = gs.teams?.find((t) => t.id === gs.playerTeam);
+    let paid = null;
+    for (const r of pending) {
+      const amount = careerPrizeAmount(r, gs);
+      const div = divisionLabel(r.division);
+      const place = ordinal(r.position);
+      const feat = r.outcome === "promoted" ? `promotion out of ${div}` : r.outcome === "champion" ? `the ${div} title` : `a ${place}-place finish in ${div}`;
+      game.dispatch({
+        type: gameActions.UT_CAREER_REWARD,
+        payload: {
+          id: r.id,
+          amount,
+          description: `Ultimate Team bonus: ${place} in ${div}`,
+          subject: `Ultimate Team bonus: ${formatMoney(amount)}`,
+          body: `${r.clubName || "Your Ultimate Team"} finished ${place} in ${div}. The board has added ${formatMoney(amount)} to ${club?.name || "the club"}'s budget as a reward for ${feat}.`,
+        },
+      });
+      paid = { amount, club: club?.name || "" };
+    }
+    dispatch({ type: "CAREER_REWARDS_PAID", ids: pending.map((r) => r.id), paid });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending, careerReady]);
+  const shown = useMemo(() => (realNames && state ? mapUTCards(state, realNameCard) : state), [state, realNames]);
+
+  const value = useMemo(() => ({ ut: shown, dispatch, loaded, pool, loadPool, createClub, refreshMarket }), [shown, loaded, pool, loadPool, createClub, refreshMarket]);
   return <UTContext.Provider value={value}>{children}</UTContext.Provider>;
 }
 

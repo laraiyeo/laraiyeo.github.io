@@ -181,3 +181,73 @@ export const processAITransfers = (
 
   return { transfers, updatedTeams };
 };
+
+/** Smallest squad an AI club is left with after selling to the manager. */
+export const MIN_AI_SQUAD = 18;
+
+/**
+ * The selling club after the manager signs one of its players: the player
+ * leaves the squad, the club is paid the fee, and if that leaves it short it
+ * promotes a generated replacement in the same position (a little weaker).
+ * `makePlayer(position, [lo, hi])` builds the replacement.
+ */
+export const sellerAfterSale = (team, player, fee, { makePlayer, season, week } = {}) => {
+  const players = (team.players || []).filter((p) => String(p.id) !== String(player.id));
+  if (players.length === (team.players || []).length) return team;
+  let next = { ...team, players, budget: (team.budget || 0) + (fee || 0) };
+  if (players.length < MIN_AI_SQUAD && typeof makePlayer === "function") {
+    const ovr = player.overall || 60;
+    const fresh = makePlayer(player.position || "MID", [Math.max(40, ovr - 9), Math.max(41, ovr - 3)]);
+    const history = {
+      teamId: team.id,
+      teamName: team.name || team.displayName,
+      teamColor: team.teamColor || "",
+      teamLogoUrl: team.teamLogoUrl || "",
+      startSeason: season,
+      startWeek: week,
+    };
+    next = {
+      ...next,
+      players: [
+        ...players,
+        {
+          ...fresh,
+          id: `rep_${player.id}_${season}_${week}`,
+          teamId: team.id,
+          teamName: history.teamName,
+          teamColor: history.teamColor,
+          teamHistory: [history],
+          replacementFor: player.id,
+        },
+      ],
+    };
+  }
+  return next;
+};
+
+/**
+ * Old saves: before BUY_PLAYER removed a signing from the selling club, a
+ * bought player could sit in two squads. Keep him at the manager's club (or the
+ * first club that lists him) and drop every other copy.
+ */
+export function dedupeSquads(teams, keepTeamId) {
+  if (!Array.isArray(teams)) return teams;
+  const owner = new Map();
+  const mine = teams.find((t) => t.id === keepTeamId);
+  (mine?.players || []).forEach((p) => owner.set(String(p.id), keepTeamId));
+  teams.forEach((t) => (t.players || []).forEach((p) => { if (!owner.has(String(p.id))) owner.set(String(p.id), t.id); }));
+  let changed = false;
+  const out = teams.map((t) => {
+    const seen = new Set();
+    const players = (t.players || []).filter((p) => {
+      const id = String(p.id);
+      if (owner.get(id) !== t.id || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    if (players.length === (t.players || []).length) return t;
+    changed = true;
+    return { ...t, players };
+  });
+  return changed ? out : teams;
+}

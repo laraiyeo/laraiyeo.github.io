@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -6,13 +6,21 @@ import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { PlayerFace, TeamBadge } from "../components/UI";
 import { AWARD_DEFS, AWARD_ORDER, computeSeasonAwards } from "../utils/awards";
+import { ensureAwardStars } from "../utils/worldFlow";
 
 const MEDAL = ["#FFD23F", "#C9D2E3", "#D08A4A", theme.colors.textTertiary, theme.colors.textTertiary];
 
 export default function AwardsScreen({ navigation }) {
-  const { state } = useGame();
+  const { state, dispatch } = useGame();
   const insets = useSafeAreaInsets();
   const history = state.awardsHistory || [];
+  // The Golden Ball race includes the stars of Europe's big five leagues
+  const starsSeason = state.world?.stars?.season;
+  const worldSeason = state.world?.season;
+  useEffect(() => {
+    if (state.world && starsSeason !== worldSeason) ensureAwardStars(state, dispatch);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [starsSeason, worldSeason, !!state.world]);
   const seasons = [
     { key: "live", label: `Season ${state.currentSeason} race` },
     ...[...history].reverse().map((h) => ({ key: String(h.season), label: `Season ${h.season}` })),
@@ -60,7 +68,7 @@ export default function AwardsScreen({ navigation }) {
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.awardName}>{def.name}</Text>
-                  <Text style={styles.dim}>{def.short}</Text>
+                  <Text style={styles.dim}>{k === "goldenBall" && state.world ? "Best player in Europe's big five leagues" : def.short}</Text>
                 </View>
               </View>
               {list.length === 0 && <Text style={styles.dim}>No contenders yet.</Text>}
@@ -74,7 +82,10 @@ export default function AwardsScreen({ navigation }) {
                       <Text style={[styles.name, i === 0 && { fontSize: 14 }]} numberOfLines={1}>{e.name}</Text>
                       <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                         <TeamBadge teamName={e.teamName} teamColor={e.teamColor} logoUrl={e.teamLogoUrl} size={12} />
-                        <Text style={styles.dim} numberOfLines={1}>{e.teamName}</Text>
+                        <Text style={[styles.dim, { flexShrink: 1 }]} numberOfLines={1}>
+                          {e.teamName}
+                          {e.league ? ` · ${e.league}` : ""}
+                        </Text>
                       </View>
                     </View>
                     <Text style={styles.value}>{e.display}</Text>

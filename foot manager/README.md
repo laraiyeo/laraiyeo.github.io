@@ -84,10 +84,14 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   daily objectives and Division Rivals from Division 10 to Elite
 - Full division standings with promotion and relegation zones (top 3 up,
   bottom 3 down, except at the top and bottom divisions)
-- **Store odds** for every pack: 75+/80+/83+/85+/88+ chances, in-form rate,
-  expected rare count and average rating, estimated from simulated openings
-- **Walkout reveal** for rare cards and in-forms: nation → position → club,
-  then the full-body player with the card beside him
+- **Store odds** for every pack: the chance that one pulled card lands in each
+  rating band for that pack (bronze 50–54/55–59/60–64, silver, gold bands),
+  worked out exactly from the opening logic and always adding up to 100%
+- **Walkout reveal** for rare cards and in-forms: lights and flare, then
+  nation → position → club, the player walking out of the tunnel (head drawn
+  as part of the body), and the card landing beside him; Skip at any time
+- A 1st–3rd finish (or promotion) in a Division Rivals season also pays a
+  bonus into your career club's budget
 - Pack opening lays the cards out centred, with the action buttons clear of the
   bottom edge; the market refresh is free once every 3 matches, then costs
   500 coins and rises by 500 per refresh (this is shown on screen)
@@ -97,19 +101,36 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
 - Budget management and financial planning
 - Full database-driven player pool (18,000+ players)
 - Advanced filtering by position, age, overall rating, and price
-- **Scout estimates**: the asking price is shown as a range whose width depends
-  on your chief scout and scouting-network level, plus the minimum fee the
-  selling club would accept (motivated sellers take less than the headline value)
+- **Scout estimates**: overall, value and every attribute are shown as ranges
+  (bars show the band) whose width depends on your chief scout and scouting
+  network. Sorting uses the shown ranges, "Pay asking" uses the top of the
+  value band, and rejected bids get a hint, never the hidden minimum fee.
+- **Loans**: borrow a player for the rest of the season or half a season and
+  choose the wage share you pay (100/75/50/25%). You pay only the loan fee; he
+  goes back to his club when the loan ends, and can't be sold while he's yours.
+- Signing a player removes him from the selling club (short squads get a
+  generated replacement).
 - Tap any player in the list or grid to open their full card — attributes,
   physicals, wage, contract, valuation and a one-tap offer. Cards in the grid
   overlay the country flag (bottom-left) and club crest (bottom-right) on the
   player portrait, and stretch to the full screen width.
 
-### 📊 League Competition
-- 20-team Premier League with full 38-week season simulation
-- Real-time league table with standings, goal difference, and points
-- Champions League (Top 4) and Europa League (5th-6th) qualification zones
-- Relegation zone tracking (Bottom 3)
+### 📊 League Competition & the World
+- Every league runs alongside yours; the Standings screen opens on **World**
+  (Leagues / Europe / Cups), with Teams, Stats and Team of the Week tabs.
+- Fixtures alternate home and away (never more than two in a row) and the
+  calendar changes every season.
+- **Promotion**: below the top flight, 1st and 2nd go up and 3rd–6th play off
+  (semi-finals, then a final) for the last place. If your club is in the
+  play-offs you play them; a ground that failed its grading can't go up.
+- **European competitions**: Champions League, Europa League and Conference
+  League in the current 36-club format (league phase, knockout play-offs,
+  two-legged rounds, one-off final), with no same-country pairings in the
+  league phase. Qualify and you play your ties midweek through the normal
+  match day; prize money and gate income go through the ledger.
+- Every other country's cup is simulated, with a bracket view.
+- **Golden Ball** draws from the top divisions of England, Spain, Italy,
+  Germany and France.
 
 ### 🏥 Injury System
 - Realistic injury generation after matches
@@ -129,6 +150,66 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
 - 4 tiers: Bronze → Silver → Gold → Diamond
 - Stat boosts from earned badges
 - Detailed progress tracking for each badge
+
+### 🏟️ The Ground (Local Hero–style chairman systems)
+- **2.5D ground map** (`src/components/ground/`): your whole ground on a 9×9 plot grid — drag to move
+  around, pinch / mouse-wheel / +− to zoom, rotate a quarter-turn at a time, day/night (floodlight glow),
+  crowd view, Plan overlay (owned plots, land for sale with prices) and a **Sandbox** mode (unlimited money,
+  instant builders, nothing touches the career). Stands are drawn from their real data: type, tiers, rows,
+  rake, roof cover/support/colours, seat colours & patterns, extras, corners, scaffolding and cranes on jobs
+- **Build anything on the map**: bars, kiosks, toilets, ticket offices, car parks, fan zone, museum, hotel,
+  clubhouse (renovations unlock events), changing rooms, first aid, police control, media centre, statues,
+  memorial gates, five-a-side pitches, plus the football facilities. Buy out the houses round the edge for land
+- **Stand editor**: start from a style (rail, kop, Victorian, 70s concrete, 90s steel box, pylon, modern,
+  continental bowl) or copy another stand, then set type (seats / terrace / rail), tiers and rows, roof cover,
+  support (pillared, cantilever, truss, barrel, goalpost, pylons, shell), roof & fascia colours, seats and
+  extras (away end, press box, TV gantry, roof floodlights, boxes, safe standing, printed/LED boards…). The
+  footer shows places, cost, weeks and the grading check before → after
+- **Builders, quotes & stage payments**: three firms quote for every job (cheap & slow & unreliable, fair, dear
+  & quick); 20% deposit, 40% at frame-up, 40% on completion. Unpaid stages stop the work, the date slips and
+  the crew leaves after six weeks. Stands partly close while the builders are in
+- **Ground grading**: every division has requirements (capacity, seats, cover, floodlights, toilets,
+  changing rooms, first aid, police, media centre, away end, press box). The inspector comes ~80% through the
+  season; fail the inspection for the league above and the next club goes up instead. Fail your own league's
+  grading and you're fined. A Promotion meter combines grading and league position
+- **Pitch condition**: decays and recovers with the groundsman, the pitch budget, kit (mower, spiker, frost
+  covers, drainage, grow lights, undersoil heating), the surface, the season, rain, matches and events.
+  It feeds home advantage, injuries and the match-day pitch
+
+### 🍺 Clubhouse (fans, prices, events)
+- Fan groups (ultras, core, families, casuals, corporate) with moods, what moved them, followers and fan base
+- Every home match broken down: **why they came and why some stayed away** (form, table, opponent, price,
+  comfort, weather, followers, heritage, promotions…), food queues, toilets, takings incl. stewarding
+- Prices: ticket & food/drink with a live forecast and a price-sweep chart; matchday promotions
+- **Events calendar**: 2 slots a week for you, a pool of helpers whose energy runs down, lead times,
+  cooldowns, clubhouse-level requirements, weather for outdoor events; results come in at the end of the week.
+  20+ events (quiz night, race night, sponsors' evening, legends match, gala dinner, concert, trial day…)
+- **Home advantage** is now named parts — crowd, atmosphere, pitch, dressing rooms — shown before kick-off
+
+### 💼 Club Office (staff, budgets, money)
+- 18 staff roles incl. the Local Hero four: **Personal Assistant** (books 2 events a week for you within the
+  events budget), **Media Team** (followers), **Club Secretary** (stewarding costs) and **Community Officer**
+- **Hiring by interview**: shortlists show a star *range*; an interview (uses a slot) reveals the truth,
+  character and what they want; one offer only (wage, contract, promise) with a live acceptance chance.
+  Promises are obligations — break one and staff morale crashes and candidates remember. Rivals poach staff
+- Every role shows one concrete sentence of what it's doing for the club, computed from the real model
+- **Budgets with forecasts**: win bonus, pitch, media, commercial, community, events and youth — each preset
+  says what it will do ("Keeps the pitch around 63 (52 in midwinter)…", "About 6,000 more followers…")
+- **Loans** (small, building, development, quick lender; clear early), **grants** (need a ground plan;
+  community work and grading shortfalls help; cooldowns) and a treasurer's "usual week"
+
+### 🤝 Sponsors (Local Hero spaces)
+- Shirt, kit and sleeve pay every week; naming rights, pitch boards, matchday and training ground pay **only
+  at home games**, scaled by the crowd. Board spaces come from the boards you build (LED worth 2.5×)
+- Three firms per space with a personality (friendly / neutral / tough — tough ones are sometimes late) and a
+  structure (pay as we go, all up front, long-term). The commercial manager sells boards and the matchday
+  for you every few weeks; rate cards double the deal rate
+
+### ✉️ Letters 2.0
+- State-triggered decisions with memory: toilets and food queues after big crowds (promises with deadlines),
+  the groundsman when the pitch drops below 40 (quoting the date he first asked), builders after three unpaid
+  weeks, stand openings, neighbours and weather on site, community requests, a burger van, staff poaching,
+  trialists from trial days, the season's prices. Answers show **What happened** and link to the right screen
 
 ### 🏗️ Club Infrastructure
 - 8 upgradeable facilities (levels 1-10): Stadium, Training Ground, Youth Academy,
@@ -173,10 +254,13 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   budget so it always reconciles; the ledger and graph reset each season
 
 ### 📬 Mailbox & Must-Read Mail
-- Gmail-style list with unread badges, type icons and a detail pop-up
+- Gmail-style list with unread badges and type icons; a mail opens in a sheet
+  that slides up (drag down or tap outside to close) with context: match
+  reports show the stats, best and weakest players and a suggestion; transfer
+  and injury mails show the player; finance mails show the money
 - **Read all** marks the inbox in one tap (any messages needing a reply survive)
-- **Must-read mail** arrives most weeks and blocks the Continue dock until the
-  manager answers it, so board/agent/supporter decisions are never skipped
+- **Must-read mail** blocks the Continue dock until the manager answers it.
+  Letters are paced (about one week in three); urgent ones arrive at once
 
 ### 📊 Season Overview
 - The Club tab's **Season** page is a single-page wrap-up of the campaign:
@@ -251,9 +335,10 @@ Stack screens:
 - **Season Overview**: a single-page summary of the campaign (record, form
   chart, squad leaders, board progress, off-pitch money and past seasons)
 - **Facilities**: Upgrade the club's 8 facilities with a live grounds illustration
-- **Stadium**: Grounds overview, stand expansion, seating/roof/floodlight/pitch upgrades and branding
-- **Staff**: Hire and release coaches, scouts and backroom staff
-- **Sponsors**: Sign commercial deals and track weekly sponsorship income
+- **Stadium ("The Ground")**: 2.5D build map, stand editor, works, grading and pitch
+- **Clubhouse**: fans, matchday breakdowns, prices and the events calendar
+- **Club Office**: staff & hiring by interview, budgets, loans, grants and the books
+- **Sponsors**: sponsor spaces, offers from three firms, deal structures
 
 ## 🚀 Installation & Setup
 
@@ -284,9 +369,12 @@ cd "foot manager"
 npm test
 ```
 Runs the Node harness in `_tests/`: compile/import checks, club systems over a
-full season, mailbox gating, Ultimate Team card/SBC/pack-odds edge cases and
-the rare-card walkout data. Individual suites run the same way, e.g.
-`node _tests/club.js`.
+full season, mailbox gating, Local Hero systems, play-offs and European
+competitions, man-of-the-match counting, loans and transfers, Ultimate Team
+card/SBC/pack-odds edge cases and the rare-card walkout. Individual suites run
+the same way, e.g. `node _tests/club.js`; longer runs include
+`_tests/season.js`, `world1.js`, `world2.js`, `cup.js`, `cup2.js`, `save.js`
+and `ut_league.js`.
 
 ## 🎯 How to Play
 
@@ -397,7 +485,17 @@ foot manager/
 │       ├── sponsors.js      # Sponsor slots, deals, weekly/home payments
 │       ├── fans.js          # Fan segments, moods, attendance reasons
 │       ├── staffSystem.js   # Staff market, wages, courses, match boosts
-│       ├── groundBuilder.js # Plots, buildings, stand customisation
+│       ├── groundBuilder.js # Plots, buildings, stand types/roofs/extras/presets, quotes
+│       ├── construction.js  # Builders, quotes, stage payments, stalls
+│       ├── grading.js       # Ground grading, inspection, promotion meter
+│       ├── pitch.js         # Pitch condition, kit, groundsman
+│       ├── budgets.js       # Department budgets (win bonus, pitch, media, …)
+│       ├── events.js        # Calendar, helpers, events, PA auto-booking
+│       ├── finance.js       # Loans, grants, the treasurer's usual week
+│       ├── media.js         # Followers
+│       ├── letters.js       # State-triggered letters, promises, effects
+│       ├── clubForecasts.js # One-sentence forecasts for budgets and staff
+│       ├── clubScale.js     # Money scale by league wealth, league level
 │       ├── world.js         # Multi-division world, promotion/relegation
 │       ├── worldLeagues.js  # 2025/26 division and club lists per country
 │       ├── fictional.js     # Look-alike names/crests until a licence code
@@ -422,6 +520,7 @@ foot manager/
 │   ├── h.js                 # Shared harness: career setup, playWeek, worldCareer
 │   ├── check.js             # Compile + import resolution across every module
 │   ├── club.js              # Ground, stadium, sponsors, fans, staff over a season
+│   ├── localhero.js         # Grading, contractors, events & PA, loans, grants, hiring, letters
 │   ├── mail.js              # Read-all, must-read gating, reply effects
 │   ├── ut_core.js           # Card pricing, SBC and pack-odds edge cases
 │   ├── walkout.js           # Rare-card walkout timing data
@@ -432,7 +531,7 @@ foot manager/
 
 ## 🔮 Future Enhancements
 
-- Second domestic cup and European competitions
+- Second domestic cup
 - Advanced statistics and analytics dashboard
 - Multi-season history and records
 - Financial fair play rules

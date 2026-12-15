@@ -41,6 +41,8 @@ import FacilitiesScreen from "./src/screens/FacilitiesScreen";
 import StadiumScreen from "./src/screens/StadiumScreen";
 import StaffScreen from "./src/screens/StaffScreen";
 import SponsorsScreen from "./src/screens/SponsorsScreen";
+import ClubhouseScreen from "./src/screens/ClubhouseScreen";
+import ClubOfficeScreen from "./src/screens/ClubOfficeScreen";
 import ToastManager from "./src/components/ToastManager";
 import RandomEventModal from "./src/components/RandomEventModal";
 import SackedModal from "./src/components/SackedModal";
@@ -54,12 +56,33 @@ const navigationRef = createNavigationContainerRef();
 const Tab = createBottomTabNavigator();
 const Stack = createStackNavigator();
 
+// Stable references so the navigators never see new props/options objects.
+const renderTabBar = (props) => <FMTabBar {...props} />;
+// freezeOnBlur (react-native-screens): a screen that is not focused (another
+// tab, or the tabs underneath a pushed card) stops re-rendering on every game
+// state change and catches up in one render when it is focused again. Without
+// it every dispatch re-rendered every tab the manager had visited plus the
+// whole tab stack under the current card. (No-op on web.)
+const TAB_OPTIONS = { headerShown: false, freezeOnBlur: true };
+const STACK_OPTIONS = { headerShown: false, freezeOnBlur: true };
+const NAV_THEME = {
+  dark: true,
+  colors: {
+    primary: theme.colors.accent,
+    background: theme.colors.primary,
+    card: theme.colors.secondary,
+    text: theme.colors.textPrimary,
+    border: theme.colors.cardBorder,
+    notification: theme.colors.accent,
+  },
+};
+
 function TabNavigator() {
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.primary }}>
       <Tab.Navigator
-        tabBar={(props) => <FMTabBar {...props} />}
-        screenOptions={{ headerShown: false }}
+        tabBar={renderTabBar}
+        screenOptions={TAB_OPTIONS}
       >
         <Tab.Screen name="Home" component={PortalScreen} />
         <Tab.Screen name="Squad" component={SquadScreen} />
@@ -78,19 +101,9 @@ export default function App() {
       <UTProvider>
       <NavigationContainer
         ref={navigationRef}
-        theme={{
-          dark: true,
-          colors: {
-            primary: theme.colors.accent,
-            background: theme.colors.primary,
-            card: theme.colors.secondary,
-            text: theme.colors.textPrimary,
-            border: theme.colors.cardBorder,
-            notification: theme.colors.accent,
-          },
-        }}
+        theme={NAV_THEME}
       >
-        <Stack.Navigator screenOptions={{ headerShown: false }}>
+        <Stack.Navigator screenOptions={STACK_OPTIONS}>
           <Stack.Screen name="Main" component={TabNavigator} />
           <Stack.Screen
             name="LeagueSelect"
@@ -155,6 +168,16 @@ export default function App() {
           <Stack.Screen
             name="Sponsors"
             component={SponsorsScreen}
+            options={{ presentation: "card" }}
+          />
+          <Stack.Screen
+            name="Clubhouse"
+            component={ClubhouseScreen}
+            options={{ presentation: "card" }}
+          />
+          <Stack.Screen
+            name="Office"
+            component={ClubOfficeScreen}
             options={{ presentation: "card" }}
           />
           <Stack.Screen

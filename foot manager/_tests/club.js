@@ -42,9 +42,9 @@ function step(s, fn, label) {
   s = { ...s, teams: s.teams.map((t) => (t.id === s.playerTeam ? { ...t, budget: 400_000_000 } : t)) };
   console.log("== init");
   ok(s.stadium.v === 2, "stadium migrated to v2");
-  ok(s.ground?.plots?.length === 40, "ground has 40 plots");
+  ok(s.ground?.plots?.length === 72, "ground has 72 plots (9×9 minus the stadium)");
   ok(s.fans?.base > 10000, "fan base");
-  ok(SP.SPONSOR_SLOTS.every((sl) => s.sponsorOffers.some((o) => o.slot === sl.id)), "offers for every slot");
+  ok(SP.sponsorSlots(s).every((sl) => s.sponsorOffers.some((o) => o.slot === sl.id)), "offers for every slot");
   ok(s.facilities.trainingGround.level === 1, "facility mirror");
   console.log(`  capacity ${cap(s)}, fans ${s.fans.base}, plots owned ${s.ground.plots.filter((p) => p.owned).length}`);
 
@@ -118,6 +118,8 @@ function step(s, fn, label) {
   ok(!s.sponsors.some((d) => d.slot === "board_2"), "board_2 ended");
 
   console.log("== staff");
+  ok(Object.keys(s.staff || {}).length === 6, `a new club starts with its six inherited staff (${Object.keys(s.staff || {}).join(",")})`);
+  s = { ...s, staff: {} }; // measure hiring from an empty office
   const acc0 = CS.getScoutAccuracy(s);
   const unit0 = SP.sponsorUnit(s);
   for (const role of ["headCoach", "scout", "physio", "attackCoach", "defenceCoach", "commercialManager", "groundsman", "stadiumManager", "youthCoach", "analyst", "financialManager"]) {

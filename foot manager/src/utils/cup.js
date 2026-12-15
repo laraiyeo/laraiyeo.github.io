@@ -108,7 +108,8 @@ function pickTv(state, ties) {
 
 /** A fresh cup for the current season with the first round drawn. */
 export function createCup(state, fromWeek = 1) {
-  const teams = state.teams || [];
+  // European opponents visiting for a tie (guest: true) aren't in the domestic cup
+  const teams = (state.teams || []).filter((t) => !t.guest);
   const n = teams.length;
   if (n < 4) return null;
   let size = 1;
@@ -162,8 +163,13 @@ export function winnerOf(m) {
  * nudged by the gap in squad quality; sudden death after five each.
  */
 export function resolveShootout(match, teams) {
-  if (!match?.isCup || match.homeScore !== match.awayScore) return match;
-  if (match.shootout) return match;
+  if (!match?.isCup || match.shootout || match.noShootout) return match;
+  // Second legs (European ties) are decided on aggregate
+  const leg1 = match.firstLeg;
+  const level = leg1
+    ? match.homeScore + (leg1[String(match.homeTeam)] || 0) === match.awayScore + (leg1[String(match.awayTeam)] || 0)
+    : match.homeScore === match.awayScore;
+  if (!level) return match;
   const gap = (strength(teams.find((t) => t.id === match.homeTeam)) - strength(teams.find((t) => t.id === match.awayTeam))) / 100;
   const pH = Math.min(0.9, Math.max(0.6, 0.75 + gap));
   const pA = Math.min(0.9, Math.max(0.6, 0.75 - gap));
@@ -352,6 +358,29 @@ export function progressCup(state) {
     }
   }
   return { ...s, cup };
+}
+
+/** Bracket data for <BracketView> (rounds not drawn yet become placeholders). */
+export function cupBracketRounds(state) {
+  const cup = state.cup;
+  if (!cup) return [];
+  const byId = new Map((state.matches || []).filter((m) => m.isCup).map((m) => [m.id, m]));
+  const R = cup.rounds.length;
+  return cup.rounds.map((r, i) => {
+    const ties = r.drawn ? r.matchIds.map((id) => byId.get(id)).filter(Boolean) : [];
+    if (!ties.length) return { name: r.name, ties: Array.from({ length: Math.max(1, 2 ** (R - 1 - i)) }, () => ({ top: { id: null }, bottom: { id: null }, note: "" })) };
+    return {
+      name: r.name,
+      ties: ties.map((m) => {
+        const w = winnerOf(m);
+        return {
+          top: { id: m.homeTeam, score: m.played ? m.homeScore : null, win: !!w && w === m.homeTeam },
+          bottom: { id: m.awayTeam, score: m.played ? m.awayScore : null, win: !!w && w === m.awayTeam },
+          note: m.shootout ? `${m.shootout.home}-${m.shootout.away} pens` : r.tvMatchId === m.id && !m.played ? "Live on TV" : "",
+        };
+      }),
+    };
+  });
 }
 
 /** For UI: rounds with their ties resolved against state.matches. */

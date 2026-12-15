@@ -17,6 +17,7 @@ import {
   standings,
   seasonOutcome,
   seasonReward,
+  careerSeasonPrize,
   marketRefreshInfo,
 } from "./utCore";
 
@@ -197,9 +198,15 @@ export function reducer(state, action) {
         const table = standings(league, base.clubName);
         const { outcome, newDivision } = seasonOutcome(pos, div);
         const { bonus, pack } = seasonReward(pos, div);
-        const summary = { division: div, newDivision, outcome, bonus, pack, pts: s.pts, position: pos };
+        // A top-3 / promotion finish also pays the career club (credited when a career is loaded)
+        const prize = careerSeasonPrize(pos, div);
+        const careerReward = prize
+          ? { id: `utc_${league.seed}_${div}_${pos}_${next.stats.matches}`, division: div, position: pos, outcome, share: prize.share, clubName: base.clubName, at: Date.now() }
+          : null;
+        const summary = { division: div, newDivision, outcome, bonus, pack, pts: s.pts, position: pos, careerReward: !!careerReward };
         next = {
           ...next,
+          pendingCareerRewards: careerReward ? [...(base.pendingCareerRewards || []), careerReward].slice(-10) : base.pendingCareerRewards || [],
           coins: next.coins + bonus,
           unopened: [...next.unopened, pack],
           division: newDivision,
@@ -210,6 +217,13 @@ export function reducer(state, action) {
         };
       }
       return next;
+    }
+    case "CAREER_REWARDS_PAID": {
+      const ids = new Set(action.ids || []);
+      const left = (state.pendingCareerRewards || []).filter((r) => !ids.has(r.id));
+      const paid = action.paid || {};
+      const seasonEnd = state.seasonEnd && paid.amount ? { ...state.seasonEnd, careerPaid: paid } : state.seasonEnd;
+      return { ...state, pendingCareerRewards: left, seasonEnd };
     }
     case "ACK_SEASON":
       return { ...state, seasonEnd: null };

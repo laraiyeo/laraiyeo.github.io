@@ -12,13 +12,23 @@
  */
 import { STAFF_ROLES, FACILITY_DEFS, formatMoney, staffStars } from "./clubSystems";
 import {
-  BUILDINGS, buildCost, upgradeCost, buildWeeksFor, canBuild, createGround, facilitiesFromGround, syncGroundFromFacilities,
+  BUILDINGS, buildCost, upgradeCost, buildWeeksFor, canBuild, createGround, migrateGround, facilitiesFromGround, syncGroundFromFacilities,
   tickConstruction, groundEffects, migrateStadium, recomputeStadium, priceStandChange, cornerCost, STAND_DEFS, STAND_KEYS,
-  CORNER_KEYS, stadiumUpkeep, MAX_ROWS,
+  CORNER_KEYS, stadiumUpkeep, MAX_ROWS, quoteStand, withCosmetics, normalizeStand, buildingName, getStandType,
 } from "./groundBuilder";
-import { refreshOffers, migrateSponsor, weeklySponsorPayments, homeSponsorPayments, getSlot, SPONSOR_SLOTS } from "./sponsors";
-import { createFans, computeAttendance, weeklyFans, matchdayMoodEffects, seasonFans, fansSentiment, nextHomeMatch, ordinal } from "./fans";
-import { generateMarket, hireFee, severance, courseCost, canTakeCourse, renewTerms, applyStaffWeek, boostIntake, candidateFor } from "./staffSystem";
+import { refreshOffers, migrateSponsor, weeklySponsorPayments, homeSponsorPayments, getSlot, getSlotFor, sponsorSlots, dealEveryWeeks } from "./sponsors";
+import { createFans, computeAttendance, weeklyFans, matchdayMoodEffects, seasonFans, fansSentiment, nextHomeMatch, ordinal, weatherFor } from "./fans";
+import { generateMarket, hireFee, severance, courseCost, canTakeCourse, renewTerms, applyStaffWeek, boostIntake, candidateFor, enrichCandidate, staffWage, acceptChance, CHARACTERS, ROLE_BUDGET, WANTS, effStars } from "./staffSystem";
+import { startContract, tickContracts, jobOn, PAYMENT_PLAN } from "./construction";
+import { defaultBudgets, budgetIndex, weeklyBudgetLines, budgetAmount, BUDGETS, YOUTH_SPEED } from "./budgets";
+import { createPitch, weeklyPitch, kitPrice, PITCH_KIT } from "./pitch";
+import { weeklyFollowers, initialFollowers } from "./media";
+import { createCalendar, bookEvent, cancelBooking, runWeekEvents, recoverEnergy, paAutoBook, getEvent, weekSlotsFree } from "./events";
+import { takeLoan, repayLoan, payLoans, applyGrant, decideGrants, getGrant, loanTerms, usualWeek } from "./finance";
+import { gradingStatus, inspectionWeek, stayFine, getSeasonLength, GRADING, groundStats } from "./grading";
+import { pickLetter, applyLetterEffect, checkPromises, makeTrialist, bumpFans, bumpReputation } from "./letters";
+import { moneyScale, niceMoney, leagueLevel, hash01, leagueWealth } from "./clubScale";
+import { autoTicketPrice } from "./ticketing";
 
 export const clubActions = {
   BUILD_ON_PLOT: "BUILD_ON_PLOT",
@@ -32,6 +42,20 @@ export const clubActions = {
   STAFF_COURSE: "STAFF_COURSE",
   STAFF_RENEW: "STAFF_RENEW",
   ANSWER_MAIL: "ANSWER_MAIL",
+  START_STAND_JOB: "START_STAND_JOB",
+  APPLY_STAND_DRAFT: "APPLY_STAND_DRAFT",
+  CANCEL_CONTRACT: "CANCEL_CONTRACT",
+  SET_BUDGET: "SET_BUDGET",
+  BUY_PITCH_KIT: "BUY_PITCH_KIT",
+  BOOK_EVENT: "BOOK_EVENT",
+  CANCEL_BOOKING: "CANCEL_BOOKING",
+  TAKE_LOAN: "TAKE_LOAN",
+  REPAY_LOAN: "REPAY_LOAN",
+  APPLY_GRANT: "APPLY_GRANT",
+  SET_GROUND_PLAN: "SET_GROUND_PLAN",
+  BOOK_INTERVIEW: "BOOK_INTERVIEW",
+  MAKE_STAFF_OFFER: "MAKE_STAFF_OFFER",
+  SET_STADIUM_NAME: "SET_STADIUM_NAME",
 };
 
 // Legacy action types this module now owns
@@ -60,7 +84,7 @@ export function pay(s, amount, type, description, extra = {}) {
   };
 }
 
-const mail = (s, id, subject, body, type = "general") => ({ id: `${id}_${Date.now()}_${(seq = (seq + 1) % 100000)}`, subject, body, type, read: false, week: s.currentWeek, season: s.currentSeason, timestamp: Date.now() });
+const mail = (s, id, subject, body, type = "general", extra = {}) => ({ id: `${id}_${Date.now()}_${(seq = (seq + 1) % 100000)}`, subject, body, type, read: false, week: s.currentWeek, season: s.currentSeason, timestamp: Date.now(), ...extra });
 const addMail = (s, m) => ({ ...s, mailbox: [m, ...(s.mailbox || [])].slice(0, 200) });
 
 const withGround = (s, ground) => ({ ...s, ground, facilities: facilitiesFromGround(ground, s.facilities) });
@@ -70,20 +94,94 @@ const setPlot = (ground, plotId, fn) => ({ ...ground, plots: ground.plots.map((p
 // Migration
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Staff wages follow the league's money (a third-tier physio isn't on Premier
+ *  League pay): 1 at the top, down to 0.25 in the poorest leagues. */
+const wageScale = (s) => Math.max(0.25, Math.min(1, moneyScale(s)));
+const scaleWage = (c, k) => ({ ...c, wage: Math.max(100, Math.round(((c.wage || 0) * k) / 100) * 100) });
+const localCandidate = (s, role, rep) => scaleWage(candidateFor(role, rep), wageScale(s));
+const marketFor = (s, n) => (n === undefined ? generateMarket(s) : generateMarket(s, n)).map((c) => scaleWage(c, wageScale(s)));
+
+const STARTER_ROLES = ["assistantManager", "physio", "groundsman", "scout", "fitnessCoach", "youthCoach"];
+/** Six staff already at the club when you arrive: ability tracks the club's
+ *  reputation and league (about 2–3½ stars), contracts of one or two seasons. */
+export function starterStaff(s, rep = 60, level = 1) {
+  const out = {};
+  STARTER_ROLES.forEach((role, i) => {
+    const c = candidateFor(role, rep);
+    const target = 46 + (rep - 40) * 0.35 - (level - 1) * 3 + ((i * 7) % 9) - 4;
+    const rating = Math.round(Math.max(42, Math.min(74, target)));
+    out[role] = {
+      ...enrichCandidate({ ...c, rating, wage: Math.round((staffWage(role, rating) * wageScale(s)) / 100) * 100, contract: 1 + (i % 2) }),
+      morale: 62,
+      hiredSeason: s.currentSeason || 1,
+      hiredWeek: s.currentWeek || 1,
+      inherited: true,
+    };
+  });
+  return out;
+}
+
 export function ensureClub(state, { fresh = false } = {}) {
   if (!state?.playerTeam) return state;
   const team = myTeam(state);
   if (!team) return state;
   const rep = team.reputation ?? 60;
   let s = state;
-  if (!s.stadium || s.stadium.v !== 2) s = { ...s, stadium: migrateStadium(s.stadium, rep, s.facilities, fresh) };
-  if (!s.ground) s = withGround(s, createGround(s.facilities, rep));
+  const level = leagueLevel(s);
+  if (!s.stadium || s.stadium.v !== 2) {
+    s = { ...s, stadium: migrateStadium(s.stadium, rep, s.facilities, fresh, level) };
+    // An established club already has the lights its league needs
+    if (fresh) s = { ...s, stadium: { ...s.stadium, floodlights: level <= 1 ? "broadcast" : level === 2 ? "enhanced" : "standard" } };
+    if (fresh && level <= 1) {
+      const stands = { ...s.stadium.stands };
+      stands.north = { ...stands.north, extras: { ...(stands.north.extras || {}), pressBox: true, boards: true } };
+      stands.south = { ...stands.south, extras: { ...(stands.south.extras || {}), awayEnd: true, boards: true } };
+      s = { ...s, stadium: recomputeStadium({ ...s.stadium, stands }) };
+    }
+    // Every ground has at least its main stand covered
+    if (fresh && STAND_KEYS.every((k) => (s.stadium.stands[k]?.roof || "none") === "none")) {
+      s = { ...s, stadium: recomputeStadium({ ...s.stadium, stands: { ...s.stadium.stands, north: { ...s.stadium.stands.north, roof: "partial" } } }) };
+    }
+    // ...and enough roof to meet its own league's grading for cover
+    if (fresh) {
+      const need = GRADING[Math.min(3, level)]?.covered || 0;
+      const order = ["north", "south", "east", "west"];
+      for (const roof of ["partial", "full"]) {
+        for (const k of order) {
+          if (groundStats(s.stadium, s.ground).covered >= need) break;
+          const st = s.stadium.stands[k];
+          if (!st || getStandType(st.type).id === "rail" || (roof === "partial" && st.roof !== "none") || st.roof === "full") continue;
+          s = { ...s, stadium: recomputeStadium({ ...s.stadium, stands: { ...s.stadium.stands, [k]: { ...st, roof } } }) };
+        }
+      }
+    }
+    if (fresh && level === 2) {
+      const stands = { ...s.stadium.stands, south: { ...s.stadium.stands.south, extras: { ...(s.stadium.stands.south.extras || {}), awayEnd: true } } };
+      s = { ...s, stadium: recomputeStadium({ ...s.stadium, stands }) };
+    }
+  }
+  if (!s.ground) s = withGround(s, createGround(s.facilities, rep, level));
+  else if ((s.ground.v || 1) < 2) s = { ...s, ground: migrateGround(s.ground, rep) };
   if (!s.fans) s = { ...s, fans: createFans(team) };
+  else if (s.fans.followers == null) s = { ...s, fans: { ...s.fans, followers: initialFollowers(s.fans) } };
+  if (!s.budgets) s = { ...s, budgets: defaultBudgets(rep) };
+  if (!s.pitch) s = { ...s, pitch: createPitch(s) };
+  if (!s.calendar) s = { ...s, calendar: createCalendar() };
+  if (!s.contracts) s = { ...s, contracts: [] };
+  if (!s.loans) s = { ...s, loans: [] };
+  if (!s.grants) s = { ...s, grants: { pending: [], history: [], cooldowns: {} } };
+  if (!s.groundPlan) s = { ...s, groundPlan: "none" };
   if ((s.sponsors || []).some((x) => !x.slot)) s = { ...s, sponsors: s.sponsors.map(migrateSponsor) };
-  if ((s.sponsorOffers || []).some((o) => !o.slot) || (!s.sponsorOffers?.length && (s.sponsors || []).length < SPONSOR_SLOTS.length)) s = { ...s, sponsorOffers: refreshOffers(s, true) };
-  if (!s.staffMarket?.length) s = { ...s, staffMarket: generateMarket(s) };
-  else if (s.staffMarket.length < 8) s = { ...s, staffMarket: [...s.staffMarket, ...generateMarket(s, 0).slice(0, 14 - s.staffMarket.length)] };
+  const slotIds = new Set(sponsorSlots(s).map((x) => x.id));
+  const taken = new Set((s.sponsors || []).map((x) => x.slot));
+  if ((s.sponsorOffers || []).some((o) => !o.slot) || [...slotIds].some((id) => !taken.has(id) && !(s.sponsorOffers || []).some((o) => o.slot === id))) s = { ...s, sponsorOffers: refreshOffers(s, !(s.sponsorOffers || []).length || (s.sponsorOffers || []).some((o) => !o.slot)) };
+  if ((s.staffMarket || []).some((c) => !c.shownRange)) s = { ...s, staffMarket: s.staffMarket.map((c) => (c.shownRange ? c : enrichCandidate(c))) };
+  if (!s.staffMarket?.length) s = { ...s, staffMarket: marketFor(s) };
+  else if (s.staffMarket.length < 8) s = { ...s, staffMarket: [...s.staffMarket, ...marketFor(s, 0).slice(0, 14 - s.staffMarket.length)] };
   if (!s.clubMeta) s = { ...s, clubMeta: { lastWeekKey: null, pendingLines: [] } };
+  // A new club comes with a skeleton backroom team (modest, on short deals);
+  // the rest of the 18 roles are yours to fill from the market.
+  if (fresh && !Object.keys(s.staff || {}).length) s = { ...s, staff: starterStaff(s, rep, level) };
   return s;
 }
 
@@ -150,14 +248,19 @@ function toggleCorner(s, ck) {
   return pay({ ...s, stadium }, -cost, "facility", `${ck.toUpperCase()} corner ${on ? "filled in" : "cleared"}`);
 }
 
-function signOffer(s, offer) {
+function signOffer(s, offer, auto = false) {
   if (!offer?.slot || (s.sponsors || []).some((x) => x.slot === offer.slot)) return s;
-  const slot = getSlot(offer.slot);
+  const slot = getSlotFor(s, offer.slot) || getSlot(offer.slot);
+  if (!slot) return s;
   const home = nextHomeMatch(s);
   const baseCrowd = slot.pay === "home" ? computeAttendance(s, home).attendance : null;
-  const deal = { ...offer, id: `sponsor_${offer.slot}_${Date.now()}`, type: offer.slot, seasonsLeft: offer.seasons, signedSeason: s.currentSeason, signedWeek: s.currentWeek, baseCrowd, weeklyAmount: slot.pay === "weekly" ? offer.amount : Math.round(offer.amount / 2) };
+  const upfront = offer.structure === "upfront" && offer.upfrontTotal > 0;
+  const deal = { ...offer, id: `sponsor_${offer.slot}_${Date.now()}`, type: offer.slot, seasonsLeft: offer.seasons, signedSeason: s.currentSeason, signedWeek: s.currentWeek, baseCrowd, upfront, autoSigned: auto, weeklyAmount: slot.pay === "weekly" ? offer.amount : Math.round(offer.amount / 2) };
   let next = { ...s, sponsors: [...(s.sponsors || []), deal], sponsorOffers: (s.sponsorOffers || []).filter((o) => o.slot !== offer.slot) };
-  next = addMail(next, mail(next, `mail_sponsor_${offer.slot}`, `${offer.name} signs as ${slot.name}`, `${offer.name} will pay ${formatMoney(offer.amount)} ${slot.pay === "weekly" ? "every week" : "every home match (more if the crowd grows)"} for ${offer.seasons} season${offer.seasons > 1 ? "s" : ""}.${offer.signingBonus ? ` Signing bonus: ${formatMoney(offer.signingBonus)}.` : ""}`, "sponsor"));
+  const terms = upfront ? `${formatMoney(offer.upfrontTotal)} up front` : `${formatMoney(offer.amount)} ${slot.pay === "weekly" ? "every week" : "every home match (more if the crowd grows)"}`;
+  const who = auto ? `${s.staff?.commercialManager?.name || "The commercial manager"} has done the legwork: ` : "";
+  next = addMail(next, mail(next, `mail_sponsor_${offer.slot}`, `${offer.name} signs as ${slot.name}`, `${who}${offer.name} will pay ${terms} for ${offer.seasons} season${offer.seasons > 1 ? "s" : ""}.${offer.signingBonus ? ` Signing bonus: ${formatMoney(offer.signingBonus)}.` : ""}`, "sponsor", { link: { screen: "Sponsors" } }));
+  if (upfront) next = pay(next, offer.upfrontTotal, "sponsor", `${offer.name} (${slot.name}): ${offer.seasons} season${offer.seasons > 1 ? "s" : ""} paid up front`);
   if (offer.signingBonus) next = pay(next, offer.signingBonus, "sponsor", `${offer.name} signing bonus (${slot.name})`);
   return next;
 }
@@ -165,10 +268,10 @@ function signOffer(s, offer) {
 function endSponsor(s, slotId) {
   const deal = (s.sponsors || []).find((x) => x.slot === slotId);
   if (!deal) return s;
-  const penalty = Math.round(deal.amount * (deal.pay === "home" ? 3 : 6));
+  const penalty = deal.upfront ? Math.round((deal.upfrontTotal || 0) * 0.3) : Math.round(deal.amount * (deal.pay === "home" ? 3 : 6));
   let next = { ...s, sponsors: s.sponsors.filter((x) => x.slot !== slotId) };
   next = { ...next, sponsorOffers: refreshOffers(next) };
-  return pay(next, -penalty, "sponsor", `Ended ${deal.name} deal early (${getSlot(slotId)?.name})`);
+  return pay(next, -penalty, "sponsor", `Ended ${deal.name} deal early (${getSlotFor(s, slotId)?.name || slotId})`);
 }
 
 function hire(s, candidate) {
@@ -178,7 +281,7 @@ function hire(s, candidate) {
   const prev = s.staff?.[candidate.role];
   let next = {
     ...s,
-    staff: { ...(s.staff || {}), [candidate.role]: { ...candidate, hiredSeason: s.currentSeason, hiredWeek: s.currentWeek } },
+    staff: { ...(s.staff || {}), [candidate.role]: { ...candidate, offer: undefined, interviewing: undefined, morale: candidate.morale ?? 65, hiredSeason: s.currentSeason, hiredWeek: s.currentWeek } },
     staffMarket: (s.staffMarket || []).filter((c) => c.id !== candidate.id),
   };
   if (prev) next = pay(next, -severance(prev), "staff", `Paid off ${prev.name} (${STAFF_ROLES[prev.role]?.name})`);
@@ -190,7 +293,12 @@ function fire(s, role) {
   if (!m) return s;
   const staff = { ...s.staff };
   delete staff[role];
-  return pay({ ...s, staff }, -severance(m), "staff", `Released ${m.name} (${STAFF_ROLES[role]?.name || role})`);
+  let next = { ...s, staff };
+  if (m.promise?.type === "time" && (m.contract || 0) > 0) {
+    next = { ...next, staffReputation: (next.staffReputation || 0) + 1 };
+    next = addMail(next, mail(next, "mail_staff_promise", `You promised ${m.name} time to build`, `${m.name} was promised time to build and has been let go before the contract was up. Word gets round: candidates will be warier of your promises.`, "staff"));
+  }
+  return pay(next, -severance(m), "staff", `Released ${m.name} (${STAFF_ROLES[role]?.name || role})`);
 }
 
 function course(s, role) {
@@ -231,17 +339,197 @@ function legacyUpgradeStand(s, key) {
   return customizeStand(s, key, { rows });
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Building work through contractors
+// ─────────────────────────────────────────────────────────────────────────────
+
+const inspWeek = (s) => inspectionWeek(s);
+
+/** Colours and seat patterns: free and instant, even while builders are in
+ *  (the change is copied into the running job's plans too). */
+function repaintStand(s, key, draftIn) {
+  const cur = s.stadium?.stands?.[key];
+  if (!cur) return s;
+  const stadium = recomputeStadium({ ...s.stadium, stands: { ...s.stadium.stands, [key]: withCosmetics(cur, draftIn) } });
+  const contracts = (s.contracts || []).map((c) =>
+    c.target?.standKey === key && (c.status === "active" || c.status === "stalled") && c.target.draft ? { ...c, target: { ...c.target, draft: withCosmetics(c.target.draft, draftIn) } } : c,
+  );
+  return { ...s, stadium, contracts };
+}
+
+function startStandJob(s, key, draftIn, builder) {
+  if (!STAND_DEFS[key]) return s;
+  const q = quoteStand(s.stadium, key, draftIn);
+  if (q.errors.length || !q.changes.length) return s;
+  if (q.cosmeticOnly) return repaintStand(s, key, q.draft);
+  if (jobOn(s, { standKey: key })) return s;
+  // Colours go on now; the builders get the structural part
+  const s0 = q.cosmetic.length ? repaintStand(s, key, q.draft) : s;
+  const r = startContract(s0, { kind: "stand", label: `${STAND_DEFS[key].name} works`, target: { standKey: key, draft: { ...q.draft, works: null } }, cost: q.cost, weeks: q.weeks, closed: q.closed }, builder, pay);
+  if (r.error) return s;
+  const st = { ...r.state.stadium.stands[key], works: q.closed ? { contractId: r.contract.id, closed: q.closed } : { contractId: r.contract.id, closed: 0 } };
+  return { ...r.state, stadium: recomputeStadium({ ...r.state.stadium, stands: { ...r.state.stadium.stands, [key]: st } }) };
+}
+
+/** Instant change (sandbox, or free cosmetic changes): pays the full price now. */
+function applyStandDraft(s, key, draftIn) {
+  if (!STAND_DEFS[key]) return s;
+  const q0 = quoteStand(s.stadium, key, draftIn);
+  if (!q0.errors.length && q0.cosmeticOnly) return repaintStand(s, key, q0.draft);
+  if (jobOn(s, { standKey: key })) return s;
+  const q = q0;
+  if (q.errors.length || !q.changes.length || budgetOf(s) < q.cost) return s;
+  const stadium = recomputeStadium({ ...s.stadium, stands: { ...s.stadium.stands, [key]: { ...q.draft, works: null } } });
+  return pay({ ...s, stadium }, -q.cost, "facility", `${STAND_DEFS[key].name}: ${q.changes.join(", ")}`);
+}
+
+function buildJob(s, plotId, type, builder) {
+  const err = canBuild(s.ground, plotId, type);
+  if (err) return s;
+  const def = BUILDINGS[type];
+  const weeks = buildWeeksFor(type, 1) + 1;
+  const r = startContract(s, { kind: "build", label: def.name, target: { plotId, type, toLevel: 1 }, cost: buildCost(type), weeks }, builder, pay);
+  if (r.error) return s;
+  const ground = setPlot(r.state.ground, plotId, (p) => ({ ...p, building: { id: `b_${type}_${p.x}_${p.y}_${Date.now() % 100000}`, type, level: 0, built: false, work: { toLevel: 1, weeksLeft: r.contract.weeksTotal, total: r.contract.weeksTotal, contractId: r.contract.id } } }));
+  return withGround(r.state, { ...ground, lastBuilt: plotId });
+}
+
+function upgradeJob(s, plotId, builder) {
+  const p = s.ground.plots.find((q) => q.id === plotId);
+  const b = p?.building;
+  if (!b || b.work) return s;
+  const cost = upgradeCost(b.type, b.level);
+  if (!Number.isFinite(cost)) return s;
+  const weeks = buildWeeksFor(b.type, b.level + 1) + 1;
+  const r = startContract(s, { kind: "upgrade", label: `${buildingName(b.type, b.level + 1)} (level ${b.level + 1})`, target: { plotId, type: b.type, toLevel: b.level + 1 }, cost, weeks }, builder, pay);
+  if (r.error) return s;
+  const ground = setPlot(r.state.ground, plotId, (q) => ({ ...q, building: { ...b, work: { toLevel: b.level + 1, weeksLeft: r.contract.weeksTotal, total: r.contract.weeksTotal, contractId: r.contract.id } } }));
+  return withGround(r.state, ground);
+}
+
+function cornerJob(s, ck, builder) {
+  if (!CORNER_KEYS.includes(ck) || jobOn(s, { corner: ck })) return s;
+  const on = !s.stadium.corners?.[ck];
+  const cost = on ? cornerCost(s.stadium, ck) : 200_000;
+  const r = startContract(s, { kind: "corner", label: `${ck.toUpperCase()} corner ${on ? "fill-in" : "clearance"}`, target: { corner: ck, on }, cost, weeks: on ? 8 : 2 }, builder, pay);
+  return r.error ? s : r.state;
+}
+
+/** Undo a job's footprint (stand reopens as it was, half-built buildings come down). */
+function unwindContract(s, c) {
+  let next = s;
+  if (c.kind === "stand" && next.stadium.stands[c.target.standKey]?.works?.contractId === c.id) {
+    const st = { ...next.stadium.stands[c.target.standKey], works: null };
+    next = { ...next, stadium: recomputeStadium({ ...next.stadium, stands: { ...next.stadium.stands, [c.target.standKey]: st } }) };
+  }
+  if (c.kind === "build" || c.kind === "upgrade") {
+    const ground = setPlot(next.ground, c.target.plotId, (p) => {
+      if (!p.building || p.building.work?.contractId !== c.id) return p;
+      return { ...p, building: p.building.level > 0 ? { ...p.building, work: null } : null };
+    });
+    next = withGround(next, ground);
+  }
+  return next;
+}
+
+function cancelContract(s, id) {
+  const c = (s.contracts || []).find((x) => x.id === id);
+  if (!c || (c.status !== "active" && c.status !== "stalled")) return s;
+  const next = unwindContract(s, c);
+  return { ...next, contracts: next.contracts.map((x) => (x.id === id ? { ...x, status: "cancelled" } : x)) };
+}
+
+function completeContract(s, c) {
+  let next = s;
+  if (c.kind === "stand") {
+    next = { ...next, stadium: recomputeStadium({ ...next.stadium, stands: { ...next.stadium.stands, [c.target.standKey]: { ...c.target.draft, works: null } } }) };
+  } else if (c.kind === "corner") {
+    next = { ...next, stadium: recomputeStadium({ ...next.stadium, corners: { ...(next.stadium.corners || {}), [c.target.corner]: c.target.on } }) };
+  } else if (c.kind === "build" || c.kind === "upgrade") {
+    const ground = setPlot(next.ground, c.target.plotId, (p) => (p.building ? { ...p, building: { ...p.building, level: c.target.toLevel, built: true, work: null } } : p));
+    next = withGround(next, ground);
+    next = addMail(next, mail(next, `mail_built_${c.target.type}`, `${buildingName(c.target.type, c.target.toLevel)} ${c.kind === "upgrade" ? `is open at level ${c.target.toLevel}` : "is open"}`, `${c.builderName} have finished. ${BUILDINGS[c.target.type].describe(c.target.toLevel)}.`, "general", { link: { screen: "Stadium" } }));
+  }
+  return next;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Office: budgets, pitch kit, calendar, money, hiring
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Bookings that use your two weekly slots. */
+/** Free event slots in a week: yours, the PA's and office business share the week's slots. */
+export const slotsFree = (s, week = s.currentWeek) => weekSlotsFree(s, week);
+
+function useSlot(s, label, extra = {}) {
+  if (slotsFree(s) <= 0) return null;
+  const cal = s.calendar || createCalendar();
+  const b = { id: `bk_biz_${Date.now() % 1e7}_${(seq = (seq + 1) % 100000)}`, eventId: "business", label, season: s.currentSeason, week: s.currentWeek, by: "you", status: "booked", ...extra };
+  return { ...s, calendar: { ...cal, bookings: [...cal.bookings, b] } };
+}
+
+function setBudget(s, key, preset) {
+  if (!BUDGETS[key] || !BUDGETS[key].presets.some((p) => p.id === preset)) return s;
+  return { ...s, budgets: { ...(s.budgets || defaultBudgets()), [key]: preset } };
+}
+
+function buyKit(s, id) {
+  const k = PITCH_KIT.find((x) => x.id === id);
+  if (!k || s.pitch?.kit?.[id]) return s;
+  const price = kitPrice(s, id);
+  if (budgetOf(s) < price) return s;
+  return pay({ ...s, pitch: { ...(s.pitch || createPitch(s)), kit: { ...(s.pitch?.kit || {}), [id]: true } } }, -price, "facility", `Pitch kit: ${k.name}`);
+}
+
+function grantApply(s, id) {
+  if (!getGrant(id)) return s;
+  const slotted = useSlot(s, `${getGrant(id).name} application`);
+  if (!slotted) return s;
+  const next = applyGrant(slotted, id);
+  return next === slotted ? s : next;
+}
+
+function bookInterview(s, candidateId) {
+  const c = (s.staffMarket || []).find((x) => x.id === candidateId);
+  if (!c || c.interviewed || c.interviewing) return s;
+  const slotted = useSlot(s, `Interview: ${c.name}`);
+  if (!slotted) return s;
+  return { ...slotted, staffMarket: slotted.staffMarket.map((x) => (x.id === candidateId ? { ...x, interviewing: { season: s.currentSeason, week: s.currentWeek } } : x)) };
+}
+
+function makeOffer(s, candidateId, offer) {
+  const c = (s.staffMarket || []).find((x) => x.id === candidateId);
+  if (!c || c.offer) return s;
+  const o = { wageMult: offer?.wageMult ?? 1, contract: offer?.contract ?? c.idealContract ?? 2, promise: offer?.promise || "none" };
+  const chance = acceptChance(s, c, o);
+  return { ...s, staffMarket: s.staffMarket.map((x) => (x.id === candidateId ? { ...x, offer: { ...o, chance, season: s.currentSeason, week: s.currentWeek } } : x)) };
+}
+
 export function clubReducer(state, action) {
   const s = ensureClub(state);
   if (!s?.playerTeam || !s.ground) return state;
   const p = action.payload || {};
   switch (action.type) {
-    case clubActions.BUILD_ON_PLOT: return build(s, p.plotId, p.type);
-    case clubActions.UPGRADE_BUILDING: return upgrade(s, p.plotId);
+    case clubActions.BUILD_ON_PLOT: return p.builder ? buildJob(s, p.plotId, p.type, p.builder) : build(s, p.plotId, p.type);
+    case clubActions.UPGRADE_BUILDING: return p.builder ? upgradeJob(s, p.plotId, p.builder) : upgrade(s, p.plotId);
     case clubActions.DEMOLISH_BUILDING: return demolish(s, p.plotId);
     case clubActions.BUY_PLOT: return buyPlot(s, p.plotId);
     case clubActions.CUSTOMIZE_STAND: return customizeStand(s, p.stand, p.change);
-    case clubActions.TOGGLE_CORNER: return toggleCorner(s, p.corner);
+    case clubActions.TOGGLE_CORNER: return p.builder ? cornerJob(s, p.corner, p.builder) : toggleCorner(s, p.corner);
+    case clubActions.START_STAND_JOB: return startStandJob(s, p.stand, p.draft, p.builder);
+    case clubActions.APPLY_STAND_DRAFT: return applyStandDraft(s, p.stand, p.draft);
+    case clubActions.CANCEL_CONTRACT: return cancelContract(s, p.id);
+    case clubActions.SET_BUDGET: return setBudget(s, p.key, p.preset);
+    case clubActions.BUY_PITCH_KIT: return buyKit(s, p.kit);
+    case clubActions.BOOK_EVENT: return bookEvent(s, p.eventId, p.week ?? s.currentWeek, "you", pay);
+    case clubActions.CANCEL_BOOKING: return cancelBooking(s, p.id, pay);
+    case clubActions.TAKE_LOAN: return takeLoan(s, p.product, pay);
+    case clubActions.REPAY_LOAN: return repayLoan(s, p.id, pay);
+    case clubActions.APPLY_GRANT: return grantApply(s, p.id);
+    case clubActions.SET_GROUND_PLAN: return { ...s, groundPlan: p.plan || "none" };
+    case clubActions.BOOK_INTERVIEW: return bookInterview(s, p.candidateId);
+    case clubActions.MAKE_STAFF_OFFER: return makeOffer(s, p.candidateId, p.offer);
+    case clubActions.SET_STADIUM_NAME: return { ...s, stadium: { ...s.stadium, name: String(p.name || "").slice(0, 40) } };
     case clubActions.SIGN_SPONSOR_OFFER: return signOffer(s, (s.sponsorOffers || []).find((o) => o.id === p.offerId) || p.offer);
     case clubActions.END_SPONSOR: return endSponsor(s, p.slot);
     case clubActions.STAFF_COURSE: return course(s, p.role);
@@ -250,7 +538,7 @@ export function clubReducer(state, action) {
     case "UPGRADE_STAND": return legacyUpgradeStand(s, p.standKey);
     case "HIRE_STAFF": return hire(s, p.candidate);
     case "FIRE_STAFF": return fire(s, p.role);
-    case "REFRESH_STAFF_MARKET": return { ...s, staffMarket: generateMarket(s) };
+    case "REFRESH_STAFF_MARKET": return { ...s, staffMarket: marketFor(s) };
     case "SIGN_SPONSOR": return signOffer(s, p.offer?.slot ? p.offer : p.offer ? { ...migrateSponsor(p.offer), seasons: p.offer.seasons || 1 } : null);
     case "REFRESH_SPONSOR_OFFERS": return { ...s, sponsorOffers: refreshOffers(s, true) };
     case "ANSWER_MAIL": return answerMail(s, p.id, p.answer);
@@ -263,15 +551,16 @@ export function clubReducer(state, action) {
  * effect (board trust, squad morale, fan mood, academy intake).
  */
 export function answerMail(s, id, answer) {
-  const mail = (s.mailbox || []).find((m) => m.id === id);
-  if (!mail) return s;
-  const choice = (mail.choices || []).find((c) => c.label === answer);
-  let next = {
-    ...s,
-    mailbox: s.mailbox.map((m) => (m.id === id ? { ...m, read: true, answered: answer, answeredAt: Date.now() } : m)),
-  };
+  const mail0 = (s.mailbox || []).find((m) => m.id === id);
+  if (!mail0 || mail0.answered) return s;
+  const choice = (mail0.choices || []).find((c) => c.label === answer);
+  let next = s;
   const e = choice?.effect || {};
-  if (e.trust) next = { ...next, managerTrust: Math.max(0, Math.min(100, (next.managerTrust ?? 65) + e.trust)) };
+  const outcome = [];
+  if (e.trust) {
+    next = { ...next, managerTrust: Math.max(0, Math.min(100, (next.managerTrust ?? 65) + e.trust)) };
+    outcome.push(`Board ${e.trust > 0 ? "happier" : "less happy"}`);
+  }
   if (e.morale) {
     next = {
       ...next,
@@ -281,6 +570,7 @@ export function answerMail(s, id, answer) {
           : t,
       ),
     };
+    outcome.push(`Squad morale ${e.morale > 0 ? "up" : "down"}`);
   }
   if (e.fitness) {
     next = {
@@ -296,9 +586,16 @@ export function answerMail(s, id, answer) {
     const seg = {};
     Object.entries(next.fans.segments || {}).forEach(([k, v]) => (seg[k] = { ...v, mood: Math.max(5, Math.min(100, (v.mood ?? 60) + e.fans)) }));
     next = { ...next, fans: { ...next.fans, segments: seg } };
+    outcome.push(`The fans ${e.fans > 0 ? "happier" : "less happy"} (${e.fans > 0 ? "+" : ""}${e.fans})`);
   }
   if (e.academy) next = { ...next, academyBoost: Math.max(0, (next.academyBoost || 0) + e.academy) };
-  return next;
+  const r = applyLetterEffect(next, e, pay, { cancelContract, quickLoan: (x) => takeLoan(x, "quick", pay) });
+  next = r.state;
+  outcome.push(...r.lines);
+  return {
+    ...next,
+    mailbox: next.mailbox.map((m) => (m.id === id ? { ...m, read: true, answered: answer, answeredAt: Date.now(), outcome } : m)),
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -317,24 +614,29 @@ export function processHomeMatch(s, match) {
   const vs = `${match.isCup ? `${match.competition || "Cup"} ` : ""}vs ${opp?.name || "opponent"}`;
   let next = pay(s, gate, "matchday", `Matchday ${vs}: ${att.attendance.toLocaleString()} fans — tickets ${formatMoney(att.ticketRevenue)}, food & drink ${formatMoney(att.concessionRevenue)}, hospitality ${formatMoney(att.hospitalityRevenue)}, ground ${formatMoney(att.buildingsRevenue)}`, { matchId: match.id });
   if (sponsorTotal > 0) {
-    next = pay(next, sponsorTotal, "sponsor", `Home sponsors ${vs} (${sponsorPays.length} deal${sponsorPays.length > 1 ? "s" : ""}): ${sponsorPays.map((x) => `${x.name} ${formatMoney(x.amount)}`).join(", ")}`, { matchId: match.id, details: sponsorPays });
+    next = pay(next, sponsorTotal, "sponsor", `Home sponsors ${vs} (${sponsorPays.length} deal${sponsorPays.length > 1 ? "s" : ""}): ${sponsorPays.map((x) => (x.missed ? `nothing from ${x.name}` : `${x.name} ${formatMoney(x.amount)}`)).join(", ")}`, { matchId: match.id, details: sponsorPays });
   }
+  const side = (s.sideIncome || []).reduce((a, x) => a + (x.perHome || 0), 0);
+  if (side > 0) next = pay(next, side, "matchday", `Matchday traders ${vs}: ${(s.sideIncome || []).map((x) => x.label).join(", ")}`, { matchId: match.id });
+  if (att.stewarding > 0) next = pay(next, -att.stewarding, "matchcost", `Stewards, police & turnstiles ${vs}${s.staff?.secretary ? ` (organised by ${s.staff.secretary.name})` : ""}`, { matchId: match.id });
   const record = {
     matchId: match.id, season: s.currentSeason, week: match.week, opponent: opp?.name || "Opponent", opponentId: opp?.id, isCup: !!match.isCup, competition: match.competition || null,
     result: { f: match.homeScore, a: match.awayScore },
     attendance: att.attendance, homeAttendance: att.homeAttendance, awayFans: att.awayFans, capacity: att.capacity, turnedAway: att.turnedAway, demandFans: att.demandFans,
     segments: att.segments, reasons: att.reasons, weather: att.weather, price: att.price, promo: att.promo, queue: Math.round(att.queue * 100) / 100,
-    revenue: { tickets: att.ticketRevenue, food: att.concessionRevenue, hospitality: att.hospitalityRevenue, ground: att.buildingsRevenue, sponsors: sponsorTotal },
+    revenue: { tickets: att.ticketRevenue, food: att.concessionRevenue, hospitality: att.hospitalityRevenue, ground: att.buildingsRevenue, sponsors: sponsorTotal, traders: side, stewarding: -att.stewarding },
+    toilets: att.toilets, servingCap: att.queue,
   };
   const fans = matchdayMoodEffects({ ...next.fans, attendance: [...(next.fans.attendance || []), record].slice(-120) }, att);
   const meta = next.clubMeta || { pendingLines: [] };
   const pendingLines = [
     ...(meta.pendingLines || []),
-    { label: `Gate ${vs}`, amount: gate, icon: "ticket", color: "#4DA3FF" },
+    { label: `Gate ${vs}`, amount: gate + side, icon: "ticket", color: "#4DA3FF" },
     ...(sponsorTotal ? [{ label: "Home sponsors", amount: sponsorTotal, icon: "megaphone", color: "#FFC94A" }] : []),
   ];
-  next = { ...next, fans, clubMeta: { ...meta, pendingLines } };
-  const top = [...att.reasons].filter((r) => r.key !== "regulars").sort((a, b) => Math.abs(b.value) - Math.abs(a.value)).slice(0, 3);
+  const pendingCosts = [...(meta.pendingCosts || []), ...(att.stewarding ? [{ label: "Matchday staffing", amount: -att.stewarding, icon: "shield", color: "#FF9F0A" }] : [])];
+  next = { ...next, fans, clubMeta: { ...meta, pendingLines, pendingCosts } };
+  const top = [...att.reasons].filter((r) => r.key !== "regulars" && r.key !== "soldout").sort((a, b) => Math.abs(b.value) - Math.abs(a.value)).slice(0, 3);
   return addMail(next, mail(next, `mail_gate_${match.id}`, `Matchday report: ${att.attendance.toLocaleString()} at home ${vs}`, `${att.attendance.toLocaleString()} of ${att.capacity.toLocaleString()} (${Math.round(att.fill * 100)}%)${att.turnedAway ? `, ${att.turnedAway.toLocaleString()} turned away` : ""}. ${top.map((r) => `${r.label}: ${r.value > 0 ? "+" : ""}${r.value.toLocaleString()}`).join(" · ")}. Takings ${formatMoney(gate + sponsorTotal)}.`, "fans"));
 }
 
@@ -355,7 +657,7 @@ function mustReadTick(s) {
   // Skip the opening weeks — the inbox already has the welcome + objectives.
   if (week < 2) return s;
   // Only ever one outstanding request, so the manager is never buried.
-  if ((s.mailbox || []).some((m) => m.requiresReply && !m.answered)) return s;
+  if ((s.mailbox || []).some((m) => m.requiresReply && !m.answered && m.season === s.currentSeason)) return s;
   const table = [...(s.league || [])].sort((a, b) => b.points - a.points || b.goalsFor - b.goalsAgainst - (a.goalsFor - a.goalsAgainst));
   const position = table.findIndex((e) => e.teamId === s.playerTeam) + 1;
   const team = myTeam(s);
@@ -439,66 +741,199 @@ function mustReadTick(s) {
 // Weekly / season ticks
 // ─────────────────────────────────────────────────────────────────────────────
 
-function weeklyTick(prev, s0) {  const key = `${s0.currentSeason}_${s0.currentWeek}`;
+const segName = (k) => ({ ultras: "Ultras", core: "Core fans", families: "Families", casuals: "Casuals", corporate: "Corporate" })[k] || k;
+
+function weeklyTick(prev, s0) {
+  const key = `${s0.currentSeason}_${s0.currentWeek}`;
   if (s0.clubMeta?.lastWeekKey === key) return s0;
   const doneWeek = s0.currentWeek - 1;
   let s = s0;
   (s.matches || []).filter((m) => m.week === doneWeek && m.played && m.homeTeam === s.playerTeam).forEach((m) => (s = processHomeMatch(s, m)));
   const lines = [...(s.clubMeta?.pendingLines || [])];
-  const costLines = [];
+  const costLines = [...(s.clubMeta?.pendingCosts || [])];
+  const ctx = {};
+  const rep = myTeam(s)?.reputation ?? 60;
 
-  // Construction
-  const { ground, finished } = tickConstruction(s.ground);
-  if (ground !== s.ground) s = withGround(s, ground);
-  if (finished.length) {
-    finished.forEach((f) => {
-      s = addMail(s, mail(s, `mail_built_${f.type}`, `${BUILDINGS[f.type].name} ${f.level > 1 ? `upgraded to level ${f.level}` : "opened"}`, `${BUILDINGS[f.type].name} (level ${f.level}) is finished. ${BUILDINGS[f.type].describe(f.level)}.`, "general"));
+  // Last week's results (win bonuses, followers buzz)
+  const mine = (s.matches || []).filter((m) => m.week === doneWeek && m.played && (m.homeTeam === s.playerTeam || m.awayTeam === s.playerTeam));
+  const won = mine.filter((m) => (m.homeTeam === s.playerTeam ? m.homeScore > m.awayScore : m.awayScore > m.homeScore)).length;
+  const lost = mine.filter((m) => (m.homeTeam === s.playerTeam ? m.homeScore < m.awayScore : m.awayScore < m.homeScore)).length;
+  const bonus = budgetAmount(s, "winBonus");
+  if (won && bonus) {
+    s = pay(s, -bonus * won, "bonus", `Win bonus${won > 1 ? `es (${won})` : ""} for the squad`);
+    costLines.push({ label: "Win bonuses", amount: -bonus * won, icon: "trophy", color: "#FFC94A" });
+  }
+  const homeRec = [...(s.fans?.attendance || [])].reverse().find((a) => a.season === s.currentSeason && a.week === doneWeek);
+  if (homeRec) ctx.lastHome = homeRec;
+
+  // 1. Events booked for last week pay out
+  let energy = s.calendar?.energy ?? 10;
+  if (s.calendar) {
+    const run = runWeekEvents(s, doneWeek);
+    energy = run.energy;
+    let eventWear = 0;
+    const history = [...(s.calendar.history || [])];
+    const cooldowns = { ...(s.calendar.cooldowns || {}) };
+    run.results.forEach((r) => {
+      if (r.money) s = pay(s, r.money, "events", `${r.ev.name}${r.booking.by === "pa" ? " (booked by the PA)" : ""}${r.wet ? " — rained off a bit" : ""}`);
+      const fx = r.effects;
+      if (fx.fans) s = bumpFans(s, fx.fans);
+      if (fx.reputation) s = bumpReputation(s, fx.reputation);
+      if (fx.followers && s.fans) s = { ...s, fans: { ...s.fans, followers: Math.round((s.fans.followers || 0) * (1 + fx.followers)) } };
+      if (fx.fanBase && s.fans) s = { ...s, fans: { ...s.fans, base: Math.round(s.fans.base * (1 + fx.fanBase)) } };
+      if (fx.trust) s = { ...s, managerTrust: Math.max(0, Math.min(100, (s.managerTrust ?? 65) + fx.trust)) };
+      if (fx.sponsorBoost) s = { ...s, calendar: { ...s.calendar, boost: Math.max(s.calendar.boost || 0, fx.sponsorBoost) } };
+      if (r.trialist && !ctx.trialist) ctx.trialist = makeTrialist(s);
+      eventWear += r.pitchWear || 0;
+      cooldowns[r.ev.id] = s.currentSeason * 60 + doneWeek + r.ev.cooldown;
+      history.push({ eventId: r.ev.id, name: r.ev.name, money: r.money, by: r.booking.by, season: s.currentSeason, week: doneWeek, wet: r.wet, short: r.short });
     });
+    const raised = run.results.reduce((a, r) => a + r.money, 0);
+    if (raised) lines.push({ label: `Events (${run.results.length})`, amount: raised, icon: "calendar", color: "#00C7BE" });
+    const bookings = (s.calendar.bookings || []).map((b) => (b.status === "booked" && (b.season < s.currentSeason || b.week <= doneWeek) ? { ...b, status: "done" } : b)).filter((b) => b.season === s.currentSeason && b.week >= s.currentWeek - 2);
+    s = { ...s, calendar: { ...s.calendar, bookings, history: history.slice(-60), cooldowns, boost: Math.max(0, (s.calendar.boost || 0) - 1) } };
+    ctx.eventWear = eventWear;
+    if (run.results.length) {
+      s = addMail(s, mail(s, "mail_events", `Last week: ${run.results.map((r) => r.ev.name).join(", ")}`, run.results.map((r) => `${r.ev.name}: ${r.money ? `raised ${formatMoney(r.money)}` : "done"}${r.wet ? " (the weather kept numbers down)" : ""}${r.short ? " (not enough helpers)" : ""}.`).join("\n"), "general", { link: { screen: "Clubhouse", params: { tab: "Events" } } }));
+    }
   }
 
-  // Weekly kit sponsors
+  // 2. Building work: contracts move on, payments come out
+  const tc = tickContracts(s, pay);
+  s = tc.state;
+  tc.events.forEach((ev) => {
+    const c = ev.contract;
+    if (ev.type === "done") {
+      s = completeContract(s, c);
+      if (c.kind === "stand" || c.kind === "corner") ctx.opened = ctx.opened || c;
+    } else if (ev.type === "stalled") {
+      s = addMail(s, mail(s, `mail_stall_${c.id}`, `Work stopped: ${c.label}`, `${c.builderName} need the ${formatMoney(ev.amount)} stage payment before they'll carry on. It goes out automatically as soon as the bank can cover it.`, "general", { link: { screen: "Stadium", params: { panel: "works" } } }));
+    } else if (ev.type === "warning") {
+      ctx.contractWarning = c;
+    } else if (ev.type === "abandoned") {
+      s = unwindContract(s, c);
+      s = addMail(s, mail(s, `mail_abandon_${c.id}`, `${c.builderName} have left the site`, `Six weeks without the stage payment and the crew has gone to another job. The ${c.label.toLowerCase()} is off; what you paid is gone. Get new quotes when you have the money.`, "general"));
+    } else if (ev.type === "resumed") {
+      s = addMail(s, mail(s, `mail_resume_${c.id}`, `Work restarted: ${c.label}`, `${c.builderName} have the money and are back on site.`, "general"));
+    }
+  });
+  const buildPaid = tc.events.filter((e) => e.type === "payment").reduce((a, e) => a + e.amount, 0);
+  if (buildPaid) costLines.push({ label: "Building work", amount: -buildPaid, icon: "construct", color: "#FF9F0A" });
+
+  // Legacy instant-pay construction
+  const { ground, finished } = tickConstruction(s.ground);
+  if (ground !== s.ground) s = withGround(s, ground);
+  finished.forEach((f) => {
+    s = addMail(s, mail(s, `mail_built_${f.type}`, `${buildingName(f.type, f.level)} ${f.level > 1 ? `upgraded to level ${f.level}` : "opened"}`, `${buildingName(f.type, f.level)} (level ${f.level}) is finished. ${BUILDINGS[f.type].describe(f.level)}.`, "general"));
+  });
+
+  // 3. Weekly kit sponsors
   const kit = weeklySponsorPayments(s);
   const kitTotal = kit.reduce((a, x) => a + x.amount, 0);
   if (kitTotal > 0) {
-    s = pay(s, kitTotal, "sponsor", `Shirt & kit sponsors (week ${s.currentWeek}): ${kit.map((x) => `${x.name} (${getSlot(x.slot)?.name}) ${formatMoney(x.amount)}`).join(", ")}`, { details: kit });
+    s = pay(s, kitTotal, "sponsor", `Shirt & kit sponsors (week ${s.currentWeek}): ${kit.map((x) => (x.missed ? `nothing from ${x.name}` : `${x.name} (${getSlotFor(s, x.slot)?.name}) ${formatMoney(x.amount)}`)).join(", ")}`, { details: kit });
     lines.push({ label: "Shirt & kit sponsors", amount: kitTotal, icon: "shirt", color: "#FFC94A" });
   }
 
-  // Ground income that runs all week
+  // 4. Ground income that runs all week
   const ge = groundEffects(s.ground);
-  const rep = myTeam(s)?.reputation ?? 60;
+  const scale = moneyScale(s);
   const museum = ge.museumLevel * 1500 * 12;
   const hotel = Math.round(ge.hotelLevel * 60 * 7 * 140 * Math.min(0.95, 0.5 + rep / 200));
-  if (museum + hotel > 0) {
-    s = pay(s, museum + hotel, "income", `Ground income: ${[museum && `museum ${formatMoney(museum)}`, hotel && `hotel ${formatMoney(hotel)}`].filter(Boolean).join(", ")}`);
-    lines.push({ label: "Museum & hotel", amount: museum + hotel, icon: "library", color: "#C7A15A" });
+  const clubhouse = Math.round(ge.clubhouseLevel * 45_000 * scale * (0.7 + (s.fans ? Object.values(s.fans.segments).reduce((a, x) => a + x.mood, 0) / 500 : 0.55) * 0.6));
+  const fives = Math.round(ge.fiveASide * 22_000 * scale);
+  if (museum + hotel + clubhouse + fives > 0) {
+    s = pay(s, museum + hotel + clubhouse + fives, "income", `Trade in the week: ${[clubhouse && `clubhouse ${formatMoney(clubhouse)}`, fives && `five-a-side ${formatMoney(fives)}`, museum && `museum ${formatMoney(museum)}`, hotel && `hotel ${formatMoney(hotel)}`].filter(Boolean).join(", ")}`);
+    lines.push({ label: "Trade in the week", amount: museum + hotel + clubhouse + fives, icon: "storefront", color: "#C7A15A" });
   }
   const upkeep = ge.upkeep + stadiumUpkeep(s.stadium);
   if (upkeep > 0) {
     s = pay(s, -upkeep, "upkeep", `Ground & stadium upkeep (week ${s.currentWeek})`);
     costLines.push({ label: "Ground upkeep", amount: -upkeep, icon: "construct", color: "#FF9F0A" });
   }
+  const budgetLines = weeklyBudgetLines(s);
+  const budgetTotal = budgetLines.reduce((a, l) => a + l.amount, 0);
+  if (budgetTotal > 0) {
+    s = pay(s, -budgetTotal, "budgets", `Department budgets: ${budgetLines.map((l) => `${l.label.replace(" budget", "")} ${formatMoney(l.amount)}`).join(", ")}`);
+    costLines.push({ label: "Budgets", amount: -budgetTotal, icon: "pie-chart", color: "#A78BFA" });
+  }
+  const lp = payLoans(s, pay);
+  s = lp.state;
+  if (lp.total) costLines.push({ label: "Loans", amount: -lp.total, icon: "card", color: "#FF5C7A" });
 
-  // Staff: specialist coaching, physio
+  // 5. Staff: specialist coaching, physio
   const sw = applyStaffWeek(s, { trainingPitch: ge.trainingPitch });
   s = { ...s, teams: sw.teams };
 
-  // Fans
+  // 6. Pitch, followers and fans
+  const homeThisWeek = mine.filter((m) => m.homeTeam === s.playerTeam);
+  const rain = homeThisWeek.some((m) => ["rain", "cold"].includes(weatherFor(m, m.week)));
+  s = { ...s, pitch: weeklyPitch(s, { homeMatches: homeThisWeek.length, rain, eventWear: ctx.eventWear || 0, seasonLength: getSeasonLength(s) }) };
+  if (s.fans) s = { ...s, fans: { ...s.fans, followers: weeklyFollowers(s, { won, lost }) } };
   const fans = weeklyFans(s, doneWeek);
   s = { ...s, fans };
   if (s.dynamics) s = { ...s, dynamics: { ...s.dynamics, fanMood: Math.max(-0.5, Math.min(0.5, (s.dynamics.fanMood || 0) * 0.6 + fansSentiment(fans) * 0.4)) } };
 
-  // Sponsor offers & staff market churn
-  s = { ...s, sponsorOffers: refreshOffers(s) };
-  if (s.currentWeek % 4 === 0) {
-    const market = [...(s.staffMarket || [])];
-    market.splice(0, 4);
-    for (let i = 0; i < 4; i++) market.push(candidateFor(Object.keys(STAFF_ROLES)[Math.floor(Math.random() * Object.keys(STAFF_ROLES).length)], rep));
-    s = { ...s, staffMarket: market };
+  // Youth budget: the kids develop faster with backing
+  const youth = YOUTH_SPEED[budgetIndex(s, "youth")];
+  if (youth > 0) {
+    s = { ...s, teams: s.teams.map((t) => (t.id !== s.playerTeam ? t : { ...t, academyPlayers: (t.academyPlayers || []).map((p) => {
+      const pot = p.academyPotential || 70;
+      const cur = p.exactOverall ?? p.overall;
+      if (cur >= pot) return p;
+      const ex = Math.min(pot, cur + (pot - cur) * 0.004 * youth * 10);
+      return { ...p, exactOverall: ex, overall: Math.round(ex) };
+    }) })) };
   }
 
-  // Must-read mail: a decision the board expects an answer to this week
-  s = mustReadTick(s);
+  // 7. Sponsors: offers churn, the commercial manager sells boards & the matchday
+  s = { ...s, sponsorOffers: refreshOffers(s) };
+  if (s.staff?.commercialManager) {
+    const every = dealEveryWeeks(s);
+    const taken = new Set((s.sponsors || []).map((x) => x.slot));
+    const open = sponsorSlots(s).filter((sl) => sl.auto && !taken.has(sl.id));
+    const sl = open[0];
+    if (sl && hash01(`auto_${s.currentSeason}_${s.currentWeek}_${sl.id}`) < 1 / every) {
+      const best = (s.sponsorOffers || []).filter((o) => o.slot === sl.id).sort((a, b) => b.totalValue - a.totalValue)[0];
+      if (best) s = signOffer(s, best, true);
+    }
+  }
+
+  // 8. Staff market, interviews, offers, morale, poaching
+  s = staffWeek(s, doneWeek, ctx, rep);
+
+  // 9. Grants and grading
+  const gd = decideGrants(s, pay);
+  s = gd.state;
+  gd.decided.forEach((d) => {
+    const g = getGrant(d.id);
+    s = addMail(s, mail(s, `mail_grant_${d.id}`, d.awarded ? `${g.name}: awarded ${formatMoney(d.amount)}` : `${g.name}: not this time`, d.awarded ? `The panel liked what they saw (${d.reasons.join(", ") || "a sound application"}). ${formatMoney(d.amount)} is in the bank.` : `The panel turned the club down this time.${d.reasons.length ? ` They noted: ${d.reasons.join(", ")}.` : ""} ${s.groundPlan === "none" ? "They wanted to see a three-year ground plan." : "You can try again after the cooldown."}`, "board", { link: { screen: "Office", params: { tab: "Money" } } }));
+    if (d.awarded) lines.push({ label: g.name, amount: d.amount, icon: "ribbon", color: "#00E08A" });
+  });
+  s = gradingWeek(s);
+
+  // 10. The PA fills the diary; helpers recover
+  if (s.calendar) {
+    s = { ...s, calendar: { ...s.calendar, energy: recoverEnergy(s, energy) } };
+    s = paAutoBook(s, pay);
+  }
+
+  // 11. Promises to the fans
+  const pr = checkPromises(s, ctx);
+  s = pr.state;
+  pr.results.forEach((r) => {
+    s = addMail(s, mail(s, `mail_promise_${r.p.id}`, r.kept ? `Promise kept: ${r.p.label}` : `Promise broken: ${r.p.label}`, r.kept ? "The supporters noticed. Families, core fans and casuals are happier." : "The deadline came and went. Every group of fans is less happy, and the club's name has taken a knock.", "fans"));
+  });
+
+  // 12. The treasurer's monthly note
+  if (s.currentWeek % 4 === 1 && s.currentWeek > 1) {
+    const u = usualWeek(s, 4);
+    const fm = s.staff?.financialManager;
+    s = addMail(s, mail(s, "mail_treasurer", `${fm ? fm.name.split(" ")[0] : "The books"}: the last four weeks ${u.net >= 0 ? "+" : ""}${formatMoney(u.net * u.weeks)}`, `${u.lines.slice(0, 6).map((l) => `${l.label} ${l.amount >= 0 ? "+" : ""}${formatMoney(l.amount)}/wk`).join(" · ")}.${fm ? "" : " (No financial manager — nobody is watching for trouble.)"}`, "finance", { link: { screen: "Office", params: { tab: "Money" } } }));
+  }
+
+  // 13. Letters: at most one decision that has to be answered this week
+  s = letterTick(s, ctx);
 
   // Fold everything into this week's report
   if (s.weeklyReport && (lines.length || costLines.length)) {
@@ -507,7 +942,152 @@ function weeklyTick(prev, s0) {  const key = `${s0.currentSeason}_${s0.currentWe
     const costs = { ...wr.costs, lines: [...(wr.costs?.lines || []), ...costLines], total: (wr.costs?.total || 0) + costLines.reduce((a, l) => a + l.amount, 0) };
     s = { ...s, weeklyReport: { ...wr, income, costs, net: income.total + costs.total, balance: budgetOf(s) } };
   }
-  return { ...s, clubMeta: { ...(s.clubMeta || {}), lastWeekKey: key, pendingLines: [] } };
+  return { ...s, clubMeta: { ...(s.clubMeta || {}), lastWeekKey: key, pendingLines: [], pendingCosts: [] } };
+}
+
+/** Interviews report back, offers get answers, morale moves, rivals come calling. */
+function staffWeek(s0, doneWeek, ctx, rep) {
+  let s = s0;
+  // Market churn: candidates go elsewhere; 4 new names every 4 weeks
+  const held = (c) => c.offer || c.interviewing;
+  let market = (s.staffMarket || []).map((c) => (held(c) ? c : { ...c, leavesIn: (c.leavesIn ?? 6) - 1 })).filter((c) => held(c) || (c.leavesIn ?? 1) > 0);
+  if (s.currentWeek % 4 === 0) {
+    market = market.filter((c, i) => c.interviewed || held(c) || i >= 4);
+    const roles = Object.keys(STAFF_ROLES);
+    for (let i = 0; i < 4; i++) market.push(localCandidate(s, roles[Math.floor(Math.random() * roles.length)], rep));
+  }
+  const missing = Object.keys(STAFF_ROLES).filter((r) => !market.some((c) => c.role === r));
+  missing.slice(0, 3).forEach((r) => market.push(localCandidate(s, r, rep)));
+  s = { ...s, staffMarket: market };
+
+  // Interviews held last week
+  s.staffMarket.filter((c) => c.interviewing && !c.interviewed).forEach((c) => {
+    s = { ...s, staffMarket: s.staffMarket.map((x) => (x.id === c.id ? { ...x, interviewed: true, interviewing: null, leavesIn: Math.max(x.leavesIn ?? 0, 3) } : x)) };
+    const sec = s.staff?.secretary?.name || "The club secretary";
+    s = addMail(s, mail(s, `mail_interview_${c.id}`, `Interview: ${c.name} (${STAFF_ROLES[c.role]?.name})`, `${sec}: ${c.name} ${c.flavour.charAt(0).toLowerCase()}${c.flavour.slice(1)} ${c.character === "Loyal" ? "Loyal: once they're in, they're in." : `${c.character}: ${CHARACTERS[c.character].desc}`}\n\nThey'd like ${c.idealContract} season${c.idealContract > 1 ? "s" : ""}, and above all: ${WANTS[c.wants].label.toLowerCase()}. Asking about ${formatMoney(c.wage)} a week. On what we saw, ${c.stars} star${c.stars === 1 ? "" : "s"}.`, "staff", { link: { screen: "Office", params: { tab: "Hiring", candidateId: c.id } } }));
+  });
+
+  // Offers made last week get an answer
+  s.staffMarket.filter((c) => c.offer && (c.offer.season < s.currentSeason || c.offer.week <= doneWeek)).forEach((c) => {
+    const yes = hash01(`offer_${c.id}`) < c.offer.chance;
+    const wage = Math.round(c.wage * c.offer.wageMult);
+    const fee = hireFee({ ...c, wage });
+    if (yes && budgetOf(s) >= fee) {
+      const hired = { ...c, wage, contract: c.offer.contract, promise: c.offer.promise !== "none" ? { type: c.offer.promise, budgetIdx: ROLE_BUDGET[c.role] ? budgetIndex(s, ROLE_BUDGET[c.role]) : null, season: s.currentSeason, week: s.currentWeek, weeksBelow: 0 } : null };
+      s = hire(s, hired);
+      s = addMail(s, mail(s, `mail_offer_${c.id}`, `${c.name} said yes`, `${c.name} joins as ${STAFF_ROLES[c.role]?.name.toLowerCase()} on ${formatMoney(wage)} a week for ${c.offer.contract} season${c.offer.contract > 1 ? "s" : ""}.${hired.promise ? ` You promised: ${WANTS[hired.promise.type].label.toLowerCase()}. Break it and they'll remember.` : ""}`, "staff", { link: { screen: "Office", params: { tab: "Staff" } } }));
+    } else {
+      s = { ...s, staffMarket: s.staffMarket.filter((x) => x.id !== c.id) };
+      s = addMail(s, mail(s, `mail_offer_${c.id}`, `${c.name} said no`, yes ? `${c.name} would have come, but the club couldn't cover the ${formatMoney(fee)} fee.` : `${c.name} has taken another job. One offer only: they're gone.`, "staff"));
+    }
+  });
+
+  // Morale and promises
+  const staff = { ...(s.staff || {}) };
+  const table = s.league || [];
+  const me = table.find((e) => e.teamId === s.playerTeam);
+  const winRate = me?.played ? me.won / me.played : 0.4;
+  let poach = null;
+  Object.entries(staff).forEach(([role, m]) => {
+    if (!m) return;
+    const bk = ROLE_BUDGET[role];
+    const idx = bk ? budgetIndex(s, bk) : 1;
+    let target = 62 + (idx - 1) * 6 + (["headCoach", "assistantManager", "analyst"].includes(role) ? (winRate - 0.4) * 40 : 0);
+    let morale = m.morale ?? 65;
+    let promise = m.promise;
+    if (promise && !promise.broken) {
+      const broken =
+        (promise.type === "budget" && bk && idx < 2 && (promise.weeksBelow || 0) >= 3) ||
+        (promise.type === "backing" && bk && promise.budgetIdx != null && idx < promise.budgetIdx);
+      if (promise.type === "budget" && bk) promise = { ...promise, weeksBelow: idx < 2 ? (promise.weeksBelow || 0) + 1 : 0 };
+      if (broken) {
+        promise = { ...promise, broken: true };
+        morale -= 25;
+        s = { ...s, staffReputation: (s.staffReputation || 0) + 0.5 };
+        s = addMail(s, mail(s, `mail_broken_${role}`, `${m.name}: "You promised"`, `${m.name} was promised ${WANTS[m.promise.type].label.toLowerCase()} and feels let down. Morale has crashed, and other staff have heard about it.`, "staff"));
+      } else target += 6;
+    }
+    morale += (target - morale) * 0.15;
+    staff[role] = { ...m, morale: Math.round(Math.max(0, Math.min(100, morale))), promise };
+    // Rivals come calling for good, unsettled or ambitious staff
+    const st = staffStars(m.rating);
+    if (!poach && st >= 3) {
+      const ch = 0.004 * st * (CHARACTERS[m.character]?.poach || 1) * (morale < 45 ? 2 : 1);
+      if (hash01(`poach_${role}_${s.currentSeason}_${s.currentWeek}`) < ch) {
+        const rivals = (s.teams || []).filter((t) => t.id !== s.playerTeam && (t.reputation || 60) >= rep - 6);
+        const club = rivals[Math.floor(hash01(`pc_${role}_${s.currentWeek}`) * rivals.length)]?.name || "A rival club";
+        poach = { role, name: m.name, club, current: m.wage, wage: niceMoney(m.wage * 1.35), promiseTime: m.promise?.type === "time" };
+      }
+    }
+  });
+  s = { ...s, staff };
+  if (poach) ctx.poach = poach;
+  return s;
+}
+
+/** Season-start grading notice and the inspection itself. */
+function gradingWeek(s0) {
+  let s = s0;
+  const g = gradingStatus(s);
+  const insp = inspectionWeek(s);
+  const flag = (k) => (s.letters?.seen || {})[k];
+  if (s.currentWeek === 2 && !flag(`grading_${s.currentSeason}`)) {
+    const target = g.up || g.stay;
+    const shortList = target.checks.filter((c) => !c.ok).map((c) => `${c.label} (${c.kind === "number" ? `${c.have.toLocaleString()} of ${c.need.toLocaleString()}` : `${c.have}, needs ${c.need}`})`);
+    s = addMail(s, mail(s, "mail_grading", g.up ? `Ground grading for ${g.up.name}` : `Ground grading for ${g.stay.name}`, `${g.up ? `To go up to ${g.up.name}, the ground has to pass the league's inspection.` : `The league checks every ground stays up to standard.`} The inspector comes in week ${insp}. Building work due to finish by the end of the season counts.\n\n${shortList.length ? `Short: ${shortList.join("; ")}.` : "Everything the inspector looks for is in place."}${g.up && !g.stay.ok ? `\n\nThe ground is also ${g.stay.short} short of what ${g.stay.name} itself needs.` : ""}`, "board", { link: { screen: "Stadium", params: { panel: "grading" } } }));
+    s = { ...s, letters: { ...(s.letters || {}), seen: { ...(s.letters?.seen || {}), [`grading_${s.currentSeason}`]: 1 } } };
+  }
+  if (s.currentWeek - 1 === insp && s.grading?.season !== s.currentSeason) {
+    const passedUp = g.up ? g.up.ok : null;
+    const passedStay = g.stay.ok;
+    s = { ...s, grading: { season: s.currentSeason, passedUp, passedStay, upName: g.up?.name || null, failed: [...(g.up?.checks || g.stay.checks)].filter((c) => !c.ok).map((c) => c.label) } };
+    const parts = [];
+    if (g.up) parts.push(passedUp ? `The ground passed the inspection for ${g.up.name}. Finish in the promotion places and the club goes up.` : `The ground is not up to ${g.up.name}: ${g.up.checks.filter((c) => !c.ok).map((c) => c.label.toLowerCase()).join(", ")}. If the team finishes in the promotion places, the next club in line goes up instead.`);
+    if (!passedStay) {
+      const fine = stayFine(s);
+      s = pay(s, -fine, "general", `League fine: ground below ${g.stay.name} grading`);
+      s = { ...s, managerTrust: Math.max(0, (s.managerTrust ?? 65) - 6) };
+      parts.push(`The ground also fails ${g.stay.name}'s own grading. The league has fined the club ${formatMoney(fine)} and the board is not impressed.`);
+    } else if (!g.up) parts.push(`The ground meets everything ${g.stay.name} asks for.`);
+    s = addMail(s, mail(s, "mail_inspection", passedUp === false || !passedStay ? "Ground inspection: failed" : "Ground inspection: passed", parts.join("\n\n"), "board", { link: { screen: "Stadium", params: { panel: "grading" } } }));
+  }
+  return s;
+}
+
+/** One decision a week: a state-triggered letter, or one of the board's questions. */
+const LETTER_GAP = 2;
+const FILLER_GAP = 4;
+
+function letterTick(s0, ctx) {
+  let s = s0;
+  if ((s.mailbox || []).some((m) => m.requiresReply && !m.answered && m.season === s.currentSeason)) {
+    // Keep one-off triggers for later
+    const q = ["poach", "contractWarning", "opened", "trialist"].filter((k) => ctx[k]).map((k) => ({ id: k === "contractWarning" ? "builderWarning" : k === "opened" ? "opening" : k, data: ctx[k] }));
+    if (q.length) s = { ...s, letters: { ...(s.letters || {}), queue: [...(s.letters?.queue || []), ...q] } };
+    return s;
+  }
+  if (s.currentWeek < 2) return s;
+  // Pacing: urgent one-offs (poaching, an unpaid builder, a new building, a
+  // trialist) come straight away; other letters at most every LETTER_GAP weeks,
+  // and the board's filler requests at most every FILLER_GAP weeks.
+  const now = absWeek(s);
+  const lastBlock = s.letters?.lastBlocking ?? -99;
+  const urgent = ["poach", "contractWarning", "opened", "trialist"].some((k) => ctx[k]) || (s.letters?.queue || []).length > 0;
+  if (!urgent && now - lastBlock < LETTER_GAP) return s;
+  const wealth = leagueWealth(s.teams);
+  const pick = pickLetter({ ...s, _autoTicket: autoTicketPrice(wealth, myTeam(s)?.reputation ?? 60) }, ctx);
+  s = { ...s, letters: pick.letters };
+  if (!pick.letter) {
+    if (now - lastBlock < FILLER_GAP) return s;
+    const before = (s.mailbox || []).length;
+    const t = mustReadTick(s);
+    return (t.mailbox || []).length > before ? { ...t, letters: { ...(t.letters || {}), lastBlocking: now } } : t;
+  }
+  s = { ...s, letters: { ...(s.letters || {}), lastBlocking: now } };
+  const L = pick.letter;
+  const id = `mail_letter_${L.deckId}_${s.currentSeason}_${s.currentWeek}`;
+  if ((s.mailbox || []).some((m) => m.id === id)) return s;
+  return addMail(s, { id, subject: L.subject, body: L.body, sender: L.sender, type: L.type || "general", link: L.link || null, read: false, requiresReply: true, choices: L.choices, week: s.currentWeek, season: s.currentSeason, timestamp: Date.now() + 1 });
 }
 
 function seasonTick(prev, s0) {
@@ -547,7 +1127,17 @@ function seasonTick(prev, s0) {
     const prevTeam = myTeam(prev);
     s = { ...s, teams: s.teams.map((t) => (t.id === s.playerTeam ? boostIntake(prevTeam, t, yc) : t)) };
   }
-  return { ...s, clubMeta: { ...(s.clubMeta || {}), pendingLines: [], lastSeasonClosed: prev.currentSeason } };
+  // Decisions left unanswered from last season lapse (they'd block nothing, but clutter the inbox)
+  s = { ...s, mailbox: (s.mailbox || []).map((m) => (m.requiresReply && !m.answered && m.season < s.currentSeason ? { ...m, answered: "(lapsed)", read: true } : m)) };
+  // Promised pay rises land; the close season lets the pitch recover
+  const staffNext = {};
+  Object.entries(s.staff || {}).forEach(([role, m]) => {
+    staffNext[role] = m.promise?.type === "money" && !m.promise.paid ? { ...m, wage: Math.round(m.wage * 1.1), promise: { ...m.promise, paid: true } } : m;
+  });
+  s = { ...s, staff: staffNext };
+  if (s.pitch) s = { ...s, pitch: { ...s.pitch, condition: Math.max(s.pitch.condition || 50, createPitch(s).condition) } };
+  if (s.calendar) s = { ...s, calendar: { ...s.calendar, bookings: [], energy: 10 + 4 } };
+  return { ...s, clubMeta: { ...(s.clubMeta || {}), pendingLines: [], pendingCosts: [], lastSeasonClosed: prev.currentSeason } };
 }
 
 export function clubHooks(prev, next, action) {

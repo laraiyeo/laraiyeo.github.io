@@ -8,7 +8,7 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "build-db": "node scripts/buildDatabase.js",
-    "test": "node _tests/check.js && node _tests/ut_core.js && node _tests/walkout.js && node _tests/mail.js && node _tests/club.js"
+    "test": "node _tests/check.js && node _tests/ut_core.js && node _tests/walkout.js && node _tests/mail.js && node _tests/club.js && node _tests/localhero.js && node _tests/playoffs.js && node _tests/europe.js && node _tests/motm.js && node _tests/loans.js"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.1.1",

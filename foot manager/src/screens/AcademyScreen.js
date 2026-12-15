@@ -23,6 +23,8 @@ import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
 import { theme } from "../styles/theme";
 import { PlayerFace } from "../components/UI";
+import { budgetForecast } from "../utils/clubForecasts";
+import { BUDGETS, budgetIndex } from "../utils/budgets";
 import {
   generateYouthName as generateYouthNameUtil,
   generateAcademyPlayers as generateAcademyPlayersUtil,
@@ -42,7 +44,9 @@ function isReportReady() {
 
 function RatingTracker({ player }) {
   const [chartW, setChartW] = useState(300);
-  const [selectedIdx, setSelectedIdx] = useState(0);
+  // null = follow the latest week (the default); a number = the week the
+  // manager scrubbed to.
+  const [selectedIdx, setSelectedIdx] = useState(null);
   const progress = useMemo(() => {
     if (!player || !player.seasonProgress || player.seasonProgress.length < 1)
       return [];
@@ -56,7 +60,8 @@ function RatingTracker({ player }) {
   const n = progress.length;
   const innerW = Math.max(chartW - RT_PAD.left - RT_PAD.right, 1);
   const innerH = RT_CHART_H - RT_PAD.top - RT_PAD.bottom;
-  const validIdx = Math.min(selectedIdx, n - 1);
+  const validIdx =
+    selectedIdx == null ? n - 1 : Math.max(0, Math.min(selectedIdx, n - 1));
 
   const xFor = (i) =>
     RT_PAD.left + (n > 1 ? (i / (n - 1)) * innerW : innerW / 2);
@@ -314,7 +319,7 @@ function RatingTracker({ player }) {
       {/* Navigation row */}
       <View style={rtAcadStyles.navRow}>
         <TouchableOpacity
-          onPress={() => setSelectedIdx((v) => Math.max(0, v - 1))}
+          onPress={() => setSelectedIdx(Math.max(0, validIdx - 1))}
           disabled={validIdx === 0}
           style={rtAcadStyles.navArrowBtn}
           activeOpacity={0.6}
@@ -344,7 +349,7 @@ function RatingTracker({ player }) {
           </Text>
         </View>
         <TouchableOpacity
-          onPress={() => setSelectedIdx((v) => Math.min(n - 1, v + 1))}
+          onPress={() => setSelectedIdx(Math.min(n - 1, validIdx + 1))}
           disabled={validIdx === n - 1}
           style={rtAcadStyles.navArrowBtn}
           activeOpacity={0.6}
@@ -509,6 +514,35 @@ export default function AcademyScreen({ navigation }) {
             {academyPlayers.filter((p) => p.locked).length}
           </Text>
           <Text style={styles.statLabel}>Locked</Text>
+        </View>
+      </View>
+
+      <View style={styles.youthCard} testID="academy-youth-card">
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Ionicons name="school" size={16} color={theme.colors.violet} />
+          <Text style={styles.youthTitle}>
+            {state.staff?.youthCoach ? `Head of Youth: ${state.staff.youthCoach.name}` : "No Head of Youth"}
+          </Text>
+          <Text style={styles.youthBudget}>Budget: {BUDGETS.youth.presets[budgetIndex(state, "youth")].label}</Text>
+        </View>
+        <Text style={styles.youthText}>{budgetForecast(state, "youth")}</Text>
+        {academyPlayers.length > 0 && (() => {
+          const watch = [...academyPlayers].sort((a, b) => (b.academyPotential || 0) - (a.academyPotential || 0))[0];
+          return (
+            <Text style={styles.youthText}>
+              The one to watch: <Text style={{ color: theme.colors.textPrimary, fontWeight: "800" }}>{watch.name}</Text> ({watch.age}, {watch.position}) — could be {watch.academyPotential}+ by the time he's ready.
+            </Text>
+          );
+        })()}
+        <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
+          <TouchableOpacity style={styles.youthBtn} onPress={() => navigation.navigate("Clubhouse", { tab: "Events" })} testID="academy-trial-day">
+            <Ionicons name="calendar" size={13} color={theme.colors.violet} />
+            <Text style={styles.youthBtnText}>Book a trial day</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.youthBtn} onPress={() => navigation.navigate("Office", { tab: state.staff?.youthCoach ? "Budgets" : "Hiring", role: "youthCoach" })}>
+            <Ionicons name={state.staff?.youthCoach ? "wallet" : "person-add"} size={13} color={theme.colors.violet} />
+            <Text style={styles.youthBtnText}>{state.staff?.youthCoach ? "Youth budget" : "Hire a Head of Youth"}</Text>
+          </TouchableOpacity>
         </View>
       </View>
 
@@ -921,6 +955,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  youthCard: { marginHorizontal: 16, marginTop: 10, padding: 12, borderRadius: 14, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.alpha(theme.colors.violet, 0.4), gap: 4 },
+  youthTitle: { flex: 1, fontSize: 13, fontWeight: "800", color: theme.colors.textPrimary },
+  youthBudget: { fontSize: 10, fontWeight: "800", color: theme.colors.violet },
+  youthText: { fontSize: 11, color: theme.colors.textSecondary, lineHeight: 16 },
+  youthBtn: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, backgroundColor: theme.colors.violetSoft },
+  youthBtnText: { fontSize: 11, fontWeight: "800", color: theme.colors.violet },
   headerTitle: {
     fontSize: 18,
     fontWeight: "700",

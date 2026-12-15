@@ -35,6 +35,7 @@ export default function TeamManagementScreen({ navigation }) {
 
   // ── Sell Logic ──
   const openSell = (player) => {
+    if (player?.isLoan) return; // on loan from another club
     setSellPlayer(player);
     setSellStep(0);
     setAskingPrice(String(Math.round(player.value / 100000) / 10));
@@ -138,6 +139,7 @@ export default function TeamManagementScreen({ navigation }) {
 
   // ── Loan Logic ──
   const listForLoan = (player) => {
+    if (player?.isLoan) return; // already on loan to you
     const currentLoaned = loanedList.filter((l) => l.active).length;
     if (currentLoaned >= MAX_LOAN) {
       Alert.alert("Loan Limit", `You can only have ${MAX_LOAN} players on loan.`);
@@ -263,6 +265,14 @@ export default function TeamManagementScreen({ navigation }) {
             {player.position} • {player.overall} OVR • Age {player.age}
           </Text>
         </View>
+        {player.isLoan ? (
+          // Borrowed players belong to their parent club: no selling or loaning on
+          <View style={[styles.actionBtn, { backgroundColor: "#AF52DE" + "22" }]}>
+            <Text style={[styles.actionBtnText, { color: "#AF52DE", fontSize: 10 }]}>
+              On loan · back {player.loan?.endWeek ? `wk ${player.loan.endWeek}` : "end of season"}
+            </Text>
+          </View>
+        ) : (
         <View style={styles.actionBtns}>
           {/* Sell button */}
           <TouchableOpacity
@@ -309,6 +319,7 @@ export default function TeamManagementScreen({ navigation }) {
             </TouchableOpacity>
           )}
         </View>
+        )}
       </View>
     );
   };

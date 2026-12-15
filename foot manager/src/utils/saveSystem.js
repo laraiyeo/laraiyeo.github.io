@@ -34,6 +34,37 @@ export const serializeState = (state) => {
   return segments;
 };
 
+const nextTick = () => new Promise((r) => setTimeout(r, 0));
+// Compressed segments from the last save, keyed by their JSON text: a segment
+// whose text hasn't changed since is reused instead of compressed again.
+let segmentCache = new Map();
+
+/**
+ * Same output as serializeState, but compresses one segment at a time and
+ * yields to the UI between segments (≈30 ms of work each instead of one
+ * ~0.9 s freeze), reusing segments that haven't changed since the last save.
+ */
+export const serializeStateAsync = async (state) => {
+  const clean = { ...state };
+  TRANSIENT_KEYS.forEach((k) => delete clean[k]);
+  const json = JSON.stringify({ ...clean, savedAt: new Date().toISOString(), version: SAVE_VERSION });
+  await nextTick();
+  const segments = [];
+  const nextCache = new Map();
+  for (let i = 0; i < json.length; i += SEGMENT_CHARS) {
+    const piece = json.slice(i, i + SEGMENT_CHARS);
+    let packed = segmentCache.get(piece);
+    if (packed === undefined) {
+      packed = LZString.compressToUTF16(piece);
+      await nextTick();
+    }
+    nextCache.set(piece, packed);
+    segments.push(packed);
+  }
+  segmentCache = nextCache;
+  return segments;
+};
+
 /** Accepts the segment array (5.0) or one compressed string (4.0). */
 export const deserializeState = (compressed) => {
   const parts = Array.isArray(compressed) ? compressed : [compressed];
@@ -50,7 +81,7 @@ let previousChunkCount = 0;
 
 export const saveGame = async (state, slotName = "Auto Save") => {
   try {
-    const chunks = serializeState(state);
+    const chunks = await serializeStateAsync(state);
     const pairs = chunks.map((c, i) => [chunkKey(i), c]);
     const manifest = {
       version: SAVE_VERSION,

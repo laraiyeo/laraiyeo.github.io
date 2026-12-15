@@ -30,7 +30,18 @@ import {
 import { theme } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
 import { updatePlayerBadges } from "../utils/badgeSystem";
-import { getSeasonLength } from "../utils/weekFlow";
+import { getSeasonLength, getContinueAction, pendingReplies } from "../utils/weekFlow";
+
+import { teamById } from "../utils/teamLookup";
+// Auto-sim tracing; flip to console.log when debugging (logging on every render slows native builds).
+const debugLog = () => {};
+
+/** Short badge for a cup-style fixture: UCL / UEL / UECL, PLAY-OFF, or CUP. */
+const compTag = (m) => {
+  if (m.isEuro) return /conference/i.test(m.competition || "") ? "UECL" : /europa/i.test(m.competition || "") ? "UEL" : "UCL";
+  if (m.isPlayoff) return "PLAY-OFF";
+  return "CUP";
+};
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const WEEK_ITEM_W = 72;
@@ -358,14 +369,15 @@ function CardGradient({ gradId, homeColor, awayColor, cardHeight }) {
 function MatchGridCard({
   match,
   teams,
+  lookup,
   playerTeamId,
   navigation,
   gIdx,
   isCurrentWeek,
 }) {
   const [cardH, setCardH] = useState(0);
-  const homeTeam = teams.find((t) => t.id === match.homeTeam);
-  const awayTeam = teams.find((t) => t.id === match.awayTeam);
+  const homeTeam = teams.find((t) => t.id === match.homeTeam) || teamById(lookup, match.homeTeam);
+  const awayTeam = teams.find((t) => t.id === match.awayTeam) || teamById(lookup, match.awayTeam);
   const isPlayerMatch =
     match.homeTeam === playerTeamId || match.awayTeam === playerTeamId;
   const isPlayed = match.played;
@@ -457,7 +469,7 @@ function MatchGridCard({
       {match.isCup && (
         <View style={{ position: "absolute", top: 6, left: 6, zIndex: 2, flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 5, paddingVertical: 2, borderRadius: 6, backgroundColor: "rgba(255,176,32,0.18)" }}>
           <Ionicons name="trophy" size={9} color="#FFB020" />
-          <Text style={{ fontSize: 8, fontWeight: "900", color: "#FFB020" }}>{match.shootout ? `PENS ${match.shootout.home}-${match.shootout.away}` : "CUP"}</Text>
+          <Text style={{ fontSize: 8, fontWeight: "900", color: "#FFB020" }}>{match.shootout ? `PENS ${match.shootout.home}-${match.shootout.away}` : compTag(match)}</Text>
         </View>
       )}
 
@@ -703,7 +715,7 @@ const MatchScreen = ({ navigation }) => {
       const merged = base.map((m) =>
         cachedIds.has(m.id) ? cache.matches.find((c) => c.id === m.id) || m : m,
       );
-      console.log(
+      debugLog(
         "[weekMatches] cache HIT for week",
         selectedWeek,
         "- merged",
@@ -712,7 +724,7 @@ const MatchScreen = ({ navigation }) => {
       );
       return merged;
     }
-    console.log(
+    debugLog(
       "[weekMatches] cache MISS for week",
       selectedWeek,
       "- base count:",
@@ -814,7 +826,7 @@ const MatchScreen = ({ navigation }) => {
             (e) => e.type === "match_rating",
           );
           ratingEvents.forEach((e) => {
-            const team = state.teams.find((t) => t.id === e.teamId);
+            const team = teamById(state, e.teamId);
             const player = team?.players?.find((p) => p.id === e.playerId);
             allWeekRatings.push({
               playerId: e.playerId,
@@ -872,7 +884,7 @@ const MatchScreen = ({ navigation }) => {
       const staminaBatch = [];
       simulatedMatches.forEach((match) => {
         [match.homeTeam, match.awayTeam].forEach((teamId) => {
-          const team = state.teams.find((t) => t.id === teamId);
+          const team = teamById(state, teamId);
           if (!team) return;
 
           // Find subbed-in players from this match
@@ -1003,9 +1015,17 @@ const MatchScreen = ({ navigation }) => {
   };
 
   const handleAdvanceWeek = () => {
+    // Must-reply mail (or a pending club decision) gates the week, exactly
+    // like the global Continue button: send the manager to the inbox instead.
+    const gate = getContinueAction(state);
+    if (gate.type === "mail") {
+      navigation.navigate("Mailbox", { mailId: gate.mailId });
+      return;
+    }
+    if (gate.type === "event" || gate.type === "sacked") return;
     // Clear early-match cache when advancing to new week
     earlyMatchCacheRef.current = { week: null, matches: null };
-    console.log(
+    debugLog(
       "[AdvanceWeek] cleared cache, advancing from",
       state.currentWeek,
       "to",
@@ -1044,7 +1064,7 @@ const MatchScreen = ({ navigation }) => {
   // useLayoutEffect runs synchronously BEFORE paint, preventing the
   // visible flash of "scheduled" → "played" matches
   useLayoutEffect(() => {
-    console.log("[AutoSim] effect fired", {
+    debugLog("[AutoSim] effect fired", {
       isCurrentWeek,
       hasAutoSimmed: hasAutoSimmed.current,
       playerMatchId: playerMatch?.id,
@@ -1065,11 +1085,11 @@ const MatchScreen = ({ navigation }) => {
     );
 
     if (earlierUnplayed.length === 0) {
-      console.log("[AutoSim] no earlier unplayed matches, skipping");
+      debugLog("[AutoSim] no earlier unplayed matches, skipping");
       return;
     }
 
-    console.log(
+    debugLog(
       "[AutoSim] simulating",
       earlierUnplayed.length,
       "early matches",
@@ -1093,7 +1113,7 @@ const MatchScreen = ({ navigation }) => {
         week: state.currentWeek,
         matches: earlySimResults,
       };
-      console.log(
+      debugLog(
         "[AutoSim] cached",
         earlySimResults.length,
         "early matches for week",
@@ -1209,20 +1229,34 @@ const MatchScreen = ({ navigation }) => {
           </TouchableOpacity>
         )}
 
-        {isCurrentWeek && allPlayed && state.currentWeek < seasonLength && (
-          <TouchableOpacity
-            style={[
-              styles.actionButton,
-              { backgroundColor: theme.colors.accentDark },
-            ]}
-            onPress={handleAdvanceWeek}
-          >
-            <Ionicons name="arrow-forward" size={18} color="#fff" />
-            <Text style={styles.actionButtonText}>
-              Advance to Week {state.currentWeek + 1}
-            </Text>
-          </TouchableOpacity>
-        )}
+        {isCurrentWeek && allPlayed && state.currentWeek < seasonLength && (() => {
+          const repliesDue = pendingReplies(state).length;
+          return (
+            <TouchableOpacity
+              style={[
+                styles.actionButton,
+                {
+                  backgroundColor: repliesDue
+                    ? theme.colors.warning
+                    : theme.colors.accentDark,
+                },
+              ]}
+              onPress={handleAdvanceWeek}
+              testID="fixtures-advance-week"
+            >
+              <Ionicons
+                name={repliesDue ? "mail-unread" : "arrow-forward"}
+                size={18}
+                color="#fff"
+              />
+              <Text style={styles.actionButtonText}>
+                {repliesDue
+                  ? `Reply to ${repliesDue} message${repliesDue === 1 ? "" : "s"} first`
+                  : `Advance to Week ${state.currentWeek + 1}`}
+              </Text>
+            </TouchableOpacity>
+          );
+        })()}
 
         {isSeasonComplete && (
           <TouchableOpacity
@@ -1245,6 +1279,7 @@ const MatchScreen = ({ navigation }) => {
                 key={match.id}
                 match={match}
                 teams={state.teams}
+                lookup={state}
                 playerTeamId={state.playerTeam}
                 navigation={navigation}
                 gIdx={idx}

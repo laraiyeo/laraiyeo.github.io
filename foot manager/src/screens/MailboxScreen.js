@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from "react";
+import React, { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import {
   View,
   Text,
@@ -9,11 +9,23 @@ import {
   Pressable,
   ScrollView,
   Alert,
+  Animated,
+  Easing,
+  PanResponder,
+  Platform,
+  Dimensions,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
 import { theme } from "../styles/theme";
+import { PlayerFace } from "../components/UI";
+import { formatMoney } from "../utils/clubSystems";
+import { usualWeek, debt } from "../utils/finance";
+import { reportForMail, analyseReport, playerForMail, LINE_LABEL } from "../utils/mailReport";
+
+const NATIVE_DRIVER = Platform.OS !== "web";
+const PLAYER_MAIL_TYPES = new Set(["transfer", "loan", "injury", "suspension"]);
 
 const MAIL_TYPE_ICONS = {  suspension: { icon: "card-outline", color: "#FF3B30" },
   totw: { icon: "star-outline", color: "#FFD700" },
@@ -32,6 +44,292 @@ const MAIL_TYPE_ICONS = {  suspension: { icon: "card-outline", color: "#FF3B30" 
   cup: { icon: "trophy-outline", color: "#FFB020" },
   dynamics: { icon: "people-outline", color: "#34C759" },
 };
+
+/**
+ * Bottom sheet that slides up over a dimmed backdrop. Close by tapping the
+ * backdrop, the close button, Android back, or dragging the grab bar down.
+ * Uses the JS driver on web, where the native driver is unavailable.
+ */
+export function MailSheet({ visible, onClose, header, footer, children }) {
+  const height = Dimensions.get("window").height;
+  const translateY = useRef(new Animated.Value(height)).current;
+  const fade = useRef(new Animated.Value(0)).current;
+  const closing = useRef(false);
+
+  useEffect(() => {
+    if (!visible) return;
+    closing.current = false;
+    translateY.setValue(height);
+    fade.setValue(0);
+    Animated.parallel([
+      Animated.spring(translateY, { toValue: 0, damping: 24, stiffness: 230, mass: 0.9, useNativeDriver: NATIVE_DRIVER }),
+      Animated.timing(fade, { toValue: 1, duration: 200, useNativeDriver: NATIVE_DRIVER }),
+    ]).start();
+  }, [visible]);
+
+  const close = useCallback(() => {
+    if (closing.current) return;
+    closing.current = true;
+    Animated.parallel([
+      Animated.timing(translateY, { toValue: height, duration: 220, easing: Easing.in(Easing.cubic), useNativeDriver: NATIVE_DRIVER }),
+      Animated.timing(fade, { toValue: 0, duration: 220, useNativeDriver: NATIVE_DRIVER }),
+    ]).start(() => onClose());
+  }, [onClose, height]);
+  const closeRef = useRef(close);
+  closeRef.current = close;
+
+  const pan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) > 4 && Math.abs(g.dy) > Math.abs(g.dx),
+      onPanResponderMove: (_, g) => translateY.setValue(Math.max(0, g.dy)),
+      onPanResponderRelease: (_, g) => {
+        if (g.dy > 110 || g.vy > 0.9) closeRef.current();
+        else Animated.spring(translateY, { toValue: 0, bounciness: 4, useNativeDriver: NATIVE_DRIVER }).start();
+      },
+      onPanResponderTerminate: () =>
+        Animated.spring(translateY, { toValue: 0, bounciness: 4, useNativeDriver: NATIVE_DRIVER }).start(),
+    }),
+  ).current;
+
+  return (
+    <Modal visible={visible} transparent animationType="none" onRequestClose={close} statusBarTranslucent>
+      <View style={styles.sheetRoot}>
+        <Animated.View style={[StyleSheet.absoluteFill, styles.sheetBackdrop, { opacity: fade }]}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={close} testID="mail-sheet-backdrop" />
+        </Animated.View>
+        <Animated.View style={[styles.sheet, { transform: [{ translateY }] }]} testID="mail-sheet">
+          <View {...pan.panHandlers} style={styles.sheetGrab}>
+            <View style={styles.sheetHandle} />
+            {header}
+          </View>
+          <TouchableOpacity style={styles.modalClose} onPress={close} testID="mail-sheet-close">
+            <Ionicons name="close" size={20} color={theme.colors.textSecondary} />
+          </TouchableOpacity>
+          <ScrollView style={styles.sheetScroll} contentContainerStyle={styles.sheetScrollContent} showsVerticalScrollIndicator={false}>
+            {children}
+          </ScrollView>
+          {footer ? <View style={styles.sheetFooter}>{footer}</View> : null}
+        </Animated.View>
+      </View>
+    </Modal>
+  );
+}
+
+const Section = ({ title, icon, children, tone }) => (
+  <View style={styles.ctxCard}>
+    <View style={styles.ctxHeadRow}>
+      {icon ? <Ionicons name={icon} size={13} color={tone || theme.colors.textTertiary} /> : null}
+      <Text style={[styles.ctxHead, tone && { color: tone }]}>{title}</Text>
+    </View>
+    {children}
+  </View>
+);
+
+const RatingChip = ({ r }) => (
+  <View style={[styles.ratingChip, { backgroundColor: theme.getRatingColor(r) + "26", borderColor: theme.getRatingColor(r) }]}>
+    <Text style={[styles.ratingChipText, { color: theme.getRatingColor(r) }]}>{Number(r).toFixed(1)}</Text>
+  </View>
+);
+
+const PlayerRow = ({ p, rank }) => (
+  <View style={styles.perfRow}>
+    {rank != null ? <Text style={styles.perfRank}>{rank}</Text> : null}
+    <View style={[styles.posPill, { backgroundColor: theme.getPositionColor(p.p) + "33" }]}>
+      <Text style={[styles.posPillText, { color: theme.getPositionColor(p.p) }]}>{p.p}</Text>
+    </View>
+    <Text style={styles.perfName} numberOfLines={1}>{p.n}</Text>
+    <RatingChip r={p.r} />
+  </View>
+);
+
+const STAT_LABEL = { pos: "Possession", sh: "Shots", sot: "On target", xg: "xG", pa: "Passes", tk: "Tackles" };
+
+/** Match report: score, the numbers, who stood out and what to work on. */
+export function MatchContext({ rep, state }) {
+  const me = state.teams?.find((t) => t.id === state.playerTeam);
+  const opp = state.teams?.find((t) => t.id === rep.opp);
+  const [mine, theirs] = rep.s || [0, 0];
+  const tone = mine > theirs ? theme.colors.win : mine === theirs ? theme.colors.draw : theme.colors.loss;
+  const a = analyseReport(rep);
+  const left = rep.h ? me?.name : opp?.name;
+  const right = rep.h ? opp?.name : me?.name;
+  const lScore = rep.h ? mine : theirs;
+  const rScore = rep.h ? theirs : mine;
+  return (
+    <View testID="mail-ctx-match">
+      <View style={[styles.scoreCard, { borderColor: tone }]}>
+        <Text style={styles.scoreTeam} numberOfLines={2}>{left || "Home"}</Text>
+        <View style={{ alignItems: "center" }}>
+          <Text style={[styles.scoreText, { color: tone }]}>{lScore} – {rScore}</Text>
+          <Text style={styles.scoreSub}>{mine > theirs ? "WIN" : mine === theirs ? "DRAW" : "LOSS"} · {rep.h ? "HOME" : "AWAY"}</Text>
+        </View>
+        <Text style={[styles.scoreTeam, { textAlign: "right" }]} numberOfLines={2}>{right || "Away"}</Text>
+      </View>
+      {rep.g?.length ? (
+        <View style={styles.scorersRow}>
+          <Ionicons name="football-outline" size={12} color={theme.colors.textTertiary} />
+          <Text style={styles.scorersText}>{rep.g.map(([n, c]) => (c > 1 ? `${n} ×${c}` : n)).join(", ")}</Text>
+        </View>
+      ) : null}
+
+      {Object.keys(rep.st || {}).length ? (
+        <Section title="THE NUMBERS" icon="stats-chart-outline">
+          <View style={styles.statLegend}>
+            <Text style={[styles.statLegendText, { color: theme.colors.accent }]}>{me?.shortName || me?.name || "You"}</Text>
+            <Text style={styles.statLegendText}>{opp?.shortName || opp?.name || "Them"}</Text>
+          </View>
+          {Object.entries(rep.st).map(([k, [m, t]]) => {
+            const total = m + t || 1;
+            return (
+              <View key={k} style={styles.statRow}>
+                <Text style={[styles.statVal, m > t && styles.statValWin]}>{k === "pos" ? `${Math.round(m)}%` : m}</Text>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.statLabel}>{STAT_LABEL[k] || k}</Text>
+                  <View style={styles.statBar}>
+                    <View style={{ flex: m / total, backgroundColor: theme.colors.accent, borderTopLeftRadius: 3, borderBottomLeftRadius: 3 }} />
+                    <View style={{ flex: t / total, backgroundColor: theme.colors.surfaceTertiary, borderTopRightRadius: 3, borderBottomRightRadius: 3 }} />
+                  </View>
+                </View>
+                <Text style={[styles.statVal, { textAlign: "right" }, t > m && styles.statValLose]}>{k === "pos" ? `${Math.round(t)}%` : t}</Text>
+              </View>
+            );
+          })}
+        </Section>
+      ) : null}
+
+      {rep.top?.length ? (
+        <Section title={rep.top.length > 1 ? "STRONGEST PLAYERS" : "STRONGEST PLAYER"} icon="star" tone={theme.colors.gold}>
+          {rep.top.map((p, i) => <PlayerRow key={p.id ?? i} p={p} rank={i + 1} />)}
+        </Section>
+      ) : null}
+
+      {(a.weakLine || a.notes.length || rep.low?.length) ? (
+        <Section title="WHAT COULD BE BETTER" icon="construct-outline" tone={theme.colors.warning}>
+          {Object.keys(rep.lines || {}).length ? (
+            <View style={styles.lineGrid}>
+              {["GK", "DEF", "MID", "FWD"].filter((l) => rep.lines[l] != null).map((l) => {
+                const weak = l === a.weakLine;
+                return (
+                  <View key={l} style={[styles.lineCell, weak && styles.lineCellWeak]}>
+                    <Text style={[styles.lineLabel, weak && { color: theme.colors.warning }]}>{LINE_LABEL[l]}</Text>
+                    <Text style={[styles.lineVal, { color: theme.getRatingColor(rep.lines[l]) }]}>{rep.lines[l].toFixed(1)}</Text>
+                    {weak ? <Text style={styles.lineWeakTag}>WEAKEST</Text> : null}
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
+          {a.notes.length ? (
+            <View style={styles.noteChips}>
+              {a.notes.map((n) => (
+                <View key={n} style={styles.noteChip}><Text style={styles.noteChipText}>{n}</Text></View>
+              ))}
+            </View>
+          ) : null}
+          {rep.low?.length ? (
+            <View style={{ marginTop: 6 }}>
+              <Text style={styles.subHead}>Quietest on the day</Text>
+              {rep.low.map((p, i) => <PlayerRow key={p.id ?? i} p={p} />)}
+            </View>
+          ) : null}
+        </Section>
+      ) : null}
+
+      {a.tip ? (
+        <View style={styles.tipBox} testID="mail-ctx-tip">
+          <Ionicons name="bulb-outline" size={15} color={theme.colors.gold} />
+          <Text style={styles.tipText}>{a.tip}</Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** The player a transfer / loan / injury / suspension mail is about. */
+export function PlayerContext({ hit, state, onOpen }) {
+  const { player: p, team } = hit;
+  const mine = team?.id === state.playerTeam;
+  const posColor = theme.getPositionColor(p.position);
+  const facts = [
+    ["Age", `${p.age}`],
+    ["Value", formatMoney(p.value || 0)],
+    ["Wage", `${formatMoney(p.wage || 0)}/wk`],
+    ["Contract", `${p.contract || 1} yr`],
+  ];
+  if (p.isLoan) facts.push(["Loan fee", formatMoney(p.loanFee || 0)]);
+  if (p.injured) facts.push(["Injury", `${p.injuryType || "Injured"} · ${p.injured} match${p.injured === 1 ? "" : "es"}`]);
+  if (p.suspended) facts.push(["Suspended", `${p.suspended} match${p.suspended === 1 ? "" : "es"}`]);
+  return (
+    <Section title="PLAYER" icon="person-outline">
+      <TouchableOpacity style={styles.pcHead} onPress={onOpen} activeOpacity={0.75} testID="mail-ctx-player">
+        <PlayerFace name={p.name} playerId={p.id} size={48} color={posColor + "22"} />
+        <View style={{ flex: 1, marginLeft: 12 }}>
+          <Text style={styles.pcName} numberOfLines={1}>{p.name}</Text>
+          <Text style={styles.pcSub} numberOfLines={1}>
+            {p.position} · {mine ? "Your squad" : team?.name || "Free agent"}
+          </Text>
+        </View>
+        <View style={[styles.pcOvr, { borderColor: theme.getOverallColor(p.overall) }]}>
+          <Text style={[styles.pcOvrText, { color: theme.getOverallColor(p.overall) }]}>{p.overall}</Text>
+          <Text style={styles.pcOvrLabel}>OVR</Text>
+        </View>
+      </TouchableOpacity>
+      <View style={styles.factGrid}>
+        {facts.map(([l, v]) => (
+          <View key={l} style={styles.factCell}>
+            <Text style={styles.factLabel}>{l}</Text>
+            <Text style={styles.factVal} numberOfLines={1}>{v}</Text>
+          </View>
+        ))}
+      </View>
+    </Section>
+  );
+}
+
+/** Where the money stands: balance, a usual week, and what is owed. */
+export function FinanceContext({ state }) {
+  const team = state.teams?.find((t) => t.id === state.playerTeam);
+  const u = usualWeek(state);
+  const owed = debt(state);
+  const lines = u.lines.slice(0, 5);
+  const max = Math.max(1, ...lines.map((l) => Math.abs(l.amount)));
+  return (
+    <Section title="THE BOOKS" icon="wallet-outline" tone={theme.colors.success}>
+      <View style={styles.factGrid}>
+        <View style={styles.factCell}><Text style={styles.factLabel}>Balance</Text><Text style={styles.factVal}>{formatMoney(team?.budget || 0)}</Text></View>
+        <View style={styles.factCell}><Text style={styles.factLabel}>Usual week</Text><Text style={[styles.factVal, { color: u.net >= 0 ? theme.colors.win : theme.colors.loss }]}>{u.net >= 0 ? "+" : ""}{formatMoney(u.net)}</Text></View>
+        <View style={styles.factCell}><Text style={styles.factLabel}>In / out</Text><Text style={styles.factVal}>{formatMoney(u.in)} / {formatMoney(Math.abs(u.out))}</Text></View>
+        <View style={styles.factCell}><Text style={styles.factLabel}>Owed to bank</Text><Text style={styles.factVal}>{owed ? formatMoney(owed) : "Nothing"}</Text></View>
+      </View>
+      {lines.map((l) => (
+        <View key={l.label} style={styles.finRow}>
+          <Text style={styles.finLabel} numberOfLines={1}>{l.label}</Text>
+          <View style={styles.finBarBg}>
+            <View style={{ width: `${(Math.abs(l.amount) / max) * 100}%`, height: "100%", borderRadius: 3, backgroundColor: l.amount >= 0 ? theme.colors.win : theme.colors.loss }} />
+          </View>
+          <Text style={[styles.finVal, { color: l.amount >= 0 ? theme.colors.win : theme.colors.loss }]}>{l.amount >= 0 ? "+" : ""}{formatMoney(l.amount)}</Text>
+        </View>
+      ))}
+    </Section>
+  );
+}
+
+/** Board letters: where the manager stands with them. */
+export function BoardContext({ state }) {
+  const trust = Math.round(state.managerTrust ?? 65);
+  const c = trust >= 60 ? theme.colors.win : trust >= 35 ? theme.colors.draw : theme.colors.loss;
+  return (
+    <Section title="BOARD CONFIDENCE" icon="briefcase-outline">
+      <View style={styles.trustRow}>
+        <View style={styles.finBarBg}>
+          <View style={{ width: `${Math.max(0, Math.min(100, trust))}%`, height: "100%", borderRadius: 3, backgroundColor: c }} />
+        </View>
+        <Text style={[styles.finVal, { color: c }]}>{trust}%</Text>
+      </View>
+    </Section>
+  );
+}
 
 const MailboxScreen = ({ navigation, route }) => {
   const { state, dispatch } = useGame();
@@ -213,101 +511,123 @@ const MailboxScreen = ({ navigation, route }) => {
         />
       )}
 
-      {/* Mail Detail Modal */}
-      <Modal
+      {/* Mail detail: a bottom sheet with the message and context by type */}
+      <MailSheet
         visible={!!selectedMail}
-        transparent
-        animationType="fade"
-        onRequestClose={handleCloseMail}
-      >
-        <Pressable style={styles.modalOverlay} onPress={handleCloseMail}>
-          <Pressable
-            style={styles.modalContainer}
-            onPress={(e) => e.stopPropagation()}
-          >
-            {selectedMail && (
-              <>
-                {/* Close */}
-                <TouchableOpacity style={styles.modalClose} onPress={handleCloseMail}>
-                  <Ionicons name="close" size={22} color={theme.colors.textSecondary} />
-                </TouchableOpacity>
-
-                {/* Icon */}
-                <View style={styles.modalIconWrap}>
-                  {(() => {
-                    const typeInfo = MAIL_TYPE_ICONS[selectedMail.type] || MAIL_TYPE_ICONS.general;
-                    return (
-                      <View style={[styles.modalIcon, { backgroundColor: typeInfo.color + "22" }]}>
-                        <Ionicons name={typeInfo.icon} size={28} color={typeInfo.color} />
-                      </View>
-                    );
-                  })()}
-                </View>
-
-                {/* Subject */}
-                <Text style={styles.modalSubject}>{selectedMail.subject}</Text>
-                <Text style={styles.modalTime}>
-                  Season {selectedMail.season || "?"}, Week {selectedMail.week || "?"}
-                </Text>
-
-                {/* Body */}
-                <ScrollView style={styles.modalBodyScroll}>
-                  <Text style={styles.modalBody}>{selectedMail.body}</Text>
-                </ScrollView>
-
-                {/* Actions */}
-                {selectedMail.actions && selectedMail.actions.length > 0 && (
-                  <View style={styles.modalActions}>
-                    {selectedMail.actions.map((action, i) => (
-                      <TouchableOpacity
-                        key={i}
-                        style={[
-                          styles.modalActionBtn,
-                          action.primary && styles.modalActionBtnPrimary,
-                        ]}
-                        onPress={() => handleAction(action)}
-                      >
-                        <Text
-                          style={[
-                            styles.modalActionText,
-                            action.primary && styles.modalActionTextPrimary,
-                          ]}
-                        >
-                          {action.label}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
+        onClose={handleCloseMail}
+        header={
+          selectedMail ? (
+            <View style={styles.sheetHeader}>
+              {(() => {
+                const typeInfo = MAIL_TYPE_ICONS[selectedMail.type] || MAIL_TYPE_ICONS.general;
+                return (
+                  <View style={[styles.sheetIcon, { backgroundColor: typeInfo.color + "22" }]}>
+                    <Ionicons name={typeInfo.icon} size={22} color={typeInfo.color} />
                   </View>
-                )}
+                );
+              })()}
+              <View style={{ flex: 1, paddingRight: 36 }}>
+                <Text style={styles.modalSubject} numberOfLines={3}>{selectedMail.subject}</Text>
+                <Text style={styles.modalTime}>
+                  {selectedMail.sender ? `From ${selectedMail.sender} · ` : ""}Season {selectedMail.season || "?"}, Week {selectedMail.week || "?"}
+                </Text>
+              </View>
+            </View>
+          ) : null
+        }
+        footer={
+          liveMail && (liveMail.actions?.length || liveMail.answered || canAnswer || liveMail.link?.screen) ? (
+            <View>
+              {/* Actions */}
+              {liveMail.actions && liveMail.actions.length > 0 && (
+                <View style={styles.modalActions}>
+                  {liveMail.actions.map((action, i) => (
+                    <TouchableOpacity
+                      key={i}
+                      style={[styles.modalActionBtn, action.primary && styles.modalActionBtnPrimary]}
+                      onPress={() => handleAction(action)}
+                    >
+                      <Text style={[styles.modalActionText, action.primary && styles.modalActionTextPrimary]}>
+                        {action.label}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
 
-                {/* Reply choices for must-read mail */}
-                {liveMail?.answered ? (
+              {/* Reply choices for must-read mail */}
+              {liveMail.answered ? (
+                <View>
                   <View style={styles.answeredBox}>
                     <Ionicons name="checkmark-circle" size={15} color={theme.colors.accent} />
                     <Text style={styles.answeredText}>You replied: {liveMail.answered}</Text>
                   </View>
-                ) : canAnswer ? (
-                  <View style={styles.modalActions}>
-                    {(liveMail.choices || []).map((choice, i) => (
-                      <TouchableOpacity
-                        key={i}
-                        testID={`mail-reply-${i}`}
-                        style={[styles.modalActionBtn, choice.primary && styles.modalActionBtnPrimary]}
-                        onPress={() => answer(liveMail, choice)}
-                      >
-                        <Text style={[styles.modalActionText, choice.primary && styles.modalActionTextPrimary]}>
-                          {choice.label}
-                        </Text>
-                        {choice.hint ? <Text style={styles.choiceHint}>{choice.hint}</Text> : null}
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                ) : null}
-              </>
-            )}
-          </Pressable>
-        </Pressable>
-      </Modal>
+                  {liveMail.outcome?.length ? (
+                    <View style={styles.outcomeBox} testID="mail-outcome">
+                      <Text style={styles.outcomeHead}>WHAT HAPPENED</Text>
+                      <View style={styles.outcomeChips}>
+                        {liveMail.outcome.map((o, i) => (
+                          <View key={i} style={styles.outcomeChip}>
+                            <Text style={styles.outcomeText}>{o}</Text>
+                          </View>
+                        ))}
+                      </View>
+                    </View>
+                  ) : null}
+                </View>
+              ) : canAnswer ? (
+                <View style={styles.modalActions}>
+                  <Text style={styles.pickNote}>Pick one: it can't be taken back.</Text>
+                  {(liveMail.choices || []).map((choice, i) => (
+                    <TouchableOpacity
+                      key={i}
+                      testID={`mail-reply-${i}`}
+                      style={[styles.modalActionBtn, choice.primary && styles.modalActionBtnPrimary]}
+                      onPress={() => answer(liveMail, choice)}
+                    >
+                      <Text style={[styles.modalActionText, choice.primary && styles.modalActionTextPrimary]}>
+                        {choice.label}
+                      </Text>
+                      {choice.hint ? <Text style={styles.choiceHint}>{choice.hint}</Text> : null}
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              ) : null}
+              {liveMail.link?.screen ? (
+                <TouchableOpacity style={styles.linkBtn} onPress={() => handleAction({ navigate: liveMail.link.screen, params: liveMail.link.params })} testID="mail-link">
+                  <Ionicons name="open-outline" size={14} color={theme.colors.accent} />
+                  <Text style={styles.linkText}>Go to {({ Office: "the Club Office", Clubhouse: "the Clubhouse", Stadium: "the ground", Sponsors: "Sponsors", Academy: "the Academy" })[liveMail.link.screen] || liveMail.link.screen}</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null
+        }
+      >
+        {liveMail ? (
+          <>
+            <Text style={styles.modalBody}>{liveMail.body}</Text>
+            {(() => {
+              if (liveMail.type === "match") {
+                const rep = reportForMail(liveMail, state);
+                return rep ? <MatchContext rep={rep} state={state} /> : null;
+              }
+              if (PLAYER_MAIL_TYPES.has(liveMail.type)) {
+                const hit = playerForMail(liveMail, state);
+                return hit ? (
+                  <PlayerContext
+                    hit={hit}
+                    state={state}
+                    onOpen={() => handleAction({ navigate: "PlayerDetail", params: { player: hit.player, team: hit.team } })}
+                  />
+                ) : null;
+              }
+              if (liveMail.type === "finance") return <FinanceContext state={state} />;
+              if (liveMail.type === "board") return <BoardContext state={state} />;
+              return null;
+            })()}
+          </>
+        ) : null}
+      </MailSheet>
     </View>
   );
 };
@@ -406,6 +726,15 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.accent,
   },
   answeredText: { fontSize: 12, fontWeight: "700", color: theme.colors.accent },
+  senderLine: { fontSize: 11, fontWeight: "800", color: theme.colors.textTertiary, marginBottom: 8 },
+  pickNote: { width: "100%", fontSize: 10, fontWeight: "700", color: theme.colors.textTertiary },
+  outcomeBox: { marginTop: 10, padding: 10, borderRadius: 12, backgroundColor: theme.colors.surfaceSecondary },
+  outcomeHead: { fontSize: 9, fontWeight: "900", letterSpacing: 1, color: theme.colors.textTertiary, marginBottom: 6 },
+  outcomeChips: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  outcomeChip: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999, backgroundColor: theme.colors.surfaceTertiary },
+  outcomeText: { fontSize: 11, fontWeight: "700", color: theme.colors.textPrimary },
+  linkBtn: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", marginTop: 10, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, backgroundColor: theme.colors.accentSoft },
+  linkText: { fontSize: 12, fontWeight: "800", color: theme.colors.accent },
   choiceHint: { fontSize: 10.5, fontWeight: "500", color: theme.colors.textTertiary, marginTop: 3 },
   listContent: {
     paddingHorizontal: 16,
@@ -492,6 +821,90 @@ const styles = StyleSheet.create({
     textAlign: "center",
     lineHeight: 18,
   },
+  // Bottom sheet
+  sheetRoot: { flex: 1, justifyContent: "flex-end", alignItems: "center" },
+  sheetBackdrop: { backgroundColor: "rgba(0,0,0,0.62)" },
+  sheet: {
+    width: "100%",
+    maxWidth: 560,
+    maxHeight: "90%",
+    backgroundColor: theme.colors.secondary,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: 0,
+    borderColor: theme.colors.cardBorder,
+    paddingBottom: Platform.OS === "ios" ? 28 : 14,
+    shadowColor: "#000",
+    shadowOpacity: 0.35,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: -4 },
+    elevation: 16,
+  },
+  sheetGrab: { paddingTop: 8, paddingHorizontal: 18, paddingBottom: 10 },
+  sheetHandle: { alignSelf: "center", width: 42, height: 5, borderRadius: 3, backgroundColor: theme.colors.borderStrong || "rgba(255,255,255,0.25)", marginBottom: 12 },
+  sheetHeader: { flexDirection: "row", alignItems: "center", gap: 12 },
+  sheetIcon: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
+  sheetScroll: { flexGrow: 0, flexShrink: 1 },
+  sheetScrollContent: { paddingHorizontal: 18, paddingBottom: 14, gap: 12 },
+  sheetFooter: {
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: theme.colors.cardBorder,
+  },
+  // Context panels
+  ctxCard: { marginTop: 10, padding: 12, borderRadius: 14, backgroundColor: theme.colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
+  ctxHeadRow: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 8 },
+  ctxHead: { fontSize: 10, fontWeight: "900", letterSpacing: 1, color: theme.colors.textTertiary },
+  subHead: { fontSize: 10.5, fontWeight: "800", color: theme.colors.textTertiary, marginBottom: 2 },
+  scoreCard: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 12, paddingVertical: 14, paddingHorizontal: 12, borderRadius: 14, borderWidth: 1, backgroundColor: theme.colors.surface },
+  scoreTeam: { flex: 1, fontSize: 13, fontWeight: "800", color: theme.colors.textPrimary },
+  scoreText: { fontSize: 30, fontWeight: "900", letterSpacing: 1 },
+  scoreSub: { fontSize: 9.5, fontWeight: "900", letterSpacing: 1, color: theme.colors.textTertiary, marginTop: 2 },
+  scorersRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 8, paddingHorizontal: 4 },
+  scorersText: { flex: 1, fontSize: 11.5, color: theme.colors.textSecondary },
+  statLegend: { flexDirection: "row", justifyContent: "space-between", marginBottom: 4 },
+  statLegendText: { fontSize: 10, fontWeight: "800", color: theme.colors.textTertiary },
+  statRow: { flexDirection: "row", alignItems: "flex-end", gap: 10, paddingVertical: 4 },
+  statVal: { width: 40, fontSize: 13, fontWeight: "800", color: theme.colors.textSecondary },
+  statValWin: { color: theme.colors.textPrimary },
+  statValLose: { color: theme.colors.textPrimary },
+  statLabel: { fontSize: 10, fontWeight: "700", color: theme.colors.textTertiary, textAlign: "center", marginBottom: 3 },
+  statBar: { flexDirection: "row", height: 6, gap: 2 },
+  perfRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 5 },
+  perfRank: { width: 14, fontSize: 12, fontWeight: "900", color: theme.colors.textTertiary, textAlign: "center" },
+  perfName: { flex: 1, fontSize: 13, fontWeight: "700", color: theme.colors.textPrimary },
+  posPill: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, minWidth: 34, alignItems: "center" },
+  posPillText: { fontSize: 9.5, fontWeight: "900" },
+  ratingChip: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, borderWidth: 1, minWidth: 40, alignItems: "center" },
+  ratingChipText: { fontSize: 12, fontWeight: "900" },
+  lineGrid: { flexDirection: "row", gap: 6 },
+  lineCell: { flex: 1, alignItems: "center", paddingVertical: 8, borderRadius: 10, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: "transparent" },
+  lineCellWeak: { borderColor: theme.colors.warning, backgroundColor: (theme.colors.amberSoft || theme.colors.surfaceSecondary) },
+  lineLabel: { fontSize: 9.5, fontWeight: "800", color: theme.colors.textTertiary },
+  lineVal: { fontSize: 16, fontWeight: "900", marginTop: 2 },
+  lineWeakTag: { fontSize: 7.5, fontWeight: "900", letterSpacing: 0.8, color: theme.colors.warning, marginTop: 2 },
+  noteChips: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 },
+  noteChip: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999, backgroundColor: theme.colors.surfaceTertiary },
+  noteChipText: { fontSize: 11, fontWeight: "700", color: theme.colors.textPrimary },
+  tipBox: { flexDirection: "row", gap: 8, marginTop: 10, padding: 12, borderRadius: 12, backgroundColor: theme.colors.goldSoft || theme.colors.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.gold },
+  tipText: { flex: 1, fontSize: 12.5, lineHeight: 18, color: theme.colors.textPrimary },
+  pcHead: { flexDirection: "row", alignItems: "center" },
+  pcName: { fontSize: 15, fontWeight: "800", color: theme.colors.textPrimary },
+  pcSub: { fontSize: 11.5, color: theme.colors.textTertiary, marginTop: 2 },
+  pcOvr: { width: 46, height: 46, borderRadius: 12, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
+  pcOvrText: { fontSize: 17, fontWeight: "900" },
+  pcOvrLabel: { fontSize: 7.5, fontWeight: "900", color: theme.colors.textTertiary, letterSpacing: 0.6 },
+  factGrid: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 10 },
+  factCell: { width: "48%", flexGrow: 1, padding: 8, borderRadius: 10, backgroundColor: theme.colors.surfaceSecondary },
+  factLabel: { fontSize: 9.5, fontWeight: "800", color: theme.colors.textTertiary },
+  factVal: { fontSize: 13, fontWeight: "800", color: theme.colors.textPrimary, marginTop: 2 },
+  finRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 },
+  finLabel: { width: 96, fontSize: 11, fontWeight: "700", color: theme.colors.textSecondary },
+  finBarBg: { flex: 1, height: 6, borderRadius: 3, backgroundColor: theme.colors.surfaceSecondary, overflow: "hidden" },
+  finVal: { width: 70, textAlign: "right", fontSize: 11.5, fontWeight: "800" },
+  trustRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   // Modal
   modalOverlay: {
     flex: 1,
@@ -537,14 +950,11 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: "800",
     color: theme.colors.textPrimary,
-    textAlign: "center",
-    marginBottom: 4,
+    marginBottom: 2,
   },
   modalTime: {
-    fontSize: 12,
+    fontSize: 11.5,
     color: theme.colors.textTertiary,
-    textAlign: "center",
-    marginBottom: 16,
   },
   modalBodyScroll: {
     maxHeight: 200,
@@ -557,6 +967,7 @@ const styles = StyleSheet.create({
   },
   modalActions: {
     gap: 8,
+    marginBottom: 4,
   },
   modalActionBtn: {
     paddingVertical: 14,

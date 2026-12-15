@@ -7,7 +7,10 @@
  * reputation, league position, fan base and the commercial set-up.
  */
 import { getFacilityLevel, staffStars } from "./clubSystems";
-import { fanBaseFor } from "./groundBuilder";
+import { fanBaseFor, boardSpaces } from "./groundBuilder";
+import { followerEffects } from "./media";
+import { budgetIndex } from "./budgets";
+import { hash01 } from "./clubScale";
 
 export const SPONSOR_SLOTS = [
   { id: "shirt", group: "Kit", name: "Main Shirt Sponsor", icon: "shirt", pay: "weekly", mult: 1.0 },
@@ -18,10 +21,40 @@ export const SPONSOR_SLOTS = [
   { id: "stand_south", group: "Stadium", name: "South Stand Naming", icon: "arrow-down", pay: "home", mult: 0.35, stand: "south" },
   { id: "stand_east", group: "Stadium", name: "East Stand Naming", icon: "arrow-forward", pay: "home", mult: 0.28, stand: "east" },
   { id: "stand_west", group: "Stadium", name: "West Stand Naming", icon: "arrow-back", pay: "home", mult: 0.28, stand: "west" },
-  ...[1, 2, 3, 4, 5, 6].map((n) => ({ id: `board_${n}`, group: "Pitch-side", name: `Pitch Board ${n}`, icon: "easel", pay: "home", mult: 0.1 })),
-  { id: "matchday", group: "Matchday", name: "Matchday Sponsor", icon: "megaphone", pay: "home", mult: 0.4 },
-  { id: "training", group: "Matchday", name: "Training Ground Naming", icon: "barbell", pay: "home", mult: 0.4 },
+  ...Array.from({ length: 14 }, (_, i) => i + 1).map((n) => ({ id: `board_${n}`, group: "Pitch-side", name: `Pitch Board ${n}`, icon: "easel", pay: "home", mult: 0.1, auto: true })),
+  { id: "matchday", group: "Matchday", name: "Matchday Sponsor", icon: "megaphone", pay: "home", mult: 0.4, auto: true },
+  { id: "training", group: "Matchday", name: "Training Ground Naming", icon: "barbell", pay: "home", mult: 0.4, auto: true },
 ];
+
+/**
+ * The spaces this club can actually sell: kit, naming rights, one board
+ * per hoarding that's been built (LED boards worth 2.5× a printed one),
+ * matchday and the training ground.
+ */
+export function sponsorSlots(state) {
+  const b = boardSpaces(state?.stadium);
+  return SPONSOR_SLOTS.filter((sl) => !sl.id.startsWith("board_") || +sl.id.slice(6) <= b.total).map((sl) =>
+    sl.id.startsWith("board_") && +sl.id.slice(6) > b.printed ? { ...sl, name: `LED Board ${+sl.id.slice(6) - b.printed}`, mult: 0.25, led: true } : sl,
+  );
+}
+
+export const PERSONALITIES = {
+  friendly: { label: "Friendly", desc: "Easy to deal with. Pays a touch less, renews happily.", mult: 0.95, miss: 0 },
+  neutral: { label: "Neutral", desc: "Business is business.", mult: 1, miss: 0.01 },
+  tough: { label: "Tough", desc: "Pays more, but chases every clause — and is sometimes late.", mult: 1.08, miss: 0.05 },
+};
+export const STRUCTURES = {
+  standard: { label: "Pay as we go", desc: "Paid every period for the length of the deal." },
+  upfront: { label: "All up front", desc: "One payment now, about 15% less in total." },
+  long: { label: "Long-term", desc: "Four seasons at a lower rate, guaranteed." },
+};
+
+/** How often a new offer comes along for an empty space (weeks). */
+export function dealEveryWeeks(state, idx = budgetIndex(state, "commercial")) {
+  const cm = staffStars(state?.staff?.commercialManager?.rating || 0);
+  const boosted = (state?.calendar?.boost || 0) > 0 ? 2 : 1;
+  return Math.max(2, Math.round(10 / (1 + idx * 0.5 + cm * 0.2) / boosted));
+}
 export const SPONSOR_GROUPS = ["Kit", "Stadium", "Pitch-side", "Matchday"];
 export const getSlot = (id) => SPONSOR_SLOTS.find((s) => s.id === id);
 
@@ -47,18 +80,25 @@ export function sponsorUnit(state) {
   const played = state.league?.find((e) => e.teamId === state.playerTeam)?.played || 0;
   const posFactor = played > 3 ? 1.15 - ((pos - 1) / Math.max(1, n - 1)) * 0.3 : 1;
   const fanFactor = Math.max(0.6, Math.min(1.6, Math.sqrt((state.fans?.base || fanBaseFor(rep)) / fanBaseFor(rep))));
-  const commercial = 1 + getFacilityLevel(state.facilities, "commercialDept") * 0.05 + staffStars(state.staff?.commercialManager?.rating || 0) * 0.06;
-  return (40_000 + rep * 1_800) * posFactor * fanFactor * commercial;
+  const commercial = 1 + getFacilityLevel(state.facilities, "commercialDept") * 0.05 + staffStars(state.staff?.commercialManager?.rating || 0) * 0.06 + budgetIndex(state, "commercial") * 0.03;
+  return (40_000 + rep * 1_800) * posFactor * fanFactor * commercial * followerEffects(state.fans).sponsorMult;
 }
 
+export const getSlotFor = (state, slotId) => sponsorSlots(state).find((s) => s.id === slotId) || getSlot(slotId);
+
 export function generateSlotOffer(state, slotId, exclude = []) {
-  const slot = getSlot(slotId);
+  const slot = getSlotFor(state, slotId);
   const pool = BRANDS.filter(([n]) => !exclude.includes(n));
   const [name, color] = pool[Math.floor(Math.random() * pool.length)] || BRANDS[0];
-  const seasons = 1 + Math.floor(Math.random() * 4);
-  const lengthMult = 1 - (seasons - 1) * 0.03;
-  const base = sponsorUnit(state) * slot.mult * lengthMult * (0.85 + Math.random() * 0.3);
+  const pk = ["friendly", "neutral", "tough"][Math.floor(Math.random() * 3)];
+  const r = Math.random();
+  const structure = r < 0.6 ? "standard" : r < 0.8 ? "upfront" : "long";
+  const seasons = structure === "long" ? 4 : 1 + Math.floor(Math.random() * 3);
+  const lengthMult = structure === "long" ? 0.9 : 1 - (seasons - 1) * 0.03;
+  const named = slot.stand && state.stadium?.stands?.[slot.stand]?.extras?.nameSign ? 1.2 : 1;
+  const base = sponsorUnit(state) * slot.mult * lengthMult * PERSONALITIES[pk].mult * named * (0.85 + Math.random() * 0.3);
   const amount = Math.round((slot.pay === "home" ? base * 2 : base) / 500) * 500;
+  const periods = (slot.pay === "home" ? 19 : 38) * seasons;
   return {
     id: `offer_${slotId}_${Date.now()}_${Math.floor(Math.random() * 99999)}`,
     slot: slotId,
@@ -67,21 +107,27 @@ export function generateSlotOffer(state, slotId, exclude = []) {
     pay: slot.pay,
     amount,
     seasons,
-    signingBonus: seasons >= 3 && Math.random() < 0.5 ? Math.round(amount * (slot.pay === "home" ? 4 : 6)) : 0,
+    personality: pk,
+    structure,
+    upfrontTotal: structure === "upfront" ? Math.round((amount * periods * 0.85) / 1000) * 1000 : 0,
+    totalValue: structure === "upfront" ? Math.round((amount * periods * 0.85) / 1000) * 1000 : amount * periods,
+    signingBonus: structure !== "upfront" && seasons >= 3 && Math.random() < 0.5 ? Math.round(amount * (slot.pay === "home" ? 4 : 6)) : 0,
     expires: absWeek(state) + 4 + Math.floor(Math.random() * 4),
   };
 }
 
-/** Two offers for every empty slot, keeping still-valid ones. */
+/** Three firms interested in every empty space, keeping still-valid offers. */
 export function refreshOffers(state, force = false) {
   const taken = new Set((state.sponsors || []).map((s) => s.slot));
   const now = absWeek(state);
-  const keep = force ? [] : (state.sponsorOffers || []).filter((o) => o.slot && o.expires > now && !taken.has(o.slot));
+  const slots = sponsorSlots(state);
+  const valid = new Set(slots.map((s) => s.id));
+  const keep = force ? [] : (state.sponsorOffers || []).filter((o) => o.slot && o.expires > now && !taken.has(o.slot) && valid.has(o.slot));
   const out = [...keep];
-  SPONSOR_SLOTS.forEach((slot) => {
+  slots.forEach((slot) => {
     if (taken.has(slot.id)) return;
     const have = out.filter((o) => o.slot === slot.id);
-    for (let i = have.length; i < 2; i++) out.push(generateSlotOffer(state, slot.id, out.filter((o) => o.slot === slot.id).map((o) => o.name)));
+    for (let i = have.length; i < 3; i++) out.push(generateSlotOffer(state, slot.id, out.filter((o) => o.slot === slot.id).map((o) => o.name)));
   });
   return out;
 }
@@ -110,18 +156,22 @@ export const sponsorBoost = (state) =>
 export function weeklySponsorPayments(state) {
   const boost = sponsorBoost(state);
   return (state.sponsors || [])
-    .filter((s) => s.pay === "weekly")
-    .map((s) => ({ id: s.id, slot: s.slot, name: s.name, amount: Math.round(s.amount * boost) }));
+    .filter((s) => s.pay === "weekly" && !s.upfront && s.amount > 0)
+    .map((s) => {
+      const missed = hash01(`${s.id}_${state.currentSeason}_${state.currentWeek}`) < (PERSONALITIES[s.personality]?.miss || 0);
+      return { id: s.id, slot: s.slot, name: s.name, missed, amount: missed ? 0 : Math.round(s.amount * boost) };
+    });
 }
 
 /** Per-home-match deals, scaled by the crowd compared with the one at signing. */
 export function homeSponsorPayments(state, attendance) {
   const boost = sponsorBoost(state);
   return (state.sponsors || [])
-    .filter((s) => s.pay === "home")
+    .filter((s) => s.pay === "home" && !s.upfront && s.amount > 0)
     .map((s) => {
       const crowd = s.baseCrowd ? Math.max(0.7, Math.min(1.3, attendance / s.baseCrowd)) : 1;
-      return { id: s.id, slot: s.slot, name: s.name, crowd, amount: Math.round(s.amount * boost * crowd) };
+      const missed = hash01(`${s.id}_${state.currentSeason}_${state.currentWeek}_h`) < (PERSONALITIES[s.personality]?.miss || 0);
+      return { id: s.id, slot: s.slot, name: s.name, crowd, missed, amount: missed ? 0 : Math.round(s.amount * boost * crowd) };
     });
 }
 
@@ -145,6 +195,7 @@ export function sponsorSummary(state) {
   let weekly = 0;
   let perHome = 0;
   (state.sponsors || []).forEach((s) => {
+    if (s.upfront) return;
     if (s.pay === "weekly") weekly += s.amount * boost;
     else if (s.pay === "home") perHome += s.amount * boost;
   });

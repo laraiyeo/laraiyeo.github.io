@@ -1406,6 +1406,15 @@ export const processAIMatchStats = (aiMatches, teams, season) => {
       });
     });
 
+    // Man of the match: the top-rated player of the match (first on ties)
+    // gets a persistent `motm` stat, so the count survives season rollover.
+    let motmEvt = null;
+    for (const e of matchRatingEvents) if (!motmEvt || e.rating > motmEvt.rating) motmEvt = e;
+    if (motmEvt) {
+      motmEvt.motm = true;
+      push(motmEvt.playerId, "motm", 90);
+    }
+
     // Team pass/tackle totals from the generated player stats, so the match
     // report never shows 0 passes for engine-played games
     const teamTotals = [match.homeTeam, match.awayTeam].map((tid) =>
@@ -1547,3 +1556,41 @@ export const generateTOTW = (allRatings, week) => {
   return { week, formation: bestFormation, entries: bestEntries.slice(0, 11) };
 };
 
+
+// ── Pre-match team talk ───────────────────────────────────────────────────────
+// How a talk lands depends on whether we're favourites and where we're playing.
+// The result is a small, one-off nudge to the side's match strength (≈ OVR points
+// across the XI) — enough to matter in a tight game, never enough to swing a mismatch.
+const TALK_BASE = {
+  favourite: { assertive: 1.0, calm: 0.6, passionate: 0.2, encouraging: 0 },
+  even: { encouraging: 0.8, calm: 0.6, passionate: 0.4, assertive: 0 },
+  underdog: { passionate: 1.0, encouraging: 0.6, calm: 0.2, assertive: -0.4 },
+};
+// A passionate talk feeds off a home crowd; a calm one settles nerves away from home
+const TALK_VENUE = {
+  home: { passionate: 0.2, assertive: 0.1, calm: -0.1 },
+  away: { calm: 0.2, encouraging: 0.1, passionate: -0.1 },
+};
+const TALK_CONTEXT_LABEL = { favourite: "favourites", even: "an even game", underdog: "underdogs" };
+
+/**
+ * @param {string} talk  assertive | passionate | encouraging | calm
+ * @param {{ winProb?: number, lossProb?: number, isHome?: boolean }} ctx
+ * @returns {{ talk, context, boost, reaction, summary }}
+ */
+export const preMatchTalkEffect = (talk, { winProb = 0.4, lossProb = 0.3, isHome = true } = {}) => {
+  const context = winProb > 0.55 ? "favourite" : lossProb > 0.45 ? "underdog" : "even";
+  const raw = (TALK_BASE[context][talk] ?? 0) + (TALK_VENUE[isHome ? "home" : "away"][talk] ?? 0);
+  const boost = Math.round(Math.max(-0.6, Math.min(1.2, raw)) * 10) / 10;
+  const reaction =
+    boost >= 0.8
+      ? "The players look fired up and focused."
+      : boost >= 0.4
+        ? "The squad respond well to your words."
+        : boost >= 0
+          ? "The message gets a lukewarm reaction."
+          : "Some players look unconvinced — that may have backfired.";
+  const sign = boost > 0 ? "+" : boost < 0 ? "−" : "±";
+  const summary = `Team performance ${sign}${Math.abs(boost).toFixed(1)} for this match (${TALK_CONTEXT_LABEL[context]}, ${isHome ? "at home" : "away"})`;
+  return { talk, context, boost, reaction, summary };
+};

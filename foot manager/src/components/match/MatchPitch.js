@@ -31,6 +31,7 @@ import {
   buildSlotTable,
   shapeTarget,
 } from "../../engine/choreographer";
+import { buildStadiumScene, legacyLookModel } from "./stadiumModel";
 
 // ── Projection ───────────────────────────────────────────────────────────────
 const S_FAR = 0.7;
@@ -168,24 +169,49 @@ function Token({ id, number, sx, sy, size, shirt, label, down, highlight }) {
 const ptsStr = (pts) =>
   pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
 
-function rand01(i) {
-  const x = Math.sin(i * 12.9898) * 43758.5453;
-  return x - Math.floor(x);
+// ── Static stadium + pitch layer ────────────────────────────────────────────
+/** SVG elements for a list of stadium draw ops (see stadiumModel.buildStadiumScene). */
+function renderOps(ops, prefix) {
+  return ops.map((o, i) => {
+    const key = `${prefix}${i}`;
+    if (o.t === "poly") return <Polygon key={key} points={o.pts} fill={o.fill} stroke={o.stroke} strokeWidth={o.sw} opacity={o.op} />;
+    if (o.t === "pl")
+      return (
+        <Polyline
+          key={key}
+          points={o.pts}
+          fill="none"
+          stroke={o.stroke}
+          strokeWidth={o.sw}
+          strokeDasharray={o.dash || undefined}
+          strokeDashoffset={o.off || undefined}
+          opacity={o.op}
+        />
+      );
+    if (o.t === "line") return <Line key={key} x1={o.x1} y1={o.y1} x2={o.x2} y2={o.y2} stroke={o.stroke} strokeWidth={o.sw} opacity={o.op} />;
+    if (o.t === "circle") return <Circle key={key} cx={o.cx} cy={o.cy} r={o.r} fill={o.fill} />;
+    return <Rect key={key} x={o.x} y={o.y} width={o.w} height={o.h} fill={o.fill} opacity={o.op} />;
+  });
 }
 
-// ── Static stadium + pitch layer ────────────────────────────────────────────
 const StadiumLayer = memo(function StadiumLayer({ cw, ch, look }) {
   const P = useMemo(() => makeProjector(cw, ch), [cw, ch]);
   const {
     homeColor,
     awayColor,
-    seatColor = "#8E8E93",
-    standHeight = 3,
-    tiers = 1,
-    roof = false,
-    floodlights = 2,
     pitchQuality = 1,
+    boardColors = null,
   } = look || {};
+  // The ground itself: per-club stands, tiers, roofs, corners and crowd. Built once
+  // per match/camera size — this layer is memoised and never re-renders per frame.
+  const legacy = useMemo(() => (look?.model ? null : legacyLookModel(look || {})), [look]);
+  const model = look?.model || legacy;
+  const scene = useMemo(
+    () => buildStadiumScene(P, model, { cw, ch, homeColor, awayColor }),
+    [P, model, cw, ch, homeColor, awayColor],
+  );
+  const backEls = useMemo(() => renderOps(scene.back, "b"), [scene]);
+  const frontEls = useMemo(() => renderOps(scene.front, "f"), [scene]);
 
   const lines = useMemo(() => {
     const L = [];
@@ -236,55 +262,6 @@ const StadiumLayer = memo(function StadiumLayer({ cw, ch, look }) {
     return out;
   }, [P]);
 
-  const stand = useMemo(() => {
-    const depth = 6 + standHeight * 1.6;
-    const height = 4 + standHeight * 1.9;
-    const poly = [
-      P(-14, -2.5, 0),
-      P(PITCH_L + 14, -2.5, 0),
-      P(PITCH_L + 14, -2.5 - depth, height),
-      P(-14, -2.5 - depth, height),
-    ];
-    const tierLines = [];
-    for (let t = 1; t < tiers; t++) {
-      const f = t / tiers;
-      tierLines.push([
-        P(-14, -2.5 - depth * f, height * f),
-        P(PITCH_L + 14, -2.5 - depth * f, height * f),
-      ]);
-    }
-    const dots = [];
-    const rows = 5 + Math.round(standHeight * 1.6);
-    const cols = 64;
-    for (let r = 0; r < rows; r++) {
-      const f = (r + 0.5) / rows;
-      for (let c = 0; c < cols; c++) {
-        const h = rand01(r * 131 + c * 7 + 1);
-        if (h < 0.16) continue;
-        const x = -12 + ((PITCH_L + 24) * (c + rand01(c * 3 + r) * 0.6)) / cols;
-        const p = P(x, -2.5 - depth * f, height * f);
-        const color =
-          h > 0.84 ? awayColor : h > 0.42 ? homeColor : h > 0.3 ? "#E8E8E8" : seatColor;
-        dots.push({ x: p.x, y: p.y, c: color, r: Math.max(0.9, p.s * 1.3) });
-      }
-    }
-    const roofPoly = roof
-      ? [
-          P(-16, -2.5 - depth * 0.3, height + 3),
-          P(PITCH_L + 16, -2.5 - depth * 0.3, height + 3),
-          P(PITCH_L + 16, -2.5 - depth - 2, height + 4.5),
-          P(-16, -2.5 - depth - 2, height + 4.5),
-        ]
-      : null;
-    return { poly, tierLines, dots, roofPoly, height, depth };
-  }, [P, standHeight, tiers, roof, homeColor, awayColor, seatColor]);
-
-  const endStands = useMemo(() => {
-    const h = 3 + standHeight * 1.2;
-    const mk = (x0, x1) => [P(x0, -2, 0), P(x0, PITCH_W + 2, 0), P(x1, PITCH_W + 2, h), P(x1, -2, h)];
-    return [mk(-3, -10), mk(PITCH_L + 3, PITCH_L + 10)];
-  }, [P, standHeight]);
-
   const boards = useMemo(() => {
     const segs = [];
     const n = 10;
@@ -293,11 +270,11 @@ const StadiumLayer = memo(function StadiumLayer({ cw, ch, look }) {
       const x1 = -2 + ((PITCH_L + 4) * (i + 1)) / n;
       segs.push({
         pts: [P(x0, -1.2, 0), P(x1, -1.2, 0), P(x1, -1.2, 1), P(x0, -1.2, 1)],
-        c: i % 2 ? homeColor : "#1C2942",
+        c: boardColors?.length ? boardColors[i % boardColors.length] : i % 2 ? homeColor : "#1C2942",
       });
     }
     return segs;
-  }, [P, homeColor]);
+  }, [P, homeColor, boardColors]);
 
   const goals = useMemo(
     () =>
@@ -327,15 +304,6 @@ const StadiumLayer = memo(function StadiumLayer({ cw, ch, look }) {
     [P],
   );
 
-  const lights = useMemo(() => {
-    const pts = [
-      [-10, -10],
-      [PITCH_L + 10, -10],
-      ...(floodlights > 2 ? [[PITCH_L * 0.33, -16], [PITCH_L * 0.66, -16]] : []),
-    ];
-    return pts.map(([x, y]) => ({ base: P(x, y, 0), top: P(x, y, stand.height + 10) }));
-  }, [P, floodlights, stand.height]);
-
   const grassA = pitchQuality >= 3 ? "#228043" : pitchQuality === 2 ? "#1D743C" : "#1A6434";
   const grassB = pitchQuality >= 3 ? "#186A33" : "#14532A";
   const c = (x, y) => P(x, y);
@@ -351,36 +319,13 @@ const StadiumLayer = memo(function StadiumLayer({ cw, ch, look }) {
           <Stop offset="0" stopColor={grassB} />
           <Stop offset="1" stopColor={grassA} />
         </LinearGradient>
-        <LinearGradient id="standG" x1="0" y1="1" x2="0" y2="0">
-          <Stop offset="0" stopColor="#1A2438" />
-          <Stop offset="1" stopColor="#0B1220" />
-        </LinearGradient>
         <RadialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
           <Stop offset="0" stopColor="#FFF4C8" stopOpacity="0.55" />
           <Stop offset="1" stopColor="#FFF4C8" stopOpacity="0" />
         </RadialGradient>
       </Defs>
       <Rect x="0" y="0" width={cw} height={ch} fill="url(#sky)" />
-      {lights.map((l, i) => (
-        <G key={`fl${i}`}>
-          <Line x1={l.base.x} y1={l.base.y} x2={l.top.x} y2={l.top.y} stroke="#3A4660" strokeWidth={2} />
-          <Circle cx={l.top.x} cy={l.top.y} r={cw * 0.05} fill="url(#glow)" />
-          <Rect x={l.top.x - 6} y={l.top.y - 3} width={12} height={5} rx={1} fill="#FFF7D6" />
-        </G>
-      ))}
-      {endStands.map((p, i) => (
-        <Polygon key={`es${i}`} points={ptsStr(p)} fill="#121C2E" stroke="#1E2A40" strokeWidth={1} />
-      ))}
-      <Polygon points={ptsStr(stand.poly)} fill="url(#standG)" />
-      {stand.dots.map((d, i) => (
-        <Circle key={`c${i}`} cx={d.x} cy={d.y} r={d.r} fill={d.c} opacity={0.85} />
-      ))}
-      {stand.tierLines.map((l, i) => (
-        <Polyline key={`tl${i}`} points={ptsStr(l)} stroke="#2A3954" strokeWidth={2} fill="none" />
-      ))}
-      {stand.roofPoly && (
-        <Polygon points={ptsStr(stand.roofPoly)} fill="#0A111D" stroke="#33415C" strokeWidth={1} />
-      )}
+      {backEls}
       {boards.map((b, i) => (
         <Polygon key={`bd${i}`} points={ptsStr(b.pts)} fill={b.c} opacity={0.9} />
       ))}
@@ -406,6 +351,7 @@ const StadiumLayer = memo(function StadiumLayer({ cw, ch, look }) {
           ))}
         </G>
       ))}
+      {frontEls}
     </Svg>
   );
 });
@@ -495,6 +441,8 @@ const MatchPitch = forwardRef(function MatchPitch(
   const cw = width * zoom;
   const ch = height * zoom;
   const P = useMemo(() => (top ? makeTopProjector(cw, ch) : makeProjector(cw, ch)), [cw, ch, top]);
+  // Stable identity so the memoised stadium layer is skipped on every animation frame
+  const stadiumLook = useMemo(() => ({ ...look, homeColor, awayColor }), [look, homeColor, awayColor]);
   // Wide view gets slightly chunkier sprites so players stay readable on phones.
   const unit = (width / 390) * zoom * (zoom > 1 ? 1.1 : 1.3);
 
@@ -956,7 +904,7 @@ const MatchPitch = forwardRef(function MatchPitch(
   return (
     <View testID="match-pitch" style={{ width, height, overflow: "hidden", backgroundColor: "#050A14" }}>
       <View style={{ position: "absolute", width: cw, height: ch, left: cam.ox, top: cam.oy }}>
-        {top ? <TopLayer cw={cw} ch={ch} look={look} /> : <StadiumLayer cw={cw} ch={ch} look={{ ...look, homeColor, awayColor }} />}
+        {top ? <TopLayer cw={cw} ch={ch} look={look} /> : <StadiumLayer cw={cw} ch={ch} look={stadiumLook} />}
         {top ? (
           <View pointerEvents="none" style={{ position: "absolute", left: refP.x - tokenSize * 0.3, top: refP.y - tokenSize * 0.3, width: tokenSize * 0.6, height: tokenSize * 0.6, borderRadius: tokenSize, backgroundColor: "#111", borderWidth: 1, borderColor: "#E9C46A" }} />
         ) : (
@@ -990,11 +938,11 @@ const MatchPitch = forwardRef(function MatchPitch(
         <View pointerEvents="none" style={styles.subBoard} testID="sub-board">
           <Text style={styles.subTitle}>SUBSTITUTION{ov.sub.reason === "injury" ? " · INJURY" : ""}</Text>
           <View style={styles.subRow}>
-            <Text style={[styles.subArrow, { color: "#00E08A" }]}>▲</Text>
+            <Text style={[styles.subArrow, { color: "#00E08A" }]}>▶</Text>
             <Text style={styles.subName} numberOfLines={1}>{ov.sub.inName}</Text>
           </View>
           <View style={styles.subRow}>
-            <Text style={[styles.subArrow, { color: "#FF5C7A" }]}>▼</Text>
+            <Text style={[styles.subArrow, { color: "#FF5C7A" }]}>◀</Text>
             <Text style={[styles.subName, { color: "#C9D2E3" }]} numberOfLines={1}>{ov.sub.outName}</Text>
           </View>
         </View>

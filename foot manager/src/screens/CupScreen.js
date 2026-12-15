@@ -5,7 +5,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
-import { cupOverview, winnerOf } from "../utils/cup";
+import { cupOverview, winnerOf, cupBracketRounds } from "../utils/cup";
+import BracketView from "../components/BracketView";
 import { formatBonus } from "../utils/objectives";
 
 /** Domestic cup: every round's draw and results, prize money and past winners. */
@@ -15,8 +16,13 @@ export default function CupScreen({ navigation }) {
   const ov = useMemo(() => cupOverview(state), [state]);
   const current = ov ? Math.max(0, ov.rounds.findIndex((r) => r.drawn && !r.done)) : 0;
   const [sel, setSel] = useState(null);
+  const [view, setView] = useState("rounds");
   const ri = sel ?? (ov?.winner ? ov.rounds.length - 1 : current);
   const team = (id) => state.teams.find((t) => t.id === id);
+  const bracketTeam = (id) => {
+    const t = team(id);
+    return t ? { name: t.name, short: t.shortName, color: t.teamColor, logo: t.teamLogoUrl } : { name: "TBD" };
+  };
 
   if (!ov) {
     return (
@@ -53,6 +59,26 @@ export default function CupScreen({ navigation }) {
           </View>
         </View>
 
+        <View style={styles.segment}>
+          {[
+            ["rounds", "Rounds", "list"],
+            ["bracket", "Bracket", "git-merge"],
+          ].map(([k, label, icon]) => (
+            <TouchableOpacity key={k} testID={`cup-view-${k}`} style={[styles.segBtn, view === k && styles.segOn]} onPress={() => setView(k)}>
+              <Ionicons name={icon} size={13} color={view === k ? theme.colors.accent : theme.colors.textTertiary} />
+              <Text style={[styles.chipText, view === k && { color: theme.colors.accent }]}>{label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        {view === "bracket" && (
+          <View style={[styles.card, { marginTop: 4 }]} testID="cup-bracket">
+            <BracketView rounds={cupBracketRounds(state)} team={bracketTeam} highlightId={state.playerTeam} />
+          </View>
+        )}
+
+        {view === "rounds" && (
+        <>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 10 }}>
           {ov.rounds.map((r, i) => (
             <TouchableOpacity key={r.index} testID={`cup-round-${i}`} style={[styles.chip, ri === i && styles.chipOn, !r.drawn && { opacity: 0.5 }]} onPress={() => setSel(i)}>
@@ -110,6 +136,8 @@ export default function CupScreen({ navigation }) {
             </Text>
           )}
         </View>
+        </>
+        )}
 
         <Text style={styles.section}>Prize money per round won</Text>
         <View style={styles.card}>
@@ -158,6 +186,9 @@ const styles = StyleSheet.create({
   dim: { fontSize: 11, color: theme.colors.textTertiary },
   hero: { flexDirection: "row", alignItems: "center", gap: 12, padding: 14, borderRadius: 14, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   heroText: { fontSize: 16, fontWeight: "900" },
+  segment: { flexDirection: "row", padding: 3, marginTop: 12, borderRadius: 12, backgroundColor: theme.colors.surfaceSecondary },
+  segBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingVertical: 7, borderRadius: 9 },
+  segOn: { backgroundColor: theme.colors.cardBackground },
   chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12, alignItems: "center", backgroundColor: theme.colors.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   chipOn: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accentSoft },
   chipText: { fontSize: 11, fontWeight: "800", color: theme.colors.textSecondary },
