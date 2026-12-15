@@ -64,7 +64,7 @@ export function getContinueAction(state) {
     const home = userMatch.homeTeam === state.playerTeam;
     return {
       type: "match",
-      label: userMatch.isCup ? "Cup Tie" : "Match Day",
+      label: userMatch.isCup ? "Cup Match" : "Match Day",
       sub: `${home ? "vs" : "@"} ${teamName(home ? userMatch.awayTeam : userMatch.homeTeam)} · ${userMatch.isCup ? `${userMatch.competition} ${userMatch.round}` : `Week ${state.currentWeek}`}`,
       matchId: userMatch.id,
     };
@@ -122,7 +122,7 @@ export function mustReadInfo(state) {
     label = "Win the league";
   } else if (rank <= 4) {
     target = 4;
-    label = "Qualify for the Champions League";
+    label = state.realNames === false ? "Qualify for the Champions Cup" : "Qualify for the Champions League";
   } else if (rank <= 7) {
     target = 7;
     label = "Qualify for Europe";

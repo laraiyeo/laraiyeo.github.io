@@ -1,10 +1,11 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import {
   View,
   Text,
   StyleSheet,
   FlatList,
   TouchableOpacity,
+  Pressable,
   useWindowDimensions,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -12,6 +13,180 @@ import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
 import LineChart from "../components/Charts";
+import { weeklyFlow } from "../utils/finance";
+
+const IN_GREEN = "#22C55E";
+const OUT_RED = "#F0526B";
+// Income segments, biggest first; `ink` is the label colour that reads on it
+const IN_SHADES = [
+  { bg: "#22C55E", ink: "#04210F" },
+  { bg: "#15803D", ink: "#F2FFF6" },
+  { bg: "#4ADE80", ink: "#04210F" },
+  { bg: "#0E6B34", ink: "#F2FFF6" },
+  { bg: "#86EFAC", ink: "#04210F" },
+  { bg: "#2F9E5B", ink: "#F2FFF6" },
+  { bg: "#BBF7D0", ink: "#04210F" },
+  { bg: "#14532D", ink: "#F2FFF6" },
+];
+// A segment gets its label inside the bar when it fills this share of it
+const INLINE_SHARE = 0.3;
+
+/** "$3,400,000" — to the nearest thousand, which is all an average is good for. */
+export const fullMoney = (v) => {
+  const n = Math.round(Math.abs(v || 0) / 1000) * 1000;
+  return `${v < 0 ? "-" : ""}$${String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",")}`;
+};
+const compactMoney = (v) => {
+  const abs = Math.abs(v || 0);
+  const sign = v < 0 ? "-" : "";
+  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(abs >= 10_000_000 ? 0 : 1)}M`;
+  if (abs >= 1000) return `${sign}$${Math.round(abs / 1000)}K`;
+  return `${sign}$${Math.round(abs)}`;
+};
+
+/**
+ * Money in and out in a usual week (the last 10 weeks' average, building,
+ * upgrades, transfers and other one-offs left out): a stacked bar of the
+ * income streams, then the costs on the same scale with what is left over —
+ * or the shortfall — beside them. Tap a segment for its figure.
+ */
+function UsualWeekCard({ state }) {
+  const flow = useMemo(() => weeklyFlow(state, 10), [state.finances, state.weeklyReport]);
+  const [picked, setPicked] = useState(null);
+  const [showCosts, setShowCosts] = useState(false);
+  if (!flow.weeks || (!flow.in && !flow.outTotal)) {
+    return (
+      <View style={styles.graphCard} testID="finances-usual-week">
+        <View style={styles.graphHead}>
+          <Ionicons name="swap-vertical" size={14} color={theme.colors.accent} />
+          <Text style={styles.graphTitle}>A Usual Week</Text>
+        </View>
+        <Text style={styles.flowEmpty}>Play a week to see where the money comes from and goes.</Text>
+      </View>
+    );
+  }
+  const scale = Math.max(flow.in, flow.outTotal, 1);
+  const leftOver = flow.in - flow.outTotal;
+  const shaded = flow.income.map((s, i) => ({ ...s, shade: IN_SHADES[i % IN_SHADES.length], inline: s.amount / scale >= INLINE_SHARE }));
+  const legend = shaded.filter((s) => !s.inline || picked === s.key);
+  const pick = (key) => setPicked((p) => (p === key ? null : key));
+  const sel = shaded.find((s) => s.key === picked);
+
+  return (
+    <View style={styles.graphCard} testID="finances-usual-week">
+      <View style={styles.graphHead}>
+        <Ionicons name="swap-vertical" size={14} color={theme.colors.accent} />
+        <Text style={styles.graphTitle}>A Usual Week</Text>
+        <Text style={styles.graphNote}>
+          Avg of last {flow.weeks} week{flow.weeks === 1 ? "" : "s"} · no building
+        </Text>
+      </View>
+
+      {/* In */}
+      <View style={styles.flowHead}>
+        <Text style={[styles.flowHeadText, { color: IN_GREEN }]}>In</Text>
+        <Text style={styles.flowBullet}>•</Text>
+        <Text style={[styles.flowHeadText, { color: IN_GREEN }]} testID="finances-usual-in">{fullMoney(flow.in)}</Text>
+      </View>
+      <View style={styles.flowBarRow}>
+        {flow.in > 0 && (
+          <View style={[styles.flowBar, { flex: flow.in }]}>
+            {shaded.map((s, i) => (
+              <Pressable
+                key={s.key}
+                testID={`finances-in-${s.key}`}
+                onPress={() => pick(s.key)}
+                style={[
+                  styles.flowSeg,
+                  { flex: s.amount, backgroundColor: s.shade.bg },
+                  i > 0 && styles.flowSegGap,
+                  picked && picked !== s.key && { opacity: 0.4 },
+                ]}
+              >
+                {s.inline && (
+                  <Text style={[styles.flowSegText, { color: s.shade.ink }]} numberOfLines={1}>
+                    {(s.amount / scale >= 0.55 ? fullMoney : compactMoney)(s.amount)} {s.label}
+                  </Text>
+                )}
+              </Pressable>
+            ))}
+          </View>
+        )}
+        {flow.outTotal > flow.in && <View style={{ flex: flow.outTotal - flow.in }} />}
+      </View>
+      {sel && (
+        <Text style={styles.flowPicked}>
+          {sel.label} brings in {fullMoney(sel.amount)} a week · {Math.round((sel.amount / Math.max(1, flow.in)) * 100)}% of income
+        </Text>
+      )}
+      {legend.length > 0 && (
+        <View style={styles.flowLegend}>
+          {legend.map((s) => (
+            <Pressable key={s.key} style={styles.flowLegendRow} onPress={() => pick(s.key)}>
+              <View style={[styles.flowSwatch, { backgroundColor: s.shade.bg }]} />
+              <Ionicons name={s.icon} size={13} color={s.shade.bg} />
+              <Text style={[styles.flowLegendText, picked === s.key && { color: theme.colors.textPrimary }]} numberOfLines={1}>
+                {s.label} <Text style={styles.flowBullet}>•</Text> {fullMoney(s.amount)}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
+
+      {/* Out, on the same scale */}
+      <View style={[styles.flowHead, { marginTop: 12 }]}>
+        <Text style={[styles.flowHeadText, { color: OUT_RED }]}>Out</Text>
+        <Text style={styles.flowBullet}>•</Text>
+        <Text style={[styles.flowHeadText, { color: OUT_RED }]} testID="finances-usual-out">{fullMoney(flow.outTotal)}</Text>
+        <TouchableOpacity style={styles.flowMore} onPress={() => setShowCosts((v) => !v)} testID="finances-usual-costs">
+          <Text style={styles.flowMoreText}>{showCosts ? "Hide costs" : "Costs"}</Text>
+          <Ionicons name={showCosts ? "chevron-up" : "chevron-down"} size={12} color={theme.colors.textTertiary} />
+        </TouchableOpacity>
+      </View>
+      <Pressable style={styles.flowBarRow} onPress={() => setShowCosts((v) => !v)}>
+        {leftOver >= 0 ? (
+          <>
+            {flow.outTotal > 0 && <View style={[styles.flowBar, { flex: flow.outTotal, backgroundColor: OUT_RED }]} />}
+            {leftOver > 0 && (
+              <View style={[styles.flowLeft, { flex: leftOver }, flow.outTotal > 0 && styles.flowSegGapWide]}>
+                <Text style={[styles.flowSegText, { color: IN_GREEN }]} numberOfLines={1}>
+                  {(leftOver / scale >= 0.42 ? fullMoney : compactMoney)(leftOver)} • left over
+                </Text>
+              </View>
+            )}
+          </>
+        ) : (
+          <>
+            {flow.in > 0 && <View style={[styles.flowBar, { flex: flow.in, backgroundColor: OUT_RED }]} />}
+            <View style={[styles.flowBar, styles.flowShort, { flex: -leftOver }, flow.in > 0 && styles.flowSegGapWide]}>
+              <Text style={[styles.flowSegText, { color: "#FFE4E8" }]} numberOfLines={1}>
+                {(-leftOver / scale >= 0.42 ? fullMoney : compactMoney)(-leftOver)} • short
+              </Text>
+            </View>
+          </>
+        )}
+      </Pressable>
+      {leftOver < 0 && (
+        <Text style={[styles.flowPicked, { color: OUT_RED }]}>
+          A usual week costs {fullMoney(-leftOver)} more than comes in.
+        </Text>
+      )}
+      {showCosts && (
+        <View style={styles.flowLegend}>
+          {flow.out.map((s) => (
+            <View key={s.key} style={styles.flowLegendRow}>
+              <Ionicons name={s.icon} size={13} color={OUT_RED} />
+              <Text style={styles.flowLegendText} numberOfLines={1}>
+                {s.label} <Text style={styles.flowBullet}>•</Text> {fullMoney(s.amount)}
+              </Text>
+              <Text style={styles.flowLegendPct}>{Math.round((s.amount / Math.max(1, flow.outTotal)) * 100)}%</Text>
+            </View>
+          ))}
+        </View>
+      )}
+    </View>
+  );
+}
 
 const FinancesScreen = ({ navigation }) => {
   const { state } = useGame();
@@ -223,6 +398,8 @@ const FinancesScreen = ({ navigation }) => {
                 )}
               </View>
             )}
+            {/* Money in and out in a usual week */}
+            {playerTeam && <UsualWeekCard state={state} />}
           </>
         }
       />
@@ -281,6 +458,35 @@ const styles = StyleSheet.create({
   graphNote: { fontSize: 10, fontWeight: "700", color: theme.colors.textTertiary },
   graphFoot: { flexDirection: "row", justifyContent: "space-between", paddingHorizontal: 4, marginTop: 4 },
   graphFootText: { fontSize: 10.5, fontWeight: "800", color: theme.colors.textTertiary },
+  // A usual week
+  flowEmpty: { fontSize: 12, color: theme.colors.textTertiary, paddingVertical: 14, textAlign: "center" },
+  flowHead: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 6, marginBottom: 6 },
+  flowHeadText: { fontSize: 14, fontWeight: "900" },
+  flowBullet: { fontSize: 12, fontWeight: "900", color: theme.colors.textTertiary },
+  flowBarRow: { flexDirection: "row", height: 30 },
+  flowBar: { flexDirection: "row", borderRadius: 8, overflow: "hidden" },
+  flowSeg: { minWidth: 4, justifyContent: "center", paddingHorizontal: 7 },
+  flowSegGap: { borderLeftWidth: 1.5, borderLeftColor: theme.colors.surface },
+  flowSegGapWide: { marginLeft: 4 },
+  flowSegText: { fontSize: 11, fontWeight: "900" },
+  flowLeft: {
+    minWidth: 4,
+    justifyContent: "center",
+    paddingHorizontal: 8,
+    borderRadius: 8,
+    borderWidth: 1.5,
+    borderStyle: "dashed",
+    borderColor: IN_GREEN,
+  },
+  flowShort: { minWidth: 4, justifyContent: "center", paddingHorizontal: 8, backgroundColor: "#8E1B30" },
+  flowPicked: { fontSize: 11, fontWeight: "700", color: theme.colors.textSecondary, marginTop: 6 },
+  flowLegend: { marginTop: 6, gap: 4 },
+  flowLegendRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 2 },
+  flowSwatch: { width: 8, height: 8, borderRadius: 2 },
+  flowLegendText: { flex: 1, fontSize: 12, fontWeight: "700", color: theme.colors.textSecondary },
+  flowLegendPct: { fontSize: 11, fontWeight: "800", color: theme.colors.textTertiary },
+  flowMore: { marginLeft: "auto", flexDirection: "row", alignItems: "center", gap: 3, paddingVertical: 2, paddingLeft: 8 },
+  flowMoreText: { fontSize: 11, fontWeight: "800", color: theme.colors.textTertiary },
   budgetRow: {
     flexDirection: "row",
     alignItems: "center",

@@ -16,7 +16,7 @@ import { PITCH_KIT, kitPrice } from "./pitch";
 import { BUDGETS, budgetIndex } from "./budgets";
 import { STAFF_ROLES } from "./clubSystems";
 import { getBuilder } from "./construction";
-import { generateAcademyPlayers } from "./academy";
+import { generateAcademyPlayers, academyCapacity } from "./academy";
 import { FAN_SEGMENT_KEYS } from "./groundBuilder";
 import { matchdayCapacities } from "./fans";
 
@@ -171,6 +171,7 @@ const DECK = [
     build: (s, p) => ({
       sender: s.staff?.youthCoach?.name || "The academy", type: "academy", link: { screen: "Academy" },
       subject: `Trial day: ${p.name} stood out`,
+      data: { kind: "prospect", player: { id: p.id, name: p.name, position: p.position, age: p.age, overall: p.overall, potential: p.academyPotential, talent: p.talent ?? null, skills: p.skills ?? null, workEthic: p.workEthic ?? null } },
       body: `${p.name}, ${p.age}, ${p.position}. Rated ${p.overall} now, but there's something there — the coaches think he could be ${p.academyPotential}+ by the time he's ready. Talent ${"★".repeat(p.talent || 1)}, work ethic ${"★".repeat(p.workEthic || 1)}.`,
       choices: [
         { label: "Sign him for the academy", hint: "Joins the academy (if there's room)", primary: true, effect: { academyProspect: p } },
@@ -470,11 +471,12 @@ export function applyLetterEffect(state, e = {}, pay, helpers = {}) {
   if (e.academyProspect) {
     const t = myTeam(s);
     const n = (t?.academyPlayers || []).length;
-    if (t && n < 10) {
+    const cap = academyCapacity(s.facilities?.youthAcademy?.level || 1); // 10 … 30 with the Youth Academy level
+    if (t && n < cap) {
       const p = { ...e.academyProspect, joinedSeason: s.currentSeason, seasonProgress: [] };
       s = { ...s, teams: s.teams.map((x) => (x.id === t.id ? { ...x, academyPlayers: [...(x.academyPlayers || []), p] } : x)) };
       lines.push(`${p.name} joins the academy`);
-    } else lines.push("The academy is full (10) — release someone first");
+    } else lines.push(`The academy is full (${cap}) — release someone first`);
   }
   if (e.sponsorBoost) {
     s = { ...s, calendar: { ...(s.calendar || {}), boost: Math.max(s.calendar?.boost || 0, e.sponsorBoost) } };

@@ -395,6 +395,33 @@ export function halfStars(rating) {
   return Math.max(0.5, Math.min(5, Math.round(((rating - 40) / 55) * 10) / 2));
 }
 
+/**
+ * Hiring: how a candidate compares with whoever already holds the job.
+ * `candidateStars` is the LOW end of what you can see of them (their exact
+ * stars once interviewed); `currentStars` is your current person's stars.
+ * Within half a star either way counts as "about the same".
+ */
+export function staffComparison(candidateStars, currentStars) {
+  if (!currentStars || candidateStars == null || Number.isNaN(candidateStars)) return null;
+  const diff = Math.round((candidateStars - currentStars) * 2) / 2;
+  if (diff > 0.5) return { key: "better", diff, label: "Better than current" };
+  if (diff < -0.5) return { key: "worse", diff, label: "Worse than current" };
+  return { key: "same", diff, label: "About the same as current" };
+}
+
+/**
+ * Hiring card highlight, by priority: an offer is out ("offered"), you've
+ * interviewed them or booked one ("interviewed"), or they'd fill an empty
+ * chair ("empty"). Null otherwise.
+ */
+export function candidateHighlight(c, staff = {}) {
+  if (!c) return null;
+  if (c.offer) return "offered";
+  if (c.interviewed || c.interviewing) return "interviewed";
+  if (!staff?.[c.role]) return "empty";
+  return null;
+}
+
 /** 1–5 star skill level from a 40–99 staff rating. */
 export function staffStars(rating) {
   const r = rating || 0;

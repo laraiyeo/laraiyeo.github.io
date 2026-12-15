@@ -16,9 +16,11 @@ import {
   tickConstruction, groundEffects, migrateStadium, recomputeStadium, priceStandChange, cornerCost, STAND_DEFS, STAND_KEYS,
   CORNER_KEYS, stadiumUpkeep, MAX_ROWS, quoteStand, withCosmetics, normalizeStand, buildingName, getStandType,
 } from "./groundBuilder";
-import { refreshOffers, migrateSponsor, weeklySponsorPayments, homeSponsorPayments, getSlot, getSlotFor, sponsorSlots, dealEveryWeeks } from "./sponsors";
+import { refreshOffers, migrateSponsor, weeklySponsorPayments, homeSponsorPayments, getSlot, getSlotFor, sponsorSlots, dealEveryWeeks, sponsorTrait } from "./sponsors";
+import { applyStaffDeparture } from "./dynamics";
 import { createFans, computeAttendance, weeklyFans, matchdayMoodEffects, seasonFans, fansSentiment, nextHomeMatch, ordinal, weatherFor } from "./fans";
-import { generateMarket, hireFee, severance, courseCost, canTakeCourse, renewTerms, applyStaffWeek, boostIntake, candidateFor, enrichCandidate, staffWage, acceptChance, CHARACTERS, ROLE_BUDGET, WANTS, effStars } from "./staffSystem";
+import { generateMarket, hireFee, severance, courseCost, canTakeCourse, renewTerms, applyStaffWeek, boostIntake, candidateFor, enrichCandidate, staffWage, acceptChance, CHARACTERS, ROLE_BUDGET, WANTS, effStars, renewAnswer, raiseLabel, expiredStaffDecision } from "./staffSystem";
+import { staffSnap, sponsorSnap } from "./mailReport";
 import { startContract, tickContracts, jobOn, PAYMENT_PLAN } from "./construction";
 import { defaultBudgets, budgetIndex, weeklyBudgetLines, budgetAmount, BUDGETS, YOUTH_SPEED } from "./budgets";
 import { createPitch, weeklyPitch, kitPrice, PITCH_KIT } from "./pitch";
@@ -55,8 +57,29 @@ export const clubActions = {
   SET_GROUND_PLAN: "SET_GROUND_PLAN",
   BOOK_INTERVIEW: "BOOK_INTERVIEW",
   MAKE_STAFF_OFFER: "MAKE_STAFF_OFFER",
+  STAFF_EXPIRED_DECISION: "STAFF_EXPIRED_DECISION",
   SET_STADIUM_NAME: "SET_STADIUM_NAME",
+  SAVE_SANDBOX_DESIGN: "SAVE_SANDBOX_DESIGN",
+  DELETE_SANDBOX_DESIGN: "DELETE_SANDBOX_DESIGN",
 };
+
+/**
+ * Sandbox designs: stadium + ground layouts built in the Ground's sandbox,
+ * saved under a name so they can be loaded and looked at again. They never
+ * touch the real ground. state.sandboxDesigns is absent on older saves.
+ */
+export const MAX_SANDBOX_DESIGNS = 8;
+export const sandboxDesigns = (s) => (Array.isArray(s?.sandboxDesigns) ? s.sandboxDesigns : []);
+export function saveSandboxDesign(s, p = {}) {
+  if (!p.stadium || !p.ground) return s;
+  const list = sandboxDesigns(s);
+  const i = p.id ? list.findIndex((d) => d.id === p.id) : -1;
+  if (i < 0 && list.length >= MAX_SANDBOX_DESIGNS) return s;
+  const name = String(p.name || "").trim().slice(0, 30) || (i >= 0 ? list[i].name : `Design ${list.length + 1}`);
+  const design = { id: p.id || `sbx_${Date.now().toString(36)}_${list.length}`, name, stadium: p.stadium, ground: p.ground, season: s.currentSeason || 1, week: s.currentWeek || 1, savedAt: Date.now() };
+  return { ...s, sandboxDesigns: i >= 0 ? list.map((d, j) => (j === i ? design : d)) : [design, ...list] };
+}
+export const deleteSandboxDesign = (s, id) => ({ ...s, sandboxDesigns: sandboxDesigns(s).filter((d) => d.id !== id) });
 
 // Legacy action types this module now owns
 const LEGACY = new Set(["UPGRADE_FACILITY", "UPGRADE_STAND", "HIRE_STAFF", "FIRE_STAFF", "REFRESH_STAFF_MARKET", "SIGN_SPONSOR", "REFRESH_SPONSOR_OFFERS"]);
@@ -259,7 +282,7 @@ function signOffer(s, offer, auto = false) {
   let next = { ...s, sponsors: [...(s.sponsors || []), deal], sponsorOffers: (s.sponsorOffers || []).filter((o) => o.slot !== offer.slot) };
   const terms = upfront ? `${formatMoney(offer.upfrontTotal)} up front` : `${formatMoney(offer.amount)} ${slot.pay === "weekly" ? "every week" : "every home match (more if the crowd grows)"}`;
   const who = auto ? `${s.staff?.commercialManager?.name || "The commercial manager"} has done the legwork: ` : "";
-  next = addMail(next, mail(next, `mail_sponsor_${offer.slot}`, `${offer.name} signs as ${slot.name}`, `${who}${offer.name} will pay ${terms} for ${offer.seasons} season${offer.seasons > 1 ? "s" : ""}.${offer.signingBonus ? ` Signing bonus: ${formatMoney(offer.signingBonus)}.` : ""}`, "sponsor", { link: { screen: "Sponsors" } }));
+  next = addMail(next, mail(next, `mail_sponsor_${offer.slot}`, `${offer.name} signs as ${slot.name}`, `${who}${offer.name} will pay ${terms} for ${offer.seasons} season${offer.seasons > 1 ? "s" : ""}.${offer.signingBonus ? ` Signing bonus: ${formatMoney(offer.signingBonus)}.` : ""}${sponsorTrait(offer) ? `\n\n${sponsorTrait(offer).label}: ${sponsorTrait(offer).tone > 0 ? "the fans will warm to the club a little every week while the deal runs." : "the fans will grumble about it every week while the deal runs."}` : ""}`, "sponsor", { link: { screen: "Sponsors" }, data: { kind: "sponsorSigned", auto, by: auto ? s.staff?.commercialManager?.name || null : null, sponsors: [sponsorSnap(deal, slot.name)] } }));
   if (upfront) next = pay(next, offer.upfrontTotal, "sponsor", `${offer.name} (${slot.name}): ${offer.seasons} season${offer.seasons > 1 ? "s" : ""} paid up front`);
   if (offer.signingBonus) next = pay(next, offer.signingBonus, "sponsor", `${offer.name} signing bonus (${slot.name})`);
   return next;
@@ -285,6 +308,8 @@ function hire(s, candidate) {
     staffMarket: (s.staffMarket || []).filter((c) => c.id !== candidate.id),
   };
   if (prev) next = pay(next, -severance(prev), "staff", `Paid off ${prev.name} (${STAFF_ROLES[prev.role]?.name})`);
+  // Key staff (long-serving or highly rated) going upsets fans and players
+  if (prev) next = applyStaffDeparture(next, prev, candidate.role, { how: "replaced", replacement: candidate });
   return pay(next, -fee, "staff", `Hired ${candidate.name} as ${STAFF_ROLES[candidate.role].name} (${staffStars(candidate.rating)}★)`);
 }
 
@@ -298,6 +323,7 @@ function fire(s, role) {
     next = { ...next, staffReputation: (next.staffReputation || 0) + 1 };
     next = addMail(next, mail(next, "mail_staff_promise", `You promised ${m.name} time to build`, `${m.name} was promised time to build and has been let go before the contract was up. Word gets round: candidates will be warier of your promises.`, "staff"));
   }
+  next = applyStaffDeparture(next, m, role, { how: "released" });
   return pay(next, -severance(m), "staff", `Released ${m.name} (${STAFF_ROLES[role]?.name || role})`);
 }
 
@@ -312,9 +338,16 @@ function course(s, role) {
   return pay({ ...s, staff: { ...s.staff, [role]: up } }, -cost, "staff", `${m.name} completed a coaching course (+${rating - m.rating} → ${rating}, ${staffStars(rating)}★)`);
 }
 
-function renew(s, role) {
+function renew(s, role, p = {}) {
   const m = s.staff?.[role];
   if (!m) return s;
+  // A pay rise the manager picked (staffSystem.renewAnswer): they may say no
+  if (p.raise != null) {
+    const r = renewAnswer(s, m, p.raise, p.years);
+    if (r.ok && budgetOf(s) < r.offer.fee) return s;
+    const next = { ...s, staff: { ...s.staff, [role]: r.member } };
+    return r.ok ? pay(next, -r.offer.fee, "staff", `${m.name} signed a new ${r.offer.contract}-year deal (${raiseLabel(r.offer.raise)} pay)`) : next;
+  }
   const t = renewTerms(m);
   if (budgetOf(s) < t.fee) return s;
   return pay({ ...s, staff: { ...s.staff, [role]: { ...m, wage: t.wage, contract: t.contract } } }, -t.fee, "staff", `${m.name} signed a new ${t.contract}-year deal`);
@@ -529,11 +562,23 @@ export function clubReducer(state, action) {
     case clubActions.SET_GROUND_PLAN: return { ...s, groundPlan: p.plan || "none" };
     case clubActions.BOOK_INTERVIEW: return bookInterview(s, p.candidateId);
     case clubActions.MAKE_STAFF_OFFER: return makeOffer(s, p.candidateId, p.offer);
-    case clubActions.SET_STADIUM_NAME: return { ...s, stadium: { ...s.stadium, name: String(p.name || "").slice(0, 40) } };
+    case clubActions.SET_STADIUM_NAME: return { ...s, stadium: { ...s.stadium, name: String(p.name || "").trim().slice(0, 40) } };
+    case clubActions.SAVE_SANDBOX_DESIGN: return saveSandboxDesign(s, p);
+    case clubActions.DELETE_SANDBOX_DESIGN: return deleteSandboxDesign(s, p.id);
     case clubActions.SIGN_SPONSOR_OFFER: return signOffer(s, (s.sponsorOffers || []).find((o) => o.id === p.offerId) || p.offer);
     case clubActions.END_SPONSOR: return endSponsor(s, p.slot);
     case clubActions.STAFF_COURSE: return course(s, p.role);
-    case clubActions.STAFF_RENEW: return renew(s, p.role);
+    case clubActions.STAFF_RENEW: return renew(s, p.role, p);
+    case clubActions.STAFF_EXPIRED_DECISION: {
+      const next = expiredStaffDecision(s, p, pay);
+      // Choosing not to renew key staff (from the "contracts ended" mail)
+      // costs fan mood / squad morale just like releasing them mid-contract.
+      if (next !== s && p.decision === "release") {
+        const m = (s.mailbox || []).find((x) => x.id === p.mailId)?.data?.staff?.find((x) => String(x?.id ?? x?.name ?? "") === String(p.staffId ?? ""));
+        if (m) return applyStaffDeparture(next, m, m.role, { how: "released" });
+      }
+      return next;
+    }
     case "UPGRADE_FACILITY": return legacyUpgradeFacility(s, p.facilityKey || p.key);
     case "UPGRADE_STAND": return legacyUpgradeStand(s, p.standKey);
     case "HIRE_STAFF": return hire(s, p.candidate);
@@ -637,7 +682,7 @@ export function processHomeMatch(s, match) {
   const pendingCosts = [...(meta.pendingCosts || []), ...(att.stewarding ? [{ label: "Matchday staffing", amount: -att.stewarding, icon: "shield", color: "#FF9F0A" }] : [])];
   next = { ...next, fans, clubMeta: { ...meta, pendingLines, pendingCosts } };
   const top = [...att.reasons].filter((r) => r.key !== "regulars" && r.key !== "soldout").sort((a, b) => Math.abs(b.value) - Math.abs(a.value)).slice(0, 3);
-  return addMail(next, mail(next, `mail_gate_${match.id}`, `Matchday report: ${att.attendance.toLocaleString()} at home ${vs}`, `${att.attendance.toLocaleString()} of ${att.capacity.toLocaleString()} (${Math.round(att.fill * 100)}%)${att.turnedAway ? `, ${att.turnedAway.toLocaleString()} turned away` : ""}. ${top.map((r) => `${r.label}: ${r.value > 0 ? "+" : ""}${r.value.toLocaleString()}`).join(" · ")}. Takings ${formatMoney(gate + sponsorTotal)}.`, "fans"));
+  return addMail(next, mail(next, `mail_gate_${match.id}`, `Matchday report: ${att.attendance.toLocaleString()} at home ${vs}`, `${att.attendance.toLocaleString()} of ${att.capacity.toLocaleString()} (${Math.round(att.fill * 100)}%)${att.turnedAway ? `, ${att.turnedAway.toLocaleString()} turned away` : ""}. ${top.map((r) => `${r.label}: ${r.value > 0 ? "+" : ""}${r.value.toLocaleString()}`).join(" · ")}. Takings ${formatMoney(gate + sponsorTotal)}.`, "fans", { data: { kind: "gate", attendance: att.attendance, capacity: att.capacity, fill: att.fill, turnedAway: att.turnedAway || 0, gate: gate + side, sponsors: sponsorTotal || 0, staffing: att.stewarding || 0, reasons: top.map((r) => ({ label: r.label, value: r.value })) } }));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -894,7 +939,7 @@ function weeklyTick(prev, s0) {
     const open = sponsorSlots(s).filter((sl) => sl.auto && !taken.has(sl.id));
     const sl = open[0];
     if (sl && hash01(`auto_${s.currentSeason}_${s.currentWeek}_${sl.id}`) < 1 / every) {
-      const best = (s.sponsorOffers || []).filter((o) => o.slot === sl.id).sort((a, b) => b.totalValue - a.totalValue)[0];
+      const best = (s.sponsorOffers || []).filter((o) => o.slot === sl.id).sort((a, b) => ((sponsorTrait(a)?.tone || 0) < 0) - ((sponsorTrait(b)?.tone || 0) < 0) || b.totalValue - a.totalValue)[0];
       if (best) s = signOffer(s, best, true);
     }
   }
@@ -964,7 +1009,7 @@ function staffWeek(s0, doneWeek, ctx, rep) {
   s.staffMarket.filter((c) => c.interviewing && !c.interviewed).forEach((c) => {
     s = { ...s, staffMarket: s.staffMarket.map((x) => (x.id === c.id ? { ...x, interviewed: true, interviewing: null, leavesIn: Math.max(x.leavesIn ?? 0, 3) } : x)) };
     const sec = s.staff?.secretary?.name || "The club secretary";
-    s = addMail(s, mail(s, `mail_interview_${c.id}`, `Interview: ${c.name} (${STAFF_ROLES[c.role]?.name})`, `${sec}: ${c.name} ${c.flavour.charAt(0).toLowerCase()}${c.flavour.slice(1)} ${c.character === "Loyal" ? "Loyal: once they're in, they're in." : `${c.character}: ${CHARACTERS[c.character].desc}`}\n\nThey'd like ${c.idealContract} season${c.idealContract > 1 ? "s" : ""}, and above all: ${WANTS[c.wants].label.toLowerCase()}. Asking about ${formatMoney(c.wage)} a week. On what we saw, ${c.stars} star${c.stars === 1 ? "" : "s"}.`, "staff", { link: { screen: "Office", params: { tab: "Hiring", candidateId: c.id } } }));
+    s = addMail(s, mail(s, `mail_interview_${c.id}`, `Interview: ${c.name} (${STAFF_ROLES[c.role]?.name})`, `${sec}: ${c.name} ${c.flavour.charAt(0).toLowerCase()}${c.flavour.slice(1)} ${c.character === "Loyal" ? "Loyal: once they're in, they're in." : `${c.character}: ${CHARACTERS[c.character].desc}`}\n\nThey'd like ${c.idealContract} season${c.idealContract > 1 ? "s" : ""}, and above all: ${WANTS[c.wants].label.toLowerCase()}. Asking about ${formatMoney(c.wage)} a week. On what we saw, ${c.stars} star${c.stars === 1 ? "" : "s"}.`, "staff", { link: { screen: "Office", params: { tab: "Hiring", candidateId: c.id } }, data: { kind: "staffInterview", candidateId: c.id, candidate: staffSnap({ ...c, interviewed: true }) } }));
   });
 
   // Offers made last week get an answer
@@ -975,7 +1020,7 @@ function staffWeek(s0, doneWeek, ctx, rep) {
     if (yes && budgetOf(s) >= fee) {
       const hired = { ...c, wage, contract: c.offer.contract, promise: c.offer.promise !== "none" ? { type: c.offer.promise, budgetIdx: ROLE_BUDGET[c.role] ? budgetIndex(s, ROLE_BUDGET[c.role]) : null, season: s.currentSeason, week: s.currentWeek, weeksBelow: 0 } : null };
       s = hire(s, hired);
-      s = addMail(s, mail(s, `mail_offer_${c.id}`, `${c.name} said yes`, `${c.name} joins as ${STAFF_ROLES[c.role]?.name.toLowerCase()} on ${formatMoney(wage)} a week for ${c.offer.contract} season${c.offer.contract > 1 ? "s" : ""}.${hired.promise ? ` You promised: ${WANTS[hired.promise.type].label.toLowerCase()}. Break it and they'll remember.` : ""}`, "staff", { link: { screen: "Office", params: { tab: "Staff" } } }));
+      s = addMail(s, mail(s, `mail_offer_${c.id}`, `${c.name} said yes`, `${c.name} joins as ${STAFF_ROLES[c.role]?.name.toLowerCase()} on ${formatMoney(wage)} a week for ${c.offer.contract} season${c.offer.contract > 1 ? "s" : ""}.${hired.promise ? ` You promised: ${WANTS[hired.promise.type].label.toLowerCase()}. Break it and they'll remember.` : ""}`, "staff", { link: { screen: "Office", params: { tab: "Staff" } }, data: { kind: "staffJoined", staffId: c.id, member: staffSnap(hired) } }));
     } else {
       s = { ...s, staffMarket: s.staffMarket.filter((x) => x.id !== c.id) };
       s = addMail(s, mail(s, `mail_offer_${c.id}`, `${c.name} said no`, yes ? `${c.name} would have come, but the club couldn't cover the ${formatMoney(fee)} fee.` : `${c.name} has taken another job. One offer only: they're gone.`, "staff"));
@@ -1087,7 +1132,7 @@ function letterTick(s0, ctx) {
   const L = pick.letter;
   const id = `mail_letter_${L.deckId}_${s.currentSeason}_${s.currentWeek}`;
   if ((s.mailbox || []).some((m) => m.id === id)) return s;
-  return addMail(s, { id, subject: L.subject, body: L.body, sender: L.sender, type: L.type || "general", link: L.link || null, read: false, requiresReply: true, choices: L.choices, week: s.currentWeek, season: s.currentSeason, timestamp: Date.now() + 1 });
+  return addMail(s, { id, subject: L.subject, body: L.body, sender: L.sender, type: L.type || "general", link: L.link || null, ...(L.data ? { data: L.data } : {}), read: false, requiresReply: true, choices: L.choices, week: s.currentWeek, season: s.currentSeason, timestamp: Date.now() + 1 });
 }
 
 function seasonTick(prev, s0) {
@@ -1107,7 +1152,7 @@ function seasonTick(prev, s0) {
   const expired = [];
   const sponsors = (s.sponsors || []).map((x) => ({ ...x, seasonsLeft: (x.seasonsLeft ?? x.seasons ?? 1) - 1 })).filter((x) => (x.seasonsLeft > 0 ? true : (expired.push(x), false)));
   s = { ...s, sponsors };
-  if (expired.length) s = addMail(s, mail(s, "mail_sponsor_expired", `${expired.length} sponsorship deal${expired.length > 1 ? "s" : ""} expired`, `${expired.map((x) => `${x.name} (${getSlot(x.slot)?.name})`).join(", ")} ended. New offers are waiting in Sponsors.`, "sponsor"));
+  if (expired.length) s = addMail(s, mail(s, "mail_sponsor_expired", `${expired.length} sponsorship deal${expired.length > 1 ? "s" : ""} expired`, `${expired.map((x) => `${x.name} (${getSlot(x.slot)?.name})`).join(", ")} ended. New offers are waiting in Sponsors.`, "sponsor", { link: { screen: "Sponsors" }, data: { kind: "sponsorExpired", sponsors: expired.map((x) => sponsorSnap(x, getSlotFor(s, x.slot)?.name || getSlot(x.slot)?.name)) } }));
   s = { ...s, sponsorOffers: refreshOffers(s) };
 
   // Staff contracts
@@ -1115,11 +1160,11 @@ function seasonTick(prev, s0) {
   const staff = {};
   Object.entries(s.staff || {}).forEach(([role, m]) => {
     const contract = (m.contract || 1) - 1;
-    if (contract <= 0) left.push(m);
+    if (contract <= 0) left.push({ ...m, role: m.role || role });
     else staff[role] = { ...m, contract };
   });
   s = { ...s, staff };
-  if (left.length) s = addMail(s, mail(s, "mail_staff_left", `${left.length} staff contract${left.length > 1 ? "s" : ""} ended`, `${left.map((m) => `${m.name} (${STAFF_ROLES[m.role]?.name})`).join(", ")} left the club. Renew contracts in the Staff screen before the summer to keep people.`, "staff"));
+  if (left.length) s = addMail(s, mail(s, "mail_staff_left", `${left.length} staff contract${left.length > 1 ? "s" : ""} ended`, `${left.map((m) => `${m.name} (${STAFF_ROLES[m.role]?.name})`).join(", ")} reached the end of their contract${left.length > 1 ? "s" : ""}. Renew from this mail (or let them go).`, "staff", { data: { kind: "staffExpired", staff: left, decisions: {} } }));
 
   // Youth coach lifts the new intake
   const yc = staffStars(prev.staff?.youthCoach?.rating || 0);

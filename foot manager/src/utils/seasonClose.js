@@ -5,6 +5,38 @@
  */
 import { evaluateAllObjectives, leagueWealth, formatBonus } from "./objectives";
 import { applySeasonAwards, AWARD_DEFS } from "./awards";
+import { awardsData, objectivesData } from "./mailReport";
+import { simulateLeagueTo } from "./world";
+import { worldTablesSnapshot } from "./careerStats";
+
+/** Seasons of world tables kept for the careers of players signed from other leagues. */
+const WORLD_TABLE_SEASONS = 6;
+
+/**
+ * Archive the final table of every simulated world league (by club), so a
+ * player signed later from one of those clubs gets his real past seasons
+ * there (careerStats.worldCareerLines). Kept for the last few seasons.
+ */
+export function archiveWorldTables(state) {
+  const world = state?.world;
+  if (!world?.leagues) return state;
+  const season = state.currentSeason;
+  try {
+    const leagues = {};
+    for (const [key, lg] of Object.entries(world.leagues)) {
+      leagues[key] = key === world.userLeague ? lg : simulateLeagueTo(lg, world.teams, Infinity, world.season);
+    }
+    const snap = worldTablesSnapshot({ ...world, leagues });
+    const kept = Object.entries(state.worldTables || {})
+      .filter(([s]) => Number(s) !== Number(season))
+      .sort((a, b) => Number(b[0]) - Number(a[0]))
+      .slice(0, WORLD_TABLE_SEASONS - 1);
+    return { ...state, worldTables: Object.fromEntries([...kept, [String(season), snap]]) };
+  } catch (e) {
+    console.warn("World table archive failed:", e);
+    return state;
+  }
+}
 
 const ORD = ["1st", "2nd", "3rd", "4th", "5th"];
 
@@ -45,12 +77,29 @@ export function closeSeason(state) {
       subject: `Season ${season} Objectives: ${evaluated.filter((o) => o.progress.achieved).length}/${evaluated.length} met`,
       body: `${lines.join("\n")}\n\nTotal bonus: ${formatBonus(paid)}.${trustDelta > 0 ? " The board are delighted." : trustDelta < 0 ? " The board are disappointed you missed the main objective." : ""}`,
       type: "objective",
+      data: objectivesData(season, evaluated, paid),
     });
   }
 
   // ── Awards gala ──
   const gala = applySeasonAwards(state, wealth);
-  let s = gala.state;
+  // Remember the club each award was won at, so the honours list can show it
+  // after the player moves on
+  let s = {
+    ...gala.state,
+    teams: (gala.state.teams || []).map((t) =>
+      (t.players || []).some((p) => (p.awards || []).some((a) => a.season === season && a.teamId == null))
+        ? {
+            ...t,
+            players: t.players.map((p) =>
+              (p.awards || []).some((a) => a.season === season && a.teamId == null)
+                ? { ...p, awards: p.awards.map((a) => (a.season === season && a.teamId == null ? { ...a, teamId: t.id } : a)) }
+                : p,
+            ),
+          }
+        : t,
+    ),
+  };
   budgetDelta += gala.bonus;
   if (gala.bonus > 0) {
     finances.push({
@@ -73,8 +122,10 @@ export function closeSeason(state) {
     subject: `Season ${season} Awards${gala.lines.some((l) => l.rank === 1) ? " — your players won!" : ""}`,
     body: `${winners.join("\n")}${mine.length ? `\n\nYour nominees:\n${mine.join("\n")}\nTotal: ${formatBonus(gala.bonus)}` : "\n\nNone of your players made the top five this year."}`,
     type: "award",
+    data: awardsData(gala.record, gala.lines, gala.bonus, state.playerTeam),
   });
 
+  s = archiveWorldTables(s);
   s = {
     ...s,
     teams: s.teams.map((t) => (t.id === state.playerTeam ? { ...t, budget: t.budget + budgetDelta } : t)),

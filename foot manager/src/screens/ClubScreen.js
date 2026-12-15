@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, useWindowDimensions } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -65,13 +65,18 @@ export default function ClubScreen({ navigation }) {
   const slots = sponsorSlots(state).length;
   const mood = state.fans ? moodLabel(overallMood(state.fans)) : null;
   const helpers = state.calendar ? helperMood(state) : null;
-  let meter = null;
-  try {
-    meter = promotionMeter(state);
-  } catch (e) {
-    meter = null;
-  }
-  const teamColors = [team?.teamColor || "#C8102E", team?.teamAwayColor || "#FFFFFF"];
+  // Only recomputed when something it reads changes (coming back to the tab re-renders this screen)
+  const meter = useMemo(() => {
+    try {
+      return promotionMeter(state);
+    } catch (e) {
+      return null;
+    }
+  }, [state.stadium, state.ground, state.league, state.contracts, state.grading, state.currentSeason, state.currentWeek, state.world, state.selectedLeague, state.playerTeam]);
+  // Stable props so the (memoised) ground preview skips re-rendering unless the ground itself changed
+  const teamColors = useMemo(() => [team?.teamColor || "#C8102E", team?.teamAwayColor || "#FFFFFF"], [team?.teamColor, team?.teamAwayColor]);
+  const lux = getFloodlightOption(state.stadium?.floodlights).lux;
+  const mapW = Math.min(winW, 820) - 28;
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 24 }} testID="club-screen">
@@ -95,9 +100,9 @@ export default function ClubScreen({ navigation }) {
               teamColor={team?.teamColor}
               teamColors={teamColors}
               pitchCondition={state.pitch?.condition}
-              lux={getFloodlightOption(state.stadium?.floodlights).lux}
+              lux={lux}
               height={Math.round(Math.min(winW, 820) * 0.55)}
-              width={Math.min(winW, 820) - 28}
+              width={mapW}
               interactive={false}
               initialZoom={1.25}
             />

@@ -1,6 +1,6 @@
 /**
  * Charts.js — the small SVG line charts used around the club: the season
- * position tracker, recent form and the weekly club-funds graph.
+ * position tracker, the season's win percentage and the weekly club-funds graph.
  *
  * Both are pure renderers over an array of { label, value } points, so the
  * screens only have to build the data.
@@ -21,6 +21,32 @@ const PAD = CHART_PAD;
 
 /** Dot radius for a series of n points. */
 export const dotRadius = (n) => (n > 24 ? 2 : 3);
+
+/**
+ * Win percentage after each match, in the order played: the share of all
+ * games so far that were won (0–100). Only the club's played games in
+ * `matches` count; ties on week keep their given order. Each point carries
+ * the result too.
+ *
+ * @returns [{ label: "W12", value: 50, result: "W"|"D"|"L", won, played }]
+ */
+export function winRateSeries(matches, teamId) {
+  const mine = (matches || [])
+    .map((m, i) => ({ m, i }))
+    .filter(({ m }) => m && m.played && (m.homeTeam === teamId || m.awayTeam === teamId))
+    .sort((a, b) => (Number(a.m.week) || 0) - (Number(b.m.week) || 0) || a.i - b.i);
+  let won = 0;
+  return mine.map(({ m }, k) => {
+    const home = m.homeTeam === teamId;
+    const my = Number(home ? m.homeScore : m.awayScore) || 0;
+    const th = Number(home ? m.awayScore : m.homeScore) || 0;
+    // A cup tie settled on penalties stays a draw, as the record books have it
+    const result = my > th ? "W" : my < th ? "L" : "D";
+    if (result === "W") won++;
+    const played = k + 1;
+    return { label: `W${m.week}`, value: Math.round((won / played) * 1000) / 10, result, won, played };
+  });
+}
 
 /**
  * Pure geometry for a line chart, kept separate so it can be checked in Node.
@@ -68,6 +94,9 @@ export function lineChartGeometry(points, { width, height, min = 0, max = 20 }) 
  * @param min/max y-axis bounds (max may be inverted for "lower is better")
  * @param format  value → axis label
  * @param ticks   y values to draw gridlines at
+ * @param valueFormat  optional value → label drawn above the dots that carry
+ *                an x label (so they never crowd; the last point always has one)
+ * A point may carry its own `color` for its dot (e.g. by match result).
  */
 export function LineChart({
   points,
@@ -78,6 +107,7 @@ export function LineChart({
   ticks = [1, 5, 10, 15, 20],
   color = theme.colors.accent,
   format = (v) => `${Math.round(v)}`,
+  valueFormat = null,
   testID,
   emptyLabel = "Not enough data yet",
 }) {
@@ -135,8 +165,27 @@ export function LineChart({
         <Path d={geo.fillD} fill={`url(#${gradientId})`} />
         <Path d={geo.pathD} fill="none" stroke={color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
         {geo.xy.map((p, i) => (
-          <Circle key={i} cx={p.x} cy={p.y} r={r} fill={color} />
+          <Circle key={i} cx={p.x} cy={p.y} r={r} fill={points[i].color || color} />
         ))}
+        {valueFormat &&
+          geo.xy.map((p, i) => {
+            if (!showLabel(i)) return null;
+            // Above the dot, or below it when the dot hugs the top of the plot
+            const y = p.y - 7 < geo.plot.top - 12 ? p.y + 13 : p.y - 7;
+            return (
+              <SvgText
+                key={`v${i}`}
+                x={p.x}
+                y={y}
+                fontSize="9"
+                fontWeight="bold"
+                fill={theme.colors.textSecondary}
+                textAnchor={n > 1 && i === n - 1 ? "end" : n > 1 && i === 0 ? "start" : "middle"}
+              >
+                {valueFormat(points[i].value)}
+              </SvgText>
+            );
+          })}
         {points.map((p, i) =>
           showLabel(i) ? (
             <SvgText

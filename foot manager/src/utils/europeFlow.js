@@ -24,6 +24,7 @@
 import { EURO_KO, leagueAt, leaguePhaseRounds, playMatchday, playLeg, nextStage, euroTable } from "./competitions";
 import { pay } from "./clubReducer";
 import { getSeasonLength } from "./weekFlow";
+import { teamSnap } from "./mailReport";
 
 /** Prize money per competition (participation, per result, per round reached, winners). */
 export const EURO_PRIZES = {
@@ -57,7 +58,14 @@ export function euroWeeks(state, comp) {
   return { md, ko };
 }
 
-const mail = (s, id, subject, body) => ({ id, subject, body, type: "cup", read: false, week: s.currentWeek, season: s.currentSeason, timestamp: Date.now() });
+const mail = (s, id, subject, body, data) => ({ id, subject, body, type: "cup", read: false, week: s.currentWeek, season: s.currentSeason, timestamp: Date.now(), ...(data ? { data } : {}) });
+// Club snapshot for a mail payload (European opponents live in world.teams)
+const euroSnap = (s, id) => {
+  const t = (s.teams || []).find((x) => String(x.id) === String(id)) || (s.euroTeams || []).find((x) => String(x.id) === String(id));
+  if (t) return teamSnap(t);
+  const w = s.world?.teams?.[String(id)];
+  return { id, name: w?.name || nameOf(s, id), color: w?.color || "", logo: w?.logo || "" };
+};
 const addMail = (s, m) => ({ ...s, mailbox: [m, ...(s.mailbox || [])].slice(0, 200) });
 
 function withComp(s, comp) {
@@ -121,6 +129,15 @@ function setup(s, comp) {
       `${comp.full}: league phase draw`,
       `We're in the ${comp.full}! The participation fee of ${money(P.entry)} has been paid.\n\n${lines.join("\n")}\n\n` +
         `Top 8 go straight to the Round of 16, 9th–24th into the knockout play-offs. Each win is worth ${money(P.win)}, each draw ${money(P.draw)}.`,
+      {
+        kind: "fixtureList",
+        comp: comp.full,
+        title: "LEAGUE PHASE FIXTURES",
+        rows: fixtures.map((m) => {
+          const home = m.homeTeam === s.playerTeam;
+          return { label: `MD${m.euroLeg + 1}`, week: m.week, home, opp: euroSnap(s, home ? m.awayTeam : m.homeTeam) };
+        }),
+      },
     ),
   );
 }
@@ -164,6 +181,15 @@ function feed(s0) {
         `${c.full}: league phase ${out ? "— eliminated" : "complete"}`,
         `We finished ${ORD(pos)} of 36 (W${row.w} D${row.d} L${row.l}, ${row.pts} pts) and go ${verdict}.` +
           (out ? "" : ` Leaders: ${table.slice(0, 3).map((r) => nameOf(s, r.id)).join(", ")}.`),
+        {
+          kind: "euroTable",
+          comp: c.full,
+          position: pos,
+          verdict,
+          rows: table
+            .map((r, i) => ({ pos: i + 1, team: euroSnap(s, r.id), w: r.w, d: r.d, l: r.l, pts: r.pts, mine: r.id === me }))
+            .filter((r) => r.pos <= 5 || Math.abs(r.pos - pos) <= 2 || r.pos === 8 || r.pos === 9 || r.pos === 24 || r.pos === 25),
+        },
       ),
     );
   }
@@ -196,6 +222,12 @@ function feed(s0) {
             final
               ? `We're in the ${c.full} final! ${nameOf(s, opp)} await in week ${wk[0]}. Reaching it earned ${money(P.rounds[si])}; winning adds ${money(P.winner)}.`
               : `${c.ko[si].name}: ${nameOf(s, opp)}. 1st leg ${t.b === me ? "at home" : "away"} in week ${wk[0]}, 2nd leg ${t.a === me ? "at home" : "away"} in week ${wk[1]}. Prize for reaching this round: ${money(P.rounds[si])}.`,
+            {
+              kind: "fixtureList",
+              comp: c.full,
+              title: c.ko[si].name.toUpperCase(),
+              rows: legs.map((m) => ({ label: final ? "Final" : m.euroLeg === 0 ? "1st leg" : "2nd leg", week: m.week, home: String(m.homeTeam) === me, opp: euroSnap(s, opp) })),
+            },
           ),
         );
       }
@@ -241,13 +273,13 @@ function feed(s0) {
           teams: s.teams.map((x) => (x.id === s.playerTeam ? { ...x, trophies: [...(x.trophies || []), { season, name: c.full }] } : x)),
         };
         eu = { ...eu, done: true, won: true };
-        s = addMail(s, mail(s, `mail_euro_${season}_won`, `${c.full} winners!`, `We beat ${nameOf(s, opp)} ${score} in the final. Winners' bonus: ${money(P.winner)}.`));
+        s = addMail(s, mail(s, `mail_euro_${season}_won`, `${c.full} winners!`, `We beat ${nameOf(s, opp)} ${score} in the final. Winners' bonus: ${money(P.winner)}.`, { kind: "cupResult", cup: c.full, round: stage.name, won: true, final: true, score, opp: euroSnap(s, opp) }));
       } else if (won) {
-        s = addMail(s, mail(s, `mail_euro_${season}_through${si}`, `${c.full}: through!`, `We knocked out ${nameOf(s, opp)} ${score} in the ${stage.name}. The ${EURO_KO[si + 1].name} draw is next.`));
+        s = addMail(s, mail(s, `mail_euro_${season}_through${si}`, `${c.full}: through!`, `We knocked out ${nameOf(s, opp)} ${score} in the ${stage.name}. The ${EURO_KO[si + 1].name} draw is next.`, { kind: "cupResult", cup: c.full, round: stage.name, won: true, score, opp: euroSnap(s, opp) }));
       } else {
         eu = { ...eu, out: true, done: true };
         c = { ...c, userOut: true };
-        s = addMail(s, mail(s, `mail_euro_${season}_out${si}`, `${c.full}: knocked out`, `${nameOf(s, opp)} beat us ${aggOpp}-${aggMe}${pens} in the ${stage.name}. Our European run is over.`));
+        s = addMail(s, mail(s, `mail_euro_${season}_out${si}`, `${c.full}: knocked out`, `${nameOf(s, opp)} beat us ${aggOpp}-${aggMe}${pens} in the ${stage.name}. Our European run is over.`, { kind: "cupResult", cup: c.full, round: stage.name, won: false, score: `${aggMe}-${aggOpp}${pens}`, opp: euroSnap(s, opp) }));
       }
     }
   }
@@ -255,10 +287,27 @@ function feed(s0) {
 }
 
 /** Put this week's European opponents into state.teams; send the others back to state.euroTeams. */
+/**
+ * The manager's cup matches whose opponent may need a guest squad: European
+ * fixtures and domestic cup ties against clubs from other divisions.
+ */
+const guestMatch = (s, m) => {
+  if (m.season !== s.currentSeason || !(m.isEuro || m.isCup)) return false;
+  const me = String(s.playerTeam);
+  return String(m.homeTeam) === me || String(m.awayTeam) === me;
+};
+
+/** League (division) a world club plays in, for its guest squad's meta. */
+function clubTier(s, id) {
+  const leagues = s.world?.leagues || {};
+  const key = Object.keys(leagues).find((k) => (leagues[k].teams || []).some((x) => String(x) === String(id)));
+  return key ? { key, name: s.world.meta?.[key]?.name || "League" } : null;
+}
+
 function syncGuests(s, buildTeam) {
   const me = String(s.playerTeam);
   const opp = (m) => (String(m.homeTeam) === me ? String(m.awayTeam) : String(m.homeTeam));
-  const open = (s.matches || []).filter((m) => m.isEuro && !m.played && m.season === s.currentSeason);
+  const open = (s.matches || []).filter((m) => !m.played && guestMatch(s, m));
   const need = new Set(open.filter((m) => m.week === s.currentWeek).map(opp));
   const future = new Set(open.map(opp));
   let teams = s.teams;
@@ -266,7 +315,7 @@ function syncGuests(s, buildTeam) {
   let changed = false;
   // Opponents already met this season stay in the store too, so results,
   // reports and form guides can still show who the club played.
-  const met = new Set((s.matches || []).filter((m) => m.isEuro && m.played && m.season === s.currentSeason).map(opp));
+  const met = new Set((s.matches || []).filter((m) => m.played && guestMatch(s, m)).map(opp));
   for (const g of teams.filter((t) => t.guest)) {
     if (need.has(String(g.id))) continue;
     teams = teams.filter((t) => t !== g);
@@ -277,7 +326,10 @@ function syncGuests(s, buildTeam) {
     if (teams.some((t) => String(t.id) === id)) continue;
     let g = store.find((x) => String(x.id) === id);
     const c = s.world?.teams?.[id];
-    if (!g && c && buildTeam) g = { ...buildTeam(c, [], s.realNames !== false, { key: "EURO", name: s.world.europe?.comps?.[s.euro?.key]?.full || "Europe" }), generatedSquad: true };
+    if (!g && c && buildTeam) {
+      const meta = c.euroFill ? null : clubTier(s, id);
+      g = { ...buildTeam(c, [], s.realNames !== false, meta || { key: "EURO", name: s.world.europe?.comps?.[s.euro?.key]?.full || "Europe" }), generatedSquad: true };
+    }
     if (!g) continue;
     teams = [...teams, { ...g, guest: true }];
     store = store.filter((x) => String(x.id) !== id);
@@ -290,27 +342,35 @@ function syncGuests(s, buildTeam) {
 
 export function progressEurope(state, { buildTeam } = {}) {
   const world = state?.world;
-  if (!world?.europe?.comps || !state.playerTeam || world.europe.season !== state.currentSeason) return state;
+  if (!world || !state.playerTeam) return state;
   let s = state;
-  if (s.euro?.season !== s.currentSeason) {
-    const comp = Object.values(world.europe.comps).find((c) => c.order.includes(String(s.playerTeam)));
-    if (!comp) return (s.teams || []).some((t) => t.guest) ? syncGuests(s, buildTeam) : s;
-    s = setup(s, comp);
-  } else if (!s.euro.skipped && !s.euro.done) {
-    s = feed(s);
+  if (world.europe?.comps && world.europe.season === state.currentSeason) {
+    if (s.euro?.season !== s.currentSeason) {
+      const comp = Object.values(world.europe.comps).find((c) => c.order.includes(String(s.playerTeam)));
+      if (comp) s = setup(s, comp);
+    } else if (!s.euro.skipped && !s.euro.done) {
+      s = feed(s);
+    }
   }
+  // Guest squads: European opponents and domestic cup opponents from other divisions
   return syncGuests(s, buildTeam);
 }
+
+const triedIds = (state) =>
+  new Set([
+    ...(state.euro?.season === state.currentSeason ? state.euro.squadsTried || [] : []),
+    ...(state.guestSquadsTried?.season === state.currentSeason ? state.guestSquadsTried.ids || [] : []),
+  ]);
 
 // ── Database squads for upcoming opponents ──────────────────────────────────
 /** Database club ids of upcoming European opponents still on generated squads. */
 export function euroSquadsNeeded(state) {
-  if (!state?.euro || state.euro.season !== state.currentSeason || !state.world) return [];
+  if (!state?.world || !state.playerTeam) return [];
   const me = String(state.playerTeam);
-  const tried = new Set(state.euro.squadsTried || []);
+  const tried = triedIds(state);
   const ids = new Set(
     (state.matches || [])
-      .filter((m) => m.isEuro && !m.played && m.season === state.currentSeason)
+      .filter((m) => !m.played && guestMatch(state, m))
       .map((m) => (String(m.homeTeam) === me ? String(m.awayTeam) : String(m.homeTeam))),
   );
   const out = [];
@@ -327,7 +387,7 @@ export function euroSquadsNeeded(state) {
 
 /** Reducer helper for SET_EURO_SQUADS: build the opponents' squads from database rows. */
 export function applyEuroSquads(state, { ids = [], rows = [] } = {}, buildTeam) {
-  if (!state?.euro || !buildTeam) return state;
+  if (!state?.world || !buildTeam) return state;
   let teams = state.teams;
   let store = state.euroTeams || [];
   for (const id of ids) {
@@ -335,10 +395,17 @@ export function applyEuroSquads(state, { ids = [], rows = [] } = {}, buildTeam) 
     if (!c) continue;
     const mine = rows.filter((r) => String(r.team_id) === String(c.dbId));
     if (!mine.length) continue;
-    const built = buildTeam({ ...c, id }, mine.map((r) => ({ ...r, team_id: id })), state.realNames !== false, { key: "EURO", name: "Europe" });
+    const built = buildTeam({ ...c, id }, mine.map((r) => ({ ...r, team_id: id })), state.realNames !== false, (!c.euroFill && clubTier(state, id)) || { key: "EURO", name: "Europe" });
     const live = teams.find((t) => t.guest && String(t.id) === id);
     if (live) teams = teams.map((t) => (t === live ? { ...built, guest: true } : t));
     else store = [...store.filter((t) => String(t.id) !== id), built];
   }
-  return { ...state, teams, euroTeams: store, euro: { ...state.euro, squadsTried: [...new Set([...(state.euro.squadsTried || []), ...ids])] } };
+  const tried = [...new Set([...triedIds(state), ...ids])];
+  return {
+    ...state,
+    teams,
+    euroTeams: store,
+    guestSquadsTried: { season: state.currentSeason, ids: tried },
+    ...(state.euro ? { euro: { ...state.euro, squadsTried: [...new Set([...(state.euro.squadsTried || []), ...ids])] } } : {}),
+  };
 }

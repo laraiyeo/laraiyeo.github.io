@@ -158,6 +158,9 @@ function step(s, fn, label) {
     ended = r.ended;
     weeks++;
     const added = s.finances.filter((f) => !ids.has(f.id));
+    // Weekly kit deals can be paid all up front, or a sponsor can miss a week
+    // (the tick runs as the new week): only expect the line when something is due.
+    const kitDue = SP.weeklySponsorPayments(s).some((x) => x.amount > 0);
     const homeMatch = s.matches.some((m) => m.week === wk && m.played && m.homeTeam === s.playerTeam);
     const homeSponsor = added.filter((f) => f.type === "sponsor" && f.matchId != null);
     const kitPay = added.filter((f) => f.type === "sponsor" && /Shirt & kit/.test(f.description));
@@ -167,7 +170,7 @@ function step(s, fn, label) {
     const matchdayEntries = added.filter((f) => f.type === "matchday").length;
     if (homeMatch) { homeWeeks++; if (homeSponsor.length >= homePlayed && matchdayEntries >= homePlayed) homePayOk++; else homePayBad++; }
     else { awayWeeks++; if (homeSponsor.length || matchdayEntries) homePayBad++; }
-    if (!ended) { if (kitPay.length === 1) weeklyPayWeeks++; }
+    if (!ended) { if (kitDue ? kitPay.length === 1 : kitPay.length === 0) weeklyPayWeeks++; }
     if (!tgDone && s.facilities.trainingGround.level === 2) tgDone = true;
     const nan = scanNaN(club(s));
     if (nan.length) { ok(false, `NaN in week ${wk}: ${nan.join(",")}`); break; }

@@ -19,6 +19,15 @@
 import { getFormationSlots, autoPickXI, positionRating } from "../utils/formations";
 import { getBadgeMatchBonus } from "../utils/badgeSystem";
 import { teamTactics, tacticEffects, aiAdjust, aiInitialTactics, MENTALITY_BY_ID } from "../utils/tactics";
+import {
+  FITNESS_FLOOR,
+  perMinuteDrain,
+  mentalityDrain,
+  intensityDrain,
+  fatiguePenalty,
+  injuryRiskMult,
+} from "../utils/fitness";
+import { runMatchPlan, sanitizeRules } from "../utils/matchPlan";
 
 // ── RNG ──────────────────────────────────────────────────────────────────────
 export function makeRng(seed) {
@@ -80,7 +89,10 @@ export function getMatchLineup(team) {
       }
     });
   } else {
-    entries = autoPickXI(available, formation);
+    // Auto-pick rests exhausted players when the squad has cover for them
+    const fresh = available.filter((p) => (p.fitness ?? 100) >= 62);
+    const pool = fresh.length >= 14 && fresh.some((p) => p.position === "GK") ? fresh : available;
+    entries = autoPickXI(pool, formation);
     entries.forEach((e) => e.player && used.add(e.player.id));
   }
   // Fill any gaps with the best remaining player for that role
@@ -161,8 +173,11 @@ export function createLiveMatch({
   const mkSide = (team, key) => {
     const { starters, bench, formation } = getMatchLineup(team);
     const fitness = {};
+    // Players start at the condition they carried into the match (fitness.js)
+    const fatigueLoad = {};
     [...starters, ...bench].forEach((p) => {
-      fitness[p.id] = clamp(p.fitness ?? 100, 30, 100);
+      fitness[p.id] = clamp(p.fitness ?? 100, FITNESS_FLOOR, 100);
+      fatigueLoad[p.id] = p.fatigue || 0;
     });
     return {
       key,
@@ -185,6 +200,7 @@ export function createLiveMatch({
       sentOff: [],
       yellows: {},
       fitness,
+      fatigueLoad,
       injured: [],
       captain: team.captain,
       penaltyTaker: team.penaltyTaker,
@@ -192,7 +208,14 @@ export function createLiveMatch({
       freeKickTaker: team.freeKickTaker,
       strengthBoost: boosts[key]?.strength || 0,
       injuryMult: boosts[key]?.injuryMult ?? 1,
+      // Fitness coach etc.: < 1 means the legs last longer
+      drainMult: boosts[key]?.drainMult ?? 1,
       lineupIds: starters.map((p) => p.id),
+      // The manager's conditional instructions (Tactics → Conditions)
+      matchPlan:
+        team.id === playerTeamId
+          ? { rules: sanitizeRules(team.matchTriggers), presets: team.customPresets || [], familiarity: team.tacticFamiliarity || {}, state: {} }
+          : null,
     };
   };
 
@@ -245,7 +268,7 @@ export function sideQuality(m, side) {
   let total = 0;
   for (const p of s.onPitch) {
     const fit = s.fitness[p.id] ?? 100;
-    const fatigue = Math.max(0, 85 - fit) * 0.09;
+    const fatigue = fatiguePenalty(fit);
     // Morale: a happy dressing room plays above itself, an unhappy one below
     const moraleEffect = clamp(((p.morale ?? 75) - 75) * 0.045, -2, 1.2);
     total += (p.overall || 60) - fatigue + getBadgeMatchBonus(p) + moraleEffect;
@@ -355,6 +378,16 @@ function outfield(m, side) {
   return m[side].onPitch.filter((p) => p.position !== "GK");
 }
 
+/** Average injury-risk multiplier of a side's outfielders (fitness + jadedness). */
+export function sideInjuryRisk(m, side) {
+  const s = m[side];
+  const pool = s.onPitch.filter((p) => p.position !== "GK");
+  if (!pool.length) return 1;
+  let t = 0;
+  for (const p of pool) t += injuryRiskMult(s.fitness[p.id], s.fatigueLoad?.[p.id]);
+  return t / pool.length;
+}
+
 function preferredTaker(m, side, key, fallbackFn) {
   const s = m[side];
   const id = s[key];
@@ -380,7 +413,7 @@ export function makeSubstitution(m, side, outId, inId, reason = "tactical") {
   s.used.push(outP);
   s.subsUsed++;
   if (s.fitness[inP.id] == null)
-    s.fitness[inP.id] = clamp(inP.fitness ?? 100, 30, 100);
+    s.fitness[inP.id] = clamp(inP.fitness ?? 100, FITNESS_FLOOR, 100);
   pushEvent(m, side, "substitution", {
     player: inP.name,
     playerId: inP.id,
@@ -503,6 +536,33 @@ export function setTactics(m, side, patch) {
   }
 }
 
+/**
+ * Reshape a side mid-match: the players on the pitch are re-seated in their
+ * best roles for the new formation (onPitch stays in slot order, which the
+ * pitch renderer relies on). Familiarity follows the club's record with that
+ * shape. Commentary is left to the caller.
+ */
+export function changeFormation(m, side, formation) {
+  const s = m[side];
+  if (!s || !formation || s.formation === formation || m.period === "FT") return false;
+  if (!getFormationSlots(formation)?.length || !s.onPitch.length) return false;
+  const byId = Object.fromEntries(s.onPitch.map((p) => [p.id, p]));
+  const natural = s.onPitch.map((p) => ({
+    ...p,
+    position: p.naturalPosition || p.position,
+    overall: p.baseOverall ?? p.overall,
+    injured: 0,
+    suspended: 0,
+  }));
+  const entries = autoPickXI(natural, formation).filter((e) => e.player);
+  if (entries.length !== s.onPitch.length) return false;
+  s.onPitch = entries.map((e) => assignSlot(byId[e.player.id], e.slot));
+  s.formation = formation;
+  const fam = s.matchPlan?.familiarity?.[formation];
+  s.familiarity = Math.max(30, (fam ?? 45) - 1.5);
+  return true;
+}
+
 function autoSubs(m, side) {
   const s = m[side];
   if (!s.autoSub || s.subsUsed >= s.maxSubs || !s.bench.length) return;
@@ -585,15 +645,16 @@ export function stepMinute(m) {
   const firstHalfEnd = 45 + m.stoppage.first;
   const secondHalfEnd = 90 + m.stoppage.second;
 
-  // Fatigue
+  // Fatigue (fitness.js): stamina, age, mentality, pressing/tempo, intensity
+  // and the fitness coach all shape how fast legs go. All-out + gegenpress
+  // empties a side in 90 minutes; what's left is what they carry home.
   for (const side of ["home", "away"]) {
     const s = m[side];
-    const intensityMod = (s.intensity - 50) / 200;
     const eff = sideEffects(m, side);
+    const mult =
+      mentalityDrain(s.mentality) * (eff.drain ?? 1) * intensityDrain(s.intensity) * (s.drainMult ?? 1);
     for (const p of s.onPitch) {
-      const stamina = 1.25 - (p.physical || 70) / 200;
-      const drain = p.position === "GK" ? 0.05 : (0.32 + intensityMod * 0.3) * stamina * eff.drain;
-      s.fitness[p.id] = clamp((s.fitness[p.id] ?? 100) - drain, 20, 100);
+      s.fitness[p.id] = clamp((s.fitness[p.id] ?? 100) - perMinuteDrain(p, mult), FITNESS_FLOOR, 100);
     }
   }
 
@@ -631,7 +692,7 @@ export function stepMinute(m) {
     table.push([side, "corner", ((1.8 + poss[side] * 5) * eff[side].corner) / 92]);
     table.push([side, "foul_on", (10.5 * eff[os].foulsCommitted) / 92]);
     table.push([side, "offside", (1.9 * eff[os].oppOffside) / 92]);
-    table.push([side, "injury", (0.12 * m[side].injuryMult) / 92]);
+    table.push([side, "injury", (0.12 * m[side].injuryMult * sideInjuryRisk(m, side)) / 92]);
   }
   let u = rng();
   let picked = null;
@@ -655,6 +716,8 @@ export function stepMinute(m) {
   } else {
     resolveOpenPlay(m, possSide);
   }
+  // The manager's "if 1 down after 60'…" rules react to this minute's events
+  runMatchPlan(m, { say, setFormation: changeFormation });
 
   const target = (poss.home - 0.5) * 140;
   m.momentum = clamp(m.momentum * 0.82 + target * 0.18, -100, 100);
@@ -1107,7 +1170,8 @@ function resolveInjury(m, side) {
   const s = m[side];
   const pool = outfield(m, side);
   if (!pool.length) return;
-  const victim = pool[Math.floor(rng() * pool.length)];
+  // Tired, jaded legs are the ones that tear
+  const victim = weighted(rng, pool, (p) => injuryRiskMult(s.fitness[p.id], s.fatigueLoad?.[p.id]));
   if (s.injured.includes(victim.id)) return;
   s.injured.push(victim.id);
   pushEvent(m, side, "injury", { player: victim.name, playerId: victim.id });

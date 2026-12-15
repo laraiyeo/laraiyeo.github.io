@@ -16,16 +16,34 @@
  * Pure and deterministic (seeded per season), so the same world always
  * produces the same results.
  */
-import { WORLD_COUNTRIES } from "../data/worldLeagues";
+import { WORLD_COUNTRIES, fictionalCupName } from "../data/worldLeagues";
 import { seeded, simulateScore, simulatePens, seededShuffle } from "./sim";
-import { hashStr, fakeTeamName, fakeShortName } from "./fictional";
+import { hashStr, uniqueTeamName, fakeShortName } from "./fictional";
 
 // ── European trophies ────────────────────────────────────────────────────────
+// `fake`/`fakeFull`: the unlicensed names (saves without the licence code)
 export const EURO_COMPS = [
-  { key: "UCL", name: "Champions League", full: "UEFA Champions League", color: "#F5CB25", md: 8, test: /champions league/i },
-  { key: "UEL", name: "Europa League", full: "UEFA Europa League", color: "#23EBE4", md: 8, test: /europa/i },
-  { key: "UECL", name: "Conference League", full: "UEFA Conference League", color: "#B7D42A", md: 6, test: /conference/i },
+  { key: "UCL", name: "Champions League", full: "UEFA Champions League", fake: "Champions Cup", fakeFull: "European Champions Cup", color: "#F5CB25", md: 8, test: /champions league|european champions cup/i },
+  { key: "UEL", name: "Europa League", full: "UEFA Europa League", fake: "Euro Trophy", fakeFull: "European Trophy", color: "#23EBE4", md: 8, test: /europa|european trophy/i },
+  { key: "UECL", name: "Conference League", full: "UEFA Conference League", fake: "Euro Shield", fakeFull: "European Shield", color: "#B7D42A", md: 6, test: /conference|european shield/i },
 ];
+
+/** Display name of a European competition for this save (short or full). */
+export const euroCompName = (c, realNames = true, full = false) =>
+  !c ? "" : realNames === false ? (full ? c.fakeFull : c.fake) : full ? c.full : c.name;
+
+/**
+ * Replace real competition brands in a label ("UEFA Champions League (1–4)")
+ * with the unlicensed names when the save has no licence.
+ */
+export function compDisplayName(name, realNames = true) {
+  if (realNames !== false || !name) return name;
+  let out = String(name);
+  for (const c of EURO_COMPS) {
+    out = out.replace(new RegExp(c.full.replace(/ /g, "\\s+"), "gi"), c.fakeFull).replace(new RegExp(c.name, "gi"), c.fake);
+  }
+  return out.replace(/\bUEFA\b\s*/gi, "");
+}
 export const EURO_FIELD = 36;
 
 /** League places per country: [Champions League, Europa League, Conference League]. */
@@ -102,6 +120,8 @@ const shortOf = (name) => {
 function fillPool(world, dbTeams, realNames) {
   const added = {};
   const have = Object.values(world.teams || {}).filter((t) => t.euroFill);
+  // Unlicensed names stay unique across the world
+  const taken = new Set(Object.values(world.teams || {}).map((t) => t.name));
   if (have.length < 3 * EURO_FIELD && dbTeams?.length) {
     const byLeague = {};
     for (const r of dbTeams) {
@@ -116,7 +136,7 @@ function fillPool(world, dbTeams, realNames) {
           const id = String(r.team_id);
           if (world.teams?.[id]) return;
           const real = r.display_name || r.team_name;
-          const name = realNames ? real : fakeTeamName(real);
+          const name = realNames ? real : uniqueTeamName(real, r.team_color, r.team_away_color, taken);
           added[id] = {
             id,
             name,
@@ -137,8 +157,8 @@ function fillPool(world, dbTeams, realNames) {
     FALLBACK_CLUBS.forEach(([real, rating, color, nat], i) => {
       const id = `eu_${i}`;
       if (world.teams?.[id] || added[id]) return;
-      const name = realNames === false ? fakeTeamName(real) : real;
-      added[id] = { id, name, short: shortOf(name), color, away: "#FFFFFF", logo: "", rating, dbId: null, generated: true, nationality: nat, euroFill: true };
+      const name = realNames === false ? uniqueTeamName(real, color, null, taken) : real;
+      added[id] = { id, name, short: realNames === false ? fakeShortName(name, shortOf(real)) : shortOf(name), color, away: "#FFFFFF", logo: "", rating, dbId: null, generated: true, nationality: nat, euroFill: true };
     });
   }
   const pool = [...have, ...Object.values(added)].sort((a, b) => (b.rating || 0) - (a.rating || 0));
@@ -298,8 +318,8 @@ export function buildEurope(world, { tables = {}, destOf, dbTeams, realNames = t
     const order = drawLeaguePhase(ranked, nat, c.md, r);
     comps[c.key] = {
       key: c.key,
-      name: c.name,
-      full: c.full,
+      name: euroCompName(c, realNames),
+      full: euroCompName(c, realNames, true),
       color: c.color,
       season,
       md: c.md,
@@ -478,14 +498,18 @@ export function buildNationsCups(world, skipCountry) {
   const list = {};
   for (const c of WORLD_COUNTRIES) {
     if (c.country === skipCountry) continue;
-    const ids = c.tiers.flatMap((t) => world.leagues?.[t.key]?.teams || []).map(String);
+    // Every division of the nation enters; the lower divisions play the first
+    // round and the top flight (then the strongest of the rest) get byes
+    const level = {};
+    c.tiers.forEach((t, li) => (world.leagues?.[t.key]?.teams || []).forEach((id) => (level[String(id)] = level[String(id)] ?? li + 1)));
+    const ids = Object.keys(level);
     const n = ids.length;
     if (n < 4) continue;
     let size = 1;
     while (size < n) size *= 2;
     const R = Math.round(Math.log2(size));
     const r = seeded(hashStr(`${season}|${c.country}|cup`));
-    const ranked = [...ids].sort((a, b) => (world.teams[b]?.rating || 0) - (world.teams[a]?.rating || 0));
+    const ranked = [...ids].sort((a, b) => level[a] - level[b] || (world.teams[b]?.rating || 0) - (world.teams[a]?.rating || 0));
     const ties0 = n === size ? n / 2 : n - size / 2;
     const byes = ranked.slice(0, n - ties0 * 2);
     const drawn = seededShuffle(ranked.slice(n - ties0 * 2), r);
@@ -496,7 +520,7 @@ export function buildNationsCups(world, skipCountry) {
     list[c.country] = {
       country: c.country,
       flag: c.flag,
-      name: NATION_CUP_NAMES[c.country] || `${c.country} Cup`,
+      name: world.realNames === false ? fictionalCupName(c.country) : NATION_CUP_NAMES[c.country] || `${c.country} Cup`,
       season,
       entrants: n,
       // Round-two draw: seeded clubs and "#k" = winner of first-round tie k
@@ -598,4 +622,109 @@ export function nationsCupBracketRounds(cup) {
       })),
     };
   });
+}
+
+/**
+ * The knockout bracket as it would be drawn from the current league-phase
+ * table (before any knockout tie exists): 9th–24th in the play-offs (9 v 24,
+ * 10 v 23, …), the top eight waiting in the Round of 16. Sides carry
+ * `projected: true` so the UI can label them.
+ */
+export function euroProjectedRounds(comp, teams = {}) {
+  if (!comp) return [];
+  if (comp.ko?.length) return euroBracketRounds(comp);
+  const table = euroTable(comp, teams).map((r) => r.id);
+  const started = (comp.played || 0) > 0;
+  const side = (id) => ({ id: started ? id ?? null : null, score: null, win: false, projected: true });
+  const blank = { top: { id: null }, bottom: { id: null }, note: "" };
+  const po = Array.from({ length: 8 }, (_, k) => ({ top: side(table[8 + k]), bottom: side(table[23 - k]), note: started ? `${9 + k} v ${24 - k}` : "" }));
+  // Round of 16: seeds 1–8 against the play-off winners in the bracket order
+  const r16 = BRACKET.map((i) => ({ top: side(table[i]), bottom: { id: null }, note: started ? `${i + 1} v ${16 - i}/${17 + i} winner` : "" }));
+  const sizes = [8, 8, 4, 2, 1];
+  return EURO_KO.map((s, si) => ({
+    name: s.name,
+    ties: si === 0 ? po : si === 1 ? r16 : Array.from({ length: sizes[si] }, () => blank),
+  }));
+}
+
+// ── Competition player stats ─────────────────────────────────────────────────
+/**
+ * Leaderboards for one competition, built from the stored matches of that
+ * competition (every match keeps its own events: goals, assists, match
+ * ratings). Only matches with player data count — the manager's own games and
+ * the fully simulated domestic ties; clubs simulated on ratings alone add none.
+ *
+ * @param matches   state.matches filtered to the competition (played only is fine)
+ * @param teamOf    (id) => team object with players (state lookup) or null
+ * @returns { scorers, assists, ratings, cleanSheets, matches } each a sorted
+ *          list of { id, name, teamId, goals, assists, apps, rating, cleanSheets }
+ */
+export function competitionPlayerStats(matches, teamOf) {
+  const rows = new Map();
+  const teamCache = new Map();
+  const team = (id) => {
+    const k = String(id);
+    if (!teamCache.has(k)) teamCache.set(k, teamOf ? teamOf(id) : null);
+    return teamCache.get(k);
+  };
+  const playerOf = (teamId, pid) => (team(teamId)?.players || []).find((p) => String(p.id) === String(pid)) || null;
+  const row = (pid, name, teamId) => {
+    const k = String(pid ?? `${teamId}|${name}`);
+    if (!rows.has(k)) {
+      const p = pid != null ? playerOf(teamId, pid) : null;
+      rows.set(k, { id: pid ?? k, name: p?.name || name || "Unknown", teamId, position: p?.position || null, player: p, goals: 0, assists: 0, apps: 0, ratingSum: 0, ratingN: 0, cleanSheets: 0 });
+    }
+    const r = rows.get(k);
+    if (r.teamId == null && teamId != null) r.teamId = teamId;
+    return r;
+  };
+  let counted = 0;
+  for (const m of matches || []) {
+    if (!m?.played) continue;
+    const evs = m.events || [];
+    const hasPlayerData = evs.some((e) => e.playerId != null || e.type === "match_rating");
+    if (!hasPlayerData) continue;
+    counted++;
+    const sideOf = (e) => e.team ?? e.teamId;
+    const appeared = new Set();
+    for (const e of evs) {
+      if (e.type === "goal" && !e.ownGoal && (e.playerId != null || e.player)) row(e.playerId, e.player, sideOf(e)).goals++;
+      if (e.type === "goal" && (e.assistId != null || e.assist)) row(e.assistId, e.assist, sideOf(e)).assists++;
+      if (e.type === "match_rating" && e.playerId != null && Number.isFinite(e.rating)) {
+        const r = row(e.playerId, e.player, sideOf(e));
+        r.ratingSum += e.rating;
+        r.ratingN++;
+        appeared.add(String(e.playerId));
+      }
+    }
+    appeared.forEach((pid) => rows.get(pid) && rows.get(pid).apps++);
+    // Clean sheets: the keeper who played for a side that conceded nothing
+    [
+      [m.homeTeam, m.awayScore],
+      [m.awayTeam, m.homeScore],
+    ].forEach(([tid, conceded]) => {
+      if (conceded !== 0) return;
+      const starters = m.lineups?.[tid]?.starters || m.lineups?.[String(tid)]?.starters;
+      const t = team(tid);
+      let gk = null;
+      if (starters && t?.players) gk = t.players.find((p) => starters.includes(p.id) && p.position === "GK");
+      if (!gk) {
+        const rated = evs.filter((e) => e.type === "match_rating" && String(sideOf(e)) === String(tid)).map((e) => playerOf(tid, e.playerId));
+        gk = rated.find((p) => p?.position === "GK") || null;
+      }
+      if (gk) row(gk.id, gk.name, tid).cleanSheets++;
+    });
+  }
+  const list = [...rows.values()].map((r) => ({ ...r, rating: r.ratingN ? r.ratingSum / r.ratingN : 0, apps: Math.max(r.apps, r.ratingN) }));
+  const by = (k, min = 1) => list.filter((r) => r[k] >= min).sort((a, b) => b[k] - a[k] || b.rating - a.rating || a.apps - b.apps);
+  const maxApps = Math.max(0, ...list.map((r) => r.apps));
+  const minApps = Math.max(1, Math.ceil(maxApps * 0.4));
+  return {
+    matches: counted,
+    minApps,
+    scorers: by("goals"),
+    assists: by("assists"),
+    ratings: list.filter((r) => r.ratingN && r.apps >= minApps).sort((a, b) => b.rating - a.rating),
+    cleanSheets: by("cleanSheets"),
+  };
 }

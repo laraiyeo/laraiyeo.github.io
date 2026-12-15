@@ -14,6 +14,7 @@ import {
   TouchableOpacity,
   Dimensions,
   RefreshControl,
+  InteractionManager,
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
@@ -29,10 +30,12 @@ import {
 } from "../utils/matchSimulation";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
-import { updatePlayerBadges } from "../utils/badgeSystem";
 import { getSeasonLength, getContinueAction, pendingReplies } from "../utils/weekFlow";
+import FixtureCalendar from "../components/FixtureCalendar";
 
 import { teamById } from "../utils/teamLookup";
+import { fixtureFitnessBatch } from "../utils/matchFitness";
+import { getMatchKickoff, SIM_EARLY_KICKOFFS } from "../engine/earlyKickoffs";
 // Auto-sim tracing; flip to console.log when debugging (logging on every render slows native builds).
 const debugLog = () => {};
 
@@ -95,40 +98,10 @@ function resolveMatchColors({
   };
 }
 
-// Generate a deterministic kick-off time for a match based on its id
-function getMatchKickoff(match) {
-  const slots = [
-    { h24: 10, m: 30, label: "10:30 AM" },
-    { h24: 11, m: 0, label: "11:00 AM" },
-    { h24: 11, m: 30, label: "11:30 AM" },
-    { h24: 12, m: 0, label: "12:00 PM" },
-    { h24: 12, m: 30, label: "12:30 PM" },
-    { h24: 13, m: 0, label: "1:00 PM" },
-    { h24: 13, m: 30, label: "1:30 PM" },
-    { h24: 14, m: 0, label: "2:00 PM" },
-    { h24: 14, m: 30, label: "2:30 PM" },
-    { h24: 15, m: 0, label: "3:00 PM" },
-  ];
-  const hash =
-    typeof match.id === "number"
-      ? match.id
-      : String(match.id)
-          .split("")
-          .reduce((a, c) => a + c.charCodeAt(0), 0);
-  const slotIdx = hash % slots.length;
-  const slot = slots[slotIdx];
-  const ampm = slot.h24 >= 12 ? "PM" : "AM";
-  const displayH = slot.h24 > 12 ? slot.h24 - 12 : slot.h24;
-  const displayM = String(slot.m).padStart(2, "0");
-  return {
-    time: `${displayH}:${displayM}`,
-    ampm,
-    sortOrder: slot.h24 * 60 + slot.m,
-  };
-}
+// Kick-off times: engine/earlyKickoffs.js (shared with the early-fixture sim)
 
 // ─── Week Picker Bar ───
-function WeekPickerBar({ weeks, selectedWeek, onSelect, currentWeek, theme }) {
+function WeekPickerBar({ weeks, selectedWeek, onSelect, currentWeek, theme, onOpenCalendar }) {
   const scrollRef = useRef(null);
   const [scrollW, setScrollW] = useState(0);
   const selectedIdx = weeks.indexOf(selectedWeek);
@@ -303,9 +276,12 @@ function WeekPickerBar({ weeks, selectedWeek, onSelect, currentWeek, theme }) {
               borderColor: theme.colors.accent + "66",
             },
           ]}
-          onPress={() => onSelect(currentWeek)}
+          onPress={onOpenCalendar || (() => onSelect(currentWeek))}
+          onLongPress={() => onSelect(currentWeek)}
+          testID="fixtures-calendar-btn"
+          accessibilityLabel="Open fixture calendar"
         >
-          <Ionicons name="today" size={16} color={theme.colors.accent} />
+          <Ionicons name="calendar" size={16} color={theme.colors.accent} />
         </TouchableOpacity>
       </View>
       <View
@@ -467,7 +443,7 @@ function MatchGridCard({
       />
 
       {match.isCup && (
-        <View style={{ position: "absolute", top: 6, left: 6, zIndex: 2, flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 5, paddingVertical: 2, borderRadius: 6, backgroundColor: "rgba(255,176,32,0.18)" }}>
+        <View testID="fixture-cup-tag" style={{ position: "absolute", top: 6, right: 6, zIndex: 2, flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 5, paddingVertical: 2, borderRadius: 6, backgroundColor: "rgba(255,176,32,0.18)" }}>
           <Ionicons name="trophy" size={9} color="#FFB020" />
           <Text style={{ fontSize: 8, fontWeight: "900", color: "#FFB020" }}>{match.shootout ? `PENS ${match.shootout.home}-${match.shootout.away}` : compTag(match)}</Text>
         </View>
@@ -533,7 +509,8 @@ function MatchGridCard({
               >
                 {match.homeScore ?? "\u2014"}
               </Text>
-              {homeTeam?.teamLogoUrl && (
+              {/* Real logo or the generated crest (TeamBadge falls back to it) */}
+              {homeTeam && (
                 <TeamBadge
                   teamName={homeTeam?.displayName || homeTeam?.name}
                   teamColor={homeColor}
@@ -589,7 +566,7 @@ function MatchGridCard({
               >
                 {match.awayScore ?? "\u2014"}
               </Text>
-              {awayTeam?.teamLogoUrl && (
+              {awayTeam && (
                 <TeamBadge
                   teamName={awayTeam?.displayName || awayTeam?.name}
                   teamColor={awayColor}
@@ -687,6 +664,7 @@ const MatchScreen = ({ navigation }) => {
   const [selectedWeek, setSelectedWeek] = useState(state.currentWeek);
   const [refreshing, setRefreshing] = useState(false);
   const [simulating, setSimulating] = useState(false);
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const hasAutoSimmed = useRef(false);
   // Cache early-match simulation results so they render immediately (no flash)
   const earlyMatchCacheRef = useRef({ week: null, matches: null });
@@ -877,118 +855,21 @@ const MatchScreen = ({ navigation }) => {
       dispatch({ type: gameActions.REDUCE_SUSPENSIONS, payload: {} });
       dispatch({ type: gameActions.REDUCE_INJURIES, payload: {} });
 
-      // ── Energy drain for ALL teams after AI matches ──
-      // Collect every team's stamina update and dispatch once — dispatching
-      // per team caused 20+ sequential reducer passes (and 20+ full re-renders)
-      // which is what made "simulate week" feel slow.
-      const staminaBatch = [];
-      simulatedMatches.forEach((match) => {
-        [match.homeTeam, match.awayTeam].forEach((teamId) => {
-          const team = teamById(state, teamId);
-          if (!team) return;
-
-          // Find subbed-in players from this match
-          const subEvents = (match.events || []).filter(
-            (e) => e.type === "substitution",
-          );
-          const subbedInIds = new Set(
-            subEvents.map((e) => e.playerInId).filter(Boolean),
-          );
-          const subbedOutMinute = {};
-          const subbedInMinute = {};
-          subEvents.forEach((e) => {
-            if (e.playerOutId) subbedOutMinute[e.playerOutId] = e.minute || 90;
-            if (e.playerInId) subbedInMinute[e.playerInId] = e.minute || 45;
-          });
-
-          const starters = team.players
-            .filter((p) => !p.injured && !p.suspended)
-            .slice(0, 11);
-          const bench = team.players
-            .filter((p) => !p.injured && !p.suspended)
-            .slice(11);
-          const staminaUpdates = {};
-
-          starters.forEach((p) => {
-            const maxEnergy = (p.physical || 70) * 4;
-            // Check if this starter was subbed out
-            const outMin = subbedOutMinute[p.id];
-            const minutesPlayed = outMin != null ? outMin : 90;
-
-            // Drain based on intensity/mentality and minutes played
-            const drainMod =
-              ((team.intensity || 50) - 50) / 100 +
-              (team.mentality === "offensive"
-                ? 0.5
-                : team.mentality === "defensive"
-                  ? -0.5
-                  : 0);
-            const baseDrain = p.position === "GK" ? 0.15 : 2;
-            const totalDrain =
-              Math.max(0.05, baseDrain + drainMod) * minutesPlayed;
-            const permanentLoss = totalDrain * 0.5;
-            const newEnergy = Math.max(0, maxEnergy - permanentLoss);
-            staminaUpdates[p.id] = Math.round((newEnergy / maxEnergy) * 100);
-          });
-
-          bench.forEach((p) => {
-            const maxEnergy = (p.physical || 70) * 4;
-            const currentFitness = p.fitness ?? 100;
-            const currentEnergy = (currentFitness / 100) * maxEnergy;
-
-            if (subbedInIds.has(p.id)) {
-              // This bench player came on as sub — drain them
-              const minutesPlayed = 90 - (subbedInMinute[p.id] || 45);
-              const drainMod =
-                ((team.intensity || 50) - 50) / 100 +
-                (team.mentality === "offensive"
-                  ? 0.5
-                  : team.mentality === "defensive"
-                    ? -0.5
-                    : 0);
-              const baseDrain = 2; // outfield only (GKs rarely subbed)
-              const totalDrain =
-                Math.max(0.05, baseDrain + drainMod) * minutesPlayed;
-              const permanentLoss = totalDrain * 0.5;
-              const newEnergy = Math.max(0, maxEnergy - permanentLoss);
-              staminaUpdates[p.id] = Math.round((newEnergy / maxEnergy) * 100);
-            } else {
-              // Didn't play — bench recovery: 25% of max energy
-              const recovered = Math.min(
-                maxEnergy,
-                currentEnergy + maxEnergy * 0.25,
-              );
-              staminaUpdates[p.id] = Math.round((recovered / maxEnergy) * 100);
-            }
-          });
-
-          staminaBatch.push({ teamId: team.id, updates: staminaUpdates });
-        });
-      });
-
+      // ── Fitness for every club that just played (utils/matchFitness.js):
+      // drain by minutes played, no free recovery for the bench — recovery
+      // is time-based and happens when the week advances.
+      // Fitness and badges are merged into the CURRENT reducer state.
+      // Replacing state.teams wholesale from this render's snapshot (as this
+      // used to) wiped the player stats BATCH_UPDATE_PLAYER_STATS had just
+      // recorded for the week.
+      const staminaBatch = fixtureFitnessBatch(
+        { ...state, matches: latestMatches },
+        simulatedMatches,
+      );
       if (staminaBatch.length > 0) {
-        dispatch({
-          type: gameActions.BATCH_UPDATE_STAMINA,
-          payload: staminaBatch,
-        });
+        dispatch({ type: gameActions.BATCH_UPDATE_STAMINA, payload: staminaBatch });
       }
-
-      // Update badges for all players after AI matches.
-      // NOTE: updatePlayerBadges mutates the player object in place, so we must
-      // clone before calling it — otherwise we mutate the previous state tree
-      // and React never sees a change (and memoised screens go stale).
-      const teamsWithBadges = state.teams.map((team) => ({
-        ...team,
-        players: team.players.map((p) => {
-          const clone = { ...p };
-          updatePlayerBadges(clone);
-          return clone;
-        }),
-      }));
-      dispatch({
-        type: gameActions.UPDATE_ALL_TEAMS,
-        payload: { teams: teamsWithBadges },
-      });
+      dispatch({ type: gameActions.REFRESH_PLAYER_BADGES, payload: {} });
     } catch (e) {
       console.error("AI simulation error:", e);
     } finally {
@@ -1060,115 +941,28 @@ const MatchScreen = ({ navigation }) => {
     }, [state.currentWeek]),
   );
 
-  // Separate effect for auto-sim so it responds to match data changes
-  // useLayoutEffect runs synchronously BEFORE paint, preventing the
-  // visible flash of "scheduled" → "played" matches
-  useLayoutEffect(() => {
-    debugLog("[AutoSim] effect fired", {
-      isCurrentWeek,
-      hasAutoSimmed: hasAutoSimmed.current,
-      playerMatchId: playerMatch?.id,
-      playerPlayed: playerMatch?.played,
-    });
-
-    if (!isCurrentWeek || hasAutoSimmed.current) return;
-    if (!playerMatch || playerMatch.played) return;
-
+  // Fixtures that kick off before the manager's are already over. This used
+  // to run synchronously in a layout effect on every visit (simulating the
+  // whole round and firing four dispatches before the tab could paint) — the
+  // pause when opening Fixtures. Now it is one state transition
+  // (engine/earlyKickoffs.js), run once the tab transition has finished.
+  useEffect(() => {
+    if (!isCurrentWeek || hasAutoSimmed.current) return undefined;
+    if (!playerMatch || playerMatch.played) return undefined;
     const playerKO = getMatchKickoff(playerMatch).sortOrder;
-    const earlierUnplayed = weekMatches.filter(
+    const anyEarly = weekMatches.some(
       (m) =>
         !m.played &&
-        m.id !== playerMatch.id &&
         m.homeTeam !== state.playerTeam &&
         m.awayTeam !== state.playerTeam &&
         getMatchKickoff(m).sortOrder < playerKO,
     );
-
-    if (earlierUnplayed.length === 0) {
-      debugLog("[AutoSim] no earlier unplayed matches, skipping");
-      return;
-    }
-
-    debugLog(
-      "[AutoSim] simulating",
-      earlierUnplayed.length,
-      "early matches",
-    );
-    hasAutoSimmed.current = true;
-
-    const simulated = simulateWeekMatches(
-      state.matches,
-      state.teams,
-      state.currentWeek,
-      state.playerTeam,
-    );
-
-    const earlierIds = new Set(earlierUnplayed.map((m) => m.id));
-    const earlySimResults = simulated.filter((s) => earlierIds.has(s.id));
-
-    // Cache early match results so weekMatches memo picks them up immediately
-    // This prevents the flash of "scheduled" → "played" on first render
-    if (earlySimResults.length > 0) {
-      earlyMatchCacheRef.current = {
-        week: state.currentWeek,
-        matches: earlySimResults,
-      };
-      debugLog(
-        "[AutoSim] cached",
-        earlySimResults.length,
-        "early matches for week",
-        state.currentWeek,
-      );
-    }
-
-    const updatedMatches = state.matches.map((m) => {
-      if (earlierIds.has(m.id)) {
-        const sim = simulated.find((s) => s.id === m.id);
-        return sim || m;
-      }
-      return m;
+    if (!anyEarly) return undefined;
+    const task = InteractionManager.runAfterInteractions(() => {
+      hasAutoSimmed.current = true;
+      dispatch({ type: SIM_EARLY_KICKOFFS });
     });
-
-    let updatedLeague = [...state.league];
-    updatedMatches
-      .filter((m) => earlierIds.has(m.id) && m.played)
-      .forEach((m) => {
-        updatedLeague = updateLeagueTable(updatedLeague, m, state.teams);
-      });
-    updatedLeague.sort(
-      (a, b) =>
-        b.points - a.points ||
-        b.goalsFor - b.goalsAgainst - (a.goalsFor - a.goalsAgainst),
-    );
-
-    dispatch({
-      type: "UPDATE_MATCHES_AND_LEAGUE",
-      payload: { matches: updatedMatches, league: updatedLeague },
-    });
-
-    // Track AI match player stats
-    const earlySimulated = simulated.filter((s) => earlierIds.has(s.id));
-    if (earlySimulated.length > 0) {
-      const { statActions, updatedMatches: matchesWithRatings } =
-        processAIMatchStats(earlySimulated, state.teams, state.currentSeason);
-      // Batch dispatch all AI stats in a single reducer pass
-      if (statActions.length > 0) {
-        dispatch({
-          type: "BATCH_UPDATE_PLAYER_STATS",
-          payload: statActions,
-        });
-      }
-      // Re-dispatch matches with match_rating events
-      if (matchesWithRatings && matchesWithRatings.length > 0) {
-        const finalUpdated = updatedMatches.map(
-          (m) => matchesWithRatings.find((um) => um.id === m.id) || m,
-        );
-        dispatch({
-          type: "UPDATE_MATCHES_AND_LEAGUE",
-          payload: { matches: finalUpdated, league: updatedLeague },
-        });
-      }
-    }
+    return () => task?.cancel?.();
   }, [isCurrentWeek, playerMatch?.id, playerMatch?.played, weekMatches.length]);
 
   const playerTeam = state.teams.find((t) => t.id === state.playerTeam);
@@ -1193,6 +987,21 @@ const MatchScreen = ({ navigation }) => {
         onSelect={setSelectedWeek}
         currentWeek={state.currentWeek}
         theme={theme}
+        onOpenCalendar={() => setCalendarOpen(true)}
+      />
+
+      <FixtureCalendar
+        visible={calendarOpen}
+        onClose={() => setCalendarOpen(false)}
+        state={state}
+        onOpenMatch={(m) => {
+          setCalendarOpen(false);
+          navigation.navigate("MatchDetail", { matchId: m.id });
+        }}
+        onSelectWeek={(wk) => {
+          setCalendarOpen(false);
+          setSelectedWeek(wk);
+        }}
       />
 
       <ScrollView

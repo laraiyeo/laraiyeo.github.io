@@ -68,7 +68,7 @@ function Side({ side, team, hl, decided }) {
   return (
     <View style={styles.side}>
       {t ? <TeamBadge teamName={t.name} teamColor={t.color} logoUrl={t.logo} size={14} /> : <View style={styles.tbd} />}
-      <Text style={[styles.sideName, lost && styles.dim, side.win && styles.win, mine && { color: theme.colors.accent }]} numberOfLines={1}>
+      <Text style={[styles.sideName, lost && styles.dim, side.win && styles.win, side.projected && styles.projected, mine && { color: theme.colors.accent }]} numberOfLines={1}>
         {t ? t.short && t.name.length > 16 ? t.short : t.name : "TBD"}
       </Text>
       <Text style={[styles.sideScore, lost && styles.dim, side.win && styles.win]}>{side.score ?? ""}</Text>
@@ -131,5 +131,6 @@ const styles = StyleSheet.create({
   sideScore: { minWidth: 16, textAlign: "right", fontSize: 12, fontWeight: "900", color: theme.colors.textSecondary },
   win: { color: theme.colors.textPrimary, fontWeight: "900" },
   dim: { color: theme.colors.textTertiary },
+  projected: { fontStyle: "italic", color: theme.colors.textSecondary },
   note: { fontSize: 9, fontWeight: "700", color: theme.colors.textTertiary, marginTop: 2 },
 });

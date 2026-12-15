@@ -28,13 +28,19 @@ import { BUDGETS, budgetIndex } from "../utils/budgets";
 import {
   generateYouthName as generateYouthNameUtil,
   generateAcademyPlayers as generateAcademyPlayersUtil,
+  academyCapacity,
+  intakeContext,
+  intakeOutlook,
+  intakeMode,
+  INTAKE_MODES,
+  ACADEMY_LEAVE_AGE,
 } from "../utils/academy";
+import { getFacilityLevel } from "../utils/clubSystems";
 
 const RT_CHART_H = 160;
 const RT_PAD = { top: 28, bottom: 28, left: 28, right: 10 };
 const RT_OVR_MIN = 20;
 const RT_OVR_MAX = 90;
-const MAX_ACADEMY = 10;
 const GRACE_DAYS = 57;
 
 const LAUNCH_DATE = new Date("2025-05-15T00:00:00").getTime();
@@ -385,6 +391,37 @@ export default function AcademyScreen({ navigation }) {
   const playerTeam = state.teams.find((t) => t.id === state.playerTeam);
   const academyPlayers = playerTeam?.academyPlayers || [];
   const [selectedPlayer, setSelectedPlayer] = useState(null);
+  const [intakeOpen, setIntakeOpen] = useState(false);
+  // Capacity and next summer's intake (utils/academy.js)
+  const capacity = academyCapacity(getFacilityLevel(state.facilities, "youthAcademy"));
+  const outlook = useMemo(
+    () => intakeOutlook(intakeContext(state, playerTeam)),
+    [state.facilities, state.budgets, state.staff?.youthCoach?.rating, playerTeam?.reputation],
+  );
+  const mode = intakeMode(state);
+  const unlocked = academyPlayers.filter((p) => !p.locked);
+
+  const setMode = (m) => dispatch({ type: gameActions.SET_ACADEMY_SETTINGS, payload: { intakeMode: m } });
+
+  const handleReleaseUnlocked = () => {
+    if (!unlocked.length) return;
+    Alert.alert(
+      "Release unlocked players",
+      `Let ${unlocked.length} academy player${unlocked.length === 1 ? "" : "s"} go now? Locked players stay.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Release",
+          style: "destructive",
+          onPress: () =>
+            dispatch({
+              type: "UPDATE_ACADEMY",
+              payload: { teamId: state.playerTeam, academyPlayers: academyPlayers.filter((p) => p.locked) },
+            }),
+        },
+      ],
+    );
+  };
 
   const handleRelease = (player) => {
     Alert.alert("Release Player", `Release ${player.name}?`, [
@@ -500,7 +537,7 @@ export default function AcademyScreen({ navigation }) {
 
       <View style={styles.statsBar}>
         <View style={styles.statItem}>
-          <Text style={styles.statValue}>{academyPlayers.length}/10</Text>
+          <Text style={styles.statValue}>{academyPlayers.length}/{capacity}</Text>
           <Text style={styles.statLabel}>Players</Text>
         </View>
         <View style={styles.statItem}>
@@ -546,6 +583,63 @@ export default function AcademyScreen({ navigation }) {
         </View>
       </View>
 
+      <View style={styles.intakeCard} testID="academy-intake-card">
+        <TouchableOpacity style={styles.intakeHead} onPress={() => setIntakeOpen((o) => !o)} activeOpacity={0.7} testID="academy-intake-toggle">
+          <Ionicons name="people" size={15} color={theme.colors.amber} />
+          <Text style={styles.intakeTitle}>
+            Next intake{" "}
+            <Text style={{ color: theme.colors.amber }}>
+              {outlook.min === outlook.max ? outlook.min : `${outlook.min}–${outlook.max}`}
+            </Text>
+            <Text style={styles.intakeDim}> of max {outlook.ceiling}</Text>
+          </Text>
+          <View style={[styles.modePill, mode === "release" && { backgroundColor: theme.alpha(theme.colors.rose || "#FF5C7A", 0.15) }]}>
+            <Text style={[styles.modePillText, mode === "release" && { color: theme.colors.rose || "#FF5C7A" }]}>{INTAKE_MODES[mode].label}</Text>
+          </View>
+          <Ionicons name={intakeOpen ? "chevron-up" : "chevron-down"} size={15} color={theme.colors.textTertiary} />
+        </TouchableOpacity>
+        {intakeOpen && (
+          <View style={{ gap: 8, marginTop: 8 }}>
+            <Text style={styles.youthText}>
+              New kids arrive every summer. How many depends on your academy level (up to {outlook.ceiling} at this level, 30 at Lv 10), the club's pull, the youth budget and the Head of Youth — with some luck either way. The academy holds {capacity}; anyone over that is turned away. Players leave at {ACADEMY_LEAVE_AGE}, so promote them at 17–18.
+            </Text>
+            {outlook.factors.map((f) => (
+              <View key={f.key} style={styles.factorRow}>
+                <Text style={styles.factorLabel}>{f.label}</Text>
+                <View style={styles.factorTrack}>
+                  <View style={[styles.factorFill, { width: `${Math.round(Math.max(0.04, f.value) * 100)}%` }]} />
+                </View>
+                <Text style={styles.factorNote}>{f.note}</Text>
+              </View>
+            ))}
+            <Text style={[styles.factorLabel, { marginTop: 4 }]}>When the new intake arrives</Text>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              {Object.entries(INTAKE_MODES).map(([id, m]) => {
+                const on = mode === id;
+                return (
+                  <TouchableOpacity key={id} testID={`intake-mode-${id}`} style={[styles.modeBtn, on && styles.modeBtnOn]} onPress={() => setMode(id)}>
+                    <Ionicons name={m.icon} size={14} color={on ? theme.colors.amber : theme.colors.textSecondary} />
+                    <Text style={[styles.modeBtnText, on && { color: theme.colors.amber }]}>{m.label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <Text style={styles.youthText}>{INTAKE_MODES[mode].desc}</Text>
+            {mode === "release" && (
+              <Text style={styles.youthText}>
+                Next summer: {unlocked.length} unlocked player{unlocked.length === 1 ? "" : "s"} will be released, {academyPlayers.length - unlocked.length} locked will stay.
+              </Text>
+            )}
+            {unlocked.length > 0 && (
+              <TouchableOpacity style={styles.releaseAllBtn} onPress={handleReleaseUnlocked} testID="academy-release-unlocked">
+                <Ionicons name="exit-outline" size={13} color="#FF3B30" />
+                <Text style={styles.releaseAllText}>Release all unlocked now ({unlocked.length})</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+      </View>
+
       {academyPlayers.length === 0 ? (
         <View style={styles.emptyState}>
           <Ionicons
@@ -563,7 +657,7 @@ export default function AcademyScreen({ navigation }) {
           contentContainerStyle={styles.playerList}
           showsVerticalScrollIndicator={false}
         >
-          {academyPlayers
+          {[...academyPlayers]
             .sort((a, b) => b.overall - a.overall)
             .map((p) => {
               const posColor = theme.getPositionColor(p.position);
@@ -961,6 +1055,22 @@ const styles = StyleSheet.create({
   youthText: { fontSize: 11, color: theme.colors.textSecondary, lineHeight: 16 },
   youthBtn: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, backgroundColor: theme.colors.violetSoft },
   youthBtnText: { fontSize: 11, fontWeight: "800", color: theme.colors.violet },
+  intakeCard: { marginHorizontal: 16, marginTop: 8, padding: 12, borderRadius: 14, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.alpha(theme.colors.amber, 0.4) },
+  intakeHead: { flexDirection: "row", alignItems: "center", gap: 8 },
+  intakeTitle: { flex: 1, fontSize: 13, fontWeight: "800", color: theme.colors.textPrimary },
+  intakeDim: { fontSize: 11, fontWeight: "700", color: theme.colors.textTertiary },
+  modePill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: theme.alpha(theme.colors.amber, 0.15) },
+  modePillText: { fontSize: 10, fontWeight: "800", color: theme.colors.amber },
+  factorRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  factorLabel: { width: 96, fontSize: 11, fontWeight: "700", color: theme.colors.textSecondary },
+  factorTrack: { flex: 1, height: 5, borderRadius: 3, backgroundColor: theme.colors.surfaceTertiary || theme.colors.surfaceSecondary, overflow: "hidden" },
+  factorFill: { height: "100%", backgroundColor: theme.colors.amber },
+  factorNote: { width: 92, textAlign: "right", fontSize: 10, fontWeight: "700", color: theme.colors.textTertiary },
+  modeBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 9, borderRadius: 10, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: "transparent" },
+  modeBtnOn: { borderColor: theme.colors.amber, backgroundColor: theme.alpha(theme.colors.amber, 0.12) },
+  modeBtnText: { fontSize: 12, fontWeight: "800", color: theme.colors.textSecondary },
+  releaseAllBtn: { flexDirection: "row", alignItems: "center", gap: 5, alignSelf: "flex-start", paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, backgroundColor: "#FF3B3022" },
+  releaseAllText: { fontSize: 11, fontWeight: "800", color: "#FF3B30" },
   headerTitle: {
     fontSize: 18,
     fontWeight: "700",

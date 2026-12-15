@@ -7,7 +7,7 @@ import { theme } from "../styles/theme";
 import { PlayerFace } from "../components/UI";
 import PitchPlayerTile, { PitchField, PitchRow } from "../components/PitchPlayerTile";
 import { formatMoney } from "../utils/clubSystems";
-import { getFormationSlots, positionRating, fitLevel, FIT_COLOR, autoPickXI } from "../utils/formations";
+import { getFormationSlots, fitLevel, FIT_COLOR, bestFormationXI, playerForm, formSelectionScore } from "../utils/formations";
 
 const FILTERS = ["ALL", "GK", "DEF", "MID", "FWD"];
 const SORTS = [
@@ -57,15 +57,20 @@ function legacyMotmCounts(matches) {
 
 /**
  * Pitch view: the match-sim pitch (same field and player tiles as the match
- * screen) with the best XI for the formation. The bubbles around each
- * headshot show the player's career or season stats instead of match events,
- * and the position sits under the name. Tap a tile to open the player.
+ * screen) with the in-form XI — every formation is tried and the one that
+ * fits the best-form team wins. The badge shows each player's form (season
+ * average rating), the ring around the headshot his fit in that role, and
+ * the bubbles his career or season stats. Tap a tile to open the player.
  */
 function FieldView({ team, width, matches, season, onPressPlayer }) {
   const [mode, setMode] = useState("career");
-  const formation = team.formation || "4-3-3";
+  const best = useMemo(
+    () => bestFormationXI(team.players, { score: (p, slot) => formSelectionScore(p, slot, season) }),
+    [team.players, season],
+  );
+  const formation = best?.formation || team.formation || "4-3-3";
   const slots = useMemo(() => getFormationSlots(formation), [formation]);
-  const xi = useMemo(() => autoPickXI(team.players, formation), [team.players, formation]);
+  const xi = best?.xi || [];
   const legacyMotm = useMemo(() => legacyMotmCounts(matches), [matches]);
 
   // Rows of the formation, attack at the top and the keeper at the bottom.
@@ -85,16 +90,15 @@ function FieldView({ team, width, matches, season, onPressPlayer }) {
   const faceSize = Math.round(Math.max(38, Math.min(55, (pitchW / widest) * 0.6)));
   const pitchH = Math.max(420, rows.length * (faceSize + 58));
 
-  const rating = Math.round(
-    xi.reduce((s, e, i) => s + (e.player ? positionRating(e.player, slots[i].role) : 0), 0) / 11,
-  );
+  const forms = xi.map((e) => (e.player ? playerForm(e.player, season) : null)).filter((f) => f != null);
+  const avgForm = forms.length ? forms.reduce((a, b) => a + b, 0) / forms.length : null;
 
   return (
     <ScrollView testID="squad-field-view" contentContainerStyle={{ paddingBottom: 20 }}>
       <View style={styles.fieldHead}>
         <Ionicons name="easel" size={13} color={theme.colors.accent} />
         <Text style={styles.fieldTitle}>{formation}</Text>
-        <Text style={[styles.fieldMeta, { flex: 1 }]} numberOfLines={1}>Best XI · {rating} rated</Text>
+        <Text style={[styles.fieldMeta, { flex: 1 }]} numberOfLines={1}>In-form XI{avgForm != null ? ` · ${avgForm.toFixed(2)} avg form` : " · no ratings yet"}</Text>
         {[["career", "Career"], ["season", "Season"]].map(([id, label]) => (
           <TouchableOpacity
             key={id}
@@ -112,7 +116,7 @@ function FieldView({ team, width, matches, season, onPressPlayer }) {
             <PitchRow key={`row-${r}`}>
               {row.map((e) => {
                 const p = e.player;
-                const eff = p ? positionRating(p, e.slot.role) : null;
+                const form = p ? playerForm(p, season) : null;
                 const fit = p ? fitLevel(p, e.slot.role) : "natural";
                 const out = p && (p.injured > 0 || p.suspended > 0);
                 const totals = p ? statTotals(p, mode === "season" ? season : null) : {};
@@ -123,8 +127,9 @@ function FieldView({ team, width, matches, season, onPressPlayer }) {
                     player={p}
                     size={faceSize}
                     subtitle={e.slot.role}
-                    rating={eff}
-                    ratingColor={FIT_COLOR[fit]}
+                    rating={p ? (form != null ? form.toFixed(1) : "–") : null}
+                    ratingColor={form != null ? theme.getRatingColor(form) : theme.colors.surfaceTertiary}
+                    ringColor={p ? FIT_COLOR[fit] : undefined}
                     stats={{
                       goals: totals.goals,
                       assists: totals.assists,
@@ -144,15 +149,17 @@ function FieldView({ team, width, matches, season, onPressPlayer }) {
         </PitchField>
       </View>
       <View style={styles.fitLegend}>
+        <Text style={[styles.legendText, { fontWeight: "800" }]}>Ring · role fit:</Text>
         {[["natural", "Natural"], ["accomplished", "Accomplished"], ["awkward", "Awkward"], ["unconvincing", "Out of position"]].map(([k, label]) => (
           <View key={k} style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: FIT_COLOR[k] }]} />
+            <View style={[styles.legendRing, { borderColor: FIT_COLOR[k] }]} />
             <Text style={styles.legendText}>{label}</Text>
           </View>
         ))}
       </View>
       <View style={styles.fitLegend}>
         {[
+          [<View key="f" style={[styles.legendBadge, { backgroundColor: theme.getRatingColor(7.2) }]}><Text style={styles.legendBadgeText}>7.2</Text></View>, "Form (avg rating)"],
           [<FontAwesome6 key="g" name="soccer-ball" size={9} color={theme.colors.textTertiary} />, "Goals"],
           [<MaterialCommunityIcons key="a" name="shoe-cleat" size={10} color={theme.colors.textTertiary} />, "Assists"],
           [<MaterialCommunityIcons key="c" name="card" size={10} color="#facc15" style={{ transform: [{ rotate: "90deg" }] }} />, "Cards"],
@@ -360,6 +367,8 @@ const styles = StyleSheet.create({
   fieldNote: { fontSize: 9.5, color: theme.colors.textTertiary, paddingHorizontal: 14 },
   fitLegend: { flexDirection: "row", flexWrap: "wrap", gap: 10, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 4 },
   legendItem: { flexDirection: "row", alignItems: "center", gap: 4 },
-  legendDot: { width: 7, height: 7, borderRadius: 4 },
+  legendRing: { width: 9, height: 9, borderRadius: 5, borderWidth: 2 },
+  legendBadge: { borderRadius: 3, paddingHorizontal: 3, paddingVertical: 0.5 },
+  legendBadgeText: { fontSize: 8, fontWeight: "800", color: "#04120C" },
   legendText: { fontSize: 9, color: theme.colors.textTertiary },
 });

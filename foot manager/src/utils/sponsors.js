@@ -66,7 +66,86 @@ export const BRANDS = [
   ["Harbour Brewery", "#92400E"], ["Northgate Builders", "#B45309"], ["Kestrel Cars", "#111827"], ["Bluewave Water", "#0284C7"],
   ["Redline Tyres", "#B91C1C"], ["Copperfield Pies", "#C2410C"], ["Silverline Rail", "#64748B"], ["Greenleaf Grocers", "#15803D"],
   ["Atlas Sportswear", "#1E293B"], ["Vigor Drinks", "#84CC16"], ["Crown Bet", "#A16207"], ["Polar Freezers", "#38BDF8"],
+  ["SpinWin Casino", "#9F1239"],
 ];
+
+/**
+ * Fan traits: some firms move the fans while their name is on the club.
+ * A popular local brewery or the corner pie shop warms people up; a betting
+ * firm or a fossil-fuel giant pays more but grates every week. Most brands
+ * have no trait. Applied weekly by fans.js while the deal is signed; the
+ * effect scales with how visible the space is (the shirt far more than a
+ * pitch-side board).
+ */
+export const FAN_TRAITS = {
+  local: { label: "Local favourite", icon: "heart", tone: 1, payMult: 0.92, segs: { core: 1, ultras: 0.7, families: 0.6, casuals: 0.3 }, desc: "A popular local name. Fans like seeing it on the club; pays a little less." },
+  community: { label: "Community brand", icon: "people", tone: 1, payMult: 0.95, segs: { families: 1, core: 0.5, casuals: 0.4 }, desc: "Known for good work in the town. Families warm to it." },
+  betting: { label: "Betting firm", icon: "dice", tone: -1, payMult: 1.15, segs: { families: -1, core: -0.7, ultras: -0.3, casuals: -0.2 }, desc: "Pays well, but plenty of fans hate a bookmaker on the club." },
+  fossil: { label: "Fossil-fuel giant", icon: "flame", tone: -1, payMult: 1.12, segs: { core: -0.6, families: -0.7, casuals: -0.5, ultras: -0.6 }, desc: "Big money, bad press. Supporters' groups campaign against it." },
+};
+/** Which brands carry a trait (the rest are plain business). */
+export const BRAND_TRAITS = {
+  "Harbour Brewery": "local",
+  "Copperfield Pies": "local",
+  "Greenleaf Grocers": "community",
+  "Lumen Health": "community",
+  "Crown Bet": "betting",
+  "SpinWin Casino": "betting",
+  "Apex Energy": "fossil",
+};
+/** How much of a trait's effect a space carries. */
+export function traitReach(slotId = "") {
+  const id = String(slotId || "");
+  if (id === "shirt" || id === "stadiumNaming") return 1;
+  if (id === "kit") return 0.6;
+  if (id === "sleeve" || id.startsWith("stand_")) return 0.45;
+  if (id === "matchday") return 0.4;
+  if (id === "training") return 0.3;
+  if (id.startsWith("board_")) return 0.12;
+  return 0.3;
+}
+/** Mood points a week per unit of segment weight, at full reach. */
+const TRAIT_WEEKLY = { 1: 0.28, "-1": 0.34 };
+
+/** The fan trait of an offer or a signed deal (null for most firms). Old
+ *  deals carry no fanTrait field, so it comes from the brand name. */
+export function sponsorTrait(d) {
+  if (!d) return null;
+  const key = d.fanTrait !== undefined ? d.fanTrait : BRAND_TRAITS[d.name];
+  return key && FAN_TRAITS[key] ? { key, ...FAN_TRAITS[key] } : null;
+}
+
+/** One deal's weekly pull on each fan group, and a headline number
+ *  (average mood points a week over the groups it touches). */
+export function traitWeekly(d) {
+  const t = sponsorTrait(d);
+  if (!t) return null;
+  const k = TRAIT_WEEKLY[t.tone] * traitReach(d.slot);
+  const seg = {};
+  let sum = 0;
+  Object.entries(t.segs).forEach(([s, w]) => {
+    seg[s] = w * k;
+    sum += w * k;
+  });
+  return { trait: t, seg, perWeek: Math.round((sum / Object.keys(t.segs).length) * 100) / 100 };
+}
+
+/**
+ * The weekly fan-mood pull of every signed deal with a trait:
+ * { seg: { core: 0.2, families: -0.3, ... }, deals: [{ name, slot, trait, perWeek }] }.
+ */
+export function sponsorFanEffects(state) {
+  const seg = {};
+  const deals = [];
+  (state?.sponsors || []).forEach((d) => {
+    const w = traitWeekly(d);
+    if (!w) return;
+    Object.entries(w.seg).forEach(([k, v]) => (seg[k] = (seg[k] || 0) + v));
+    deals.push({ name: d.name, slot: d.slot, trait: w.trait, perWeek: w.perWeek });
+  });
+  return { seg, deals };
+}
+
 export const brandShort = (name = "") => name.split(" ").map((w) => w[0]).join("").slice(0, 3).toUpperCase();
 
 const absWeek = (s) => (s.currentSeason || 1) * 60 + (s.currentWeek || 1);
@@ -96,7 +175,9 @@ export function generateSlotOffer(state, slotId, exclude = []) {
   const seasons = structure === "long" ? 4 : 1 + Math.floor(Math.random() * 3);
   const lengthMult = structure === "long" ? 0.9 : 1 - (seasons - 1) * 0.03;
   const named = slot.stand && state.stadium?.stands?.[slot.stand]?.extras?.nameSign ? 1.2 : 1;
-  const base = sponsorUnit(state) * slot.mult * lengthMult * PERSONALITIES[pk].mult * named * (0.85 + Math.random() * 0.3);
+  const fanTrait = BRAND_TRAITS[name] || null;
+  const traitMult = fanTrait ? FAN_TRAITS[fanTrait].payMult : 1;
+  const base = sponsorUnit(state) * slot.mult * lengthMult * PERSONALITIES[pk].mult * named * traitMult * (0.85 + Math.random() * 0.3);
   const amount = Math.round((slot.pay === "home" ? base * 2 : base) / 500) * 500;
   const periods = (slot.pay === "home" ? 19 : 38) * seasons;
   return {
@@ -108,6 +189,7 @@ export function generateSlotOffer(state, slotId, exclude = []) {
     amount,
     seasons,
     personality: pk,
+    fanTrait,
     structure,
     upfrontTotal: structure === "upfront" ? Math.round((amount * periods * 0.85) / 1000) * 1000 : 0,
     totalValue: structure === "upfront" ? Math.round((amount * periods * 0.85) / 1000) * 1000 : amount * periods,

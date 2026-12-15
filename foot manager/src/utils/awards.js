@@ -2,15 +2,22 @@
  * awards.js — end-of-season awards gala.
  *
  * Every award ranks the top 5 of the league (the Golden Ball: of Europe's
- * big five top flights — see GOLDEN_BALL_LEAGUES below). Clubs earn prize money for each
+ * big five top flights — see GOLDEN_BALL_LEAGUES below).
+ *
+ * Eligibility: the Golden Ball is judged per club spell — a player who moved
+ * mid-season is a separate candidate for each club he made enough
+ * appearances for, with only that club's stats. Every other award is a league
+ * award: a player's whole season in the league counts (a move to another club
+ * of the same league carries his figures over) and he is listed at his
+ * current club. Clubs earn prize money for each
  * player who finishes 1st–5th, and winners get a permanent boost (value,
  * potential, and for the Golden Ball a small overall bump), as in
  * Superkickoff's awards.
  */
 
 import { generatedSquadRows } from "./world";
-import { seeded } from "./sim";
-import { hashStr } from "./fictional";
+import { teamById } from "./teamLookup";
+import { clubDisplay, seasonSpells, worldSeasonLine } from "./careerStats";
 
 /**
  * The Golden Ball is a European award: its pool is the top divisions of
@@ -34,10 +41,19 @@ export const AWARD_ORDER = ["goldenBall", "goldenBoot", "playmaker", "goldenGlov
 
 const RANK_SHARE = [1, 0.6, 0.4, 0.25, 0.15];
 
+/** Clubs of the manager's league (European / cup guests excluded). */
+const leagueClubs = (state) => (state.teams || []).filter((x) => !x.guest);
+
+/**
+ * League award rows: one per player, his whole season in this league. The
+ * season aggregate follows a player through a move to another club in the
+ * same league, so his standing carries over; he is shown at his current club.
+ * Figures from another league (estimated lines) are never in the aggregate.
+ */
 function rows(state) {
   const season = state.currentSeason;
   const out = [];
-  for (const t of (state.teams || []).filter((x) => !x.guest)) {
+  for (const t of leagueClubs(state)) {
     for (const p of t.players || []) {
       const st = p.statistics?.[season];
       if (!st || !(st.appearances > 0)) continue;
@@ -56,7 +72,37 @@ function rows(state) {
   return out;
 }
 
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const teamCard = (state, teamId, player) => {
+  const live = teamById(state, teamId);
+  const d = clubDisplay(state, teamId, player);
+  return { id: live?.id ?? teamId, name: d.name, teamColor: d.color, teamLogoUrl: d.logo };
+};
+
+/**
+ * Golden Ball rows of the manager's league: one per (player, club) spell, each
+ * with only the stats he made at that club. A player who moved mid-season can
+ * appear once for every club he qualifies with.
+ */
+function spellRows(state) {
+  const season = state.currentSeason;
+  const out = [];
+  for (const t of leagueClubs(state)) {
+    for (const p of t.players || []) {
+      if (!(p.statistics?.[season]?.appearances > 0)) continue;
+      for (const sp of seasonSpells(p, season, t.id)) {
+        out.push({
+          p,
+          team: String(sp.teamId) === String(t.id) ? t : teamCard(state, sp.teamId, p),
+          apps: sp.ap,
+          goals: sp.g,
+          assists: sp.a,
+          avg: sp.rc ? sp.rs / 10 / sp.rc : 6,
+        });
+      }
+    }
+  }
+  return out;
+}
 
 /** A club's stars: loaded database players, else its generated squad's best. */
 function clubStars(world, id, team) {
@@ -68,10 +114,15 @@ function clubStars(world, id, team) {
     .map((p) => ({ id: String(p.player_id), name: p.short_name, position: p.position, age: p.age, overall: p.overall, face: "" }));
 }
 
-/** Season lines for the stars of the other Golden Ball leagues. */
+/**
+ * Season lines for the stars of the other Golden Ball leagues. Stars the
+ * manager's league has since signed are skipped here: their spell at the old
+ * club was frozen on the day they moved (see frozenWorldRows).
+ */
 function worldStarRows(state, keys) {
   const world = state.world;
   const season = state.currentSeason;
+  const signed = new Set(leagueClubs(state).flatMap((t) => (t.players || []).map((p) => String(p.id))));
   const out = [];
   for (const key of keys) {
     if (key === world.userLeague) continue;
@@ -80,26 +131,21 @@ function worldStarRows(state, keys) {
       const team = world.teams[id];
       const row = lg.table?.[id];
       if (!team || !row?.p) continue;
-      const ppg = row.pts / row.p;
       for (const p of clubStars(world, id, team)) {
-        const r = seeded(hashStr(`${season}|gb|${key}|${p.id}`));
-        const ovr = p.overall || 70;
-        const apps = Math.max(1, Math.round(row.p * (0.78 + r() * 0.17)));
-        const edge = Math.max(0, ovr - 62);
-        const form = (0.75 + ppg * 0.2) * (0.8 + r() * 0.4);
-        const gpa = { FWD: 0.019, MID: 0.008, DEF: 0.0025 }[p.position] || 0;
-        const apa = { FWD: 0.008, MID: 0.011, DEF: 0.004 }[p.position] || 0;
+        if (signed.has(String(p.id))) continue;
+        const w = worldSeasonLine({ season, key, playerId: p.id, overall: p.overall, position: p.position, row, star: true });
+        if (!w) continue;
         out.push({
           p: { id: p.id, name: p.name, position: p.position, age: p.age, playerFaceUrl: p.face || "" },
           team: { id, name: team.name, teamColor: team.color, teamLogoUrl: team.logo },
           league: world.meta?.[key]?.name || key,
-          apps,
-          minApps: Math.round(row.p * 0.45),
-          goals: Math.round(apps * edge * gpa * form),
-          assists: Math.round(apps * edge * apa * form),
+          apps: w.apps,
+          minApps: w.minApps,
+          goals: w.goals,
+          assists: w.assists,
           cleanSheets: 0,
           tackles: 0,
-          avg: clamp(6.25 + (ovr - 72) * 0.055 + (ppg - 1.35) * 0.35 + (r() - 0.5) * 0.3, 5.8, 8.4),
+          avg: w.avg,
         });
       }
     }
@@ -108,8 +154,40 @@ function worldStarRows(state, keys) {
 }
 
 /**
- * Golden Ball candidates: the five big top flights. The manager's players are
- * in the pool only when his league is one of them. Falls back to the
+ * Spells this season at clubs of the other Golden Ball leagues by players the
+ * manager's league has signed since: the figures he took with him (estimated
+ * lines), measured against his old club's games so far.
+ */
+function frozenWorldRows(state, keys) {
+  const world = state.world;
+  const season = state.currentSeason;
+  const out = [];
+  for (const t of leagueClubs(state)) {
+    for (const p of t.players || []) {
+      for (const l of p.compStats?.[season] || []) {
+        if (!l.est || !keys.includes(l.lk) || l.lk === world.userLeague || !(l.ap > 0)) continue;
+        const club = world.teams?.[String(l.t)];
+        const clubGames = world.leagues?.[l.lk]?.table?.[String(l.t)]?.p || l.ap;
+        out.push({
+          p,
+          team: club ? { id: String(l.t), name: club.name, teamColor: club.color, teamLogoUrl: club.logo } : teamCard(state, l.t, p),
+          league: world.meta?.[l.lk]?.name || l.n,
+          apps: l.ap,
+          minApps: Math.round(clubGames * GOLDEN_BALL_RULES.minAppsShare),
+          goals: l.g || 0,
+          assists: l.a || 0,
+          avg: l.rc ? l.rs / 10 / l.rc : 6,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Golden Ball candidates: club spells in the five big top flights. The
+ * manager's players are in the pool only when his league is one of them (or
+ * for a spell they had at a big-five club before joining). Falls back to the
  * manager's league for saves without those leagues.
  */
 function goldenBallPool(state, regular) {
@@ -117,11 +195,44 @@ function goldenBallPool(state, regular) {
   const keys = world ? GOLDEN_BALL_LEAGUES.filter((k) => world.leagues?.[k]) : [];
   if (!keys.length) return regular;
   const mine = keys.includes(world.userLeague) ? regular.map((r) => ({ ...r, league: world.meta?.[world.userLeague]?.name || state.leagueData?.leagueName })) : [];
-  const others = worldStarRows(state, keys).filter((r) => r.apps >= r.minApps);
+  const others = [...worldStarRows(state, keys), ...frozenWorldRows(state, keys)].filter((r) => r.apps >= Math.max(GOLDEN_BALL_RULES.minApps, r.minApps));
   return mine.length || others.length ? [...mine, ...others] : regular;
 }
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/**
+ * Golden Ball points (PTS): average match rating plus a goal-involvement
+ * bonus per appearance — PTS = avg + 1.2 × (goals + 0.7 × assists) / apps.
+ * The AwardsScreen explainer quotes these constants, so keep them together.
+ */
+export const GOLDEN_BALL_RULES = {
+  goalWeight: 1.2, // points per goal per appearance
+  assistShare: 0.7, // an assist counts as 0.7 of a goal
+  minAppsShare: 0.45, // must play 45% of the most games anyone played (your league) / of his club's games (elsewhere)
+  minApps: 3,
+};
+
+export function goldenBallPoints(r) {
+  const { goalWeight, assistShare } = GOLDEN_BALL_RULES;
+  return (r.avg || 0) + (((r.goals || 0) + (r.assists || 0) * assistShare) / Math.max(1, r.apps || 0)) * goalWeight;
+}
+
+/**
+ * Which season the Awards screen opens on: the live race for the current
+ * season once anyone has played in it, else the latest finished season.
+ * @returns {"live" | string} a season key as used by the screen's chips
+ */
+export function defaultAwardsSeason(state, live) {
+  const hist = (state?.awardsHistory || []).filter((h) => h && h.season != null);
+  const latest = hist.length ? String(Math.max(...hist.map((h) => Number(h.season) || 0))) : null;
+  if (!latest) return "live";
+  const awards = live || computeSeasonAwards(state);
+  const racing = Object.values(awards || {}).some((list) => Array.isArray(list) && list.length > 0);
+  // The current season's race beats an older record (but never a record of this same season)
+  if (racing && !hist.some((h) => Number(h.season) === Number(state.currentSeason))) return "live";
+  return latest;
+}
 
 const entry = (r, value, display) => ({
   playerId: r.p.id,
@@ -144,6 +255,8 @@ export function computeSeasonAwards(state) {
   const maxApps = Math.max(1, ...all.map((r) => r.apps));
   const minApps = Math.max(3, Math.round(maxApps * 0.45));
   const regular = all.filter((r) => r.apps >= minApps);
+  // Golden Ball: each club spell on its own, against the same appearance bar
+  const spells = spellRows(state).filter((r) => r.apps >= minApps);
   const top = (list, score, display) =>
     [...list]
       .sort((a, b) => score(b) - score(a) || b.avg - a.avg)
@@ -152,8 +265,8 @@ export function computeSeasonAwards(state) {
 
   return {
     goldenBall: top(
-      goldenBallPool(state, regular),
-      (r) => r.avg + (r.goals + r.assists * 0.7) / Math.max(1, r.apps) * 1.2,
+      goldenBallPool(state, spells),
+      goldenBallPoints,
       (r) => `${r.avg.toFixed(2)} avg · ${r.goals}G ${r.assists}A`,
     ),
     goldenBoot: top(all.filter((r) => r.goals > 0), (r) => r.goals + r.assists * 0.001, (r) => plural(r.goals, "goal")),
@@ -185,7 +298,9 @@ export function applySeasonAwards(state, wealth) {
   const byPlayer = {};
   for (const key of AWARD_ORDER) {
     (awards[key] || []).forEach((e, i) => {
-      (byPlayer[e.playerId] = byPlayer[e.playerId] || []).push({ key, rank: i + 1 });
+      // The Golden Ball belongs to the club spell it was won with; league
+      // awards to the club he finished the season at
+      (byPlayer[e.playerId] = byPlayer[e.playerId] || []).push({ key, rank: i + 1, teamId: key === "goldenBall" ? e.teamId : null });
       if (e.teamId === state.playerTeam) {
         const amount = Math.round((wealth * AWARD_DEFS[key].base * RANK_SHARE[i]) / 10000) * 10000;
         bonus += amount;
@@ -195,12 +310,12 @@ export function applySeasonAwards(state, wealth) {
   }
 
   const season = state.currentSeason;
-  const teams = state.teams.map((t) => ({
+  const teams = state.teams.map((t) => (t.guest ? t : {
     ...t,
     players: t.players.map((p) => {
       const got = byPlayer[p.id];
       if (!got) return p;
-      const next = { ...p, awards: [...(p.awards || []), ...got.map((g) => ({ season, award: g.key, rank: g.rank }))] };
+      const next = { ...p, awards: [...(p.awards || []), ...got.map((g) => ({ season, award: g.key, rank: g.rank, teamId: g.teamId ?? t.id }))] };
       const wins = got.filter((g) => g.rank === 1);
       if (wins.length) {
         next.value = Math.round((p.value || 0) * (1 + 0.1 * wins.length));

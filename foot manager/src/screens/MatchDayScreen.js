@@ -13,6 +13,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
+import { holdSaves } from "../utils/saveSystem";
 import { theme } from "../styles/theme";
 import { TeamBadge, PlayerFace } from "../components/UI";
 import MatchPitch from "../components/match/MatchPitch";
@@ -50,6 +51,7 @@ import { pressDue, buildPressConference } from "../utils/dynamics";
 import { preMatchTalkEffect } from "../utils/matchSimulation";
 
 import { teamById } from "../utils/teamLookup";
+import { competitionStanding, groupGoals } from "../utils/matchContext";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MENTALITIES = TAC_MENTALITIES.map((m) => ({ id: m.id, label: m.short, icon: m.icon }));
 const PRE_TALKS = [
@@ -283,6 +285,14 @@ export default function MatchDayScreen({ route, navigation }) {
     };
   }, []);
 
+  // No autosave work while the match is being played: compressing a big save
+  // in slices on the JS thread made the live pitch stutter. It runs after the
+  // final whistle (or at once if the app is sent to the background).
+  useEffect(() => {
+    if (stage !== "live") return undefined;
+    return holdSaves();
+  }, [stage]);
+
   // Block Android back during a live match
   useEffect(() => {
     const sub = BackHandler.addEventListener("hardwareBackPress", () => stage === "live");
@@ -355,7 +365,7 @@ export default function MatchDayScreen({ route, navigation }) {
       homeTeam: userSide === "home" ? { ...userTeam, mentality: preMentality, tactics: { ...teamTactics(userTeam), mentality: preMentality } } : homeTeam,
       awayTeam: userSide === "away" ? { ...userTeam, mentality: preMentality, tactics: { ...teamTactics(userTeam), mentality: preMentality } } : awayTeam,
       playerTeamId: state.playerTeam,
-      boosts: { [userSide]: { strength: userBoost, injuryMult: Math.max(0.5, 1 - (medical - 1) * 0.05) * (isUserHome ? pitchInjuryMult(state) : 1) } },
+      boosts: { [userSide]: { strength: userBoost, injuryMult: Math.max(0.5, 1 - (medical - 1) * 0.05) * (isUserHome ? pitchInjuryMult(state) : 1), drainMult: Math.max(0.8, 1 - (state.staff?.fitnessCoach?.rating || 0) * 0.002) } },
       homeEdge,
       seed: (Date.now() ^ (match.week * 7919)) >>> 0,
     });
@@ -553,7 +563,6 @@ export default function MatchDayScreen({ route, navigation }) {
     const myLineup = getMatchLineup(userTeam);
     const oppLineup = getMatchLineup(oppTeam);
     const avg = (arr) => Math.round(arr.reduce((s, p) => s + (p.overall || 0), 0) / Math.max(1, arr.length));
-    const posOf = (id) => state.league.findIndex((e) => e.teamId === id) + 1;
     const dangerMen = [...oppLineup.starters].sort((a, b) => b.overall - a.overall).slice(0, 3);
     const userWin = userSide === "home" ? odds.home : odds.away;
     const userLoss = userSide === "home" ? odds.away : odds.home;
@@ -565,9 +574,9 @@ export default function MatchDayScreen({ route, navigation }) {
             <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()}>
               <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
             </TouchableOpacity>
-            <View style={{ alignItems: "center", flex: 1 }}>
-              <Text style={[styles.kicker, match.isCup && { color: theme.colors.gold }]}>{match.isCup ? `${match.competition} · ${match.round}`.toUpperCase() : `${(state.leagueData?.leagueName || "LEAGUE").toUpperCase()} · MATCHWEEK ${match.week}`}</Text>
-              <Text style={styles.venue} numberOfLines={1}>{venueName} · {capacity.toLocaleString()} capacity</Text>
+            <View style={styles.preTitle}>
+              <Text style={[styles.kicker, styles.preKicker, match.isCup && { color: theme.colors.gold }]} numberOfLines={2}>{match.isCup ? `${match.competition} · ${match.round}`.toUpperCase() : `${(state.leagueData?.leagueName || "LEAGUE").toUpperCase()} · MATCHWEEK ${match.week}`}</Text>
+              <Text style={[styles.venue, { textAlign: "center" }]} numberOfLines={1}>{venueName} · {capacity.toLocaleString()} capacity</Text>
             </View>
             <View style={{ width: 40 }} />
           </View>
@@ -577,7 +586,16 @@ export default function MatchDayScreen({ route, navigation }) {
               <View key={t.id} style={styles.matchupSide}>
                 <TeamBadge teamName={t.name} teamColor={i === 0 ? kits.home : kits.away} logoUrl={t.teamLogoUrl} size={62} />
                 <Text style={styles.matchupName} numberOfLines={2}>{t.name}</Text>
-                <Text style={styles.matchupMeta}>{posOf(t.id) ? `${posOf(t.id)}${["th", "st", "nd", "rd"][((posOf(t.id) % 100) - 20) % 10] || ["th", "st", "nd", "rd"][posOf(t.id) % 100] || "th"}` : "—"} · OVR {avg(getMatchLineup(t).starters)}</Text>
+                {(() => {
+                  // Standing in THIS competition: league table, European league phase, or the cup run
+                  const cs = competitionStanding(state, match, t.id);
+                  return (
+                    <>
+                      <Text style={styles.matchupMeta} testID={`pre-standing-${i}`}>{cs?.primary || "—"} · OVR {avg(getMatchLineup(t).starters)}</Text>
+                      {cs?.secondary ? <Text style={styles.matchupSub} numberOfLines={1}>{cs.secondary}</Text> : null}
+                    </>
+                  );
+                })()}
                 <FormPills form={formOf(state.matches, t.id)} />
               </View>
             ))}
@@ -621,12 +639,33 @@ export default function MatchDayScreen({ route, navigation }) {
         </LinearGradient>
 
         <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 140 }}>
-          {match.isCup && (
-            <View style={[styles.card, { borderColor: theme.alpha(theme.colors.gold, 0.5), marginBottom: 6 }]} testID="cup-banner">
-              <Text style={[styles.section, { marginTop: 0, color: theme.colors.gold }]}>Knock-out tie</Text>
-              <Text style={styles.dim}>One match decides it. If it's level after 90 minutes the tie goes straight to penalties.</Text>
-            </View>
-          )}
+          {match.isCup && (() => {
+            // What kind of cup match this is: a league-phase game, one leg of two, or a one-off knock-out
+            const myId = userSide === "home" ? homeTeam.id : awayTeam.id;
+            const oppId = userSide === "home" ? awayTeam.id : homeTeam.id;
+            const fl = match.firstLeg;
+            let title = "Knock-out match";
+            let body = "One match decides it. If it's level after 90 minutes it goes straight to penalties.";
+            if (match.isEuro && match.euroStage === "md") {
+              title = "League phase match";
+              body = "Three points for a win, one for a draw. The top 8 go straight to the Round of 16, 9th–24th into the knockout play-offs.";
+            } else if (match.noShootout) {
+              title = "First leg";
+              body = "Half of a two-legged match: no extra time or penalties tonight — the result carries into the second leg.";
+            } else if (fl && fl[myId] != null && fl[oppId] != null) {
+              title = "Second leg";
+              body = `First leg: ${fl[myId]}-${fl[oppId]} to ${fl[myId] > fl[oppId] ? "us" : fl[myId] < fl[oppId] ? "them" : "nobody"}. Level on aggregate after 90 minutes and it goes to penalties.`;
+            } else if (match.round === "Final") {
+              title = "Cup final";
+              body = "One match for the trophy. If it's level after 90 minutes it goes straight to penalties.";
+            }
+            return (
+              <View style={[styles.card, { borderColor: theme.alpha(theme.colors.gold, 0.5), marginBottom: 6 }]} testID="cup-banner">
+                <Text style={[styles.section, { marginTop: 0, color: theme.colors.gold }]}>{title}</Text>
+                <Text style={styles.dim}>{body}</Text>
+              </View>
+            );
+          })()}
           <PressConference match={match} state={state} dispatch={dispatch} underdog={userLoss > 0.45} />
           <Text style={styles.section}>Match Mentality</Text>
           <View style={styles.chipRow}>
@@ -769,13 +808,13 @@ export default function MatchDayScreen({ route, navigation }) {
             </View>
             <View style={styles.scorersRow}>
               <View style={{ flex: 1 }}>
-                {goals.filter((g) => g.teamId === homeTeam.id).map((g, i) => (
-                  <Text key={i} style={styles.scorer}>⚽ {g.player} {fmtMin(g)}</Text>
+                {groupGoals(goals.filter((g) => g.teamId === homeTeam.id)).map((g) => (
+                  <Text key={g.key} style={styles.scorer} testID="post-scorer">⚽ {g.name} {g.minutes}</Text>
                 ))}
               </View>
               <View style={{ flex: 1, alignItems: "flex-end" }}>
-                {goals.filter((g) => g.teamId === awayTeam.id).map((g, i) => (
-                  <Text key={i} style={styles.scorer}>{g.player} {fmtMin(g)} ⚽</Text>
+                {groupGoals(goals.filter((g) => g.teamId === awayTeam.id)).map((g) => (
+                  <Text key={g.key} style={[styles.scorer, { textAlign: "right" }]} testID="post-scorer">{g.name} {g.minutes} ⚽</Text>
                 ))}
               </View>
             </View>
@@ -836,12 +875,12 @@ export default function MatchDayScreen({ route, navigation }) {
               {myRatings.map((r) => {
                 const g = goals.filter((x) => x.playerId === r.playerId).length;
                 const a = goals.filter((x) => x.assistId === r.playerId).length;
+                const contrib = [g > 0 ? `⚽${g > 1 ? ` ×${g}` : ""}` : null, a > 0 ? `🅰️${a > 1 ? ` ×${a}` : ""}` : null].filter(Boolean).join(" • ");
                 return (
                   <View key={r.playerId} style={styles.lineupRow}>
                     <PlayerFace name={r.player} playerId={r.playerId} faceUrl={rosterRef.current[r.playerId]?.playerFaceUrl || state.teams.flatMap((t) => t.players).find((p) => p.id === r.playerId)?.playerFaceUrl} size={26} />
                     <Text style={styles.lineupName} numberOfLines={1}>{r.player}</Text>
-                    {g > 0 && <Text style={styles.contrib}>⚽{g > 1 ? `×${g}` : ""}</Text>}
-                    {a > 0 && <Text style={styles.contrib}>🅰{a > 1 ? `×${a}` : ""}</Text>}
+                    {contrib ? <Text style={styles.contrib} testID="post-contrib">{contrib}</Text> : null}
                     <View style={[styles.ratingPill, { backgroundColor: theme.getRatingColor(r.rating) }]}>
                       <Text style={styles.ratingPillText}>{r.rating.toFixed(1)}</Text>
                     </View>
@@ -918,8 +957,8 @@ export default function MatchDayScreen({ route, navigation }) {
       </View>
       {(visibleGoalsHome.length > 0 || visibleGoalsAway.length > 0) && (
         <View style={styles.goalStrip}>
-          <Text style={[styles.goalStripText, { textAlign: "left" }]} numberOfLines={1}>{visibleGoalsHome.map((g) => `${g.player?.split(" ").pop()} ${fmtMin(g)}`).join(", ")}</Text>
-          <Text style={[styles.goalStripText, { textAlign: "right" }]} numberOfLines={1}>{visibleGoalsAway.map((g) => `${g.player?.split(" ").pop()} ${fmtMin(g)}`).join(", ")}</Text>
+          <Text style={[styles.goalStripText, { textAlign: "left" }]} numberOfLines={2}>{groupGoals(visibleGoalsHome).map((g) => `${g.name} ${g.minutes}`).join(" · ")}</Text>
+          <Text style={[styles.goalStripText, { textAlign: "right" }]} numberOfLines={2}>{groupGoals(visibleGoalsAway).map((g) => `${g.name} ${g.minutes}`).join(" · ")}</Text>
         </View>
       )}
 
@@ -1172,9 +1211,12 @@ export default function MatchDayScreen({ route, navigation }) {
                 </TouchableOpacity>
               ))}
             </View>
-            <TouchableOpacity testID="second-half" style={[styles.primaryBtn, { alignSelf: "stretch", marginTop: 12 }]} onPress={() => resumeSecondHalf(null)}>
-              <Text style={styles.primaryBtnText}>Start Second Half</Text>
+            {/* No flex here: inside this column card `flex` collapsed the button to its padding (a bare green bar) */}
+            <TouchableOpacity testID="second-half" style={styles.advanceBtn} onPress={() => resumeSecondHalf(null)} accessibilityLabel="Advance to the second half">
+              <Text style={styles.primaryBtnText}>Advance</Text>
+              <Ionicons name="arrow-forward" size={18} color="#04120C" />
             </TouchableOpacity>
+            <Text style={[styles.dim, { marginTop: 6, textAlign: "center" }]}>Pick a team talk above, or advance to the second half without one.</Text>
           </View>
         </View>
       )}
@@ -1199,11 +1241,15 @@ const styles = StyleSheet.create({
   // pre
   preHeader: { paddingHorizontal: 14, paddingBottom: 14 },
   preTopRow: { flexDirection: "row", alignItems: "center" },
+  // Back button (40) on the left, a 40-wide spacer on the right: the title sits dead centre of the screen
+  preTitle: { flex: 1, alignItems: "center", paddingHorizontal: 6 },
+  preKicker: { alignSelf: "stretch", textAlign: "center", lineHeight: 14 },
   venue: { fontSize: 11, color: theme.colors.textSecondary, marginTop: 2 },
   matchup: { flexDirection: "row", marginTop: 16, alignItems: "flex-start" },
   matchupSide: { flex: 1, alignItems: "center" },
   matchupName: { fontSize: 15, fontWeight: "800", color: theme.colors.textPrimary, marginTop: 8, textAlign: "center" },
-  matchupMeta: { fontSize: 11, color: theme.colors.textSecondary, marginTop: 2 },
+  matchupMeta: { fontSize: 11, color: theme.colors.textSecondary, marginTop: 2, textAlign: "center" },
+  matchupSub: { fontSize: 10, fontWeight: "700", color: theme.colors.textTertiary, marginTop: 1, textAlign: "center" },
   vsBubble: { position: "absolute", left: "50%", top: 18, marginLeft: -18, width: 36, height: 36, borderRadius: 18, backgroundColor: theme.colors.surfaceSecondary, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.colors.borderStrong },
   vsText: { fontSize: 11, fontWeight: "900", color: theme.colors.textSecondary },
   formPill: { width: 18, height: 18, borderRadius: 4, alignItems: "center", justifyContent: "center" },
@@ -1288,6 +1334,7 @@ const styles = StyleSheet.create({
   talkRow: { flexDirection: "row", gap: 8, alignSelf: "stretch" },
   talkBtn: { flex: 1, alignItems: "center", gap: 4, paddingVertical: 10, borderRadius: 10, backgroundColor: theme.colors.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.borderStrong },
   talkText: { fontSize: 11, fontWeight: "800", color: theme.colors.textPrimary, textAlign: "center" },
+  advanceBtn: { alignSelf: "stretch", flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", marginTop: 12, paddingVertical: 14, borderRadius: 12, backgroundColor: theme.colors.accent },
   toast: { position: "absolute", left: 16, right: 16, bottom: 30, padding: 12, borderRadius: 12, backgroundColor: theme.colors.surfaceTertiary },
   toastText: { fontSize: 12, fontWeight: "700", color: theme.colors.textPrimary, textAlign: "center" },
   // post
@@ -1303,7 +1350,7 @@ const styles = StyleSheet.create({
   motmName: { fontSize: 16, fontWeight: "900", color: theme.colors.textPrimary, marginTop: 2 },
   ratingPill: { minWidth: 38, paddingHorizontal: 6, paddingVertical: 3, borderRadius: 6, alignItems: "center" },
   ratingPillText: { fontSize: 12, fontWeight: "900", color: "#06140D" },
-  contrib: { fontSize: 12 },
+  contrib: { fontSize: 11, fontWeight: "800", color: theme.colors.textSecondary },
   boardRow: { flexDirection: "row", gap: 10, marginTop: 10 },
   boardCard: { flex: 1, padding: 12, borderRadius: theme.borderRadius.md, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   boardValue: { fontSize: 24, fontWeight: "900", color: theme.colors.textPrimary, marginTop: 4 },

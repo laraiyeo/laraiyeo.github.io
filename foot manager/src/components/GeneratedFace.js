@@ -9,8 +9,8 @@ import Svg, { Circle, Path, Ellipse, Rect, Defs, ClipPath, G } from "react-nativ
  * player looks identical everywhere in the app.
  */
 
-const SKIN = ["#F5D0B5", "#E8B894", "#D49A6A", "#B97A4E", "#8D5A3B", "#5E3A24"];
-const HAIR = ["#1B1410", "#3B2A1E", "#6B4A2E", "#A8743F", "#D9B26F", "#2B2B2B", "#8C2F1B"];
+export const SKIN = ["#F5D0B5", "#E8B894", "#D49A6A", "#B97A4E", "#8D5A3B", "#5E3A24"];
+export const HAIR = ["#1B1410", "#3B2A1E", "#6B4A2E", "#A8743F", "#D9B26F", "#2B2B2B", "#8C2F1B"];
 const SHIRTS = ["#00E08A", "#4DA3FF", "#FF5C7A", "#FFC94A", "#A78BFA", "#FFA53D"];
 
 function hashSeed(seed) {

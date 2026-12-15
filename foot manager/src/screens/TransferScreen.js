@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
   View,
   Text,
@@ -37,6 +37,25 @@ import {
   offerHint,
 } from "../utils/scouting";
 import { loanActions, loanAsk, loanedIn, MAX_LOANS_IN, MIN_WAGE_SHARE } from "../utils/loans";
+import { recentTransferRows, rowFeeLabel, RECENT_FILTERS, RECENT_SORTS } from "../utils/recentTransfers";
+import {
+  EMPTY_RANGES,
+  OVR_BOUNDS,
+  AGE_BOUNDS,
+  priceKey,
+  isOpenRange,
+  activeRangeCount,
+  filterMarketByRanges,
+  intSteps,
+  moneySteps,
+  rangeToIndices,
+  indicesToRange,
+  rangeLabel,
+  shownPrice,
+  shownLoanFee,
+} from "../utils/marketFilters";
+import RangeSlider from "../components/RangeSlider";
+import { formatMoney } from "../utils/clubSystems";
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get("window");
 
@@ -121,6 +140,47 @@ function MarketCrest({ player, logoUrl, realNames, size, style }) {
   return (
     <View style={[style, { width: size, height: size }]} pointerEvents="none">
       <GeneratedCrest name={player.teamName} color={player.teamColor} size={size} />
+    </View>
+  );
+}
+
+/** Small crest for a club in the recent-transfers view (real logo, else generated crest). */
+function RecentCrest({ club, size, realNames, logoMap }) {
+  const logo = realNames ? club?.logoUrl || logoMap?.[club?.id]?.logoUrl : "";
+  if (logo) return <Image source={{ uri: logo }} style={{ width: size, height: size }} resizeMode="contain" />;
+  if (!club?.name || club.name === "Unknown" || club.name === "Free Agent") {
+    return <Ionicons name="person-outline" size={size - 2} color={theme.colors.textTertiary} />;
+  }
+  return (
+    <View style={{ width: size, height: size }} pointerEvents="none">
+      <GeneratedCrest name={club.name} color={club.color} size={size} />
+    </View>
+  );
+}
+
+/** Face with the flag (bottom-left) and the destination club's crest (bottom-right). */
+function RecentFace({ r, size, realNames, logoMap }) {
+  const posColor = theme.getPositionColor(r.position || "MID");
+  const crest = size >= 48 ? 16 : 14;
+  return (
+    <View style={{ width: size, height: size }}>
+      <PlayerFace name={r.playerName} playerId={r.playerId} size={size} color={posColor + "22"} />
+      {r.nationality ? <Text style={[styles.cornerFlag, { fontSize: size >= 48 ? 12 : 11 }]}>{getCountryFlag(r.nationality)}</Text> : null}
+      <View style={[styles.cornerCrest, { width: crest, height: crest }]} pointerEvents="none">
+        <RecentCrest club={r.to} size={crest} realNames={realNames} logoMap={logoMap} />
+      </View>
+    </View>
+  );
+}
+
+function RecentEmpty({ filtered }) {
+  return (
+    <View style={styles.recentEmpty}>
+      <Ionicons name="swap-horizontal-outline" size={36} color={theme.colors.textTertiary} />
+      <Text style={styles.recentEmptyTitle}>{filtered ? "No transfers match" : "No transfers yet"}</Text>
+      <Text style={styles.recentEmptyText}>
+        {filtered ? "Try another filter or search." : "Signings, sales and loans across the league show up here with their fees and contracts."}
+      </Text>
     </View>
   );
 }
@@ -233,6 +293,10 @@ const TransferScreen = ({ navigation }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [positionFilter, setPositionFilter] = useState("ALL");
   const [sortBy, setSortBy] = useState("overall"); // overall, value, age
+  // OVR / price / age ranges (utils/marketFilters.js). Kept while the screen
+  // is mounted; the sheet edits a draft and applies it in one go.
+  const [ranges, setRanges] = useState(EMPTY_RANGES);
+  const [rangeDraft, setRangeDraft] = useState(null); // non-null while the sheet is open
   const [focusedIndex, setFocusedIndex] = useState(FOCUS_INDEX);
   const [viewMode, setViewMode] = useState("list"); // 'list' | 'grid'
   const [page, setPage] = useState(0);
@@ -249,13 +313,16 @@ const TransferScreen = ({ navigation }) => {
   const [cooldowns, setCooldowns] = useState({}); // playerId -> week when cooldown expires
   const [negotiationResult, setNegotiationResult] = useState(null); // null | 'accepted' | 'rejected'
   const [negotiationMessage, setNegotiationMessage] = useState("");
-  const [showRecentTransfers, setShowRecentTransfers] = useState(false);
+  // Recent transfers view (transferMode "recent"): which moves and in what order
+  const [recentFilter, setRecentFilter] = useState("all");
+  const [recentSort, setRecentSort] = useState("date");
   const [inspectPlayer, setInspectPlayer] = useState(null);
-  const [transferMode, setTransferMode] = useState("buy"); // 'buy' | 'loan'
+  const [transferMode, setTransferMode] = useState("buy"); // 'buy' | 'loan' | 'recent'
   const [loanDuration, setLoanDuration] = useState("season"); // 'season' | 'half'
   const [loanWageShare, setLoanWageShare] = useState(1); // share of his wage you pay
   const scoutAccuracy = getScoutAccuracy(state);
   const [loanFee, setLoanFee] = useState("");
+  const rangeMode = transferMode === "loan" ? "loan" : "buy";
 
   // Load team logos from DB once
   useEffect(() => {
@@ -302,14 +369,14 @@ const TransferScreen = ({ navigation }) => {
           const teamData = {
             teamName: realNames
               ? realTeamName || "Unknown"
-              : live?.name || wt?.name || fakeTeamName(realTeamName) || "Unknown",
+              : live?.name || wt?.name || fakeTeamName(realTeamName, dbTeam.teamColor) || "Unknown",
             teamColor: live?.teamColor || dbTeam.teamColor || wt?.color || "",
             logoUrl: realNames ? dbTeam.logoUrl || "" : "",
           };
           const realName = p.short_name || p.long_name || "Unknown";
           return {
             id: String(p.player_id),
-            name: realNames ? realName : fakePlayerName(realName),
+            name: realNames ? realName : fakePlayerName(realName, p.nationality),
             position: p.position || "MID",
             age: p.age || 25,
             overall: p.overall || 50,
@@ -472,11 +539,14 @@ const TransferScreen = ({ navigation }) => {
       filtered = filtered.filter((p) => p.position === positionFilter);
     }
 
+    // OVR / price / age ranges, on the scouted figures the cards show
+    filtered = filterMarketByRanges(filtered, ranges, state, rangeMode);
+
     // Order by what the scouts report, never the true rating or value
     filtered = sortMarket(filtered, sortBy, state);
 
     setFilteredPlayers(filtered);
-  }, [transferMarket, searchQuery, positionFilter, sortBy, scoutAccuracy, state.playerTeam]);
+  }, [transferMarket, searchQuery, positionFilter, sortBy, scoutAccuracy, state.playerTeam, ranges, rangeMode]);
 
   // Get expected wage based on overall
   const getExpectedWage = (ovr) => {
@@ -842,17 +912,292 @@ const TransferScreen = ({ navigation }) => {
       : `$${(r.lo / 1000000).toFixed(1)}–${(r.hi / 1000000).toFixed(1)}M`;
   };
 
-  // Pagination
-  const totalPages = Math.ceil(filteredPlayers.length / PAGE_SIZE);
+  // Recent transfers: every move on record, joined with the player's contract
+  const isRecent = transferMode === "recent";
+  const recentRows = useMemo(
+    () => (isRecent ? recentTransferRows(state, { filter: recentFilter, query: searchQuery, sort: recentSort }) : []),
+    [isRecent, state.transferHistory, state.teams, state.playerTeam, state.currentSeason, recentFilter, recentSort, searchQuery],
+  );
+
+  // ── Range filters (OVR / price / age) ──
+  const pk = priceKey(rangeMode);
+  const priceTitle = rangeMode === "loan" ? "Loan fee" : "Price";
+  const rangeCount = activeRangeCount(ranges, rangeMode);
+  const activeRangeChips = [
+    ["ovr", "OVR", (v) => String(v)],
+    [pk, priceTitle, formatMoney],
+    ["age", "Age", (v) => String(v)],
+  ]
+    .filter(([k]) => !isOpenRange(ranges[k]))
+    .map(([key, label, fmt]) => ({ key, label: `${label} ${rangeLabel(ranges[key], fmt)}` }));
+  const sheetOpen = !!rangeDraft;
+  // The price slider runs from nothing to the dearest player on the market
+  const priceSteps = useMemo(() => {
+    if (!sheetOpen) return moneySteps(0);
+    const price = rangeMode === "loan" ? shownLoanFee : shownPrice;
+    return moneySteps(transferMarket.reduce((m, p) => Math.max(m, price(p, state)), 0));
+  }, [sheetOpen, transferMarket, rangeMode, scoutAccuracy]);
+  // Live count for the sheet's button: the list's other filters plus the draft
+  const draftCount = useMemo(() => {
+    if (!rangeDraft) return 0;
+    let list = transferMarket;
+    if (searchQuery) {
+      const q = normalizeForSearch(searchQuery);
+      list = list.filter((p) => normalizeForSearch(p.name).includes(q));
+    }
+    if (positionFilter !== "ALL") list = list.filter((p) => p.position === positionFilter);
+    return filterMarketByRanges(list, rangeDraft, state, rangeMode).length;
+  }, [rangeDraft, transferMarket, searchQuery, positionFilter, rangeMode, scoutAccuracy]);
+
+  const renderRangeRow = (key, label, steps, fmt, presets) => {
+    const r = rangeDraft?.[key] || [null, null];
+    const [a, b] = rangeToIndices(r, steps);
+    const same = (x) => x[0] === r[0] && x[1] === r[1];
+    const setKey = (v) => setRangeDraft((d) => ({ ...d, [key]: v }));
+    return (
+      <View style={styles.rangeBlock} key={key}>
+        <View style={styles.rangeHead}>
+          <Text style={styles.rangeTitle}>{label}</Text>
+          <Text style={[styles.rangeValue, !isOpenRange(r) && { color: theme.colors.accent }]}>{rangeLabel(r, fmt)}</Text>
+        </View>
+        <RangeSlider
+          steps={steps.length}
+          low={a}
+          high={b}
+          onChange={(ix) => setKey(indicesToRange(ix, steps))}
+          testID={`range-slider-${key}`}
+        />
+        <View style={styles.rangeEnds}>
+          <Text style={styles.rangeEndText}>{fmt(steps[0])}</Text>
+          <Text style={styles.rangeEndText}>{fmt(steps[steps.length - 1])}{key === "ovr" ? "" : "+"}</Text>
+        </View>
+        {presets.length > 0 && (
+          <View style={styles.presetRow}>
+            {presets.map(([pl, pv]) => (
+              <TouchableOpacity
+                key={pl}
+                style={[styles.presetChip, same(pv) && styles.filterChipActive]}
+                onPress={() => setKey(same(pv) ? [null, null] : pv)}
+              >
+                <Text style={[styles.presetText, same(pv) && { color: theme.colors.textPrimary }]}>{pl}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+      </View>
+    );
+  };
+
+  const renderRangeSheet = () => {
+    const budget = Math.max(0, currentTeam?.budget || 0);
+    const pricePresets = budget > 0
+      ? [
+          ["Within budget", [null, budget]],
+          ["Half the budget", [null, Math.round(budget / 2)]],
+          ["A tenth", [null, Math.round(budget / 10)]],
+        ]
+      : [];
+    return (
+      <Modal visible={sheetOpen} transparent animationType="fade" onRequestClose={() => setRangeDraft(null)}>
+        <Pressable style={styles.sheetOverlay} onPress={() => setRangeDraft(null)}>
+          <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()} testID="transfer-range-sheet">
+            <View style={styles.sheetHead}>
+              <Ionicons name="options-outline" size={16} color={theme.colors.accent} />
+              <Text style={styles.sheetTitle}>Filter the market</Text>
+              <TouchableOpacity testID="transfer-range-reset" onPress={() => setRangeDraft({ ...EMPTY_RANGES })}>
+                <Text style={styles.sheetReset}>Reset</Text>
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.sheetNote}>
+              Uses your scouts' estimates (the middle of each range shown){rangeMode === "loan" ? ". Price is the loan fee." : "."}
+            </Text>
+            {rangeDraft && (
+              <>
+                {renderRangeRow("ovr", "Overall", intSteps(OVR_BOUNDS), (v) => String(v), [
+                  ["70+", [70, null]],
+                  ["75+", [75, null]],
+                  ["80+", [80, null]],
+                  ["85+", [85, null]],
+                ])}
+                {renderRangeRow(pk, priceTitle, priceSteps, formatMoney, pricePresets)}
+                {renderRangeRow("age", "Age", intSteps(AGE_BOUNDS), (v) => String(v), [
+                  ["U21", [null, 21]],
+                  ["U23", [null, 23]],
+                  ["24–29", [24, 29]],
+                  ["30+", [30, null]],
+                ])}
+              </>
+            )}
+            <TouchableOpacity
+              testID="transfer-range-apply"
+              style={[styles.sheetApply, draftCount === 0 && { opacity: 0.6 }]}
+              onPress={() => {
+                setRanges({ ...EMPTY_RANGES, ...rangeDraft });
+                setRangeDraft(null);
+              }}
+            >
+              <Text style={styles.sheetApplyText}>
+                {draftCount ? `Show ${draftCount} player${draftCount === 1 ? "" : "s"}` : "No players match — apply anyway"}
+              </Text>
+            </TouchableOpacity>
+          </Pressable>
+        </Pressable>
+      </Modal>
+    );
+  };
+
+  // Empty market list: say why, and offer the way back when ranges did it
+  const marketEmpty = isLoading || !transferMarket.length ? null : (
+    <View style={styles.marketEmpty} testID="transfer-market-empty">
+      <Ionicons name="funnel-outline" size={26} color={theme.colors.textTertiary} />
+      <Text style={styles.recentEmptyTitle}>No players match</Text>
+      {rangeCount > 0 && (
+        <TouchableOpacity style={styles.marketEmptyBtn} onPress={() => setRanges(EMPTY_RANGES)}>
+          <Text style={styles.marketEmptyBtnText}>Clear range filters</Text>
+        </TouchableOpacity>
+      )}
+    </View>
+  );
+
+  // Pagination (the market or the recent transfers, whichever is showing)
+  const activeCount = isRecent ? recentRows.length : filteredPlayers.length;
+  const totalPages = Math.ceil(activeCount / PAGE_SIZE);
   const pagedPlayers = filteredPlayers.slice(
     page * PAGE_SIZE,
     (page + 1) * PAGE_SIZE,
   );
+  const pagedRecent = recentRows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
   // Reset page when filters change
   useEffect(() => {
     setPage(0);
-  }, [searchQuery, positionFilter, sortBy, transferMarket]);
+  }, [searchQuery, positionFilter, sortBy, transferMarket, transferMode, recentFilter, recentSort, ranges]);
+
+  // Tapping a recent transfer opens the player: his page if he's in a league
+  // squad, else his market card, else a short note.
+  const openRecentRow = (r) => {
+    if (r.live) {
+      navigation.navigate("PlayerDetail", { player: r.live.player, team: r.live.team });
+      return;
+    }
+    const mp = transferMarket.find((p) => String(p.id) === String(r.playerId));
+    if (mp) {
+      setInspectPlayer(mp);
+      return;
+    }
+    Alert.alert(r.playerName, `${r.to.name === "Free Agent" ? "Released" : `Now at ${r.to.name}`}. No more details on file for him.`);
+  };
+
+  const KIND_STYLE = {
+    in: { label: "IN", color: theme.colors.success },
+    out: { label: "OUT", color: theme.colors.rose },
+    league: { label: "LEAGUE", color: theme.colors.sky },
+  };
+  const kindTag = (r) => (r.loan ? { label: r.loanReturn ? "LOAN END" : `LOAN ${KIND_STYLE[r.kind].label}`, color: theme.colors.violet } : KIND_STYLE[r.kind]);
+  const wageText = (w) => (w == null ? "—" : wageLabel(w));
+  const dateText = (r) => (r.season != null ? `S${r.season} · W${r.week ?? "?"}` : "—");
+
+
+  const renderRecentItem = ({ item: r }) => {
+    const tag = kindTag(r);
+    const posColor = theme.getPositionColor(r.position || "MID");
+    return (
+      <TouchableOpacity style={styles.playerItem} onPress={() => openRecentRow(r)} activeOpacity={0.75} testID={`recent-${r.key}`}>
+        <View style={{ marginRight: 12 }}>
+          <RecentFace r={r} size={44} realNames={realNames} logoMap={teamLogoMap} />
+        </View>
+        <View style={styles.playerInfo}>
+          <Text style={[styles.playerName, { color: theme.colors.textPrimary }]} numberOfLines={1}>
+            {r.playerName}
+          </Text>
+          <View style={styles.playerMeta}>
+            {r.position ? (
+              <View style={[styles.posPill, { backgroundColor: posColor }]}>
+                <Text style={styles.posPillText}>{r.originalPositions?.split(",")[0]?.trim() || r.position}</Text>
+              </View>
+            ) : null}
+            {r.age != null ? <Text style={styles.playerAge}>Age {r.age}</Text> : null}
+            <Text style={styles.playerValue}>{rowFeeLabel(r)}</Text>
+          </View>
+        </View>
+        <View style={[styles.kindBadge, { borderColor: tag.color, backgroundColor: tag.color + "1F" }]}>
+          <Text style={[styles.kindBadgeText, { color: tag.color }]}>{tag.label}</Text>
+        </View>
+
+        {/* Contract details in place of the market's scouted stats */}
+        <View style={styles.expandedSection}>
+          <View style={styles.recentMove}>
+            <RecentCrest club={r.from} size={16} realNames={realNames} logoMap={teamLogoMap} />
+            <Text style={styles.recentClub} numberOfLines={1}>
+              {r.from.name}
+            </Text>
+            <Ionicons name="arrow-forward" size={13} color={theme.colors.textTertiary} />
+            <RecentCrest club={r.to} size={16} realNames={realNames} logoMap={teamLogoMap} />
+            <Text style={styles.recentClub} numberOfLines={1}>
+              {r.to.name}
+            </Text>
+          </View>
+          <View style={styles.contractGrid}>
+            {(r.loanTerms
+              ? [
+                  ["Loan fee", rowFeeLabel({ ...r, loan: false, loanReturn: false, fee: r.loanTerms.fee })],
+                  ["Wage", `${wageText(r.wage)}${r.loanTerms.wageShare < 1 ? ` (${Math.round(r.loanTerms.wageShare * 100)}%)` : ""}`],
+                  ["Loan until", r.loanTerms.until],
+                  ["Date", dateText(r)],
+                ]
+              : [
+                  [r.loan ? "Loan fee" : "Fee", r.loanReturn ? "—" : rowFeeLabel({ ...r, loan: false })],
+                  ["Wage", wageText(r.wage)],
+                  ["Contract", r.contractYears != null ? `${r.contractYears} yr${r.contractYears === 1 ? "" : "s"} · ${r.expiry}` : "—"],
+                  ["Date", dateText(r)],
+                ]
+            ).map(([l, v]) => (
+              <View key={l} style={styles.contractCell}>
+                <Text style={styles.expandedStatLabel}>{l}</Text>
+                <Text style={styles.contractValue} numberOfLines={1}>
+                  {v}
+                </Text>
+              </View>
+            ))}
+          </View>
+          {r.now ? <Text style={styles.recentNote}>Now at {r.now.name} — contract shown is his current one.</Text> : null}
+        </View>
+      </TouchableOpacity>
+    );
+  };
+
+  const renderRecentGridItem = ({ item: r }) => {
+    const tag = kindTag(r);
+    const posColor = theme.getPositionColor(r.position || "MID");
+    return (
+      <TouchableOpacity style={[styles.gridItem, { width: GRID_CARD_WIDTH }]} onPress={() => openRecentRow(r)} activeOpacity={0.7}>
+        <RecentFace r={r} size={GRID_FACE} realNames={realNames} logoMap={teamLogoMap} />
+        <Text style={[styles.gridPlayerName, { color: theme.colors.textPrimary }]} numberOfLines={1}>
+          {r.playerName}
+        </Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 2 }}>
+          {r.position ? (
+            <View style={[styles.posPill, { backgroundColor: posColor }]}>
+              <Text style={styles.posPillText}>{r.originalPositions?.split(",")[0]?.trim() || r.position}</Text>
+            </View>
+          ) : null}
+          <Text style={[styles.kindBadgeText, { color: tag.color }]}>{tag.label}</Text>
+        </View>
+        <Text style={[styles.gridValue, { color: theme.colors.success }]} numberOfLines={1} adjustsFontSizeToFit>
+          {rowFeeLabel(r)}
+        </Text>
+        <View style={[styles.recentMove, { marginTop: 6, justifyContent: "center" }]}>
+          <RecentCrest club={r.from} size={14} realNames={realNames} logoMap={teamLogoMap} />
+          <Ionicons name="arrow-forward" size={11} color={theme.colors.textTertiary} />
+          <RecentCrest club={r.to} size={14} realNames={realNames} logoMap={teamLogoMap} />
+        </View>
+        <Text style={styles.gridContract} numberOfLines={1}>
+          {r.loanTerms ? `${wageText(r.wage)} · until ${r.loanTerms.until}` : r.contractYears != null ? `${wageText(r.wage)} · ${r.contractYears}yr` : wageText(r.wage)}
+        </Text>
+        <Text style={styles.gridDate}>{dateText(r)}</Text>
+      </TouchableOpacity>
+    );
+  };
 
   // Grid item renderer
   const renderGridItem = useCallback(
@@ -936,14 +1281,15 @@ const TransferScreen = ({ navigation }) => {
   const renderPagination = () => {
     return (
       <View style={styles.bottomBar}>
-        {/* Left: Recent transfers button */}
+        {/* Left: Recent transfers view (and back to the market) */}
         <TouchableOpacity
-          style={styles.bottomBarBtn}
-          onPress={() => setShowRecentTransfers(true)}
+          style={[styles.bottomBarBtn, isRecent && styles.bottomBarBtnOn]}
+          onPress={() => setTransferMode((m) => (m === "recent" ? "buy" : "recent"))}
           activeOpacity={0.7}
+          testID="recent-transfers-toggle"
         >
           <Ionicons
-            name="people-outline"
+            name={isRecent ? "cart-outline" : "swap-horizontal-outline"}
             size={20}
             color={theme.colors.accent}
           />
@@ -1204,43 +1550,32 @@ const TransferScreen = ({ navigation }) => {
         <Text style={styles.headerSubtitle}>
           {transferMode === "buy"
             ? `${filteredPlayers.length} players available`
-            : "Loan players from other teams"}
+            : transferMode === "loan"
+              ? "Loan players from other teams"
+              : "Every deal on record, with the contract terms"}
         </Text>
 
-        {/* Buy / Loan toggle */}
+        {/* Buy / Loan / Recent toggle */}
         <View style={{ flexDirection: "row", marginTop: 10, gap: 8 }}>
-          <TouchableOpacity
-            style={[
-              styles.modeTab,
-              transferMode === "buy" && styles.modeTabActive,
-            ]}
-            onPress={() => setTransferMode("buy")}
-          >
-            <Text
-              style={[
-                styles.modeTabText,
-                transferMode === "buy" && styles.modeTabTextActive,
-              ]}
+          {[
+            ["buy", "Buy Players"],
+            ["loan", "Loan Players"],
+            ["recent", "Recent"],
+          ].map(([m, label]) => (
+            <TouchableOpacity
+              key={m}
+              testID={`transfer-mode-${m}`}
+              style={[styles.modeTab, transferMode === m && styles.modeTabActive]}
+              onPress={() => setTransferMode(m)}
             >
-              Buy Players
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[
-              styles.modeTab,
-              transferMode === "loan" && styles.modeTabActive,
-            ]}
-            onPress={() => setTransferMode("loan")}
-          >
-            <Text
-              style={[
-                styles.modeTabText,
-                transferMode === "loan" && styles.modeTabTextActive,
-              ]}
-            >
-              Loan Players
-            </Text>
-          </TouchableOpacity>
+              <Text
+                style={[styles.modeTabText, transferMode === m && styles.modeTabTextActive]}
+                numberOfLines={1}
+              >
+                {label}
+              </Text>
+            </TouchableOpacity>
+          ))}
         </View>
 
         {/* Search */}
@@ -1248,7 +1583,7 @@ const TransferScreen = ({ navigation }) => {
           <Ionicons name="search" size={18} color={theme.colors.textTertiary} />
           <TextInput
             style={styles.searchInput}
-            placeholder="Search players..."
+            placeholder={isRecent ? "Search players or clubs..." : "Search players..."}
             placeholderTextColor={theme.colors.textTertiary}
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -1271,6 +1606,63 @@ const TransferScreen = ({ navigation }) => {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.filtersContent}
           >
+            {isRecent ? (
+              <>
+                {RECENT_FILTERS.map((f) => (
+                  <TouchableOpacity
+                    key={f.key}
+                    testID={`recent-filter-${f.key}`}
+                    style={[styles.filterChip, recentFilter === f.key && styles.filterChipActive]}
+                    onPress={() => setRecentFilter(f.key)}
+                  >
+                    <Text style={[styles.filterChipText, { color: recentFilter === f.key ? theme.colors.textPrimary : theme.colors.textSecondary }]}>
+                      {f.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+                <View style={styles.filterDivider} />
+                {RECENT_SORTS.map((s) => (
+                  <TouchableOpacity
+                    key={s.key}
+                    style={[styles.filterChip, recentSort === s.key && styles.filterChipActive]}
+                    onPress={() => setRecentSort(s.key)}
+                  >
+                    <Text style={[styles.filterChipText, { color: recentSort === s.key ? theme.colors.textPrimary : theme.colors.textSecondary }]}>
+                      {s.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </>
+            ) : (
+            <>
+            {/* Range filters: opens the sheet; set ranges show as clearable chips */}
+            <TouchableOpacity
+              testID="transfer-range-filters"
+              style={[styles.filterChip, styles.rangeChip, rangeCount > 0 && styles.filterChipActive]}
+              onPress={() => setRangeDraft({ ...EMPTY_RANGES, ...ranges })}
+            >
+              <Ionicons name="options-outline" size={14} color={rangeCount ? theme.colors.accent : theme.colors.textSecondary} />
+              <Text style={[styles.filterChipText, { color: rangeCount ? theme.colors.textPrimary : theme.colors.textSecondary }]}>
+                Filters
+              </Text>
+              {rangeCount > 0 && (
+                <View style={styles.rangeBadge}>
+                  <Text style={styles.rangeBadgeText}>{rangeCount}</Text>
+                </View>
+              )}
+            </TouchableOpacity>
+            {activeRangeChips.map((c) => (
+              <TouchableOpacity
+                key={c.key}
+                testID={`transfer-range-chip-${c.key}`}
+                style={[styles.filterChip, styles.rangeChip, styles.filterChipActive]}
+                onPress={() => setRanges((r) => ({ ...r, [c.key]: [null, null] }))}
+              >
+                <Text style={[styles.filterChipText, { color: theme.colors.textPrimary }]}>{c.label}</Text>
+                <Ionicons name="close" size={12} color={theme.colors.textSecondary} />
+              </TouchableOpacity>
+            ))}
+            <View style={styles.filterDivider} />
             {["ALL", "GK", "DEF", "MID", "FWD"].map((pos) => (
               <TouchableOpacity
                 key={pos}
@@ -1320,6 +1712,8 @@ const TransferScreen = ({ navigation }) => {
                 </Text>
               </TouchableOpacity>
             ))}
+            </>
+            )}
           </ScrollView>
         </View>
 
@@ -1330,13 +1724,40 @@ const TransferScreen = ({ navigation }) => {
             ${(currentTeam.budget / 1000000).toFixed(1)}M
           </Text>
           <Text style={[styles.budgetLabel, { marginLeft: "auto" }]}>
-            {filteredPlayers.length} players
+            {isRecent ? `${recentRows.length} transfer${recentRows.length === 1 ? "" : "s"}` : `${filteredPlayers.length} players`}
           </Text>
         </View>
       </View>
 
+      {/* Recent transfers: the market's list/grid, with contract details */}
+      {isRecent ? (
+        viewMode === "list" ? (
+          <FlatList
+            key="recent-list"
+            data={pagedRecent}
+            renderItem={renderRecentItem}
+            keyExtractor={(r) => r.key}
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator={false}
+            ListEmptyComponent={<RecentEmpty filtered={recentFilter !== "all" || !!searchQuery} />}
+          />
+        ) : (
+          <FlatList
+            key="recent-grid"
+            data={pagedRecent}
+            renderItem={renderRecentGridItem}
+            keyExtractor={(r) => r.key}
+            numColumns={2}
+            columnWrapperStyle={{ gap: 8, paddingHorizontal: 12 }}
+            contentContainerStyle={{ paddingTop: 8, paddingBottom: 20, gap: 8 }}
+            showsVerticalScrollIndicator={false}
+            ListEmptyComponent={<RecentEmpty filtered={recentFilter !== "all" || !!searchQuery} />}
+          />
+        )
+      ) : null}
+
       {/* Loading indicator in body */}
-      {isLoading && (
+      {!isRecent && isLoading && (
         <View style={{ paddingVertical: 30, alignItems: "center" }}>
           <ActivityIndicator size="large" color={theme.colors.accent} />
           <Text
@@ -1353,7 +1774,7 @@ const TransferScreen = ({ navigation }) => {
       )}
 
       {/* Player list/grid with pagination */}
-      {viewMode === "list" ? (
+      {isRecent ? null : viewMode === "list" ? (
         <FlatList
           key="list"
           ref={flatListRef}
@@ -1365,6 +1786,7 @@ const TransferScreen = ({ navigation }) => {
           onScroll={handleScroll}
           scrollEventThrottle={16}
           onLayout={(e) => setListHeight(e.nativeEvent.layout.height)}
+          ListEmptyComponent={marketEmpty}
           // Room for the last rows to reach the focus slot at the top and show
           // their in-depth stats above the bottom bar.
           ListFooterComponent={
@@ -1388,109 +1810,15 @@ const TransferScreen = ({ navigation }) => {
           columnWrapperStyle={{ gap: 8, paddingHorizontal: 12 }}
           contentContainerStyle={{ paddingTop: 8, paddingBottom: 20, gap: 8 }}
           showsVerticalScrollIndicator={false}
+          ListEmptyComponent={marketEmpty}
         />
       )}
 
       {/* Pagination */}
       {renderPagination()}
 
-      {/* Recent Transfers Modal */}
-      <Modal
-        visible={showRecentTransfers}
-        animationType="slide"
-        transparent
-        onRequestClose={() => setShowRecentTransfers(false)}
-      >
-        <Pressable
-          style={styles.modalOverlay}
-          onPress={() => setShowRecentTransfers(false)}
-        >
-          <Pressable
-            style={[styles.modalContainer, { maxHeight: "70%" }]}
-            onPress={(e) => e.stopPropagation()}
-          >
-            <TouchableOpacity
-              style={styles.modalClose}
-              onPress={() => setShowRecentTransfers(false)}
-            >
-              <Ionicons
-                name="close"
-                size={22}
-                color={theme.colors.textSecondary}
-              />
-            </TouchableOpacity>
-            <Text style={[styles.modalPlayerName, { marginBottom: 16 }]}>
-              Recent Transfers
-            </Text>
-            <FlatList
-              data={(state.transferHistory || []).slice(-50).reverse()}
-              keyExtractor={(_, i) => String(i)}
-              showsVerticalScrollIndicator={false}
-              nestedScrollEnabled={true}
-              style={{ maxHeight: 400 }}
-              ListEmptyComponent={
-                <Text
-                  style={{
-                    color: theme.colors.textTertiary,
-                    textAlign: "center",
-                    paddingVertical: 20,
-                  }}
-                >
-                  No transfers yet this season.
-                </Text>
-              }
-              renderItem={({ item: t, index: i }) => (
-                <View
-                  key={i}
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    paddingVertical: 10,
-                    paddingHorizontal: 16,
-                    borderBottomWidth:
-                      i < Math.min((state.transferHistory || []).length, 50) - 1
-                        ? StyleSheet.hairlineWidth
-                        : 0,
-                    borderBottomColor: theme.colors.cardBorder,
-                    gap: 8,
-                  }}
-                >
-                  <View style={{ flex: 1 }}>
-                    <Text
-                      style={{
-                        fontSize: 13,
-                        fontWeight: "700",
-                        color: theme.colors.textPrimary,
-                      }}
-                    >
-                      {t.playerName}
-                    </Text>
-                    <Text
-                      style={{ fontSize: 11, color: theme.colors.textTertiary }}
-                    >
-                      {t.fromTeam || "?"} → {t.toTeam || "?"}
-                    </Text>
-                  </View>
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      fontWeight: "700",
-                      color: theme.colors.success,
-                    }}
-                  >
-                    ${(t.amount / 1000000).toFixed(1)}M
-                  </Text>
-                  <Text
-                    style={{ fontSize: 10, color: theme.colors.textTertiary }}
-                  >
-                    S{t.season}, W{t.week}
-                  </Text>
-                </View>
-              )}
-            />
-          </Pressable>
-        </Pressable>
-      </Modal>
+      {/* OVR / price / age range filters */}
+      {renderRangeSheet()}
 
       {/* Player detail modal — full card info, like the club view */}
       <Modal
@@ -1511,7 +1839,7 @@ const TransferScreen = ({ navigation }) => {
                     <Ionicons name="close" size={22} color={theme.colors.textSecondary} />
                   </TouchableOpacity>
                   <View style={styles.inspectHead}>
-                    <View>
+                    <View style={styles.inspectFaceWrap}>
                       <PlayerFace name={p.name} playerId={p.id} size={64} color={posColor + "22"} />
                       {p.nationality ? <Text style={styles.inspectFlag}>{getCountryFlag(p.nationality)}</Text> : null}
                       <MarketCrest player={p} logoUrl={teamLogoMap[p.teamId]?.logoUrl} realNames={realNames} size={20} style={styles.inspectLogo} />
@@ -1564,9 +1892,15 @@ const TransferScreen = ({ navigation }) => {
                       testID="inspect-offer"
                       style={[styles.modalActionBtn, styles.modalActionBtnPrimary]}
                       onPress={() => { setInspectPlayer(null); buyPlayer(p); }}
+                      activeOpacity={0.8}
                     >
+                      <Ionicons
+                        name={transferMode === "loan" ? "swap-horizontal" : "cash-outline"}
+                        size={17}
+                        color={theme.colors.primary}
+                      />
                       <Text style={styles.modalActionTextPrimary}>
-                        {transferMode === "loan" ? "Loan offer" : "Make an offer"}
+                        {transferMode === "loan" ? "Make a loan offer" : "Make an offer"}
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -1938,7 +2272,7 @@ const styles = StyleSheet.create({
 
   // Filters
   filtersRow: { marginTop: 10 },
-  filtersContent: { gap: 6, alignItems: "center" },
+  filtersContent: { gap: 6, alignItems: "center", paddingVertical: 1 },
   filterChip: {
     paddingHorizontal: 14,
     paddingVertical: 6,
@@ -1958,6 +2292,77 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.cardBorder,
     marginHorizontal: 4,
   },
+  rangeChip: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 11 },
+  rangeBadge: {
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    paddingHorizontal: 4,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: theme.colors.accent,
+  },
+  rangeBadgeText: { fontSize: 10, fontWeight: "900", color: theme.colors.primary },
+
+  // Range filter sheet
+  sheetOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.65)", justifyContent: "flex-end" },
+  sheet: {
+    backgroundColor: theme.colors.secondary,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 30,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.cardBorder,
+  },
+  sheetHead: { flexDirection: "row", alignItems: "center", gap: 8 },
+  sheetTitle: { flex: 1, fontSize: 16, fontWeight: "900", color: theme.colors.textPrimary },
+  sheetReset: { fontSize: 13, fontWeight: "800", color: theme.colors.accent, paddingVertical: 4, paddingLeft: 10 },
+  sheetNote: { fontSize: 11, color: theme.colors.textTertiary, marginTop: 4, marginBottom: 6, lineHeight: 15 },
+  sheetApply: {
+    marginTop: 14,
+    paddingVertical: 13,
+    borderRadius: 12,
+    alignItems: "center",
+    backgroundColor: theme.colors.accent,
+  },
+  sheetApplyText: { fontSize: 14, fontWeight: "900", color: theme.colors.primary },
+  rangeBlock: {
+    marginTop: 10,
+    padding: 12,
+    paddingBottom: 10,
+    borderRadius: 12,
+    backgroundColor: theme.colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.cardBorder,
+  },
+  rangeHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  rangeTitle: { fontSize: 12, fontWeight: "900", color: theme.colors.textSecondary, letterSpacing: 0.4, textTransform: "uppercase" },
+  rangeValue: { fontSize: 14, fontWeight: "900", color: theme.colors.textPrimary },
+  rangeEnds: { flexDirection: "row", justifyContent: "space-between", marginTop: -4, paddingHorizontal: 12 },
+  rangeEndText: { fontSize: 10, fontWeight: "700", color: theme.colors.textTertiary },
+  presetRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 },
+  presetChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 14,
+    backgroundColor: theme.colors.surfaceSecondary,
+    borderWidth: 1,
+    borderColor: theme.colors.cardBorder,
+  },
+  presetText: { fontSize: 11.5, fontWeight: "800", color: theme.colors.textSecondary },
+  marketEmpty: { alignItems: "center", paddingVertical: 40, paddingHorizontal: 30, gap: 8 },
+  marketEmptyBtn: {
+    marginTop: 4,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 16,
+    backgroundColor: theme.colors.accent + "22",
+    borderWidth: 1,
+    borderColor: theme.colors.accent + "44",
+  },
+  marketEmptyBtnText: { fontSize: 12, fontWeight: "800", color: theme.colors.accent },
 
   // Budget
   budgetRow: {
@@ -2260,8 +2665,10 @@ const styles = StyleSheet.create({
   },
   modalAskHint: { fontSize: 10, color: theme.colors.textTertiary, marginTop: 3 },
   inspectHead: { flexDirection: "row", gap: 12, alignItems: "flex-start", marginBottom: 12, paddingRight: 24 },
-  inspectFlag: { position: "absolute", bottom: 14, left: -3, fontSize: 15 },
-  inspectLogo: { position: "absolute", bottom: 14, right: -3, width: 20, height: 20 },
+  // The face is exactly 64×64 so the flag and crest sit on its bottom corners
+  inspectFaceWrap: { position: "relative", width: 64, height: 64 },
+  inspectFlag: { position: "absolute", bottom: -4, left: -4, fontSize: 15, lineHeight: 19, zIndex: 5 },
+  inspectLogo: { position: "absolute", bottom: -3, right: -3, width: 20, height: 20, zIndex: 5 },
   inspectTeam: { fontSize: 11, color: theme.colors.textTertiary, marginTop: 2 },
   inspectPriceRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 5 },
   inspectPrice: { fontSize: 15, fontWeight: "900", color: theme.colors.accent },
@@ -2273,7 +2680,53 @@ const styles = StyleSheet.create({
   inspectMetaLabel: { fontSize: 11, color: theme.colors.textTertiary },
   inspectMetaValue: { fontSize: 11, fontWeight: "800", color: theme.colors.textPrimary },
   inspectFootnote: { fontSize: 10.5, color: theme.colors.textTertiary, marginTop: 10, lineHeight: 15 },
-  inspectActions: { marginTop: 14 },
+  inspectActions: { marginTop: 16, alignItems: "center" },
+  modalActionBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    minWidth: 220,
+    paddingVertical: 13,
+    paddingHorizontal: 28,
+    borderRadius: 12,
+  },
+  modalActionBtnPrimary: { backgroundColor: theme.colors.accent },
+  modalActionTextPrimary: { fontSize: 15, fontWeight: "800", color: theme.colors.primary },
+
+  // Recent transfers view
+  bottomBarBtnOn: { backgroundColor: theme.colors.accentSoft, borderColor: theme.colors.accent },
+  kindBadge: {
+    minWidth: 44,
+    paddingHorizontal: 6,
+    height: 26,
+    borderRadius: 8,
+    borderWidth: 1.5,
+    alignItems: "center",
+    justifyContent: "center",
+    marginLeft: 8,
+  },
+  kindBadgeText: { fontSize: 10, fontWeight: "900", letterSpacing: 0.4 },
+  recentMove: { flexDirection: "row", alignItems: "center", gap: 5 },
+  recentClub: { flexShrink: 1, fontSize: 12, fontWeight: "700", color: theme.colors.textSecondary },
+  contractGrid: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 10 },
+  contractCell: {
+    width: "48%",
+    flexGrow: 1,
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    borderRadius: 9,
+    backgroundColor: theme.colors.surfaceSecondary,
+  },
+  contractValue: { fontSize: 12.5, fontWeight: "800", color: theme.colors.textPrimary, marginTop: 2 },
+  recentNote: { fontSize: 10.5, color: theme.colors.textTertiary, marginTop: 8 },
+  cornerFlag: { position: "absolute", bottom: -3, left: -3, zIndex: 5 },
+  cornerCrest: { position: "absolute", bottom: -3, right: -3, zIndex: 5, alignItems: "center", justifyContent: "center" },
+  gridContract: { fontSize: 10.5, fontWeight: "600", color: theme.colors.textSecondary, marginTop: 4 },
+  gridDate: { fontSize: 10, color: theme.colors.textTertiary, marginTop: 2 },
+  recentEmpty: { alignItems: "center", paddingVertical: 40, paddingHorizontal: 24, gap: 8 },
+  recentEmptyTitle: { fontSize: 14, fontWeight: "800", color: theme.colors.textPrimary },
+  recentEmptyText: { fontSize: 12, color: theme.colors.textTertiary, textAlign: "center", lineHeight: 18 },
   patienceRow: {
     flexDirection: "row",
     alignItems: "center",

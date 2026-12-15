@@ -10,9 +10,9 @@
  * The manager's own league is NOT simulated here – it is the fully played
  * league in `state.teams` / `state.league`; the world only mirrors it.
  */
-import { ALL_TIERS, TIER_BY_KEY, SWAP, countryTiers } from "../data/worldLeagues";
+import { ALL_TIERS, TIER_BY_KEY, SWAP, countryTiers, fictionalLeagueName, fictionalLeagueShort } from "../data/worldLeagues";
 import { poolFor } from "../data/namePools";
-import { fakeTeamName, fakeShortName, hashStr } from "./fictional";
+import { uniqueTeamName, fakeShortName, hashStr } from "./fictional";
 import { seeded, simulateScore, simulatePens, doubleRoundRobin } from "./sim";
 import { buildEurope, advanceEurope, buildNationsCups, advanceNationsCups, euroDestinations } from "./competitions";
 
@@ -275,9 +275,10 @@ export function leagueTable(state, key) {
 }
 
 // ── Building the world ───────────────────────────────────────────────────────
-function compactTeam(row, tier, realNames) {
+function compactTeam(row, tier, realNames, taken) {
   const realName = row.display_name || row.team_name;
-  const name = realNames ? realName : fakeTeamName(realName);
+  // Unlicensed: "<place> <colour>" names, unique across the whole world
+  const name = realNames ? realName : uniqueTeamName(realName, row.team_color, row.team_away_color, taken);
   return {
     id: String(row.team_id),
     name,
@@ -324,6 +325,7 @@ export function buildWorld({ dbTeams, userTeams, userTier, realNames, season = 1
   const leagues = {};
   const meta = {};
   const userIds = new Set(userTeams.map((t) => String(t.id)));
+  const taken = new Set(userTeams.map((t) => t.name));
   const tiers = [...ALL_TIERS];
   let userKey = typeof userTier === "string" ? userTier : null;
   if (!userKey || !TIER_BY_KEY[userKey]) {
@@ -341,7 +343,17 @@ export function buildWorld({ dbTeams, userTeams, userTier, realNames, season = 1
     });
   }
   for (const t of tiers) {
-    meta[t.key] = { key: t.key, name: t.name, short: t.short, country: t.country, flag: t.flag, level: t.level, lowest: t.lowest, custom: !!t.custom };
+    const fakeLeague = !realNames && !t.custom;
+    meta[t.key] = {
+      key: t.key,
+      name: fakeLeague ? fictionalLeagueName(t) : t.name,
+      short: fakeLeague ? fictionalLeagueShort(t) : t.short,
+      country: t.country,
+      flag: t.flag,
+      level: t.level,
+      lowest: t.lowest,
+      custom: !!t.custom,
+    };
     let ids;
     if (t.key === userKey) {
       ids = userTeams.map((x) => String(x.id));
@@ -361,7 +373,7 @@ export function buildWorld({ dbTeams, userTeams, userTier, realNames, season = 1
       });
     } else {
       const rows = resolveTierRows(t, dbTeams).filter((r) => !userIds.has(String(r.team_id)));
-      rows.forEach((r) => (teams[String(r.team_id)] = compactTeam(r, t, realNames)));
+      rows.forEach((r) => (teams[String(r.team_id)] = compactTeam(r, t, realNames, taken)));
       ids = rows.map((r) => String(r.team_id));
     }
     leagues[t.key] = newLeague(t.key, ids);
@@ -629,6 +641,13 @@ export function userDestinations(state) {
   const n = (state.league || []).length || 20;
   if (key && TIER_BY_KEY[key]) return tierDestinations(key, state.leagueData?.destinations, n);
   return state.leagueData?.destinations || [];
+}
+
+/** Division name for display: unlicensed saves show "English First Division" style names. */
+export function tierName(world, key) {
+  const meta = world?.meta?.[key];
+  if (world?.realNames === false && TIER_BY_KEY[key]) return fictionalLeagueName(key);
+  return meta?.name || TIER_BY_KEY[key]?.name || "League";
 }
 
 export const tierMeta = (world, key) => world?.meta?.[key] || (TIER_BY_KEY[key] ? { ...TIER_BY_KEY[key] } : null);

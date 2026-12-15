@@ -16,7 +16,8 @@ import { TeamBadge, PlayerFace } from "../components/UI";
 import { formatMoney, getStadiumCapacity } from "../utils/clubSystems";
 import { evaluateAllObjectives, formatBonus } from "../utils/objectives";
 import { getSeasonLength } from "../utils/weekFlow";
-import LineChart from "../components/Charts";
+import { compDisplayName } from "../utils/competitions";
+import LineChart, { winRateSeries } from "../components/Charts";
 
 const ord = (n) => {
   const s = ["th", "st", "nd", "rd"];
@@ -97,12 +98,15 @@ export default function SeasonOverviewScreen({ navigation }) {
     const stat = (p) => p.statistics?.[season] || {};
     const byGoals = [...team.players].map((p) => ({ p, v: stat(p).goals || 0 })).sort((a, b) => b.v - a.v)[0];
     const byAssists = [...team.players].map((p) => ({ p, v: stat(p).assists || 0 })).sort((a, b) => b.v - a.v)[0];
-    const byApps = [...team.players].map((p) => ({ p, v: stat(p).matches?.length || stat(p).appearances || 0 })).sort((a, b) => b.v - a.v)[0];
+    // Appearances come from the season aggregate. (The per-match log holds
+    // several entries per game — saves, goals conceded, rating, minutes… — so
+    // its length inflated keepers' totals by ~8 a match.)
+    const byApps = [...team.players].map((p) => ({ p, v: stat(p).appearances || 0 })).sort((a, b) => b.v - a.v)[0];
     const ratings = [...team.players]
       .map((p) => {
-        const ms = stat(p).matches || [];
-        const rated = ms.filter((m) => typeof m.rating === "number");
-        return { p, v: rated.length ? rated.reduce((s, m) => s + m.rating, 0) / rated.length : 0, n: rated.length };
+        const st = stat(p);
+        const n = st.matchRatingCount || 0;
+        return { p, v: n ? (st.matchRating || 0) / n : 0, n };
       })
       .filter((x) => x.n >= 3)
       .sort((a, b) => b.v - a.v);
@@ -122,6 +126,7 @@ export default function SeasonOverviewScreen({ navigation }) {
       season, seasonLength, progress: seasonLength ? Math.min(1, (entry?.played || 0) / seasonLength) : 0,
       played: played.length, won, drawn, lost, gf, ga, cleanSheets, failedToScore, biggest,
       entry, pos, totalTeams, ppg, form,
+      winRate: winRateSeries(state.matches, team.id),
       goals: byGoals, assists: byAssists, apps: byApps, ratings,
       objectives, earned, income, costs, avgAtt, capacity, matchesAtt: att.length,
       honour: (state.seasonHistory || []).slice(-3).reverse(),
@@ -133,11 +138,16 @@ export default function SeasonOverviewScreen({ navigation }) {
   // then measures the section itself.
   const chartW = width - 52;
 
-  const formPoints = data.form.map((f) => ({ label: `W${f.week}`, value: f.r === "W" ? 3 : f.r === "D" ? 1 : 0 }));
+  // Win percentage after every game this season (league and cups), dots
+  // coloured by that game's result.
+  const winPoints = data.winRate.map((p) => ({ ...p, color: RESULT_COLOR[p.result] }));
+  const winNow = winPoints.length ? winPoints[winPoints.length - 1] : null;
+  const lastFive = winPoints.slice(-5);
+  const winPct = (v) => `${Math.round(v)}%`;
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 30 }} testID="season-overview">
-      {/* Hero */}
+    <View style={styles.container} testID="season-overview">
+      {/* Hero — stays pinned above the scrolling page */}
       <View style={[styles.hero, { paddingTop: insets.top + 12 }]}>
         <TeamBadge teamName={team.name} teamColor={team.teamColor} logoUrl={team.teamLogoUrl} size={46} />
         <View style={{ flex: 1 }}>
@@ -149,6 +159,7 @@ export default function SeasonOverviewScreen({ navigation }) {
         </TouchableOpacity>
       </View>
 
+      <ScrollView style={styles.scroll} contentContainerStyle={{ paddingBottom: insets.bottom + 30 }}>
       <View style={styles.body}>
         {/* Headline: where the season stands */}
         <View style={styles.headlineCard}>
@@ -158,7 +169,7 @@ export default function SeasonOverviewScreen({ navigation }) {
               {state.leagueData?.destinations
                 ? (() => {
                     const d = (state.leagueData.destinations || []).find((x) => data.pos >= x.position_start && data.pos <= x.position_end);
-                    return d ? d.destination_name : `${data.entry?.points ?? 0} pts`;
+                    return d ? compDisplayName(d.destination_name, state.realNames !== false) : `${data.entry?.points ?? 0} pts`;
                   })()
                 : `${data.entry?.points ?? 0} pts`}
             </Text>
@@ -191,35 +202,45 @@ export default function SeasonOverviewScreen({ navigation }) {
           )}
         </Section>
 
-        {/* Form */}
+        {/* Win percentage over the season */}
         <Section
           icon="pulse"
-          title="Recent Form"
-          right={<Text style={styles.dim}>{data.form.filter((f) => f.r === "W").length}W {data.form.filter((f) => f.r === "D").length}D {data.form.filter((f) => f.r === "L").length}L</Text>}
+          title="Win Percentage"
+          right={winNow ? (
+            <Text style={styles.dim}>
+              <Text style={styles.winNow}>{winPct(winNow.value)}</Text> · {winNow.won} won of {winNow.played}
+            </Text>
+          ) : null}
           testID="season-form"
         >
-          {data.form.length ? (
+          {winPoints.length ? (
             <>
-              <View style={styles.formRow}>
-                {data.form.map((f) => (
-                  <View key={f.id} style={[styles.formPill, { backgroundColor: RESULT_COLOR[f.r] }]}>
-                    <Text style={styles.formText}>{f.r}</Text>
-                  </View>
-                ))}
-              </View>
               <LineChart
-                points={formPoints}
+                points={winPoints}
                 width={chartW}
-                height={120}
-                min={0}
-                max={3}
-                ticks={[0, 1, 3]}
-                format={(v) => (v === 3 ? "W" : v === 1 ? "D" : v === 0 ? "L" : "")}
+                height={150}
+                min={100}
+                max={0}
+                ticks={[0, 25, 50, 75, 100]}
+                format={winPct}
+                valueFormat={winPct}
                 color="#22C55E"
+                testID="season-winrate-chart"
               />
+              <View style={styles.formFoot}>
+                <Text style={styles.dimTight}>LAST 5</Text>
+                <View style={styles.formRow}>
+                  {lastFive.map((f, i) => (
+                    <View key={`${f.label}_${i}`} style={[styles.formPill, { backgroundColor: RESULT_COLOR[f.result] }]}>
+                      <Text style={styles.formText}>{f.result}</Text>
+                    </View>
+                  ))}
+                </View>
+                <Text style={[styles.dimTight, { flex: 1, textAlign: "right" }]}>All competitions</Text>
+              </View>
             </>
           ) : (
-            <Text style={styles.dim}>No league matches played yet.</Text>
+            <Text style={styles.dim}>No matches played yet.</Text>
           )}
         </Section>
 
@@ -345,13 +366,15 @@ export default function SeasonOverviewScreen({ navigation }) {
           </Section>
         )}
       </View>
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.colors.primary },
-  hero: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingBottom: 12, backgroundColor: theme.colors.secondary },
+  scroll: { flex: 1 },
+  hero: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingBottom: 12, backgroundColor: theme.colors.secondary, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder, zIndex: 2 },
   heroKicker: { fontSize: 10, fontWeight: "800", letterSpacing: 1.1, color: theme.colors.textTertiary },
   heroTitle: { fontSize: 22, fontWeight: "900", color: theme.colors.textPrimary },
   closeBtn: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
@@ -371,9 +394,11 @@ const styles = StyleSheet.create({
   statValue: { fontSize: 13, fontWeight: "900", color: theme.colors.textPrimary },
   statLabel: { fontSize: 8.5, fontWeight: "700", color: theme.colors.textTertiary, marginTop: 2, textAlign: "center" },
   footnote: { fontSize: 10.5, color: theme.colors.textTertiary, marginTop: 8 },
-  formRow: { flexDirection: "row", gap: 6, marginBottom: 4 },
-  formPill: { width: 26, height: 26, borderRadius: 8, alignItems: "center", justifyContent: "center" },
-  formText: { fontSize: 12, fontWeight: "900", color: "#04120C" },
+  formRow: { flexDirection: "row", gap: 5 },
+  formFoot: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 4 },
+  formPill: { width: 22, height: 22, borderRadius: 7, alignItems: "center", justifyContent: "center" },
+  formText: { fontSize: 11, fontWeight: "900", color: "#04120C" },
+  winNow: { fontSize: 12.5, fontWeight: "900", color: "#22C55E" },
   leaderRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 6 },
   leaderName: { fontSize: 12.5, fontWeight: "800", color: theme.colors.textPrimary },
   leaderValue: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999, backgroundColor: theme.colors.accentSoft },

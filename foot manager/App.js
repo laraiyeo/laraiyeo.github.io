@@ -46,6 +46,7 @@ import ClubOfficeScreen from "./src/screens/ClubOfficeScreen";
 import ToastManager from "./src/components/ToastManager";
 import RandomEventModal from "./src/components/RandomEventModal";
 import SackedModal from "./src/components/SackedModal";
+import { AppErrorBoundary, withScreenBoundary } from "./src/components/ErrorBoundary";
 
 installWebAlert();
 
@@ -53,6 +54,9 @@ const PlayerDetailScreen = withBackButton(PlayerScreen);
 const SettingsStackScreen = withBackButton(SettingsScreen);
 
 const navigationRef = createNavigationContainerRef();
+// Every screen gets its own error boundary (one bad render shows a retry card
+// instead of closing the app); the wrapper is cached, so identity is stable.
+const guard = (Screen) => withScreenBoundary(Screen);
 const Tab = createBottomTabNavigator();
 const Stack = createStackNavigator();
 
@@ -84,11 +88,11 @@ function TabNavigator() {
         tabBar={renderTabBar}
         screenOptions={TAB_OPTIONS}
       >
-        <Tab.Screen name="Home" component={PortalScreen} />
-        <Tab.Screen name="Squad" component={SquadScreen} />
-        <Tab.Screen name="Fixtures" component={MatchScreen} />
-        <Tab.Screen name="Transfers" component={TransferScreen} />
-        <Tab.Screen name="Club" component={ClubScreen} />
+        <Tab.Screen name="Home" component={guard(PortalScreen)} />
+        <Tab.Screen name="Squad" component={guard(SquadScreen)} />
+        <Tab.Screen name="Fixtures" component={guard(MatchScreen)} />
+        <Tab.Screen name="Transfers" component={guard(TransferScreen)} />
+        <Tab.Screen name="Club" component={guard(ClubScreen)} />
       </Tab.Navigator>
     </View>
   );
@@ -97,7 +101,9 @@ function TabNavigator() {
 export default function App() {
   return (
     <SafeAreaProvider>
+    <AppErrorBoundary navigationRef={navigationRef} catchGlobal={false}>
     <GameProvider>
+      <AppErrorBoundary navigationRef={navigationRef}>
       <UTProvider>
       <NavigationContainer
         ref={navigationRef}
@@ -107,132 +113,132 @@ export default function App() {
           <Stack.Screen name="Main" component={TabNavigator} />
           <Stack.Screen
             name="LeagueSelect"
-            component={LeagueSelectScreen}
+            component={guard(LeagueSelectScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="PlayerDetail"
-            component={PlayerDetailScreen}
+            component={guard(PlayerDetailScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="MatchDetail"
-            component={MatchDetailScreen}
+            component={guard(MatchDetailScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="Tactics"
-            component={TacticsBoardScreen}
+            component={guard(TacticsBoardScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="Settings"
-            component={SettingsStackScreen}
+            component={guard(SettingsStackScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="Mailbox"
-            component={MailboxScreen}
+            component={guard(MailboxScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="Finances"
-            component={FinancesScreen}
+            component={guard(FinancesScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="Academy"
-            component={AcademyScreen}
+            component={guard(AcademyScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="TeamManagement"
-            component={TeamManagementScreen}
+            component={guard(TeamManagementScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="Facilities"
-            component={FacilitiesScreen}
+            component={guard(FacilitiesScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="Stadium"
-            component={StadiumScreen}
+            component={guard(StadiumScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="Staff"
-            component={StaffScreen}
+            component={guard(StaffScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="Sponsors"
-            component={SponsorsScreen}
+            component={guard(SponsorsScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="Clubhouse"
-            component={ClubhouseScreen}
+            component={guard(ClubhouseScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="Office"
-            component={ClubOfficeScreen}
+            component={guard(ClubOfficeScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="MatchDay"
-            component={MatchDayScreen}
+            component={guard(MatchDayScreen)}
             options={{ presentation: "card", gestureEnabled: false }}
           />
           <Stack.Screen
             name="LeagueTable"
-            component={StandingsScreen}
+            component={guard(StandingsScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="Training"
-            component={TrainingScreen}
+            component={guard(TrainingScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="ClubOverview"
-            component={SeasonOverviewScreen}
+            component={guard(SeasonOverviewScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="Objectives"
-            component={ObjectivesScreen}
+            component={guard(ObjectivesScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="Awards"
-            component={AwardsScreen}
+            component={guard(AwardsScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="Cup"
-            component={CupScreen}
+            component={guard(CupScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="Dynamics"
-            component={DynamicsScreen}
+            component={guard(DynamicsScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="UltimateTeam"
-            component={UltimateTeamScreen}
+            component={guard(UltimateTeamScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen
             name="UTMatch"
-            component={UTMatchScreen}
+            component={guard(UTMatchScreen)}
             options={{ presentation: "card", gestureEnabled: false }}
           />
           <Stack.Screen
             name="CustomTeam"
-            component={CustomTeamScreen}
+            component={guard(CustomTeamScreen)}
             options={{ presentation: "card" }}
           />
         </Stack.Navigator>
@@ -241,7 +247,9 @@ export default function App() {
         <ToastManager navigationRef={navigationRef} />
       </NavigationContainer>
       </UTProvider>
+      </AppErrorBoundary>
     </GameProvider>
+    </AppErrorBoundary>
     </SafeAreaProvider>
   );
 }

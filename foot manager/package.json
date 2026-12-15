@@ -8,9 +8,10 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "build-db": "node scripts/buildDatabase.js",
-    "test": "node _tests/check.js && node _tests/ut_core.js && node _tests/walkout.js && node _tests/mail.js && node _tests/club.js && node _tests/localhero.js && node _tests/playoffs.js && node _tests/europe.js && node _tests/motm.js && node _tests/loans.js"
+    "test": "node _tests/check.js && node _tests/ut_core.js && node _tests/walkout.js && node _tests/mail.js && node _tests/club.js && node _tests/localhero.js && node _tests/playoffs.js && node _tests/europe.js && node _tests/motm.js && node _tests/loans.js && node _tests/career.js && node _tests/countrycup.js && node _tests/fictional.js && node _tests/fitness.js && node _tests/loans_out.js && node _tests/mail_data.js && node _tests/matchctx.js && node _tests/stadium_view.js && node _tests/tactics_plan.js && node _tests/transfers_awards_honours.js && node _tests/ut_market.js && node _tests/finance_flow.js && node _tests/floodlights.js && node _tests/club_office.js && node _tests/fitness_recovery.js && node _tests/academy.js && node _tests/staff_mail.js && node _tests/ut_capacity.js && node _tests/ut_modes.js && node _tests/career_world.js && node _tests/stability.js"
   },
   "dependencies": {
+    "@expo/ngrok": "^4.1.3",
     "@expo/vector-icons": "^15.1.1",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@react-navigation/bottom-tabs": "^6.5.8",

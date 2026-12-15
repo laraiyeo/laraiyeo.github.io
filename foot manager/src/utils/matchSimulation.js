@@ -1,4 +1,5 @@
-import { resolveShootout } from "./cup";
+import { resolveShootout, simulateDetachedMatch } from "./cup";
+import { fatiguePenalty, selectionPenalty } from "./fitness";
 // Match simulation engine for football manager game
 
 // Calculate team strength based on formation and player stats
@@ -20,9 +21,9 @@ export const calculateTeamStrength = (team, formation = "4-4-2") => {
       playerStrength += (player.defending + player.physical) / 20;
     if (player.position === "GK") playerStrength += player.defending / 10;
 
-    // Apply stamina penalty: energy tiers 100-81=0, 80-61=-1.5, 60-41=-3, 40-21=-4.5, 20-0=-6
+    // Tired legs play below themselves (fitness.js: 80 → -1.3, 60 → -4.7, 45 → -8)
     const fitness = player.fitness ?? 100;
-    const staminaPenalty = Math.min(6, Math.floor((100 - fitness) / 20) * 1);
+    const staminaPenalty = fatiguePenalty(fitness);
     playerStrength -= staminaPenalty;
 
     totalStrength += playerStrength;
@@ -166,9 +167,10 @@ export const getFormationPositions = (formation) => {
 // Select best starting eleven based on formation
 export const selectStartingEleven = (players, positions) => {
   const starters = [];
+  // Managers rest exhausted players when there is cover (fitness.js)
   const availablePlayers = [...players]
-    .filter((p) => !p.injured && !p.suspended)
-    .sort((a, b) => b.overall - a.overall);
+    .filter((p) => !p.injured && !p.suspended && !p.loanedOut)
+    .sort((a, b) => b.overall - selectionPenalty(b.fitness) - (a.overall - selectionPenalty(a.fitness)));
 
   positions.forEach((position) => {
     const player = availablePlayers.find(
@@ -236,7 +238,7 @@ export const selectBestFormation = (team) => {
     let outOfPositionCount = 0;
     for (const [, { player: p, slotPos, natural }] of slotMap) {
       const fitness = p.fitness ?? 100;
-      const staminaPenalty = Math.min(6, Math.floor((100 - fitness) / 20) * 1);
+      const staminaPenalty = fatiguePenalty(fitness);
       let pScore = p.overall - staminaPenalty;
       // Position-specific bonuses (bigger impact)
       if (p.position === "FWD") pScore += (p.shooting + p.pace) / 12;
@@ -986,6 +988,9 @@ export const simulateWeekMatches = (matches, teams, week, skipTeamId = null) => 
   return weekMatches
     .map((match) => {
       const result = simulateMatch(match.homeTeam, match.awayTeam, teams);
+      // Domestic cup ties against clubs from other divisions (no full squad here)
+      const detached = !result && simulateDetachedMatch(match, teams);
+      if (detached) return resolveShootout({ ...match, ...detached, played: true }, teams);
       if (!result) {
         console.error("Failed to simulate match:", match);
         return {

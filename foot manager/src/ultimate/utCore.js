@@ -63,7 +63,7 @@ export function makeCard(row, opts = {}) {
     pid: String(row.player_id),
     // Unlicensed by default: look-alike player/club names, generated faces.
     // The real names are kept so a licensed career can show them (see UTContext).
-    name: fakePlayerName(row.short_name || row.long_name || ""),
+    name: fakePlayerName(row.short_name || row.long_name || "", row.nationality),
     realName: row.short_name || row.long_name || "",
     ovr,
     baseOvr: row.overall,
@@ -108,7 +108,7 @@ export function makeCard(row, opts = {}) {
 /** Older saves stored real names on cards: give them look-alikes (idempotent). */
 export function fictionalizeCard(c) {
   if (!c || c.realName !== undefined) return c;
-  return { ...c, realName: c.name || "", realClub: c.club || "", name: fakePlayerName(c.name || ""), club: fakeTeamName(c.club || "") || "", face: "" };
+  return { ...c, realName: c.name || "", realClub: c.club || "", name: fakePlayerName(c.name || "", c.nat), club: fakeTeamName(c.club || "") || "", face: "" };
 }
 
 /** Licensed view of a card: the real names stored alongside the look-alikes. */
@@ -117,13 +117,20 @@ export function realNameCard(c) {
   return { ...c, name: c.realName || c.name, club: c.realClub || c.club };
 }
 
-/** Apply a card transform to every stored card (collection + market listings). */
+/** Apply a card transform to every stored card (collection, market, transfer list, best pull). */
 export function mapUTCards(state, fn) {
   if (!state?.cards) return state;
   const cards = {};
   for (const [k, c] of Object.entries(state.cards)) cards[k] = fn(c);
   const market = state.market?.listings ? { ...state.market, listings: state.market.listings.map((l) => (l?.card ? { ...l, card: fn(l.card) } : l)) } : state.market;
-  return { ...state, cards, market };
+  const next = { ...state, cards, market };
+  if (Array.isArray(state.transferList)) next.transferList = state.transferList.map((l) => (l?.card ? { ...l, card: fn(l.card) } : l));
+  if (Array.isArray(state.unassigned)) next.unassigned = state.unassigned.map((c) => (c ? fn(c) : c));
+  if (state.stats?.best?.card) {
+    const card = fn(state.stats.best.card);
+    next.stats = { ...state.stats, best: { ...state.stats.best, card, name: card?.name || state.stats.best.name } };
+  }
+  return next;
 }
 
 /** Effective rating including training levels. */
@@ -139,6 +146,110 @@ export function quickSellValue(c) {
   if (c.rare) v *= 1.5;
   if (c.special) v *= 3;
   return Math.max(20, Math.round(v / 10) * 10);
+}
+
+// ── Club capacity ────────────────────────────────────────────────────────────
+/**
+ * Hard cap on the club. Every card in state.cards counts — starting XI, bench
+ * and reserves alike (they are all part of the club). Cards on the transfer
+ * list have left the club while listed, so they don't count; pack/market
+ * overflow waits in state.unassigned (outside the club, not playable) until
+ * space is made. Saves already over the cap still load untouched: they just
+ * can't take new cards until they are back under it.
+ */
+export const CLUB_LIMIT = 75;
+export const clubCount = (state) => Object.keys(state?.cards || {}).length;
+export const clubRoom = (state) => Math.max(0, CLUB_LIMIT - clubCount(state));
+export const unassignedCards = (state) => (Array.isArray(state?.unassigned) ? state.unassigned.filter(Boolean) : []);
+/** Can `n` new cards (a market buy, a pack) enter the club right now? Waiting overflow must be dealt with first. */
+export const canAddCards = (state, n = 1) => unassignedCards(state).length === 0 && clubRoom(state) >= n;
+/** Why new cards can't be added right now, or null when there's room. */
+export function capacityBlock(state) {
+  const pile = unassignedCards(state).length;
+  if (pile) return `${pile} unassigned card${pile > 1 ? "s are" : " is"} still waiting for a place in your club. Quick sell, list or combine players in the Club tab, then move ${pile > 1 ? "them" : "it"} in.`;
+  if (clubRoom(state) <= 0) return `Your club is full (${clubCount(state)}/${CLUB_LIMIT}). Quick sell, list on the market or combine players in the Club tab to make space.`;
+  return null;
+}
+
+/**
+ * Place incoming cards: they fill the free space (best first) and the rest
+ * wait in the unassigned pile. Cards already waiting keep their priority, so
+ * nothing new enters the club while the pile isn't empty. Never drops a card.
+ */
+export function placeCards(state, incoming) {
+  const cards = { ...(state?.cards || {}) };
+  const pile = unassignedCards(state);
+  const waiting = new Set(pile.map((c) => c.uid));
+  let room = pile.length ? 0 : clubRoom(state);
+  const fresh = [];
+  for (const c of (incoming || []).filter(Boolean)) {
+    if (cards[c.uid]) cards[c.uid] = c; // already in the club: refresh in place
+    else if (!waiting.has(c.uid)) fresh.push(c);
+  }
+  fresh.sort((a, b) => cardRating(b) - cardRating(a));
+  const extra = [];
+  for (const c of fresh) {
+    if (room > 0) {
+      cards[c.uid] = c;
+      room--;
+    } else extra.push(c);
+  }
+  return { cards, unassigned: [...pile, ...extra] };
+}
+
+/** Move waiting cards into the club while there is room (the chosen uids, else best first). */
+export function fillFromPile(state, uids = null) {
+  const pile = unassignedCards(state);
+  if (!pile.length) return state;
+  const want = uids ? pile.filter((c) => uids.includes(c.uid)) : [...pile].sort((a, b) => cardRating(b) - cardRating(a));
+  let room = clubRoom(state);
+  const cards = { ...state.cards };
+  const moved = new Set();
+  for (const c of want) {
+    if (room <= 0) break;
+    cards[c.uid] = c;
+    moved.add(c.uid);
+    room--;
+  }
+  return { ...state, cards, unassigned: pile.filter((c) => !moved.has(c.uid)) };
+}
+
+// ── Combine (3 → 1 trade-up) ─────────────────────────────────────────────────
+/**
+ * Duplicates can already be merged into a level (MERGE) and SBCs swap 11
+ * cards for a pack; Combine is the quick way to thin the club: any 3 cards
+ * outside the XI/bench become 1 random player rated around their average
+ * (avg ±1, widening only if the pool has nobody that close). The new card is
+ * rare if most inputs were, and untradeable if any input was (starter cards
+ * can't be laundered into sellable ones). Frees 2 club slots.
+ */
+export const COMBINE_COUNT = 3;
+export const combineTarget = (cards) => {
+  const list = (cards || []).filter(Boolean);
+  return list.length ? Math.round(list.reduce((s, c) => s + cardRating(c), 0) / list.length) : 0;
+};
+/** null when these uids can be combined, else the reason they can't. */
+export function combineProblem(state, uids) {
+  const ids = [...new Set(uids || [])];
+  if (ids.length !== COMBINE_COUNT) return `Pick exactly ${COMBINE_COUNT} players.`;
+  const squad = new Set([...(state?.squad?.xi || []), ...(state?.squad?.bench || [])].filter(Boolean));
+  if (ids.some((u) => !state?.cards?.[u])) return "Only cards in your club can be combined.";
+  if (ids.some((u) => squad.has(u))) return "Players in your starting XI or bench can't be combined.";
+  return null;
+}
+export function combineResult(pool, cards, seed = Date.now()) {
+  const list = (cards || []).filter(Boolean);
+  const rows = pool?.rows || [];
+  if (!list.length || !rows.length) return null;
+  const r = rng(seed);
+  const target = combineTarget(list);
+  const used = new Set(list.map((c) => String(c.pid)));
+  let cand = [];
+  for (let w = 1; w <= 12 && !cand.length; w++) cand = rows.filter((x) => Math.abs((x.overall || 0) - target) <= w && !used.has(String(x.player_id)));
+  if (!cand.length) cand = rows;
+  const row = cand[Math.floor(r() * cand.length)];
+  const rares = list.filter((c) => c.rare || c.special).length;
+  return makeCard(row, { rare: rares * 2 > list.length, untradeable: list.some((c) => c.untradeable) });
 }
 
 /** Price on the (offline) transfer market. */
@@ -241,6 +352,21 @@ export function openPack(pool, packId, seed = Date.now()) {
 // ── Walkout ──────────────────────────────────────────────────────────────────
 /** 83+ (training levels included) or any special card gets the FC-style walkout. */
 export const isWalkoutCard = (best) => !!(best && (cardRating(best) >= 83 || best.special));
+
+/**
+ * Order the cards of a pack are dealt in the one-by-one reveal: weakest first,
+ * so the best card is always the last one flipped (ties keep pack order).
+ */
+export function revealOrder(cards) {
+  return (cards || [])
+    .filter(Boolean)
+    .map((c, i) => [c, i])
+    .sort((a, b) => cardRating(a[0]) - cardRating(b[0]) || (a[0].special ? 1 : 0) - (b[0].special ? 1 : 0) || b[1] - a[1])
+    .map(([c]) => c);
+}
+
+/** Every card in a pack that earns its own walkout, in reveal order. */
+export const walkoutCards = (cards) => revealOrder(cards).filter(isWalkoutCard);
 
 /**
  * The walkout beats, in order (ms = how long the beat holds before moving on;
@@ -466,7 +592,7 @@ export function chemistry(squad) {
     const c = s.card;
     let pts;
     if (!inPosition(c, s.role)) pts = 0;
-    else if (c.special === "hero") pts = 3;
+    else if (c.special === "hero" || c.myPlayer) pts = 3; // heroes and your My Player always link
     else pts = Math.min(3, steps(clubs[c.clubId], [2, 4, 7]) + steps(leagues[c.leagueId], [3, 5, 8]) + steps(nats[c.nat], [2, 5, 8]));
     per[c.uid] = pts;
     total += pts;
@@ -946,4 +1072,175 @@ export function makeMarket(pool, seed, around = 76) {
     if (!card) continue;
     out.push({ card, price: Math.round((marketPrice(card) * (0.9 + r() * 0.3)) / 50) * 50 });  }
   return out.sort((a, b) => cardRating(b.card) - cardRating(a.card));
+}
+
+// ── Card grids ───────────────────────────────────────────────────────────────
+/**
+ * Columns and card width for a left-aligned card grid: as many columns as fit
+ * at `minW`, each card sized so a full row spans `width` exactly.
+ */
+export function cardGridLayout(width, minW = 72, gap = 8) {
+  const cols = Math.max(1, Math.floor((width + gap) / (minW + gap)));
+  // Floored to 0.1px so rounding can never push the last card onto a new row
+  const cardW = width > 0 ? Math.floor(((width - gap * (cols - 1)) / cols) * 10) / 10 : minW;
+  return { cols, cardW };
+}
+
+// ── Selling: quick sell vs the transfer list ─────────────────────────────────
+// Quick sell: instant, any card (untradeables too), but only a small fixed value.
+// Transfer list: far more coins, but the card is locked in a limited slot until
+// a buyer turns up (checked after every match played), the higher the asking
+// price the longer that takes, unsold cards come back after a few matches and
+// the market keeps a 5% tax.
+export const MARKET_TAX = 0.05;
+export const TRANSFER_SLOTS = 8;
+export const LISTING_MATCHES = 5;
+export const LIST_OPTIONS = [
+  { key: "quick", label: "Quick", mult: 0.9 },
+  { key: "fair", label: "Fair", mult: 1 },
+  { key: "premium", label: "Premium", mult: 1.2 },
+];
+
+const hashStr = (s) => String(s || "").split("").reduce((h, ch) => (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0, 2166136261);
+
+/** Asking price for a listing option (rounded like real prices). */
+export function listingPrice(card, mult = 1) {
+  return Math.max(150, Math.round((marketPrice(card) * mult) / 50) * 50);
+}
+
+/** Coins actually received once a listing sells (after the 5% market tax). */
+export const marketNet = (price) => Math.round((price || 0) * (1 - MARKET_TAX));
+
+/** Chance a listing sells after each match: cheaper than value sells at once, overpriced rarely does. */
+export function listingSellChance(card, price) {
+  const value = marketPrice(card) || 1;
+  const ratio = (price || 0) / value;
+  return Math.max(0.05, Math.min(0.95, 0.95 - (ratio - 0.9) * 2.4));
+}
+
+/** Expected matches until a listing sells (capped by the listing length). */
+export function expectedSellMatches(card, price) {
+  const p = listingSellChance(card, price);
+  let e = 0;
+  let left = 1;
+  for (let k = 1; k <= LISTING_MATCHES; k++) {
+    e += k * left * p;
+    left *= 1 - p;
+  }
+  return { matches: e / Math.max(1e-9, 1 - left), sellOdds: 1 - left };
+}
+
+/**
+ * Run the transfer list after a match. `matches` is the total matches played
+ * (after this one); outcomes are deterministic per card + match so a replayed
+ * reducer never gives a different result.
+ * @returns { list, sold: [{card, price, net}], expired: [card], coins }
+ */
+export function processTransferList(list, matches) {
+  const keep = [];
+  const sold = [];
+  const expired = [];
+  let coins = 0;
+  for (const l of list || []) {
+    if (!l?.card) continue;
+    const played = matches - (l.listedAt ?? matches);
+    if (played <= 0) {
+      keep.push(l);
+      continue;
+    }
+    const r = rng((hashStr(l.card.uid) ^ Math.imul(matches + 1, 2654435761)) >>> 0);
+    r();
+    if (r() < listingSellChance(l.card, l.price)) {
+      const net = marketNet(l.price);
+      coins += net;
+      sold.push({ card: l.card, price: l.price, net });
+    } else if (played >= LISTING_MATCHES) expired.push(l.card);
+    else keep.push(l);
+  }
+  return { list: keep, sold, expired, coins };
+}
+
+// ── Match rewards ────────────────────────────────────────────────────────────
+/** Coins for a Rivals match, itemised: result share of the division fee, goals, clean sheet. */
+export function matchRewardBreakdown(division, gf, ga) {
+  const base = 400 + (10 - division) * 110;
+  const share = gf > ga ? 1 : gf === ga ? 0.5 : 0.25;
+  const result = Math.round(base * share);
+  const goals = gf * 60;
+  const cleanSheet = ga === 0 ? 100 : 0;
+  return { base, result, goals, cleanSheet, total: result + goals + cleanSheet };
+}
+
+export const matchReward = (division, gf, ga) => matchRewardBreakdown(division, gf, ga).total;
+
+// ── Post-match player ratings ────────────────────────────────────────────────
+const RATING_WEIGHTS = {
+  key_pass: 0.25,
+  shot_on_target: 0.15,
+  shot_off_target: -0.05,
+  save: 0.3,
+  blocked_shot: 0.2,
+  clearance: 0.1,
+  aerial_duel_won: 0.08,
+  ball_recovery: 0.1,
+  tackle_won: 0.15,
+  interception: 0.15,
+  foul: -0.1,
+  foul_won: 0.05,
+  offside: -0.05,
+  yellow_card: -0.3,
+  red_card: -1.5,
+};
+
+/**
+ * Match ratings (3.0–10.0) for one side from the live engine's events.
+ * players: [{ id, name, pos, ovr }]; gf/ga from that side's view.
+ */
+export function utMatchRatings({ events = [], players = [], teamId, gf = 0, ga = 0 }) {
+  const ids = new Set(players.map((p) => p.id));
+  const stat = {};
+  const get = (id) => (stat[id] = stat[id] || { goals: 0, assists: 0, score: 0 });
+  for (const e of events) {
+    if (e.type === "goal") {
+      if (e.teamId === teamId && ids.has(e.playerId)) {
+        get(e.playerId).goals++;
+        get(e.playerId).score += 1.1;
+      }
+      if (e.teamId === teamId && ids.has(e.assistId)) {
+        get(e.assistId).assists++;
+        get(e.assistId).score += 0.45;
+      }
+      continue;
+    }
+    const w = RATING_WEIGHTS[e.type];
+    if (w && ids.has(e.playerId)) get(e.playerId).score += w;
+  }
+  const res = gf > ga ? 0.4 : gf === ga ? 0 : -0.35;
+  return players
+    .map((p) => {
+      const s = get(p.id);
+      let v = 6.1 + res + s.score + ((p.ovr || 70) - 75) * 0.02;
+      if (p.pos === "GK") v += ga === 0 ? 0.9 : -0.25 * Math.max(0, ga - 1);
+      else if (p.pos === "DEF") v += ga === 0 ? 0.5 : -0.15 * ga;
+      v += ((hashStr(`${p.id}`) % 61) - 30) / 100;
+      return { ...p, goals: s.goals, assists: s.assists, rating: Math.round(Math.max(3, Math.min(10, v)) * 10) / 10 };
+    })
+    .sort((a, b) => b.rating - a.rating);
+}
+
+// ── Form ─────────────────────────────────────────────────────────────────────
+/** The user's results this season straight from the league log (works on old saves). */
+export function seasonForm(league) {
+  const out = [];
+  (league?.results || []).forEach((round, i) => {
+    const fx = (round || []).find(([h, a]) => h === USER_TEAM || a === USER_TEAM);
+    if (!fx) return;
+    const [h, a, hg, ag] = fx;
+    const home = h === USER_TEAM;
+    const gf = home ? hg : ag;
+    const ga = home ? ag : hg;
+    const opp = leagueTeam(league, home ? a : h);
+    out.push({ round: i + 1, gf, ga, res: gf > ga ? "w" : gf === ga ? "d" : "l", opponent: opp?.name || "", color: opp?.color || "#888", home, division: league.division });
+  });
+  return out;
 }

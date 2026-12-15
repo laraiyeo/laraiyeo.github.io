@@ -27,7 +27,8 @@ import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
 import { WORLD_COUNTRIES, countryTiers } from "../data/worldLeagues";
 import { resolveTierRows, tierDestinations, generatedSquadRows } from "../utils/world";
-import { isRealDataCode, fictionalizeTeamRow, fictionalizePlayerRow } from "../utils/fictional";
+import { isRealDataCode, fictionalizeTeamRows, fictionalizePlayerRow } from "../utils/fictional";
+import { fictionalLeagueName, fictionalLeagueShort } from "../data/worldLeagues";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
@@ -357,10 +358,11 @@ function CountryCard({ country, isSelected, onPress }) {
 }
 
 // ── Main Screen ──
-const tierAsLeague = (t, teamCount) => ({
+// Unlicensed saves show generic division names ("English First Division")
+const tierAsLeague = (t, teamCount, realNames = true) => ({
   league_id: t.key,
-  league_name: t.name,
-  league_short_name: t.short || "",
+  league_name: realNames ? t.name : fictionalLeagueName(t),
+  league_short_name: (realNames ? t.short : fictionalLeagueShort(t)) || "",
   league_level: t.level,
   team_count: teamCount ?? t.size,
   country: t.country,
@@ -405,15 +407,27 @@ export default function LeagueSelectScreen({ navigation, route }) {
   );
 
   const leagues = useMemo(
-    () => (selectedCountry ? countryTiers(selectedCountry.country).map((t) => tierAsLeague(t)) : []),
-    [selectedCountry],
+    () => (selectedCountry ? countryTiers(selectedCountry.country).map((t) => tierAsLeague(t, undefined, realNames)) : []),
+    [selectedCountry, realNames],
   );
+  // The picked league follows the licence code typed afterwards
+  useEffect(() => {
+    if (!selectedLeague) return;
+    const t = countryTiers(selectedLeague.country || selectedCountry?.country).find((x) => x.key === selectedLeague.league_id);
+    if (t) {
+      const next = tierAsLeague(t, selectedLeague.team_count, realNames);
+      if (next.league_name !== selectedLeague.league_name) setSelectedLeague({ ...selectedLeague, ...next });
+    }
+  }, [realNames]);
 
   // Raw rows (sent to the reducer) + display rows (unlicensed look-alike names)
   const teams = useMemo(() => {
     if (!selectedLeague || !allTeams.length) return [];
-    return resolveTierRows(selectedLeague.league_id, allTeams).map((r) => {
-      const shown = realNames ? r : fictionalizeTeamRow(r);
+    const rows = resolveTierRows(selectedLeague.league_id, allTeams);
+    // Same bulk naming the new career uses, so the names here match the game
+    const shownRows = realNames ? rows : fictionalizeTeamRows(rows);
+    return rows.map((r, i) => {
+      const shown = shownRows[i] || r;
       return { ...r, shown_name: shown.display_name || shown.team_name };
     });
   }, [selectedLeague, allTeams, realNames]);
@@ -509,7 +523,7 @@ export default function LeagueSelectScreen({ navigation, route }) {
       rows.filter((t) => t.generated).forEach((t) => players.push(...generatedSquadRows(t, t.nationality)));
       let shownRows = rows;
       if (!realNames) {
-        shownRows = rows.map(fictionalizeTeamRow);
+        shownRows = fictionalizeTeamRows(rows);
         const names = Object.fromEntries(shownRows.map((t) => [String(t.team_id), t.display_name]));
         // Generated clubs' squads already have made-up names: only real players get the look-alike treatment
         const generatedIds = new Set(rows.filter((t) => t.generated).map((t) => String(t.team_id)));

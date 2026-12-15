@@ -40,11 +40,29 @@ import {
   getPlayerCareerStats,
 } from "../utils/badgeSystem";
 import { AWARD_DEFS } from "../utils/awards";
+import {
+  careerSeasonRows,
+  estimatedTotals,
+  matchOpponent,
+  clubDisplay,
+  honoursBySeason,
+  lineRating,
+  goalkeeperAttributes,
+  outfieldAttributes,
+  COMP_KIND_LABEL,
+} from "../utils/careerStats";
 import { moraleLabel } from "../utils/dynamics";
+import { teamById } from "../utils/teamLookup";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const TABS = ["Main", "Game Log", "Career"];
 const MATCH_PAGE_SIZE = 5;
+
+// Career tab: award medal colours, rank suffixes and competition styling
+const MEDAL = { 1: "#FFD23F", 2: "#C9D2E3", 3: "#D08A4A" };
+const ORD_SUFFIX = { 1: "st", 2: "nd", 3: "rd" };
+const COMP_ICON = { L: "list", P: "git-merge", C: "trophy", E: "star", X: "albums" };
+const COMP_COLOR = { L: "#4DA3FF", P: "#A78BFA", C: "#F5B942", E: "#00C7BE", X: "#8A94A6" };
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -502,11 +520,12 @@ function MatchCardComponent({
   stats4,
   yellowCards,
   redCards,
-  allTeams,
+  opponent: opp,
 }) {
-  const isHome = match.homeTeam === playerTeam?.id;
-  const opponentId = isHome ? match.awayTeam : match.homeTeam;
-  const opponent = allTeams.find((t) => t.id === opponentId);
+  // Opponent resolved by the caller from the whole world (other divisions,
+  // European / cup guests), with the name kept on the log entry as fallback
+  const isHome = opp ? opp.isHome : String(match.homeTeam) === String(playerTeam?.id);
+  const opponent = opp ? { name: opp.name, displayName: opp.name, teamColor: opp.color, teamLogoUrl: opp.logo } : null;
   const gf = isHome ? match.homeScore : match.awayScore;
   const ga = isHome ? match.awayScore : match.homeScore;
   const result = gf > ga ? "W" : gf < ga ? "L" : "D";
@@ -680,19 +699,13 @@ function MatchCardComponent({
 }
 
 // ─── Hexagon Stat Chart ─────────────────────────────────────────────────────
-function HexagonChart({ stats, boosts }) {
+function HexagonChart({ attrs }) {
   const SIZE = 150;
   const CENTER = SIZE / 2;
   const RADIUS = 55;
-  const labels = ["PAC", "SHO", "PAS", "DEF", "DRI", "PHY"];
-  const values = [
-    Math.min(99, (stats.pace || 50) + (boosts?.pace || 0)),
-    Math.min(99, (stats.shooting || 50) + (boosts?.shooting || 0)),
-    Math.min(99, (stats.passing || 50) + (boosts?.passing || 0)),
-    Math.min(99, (stats.defending || 50) + (boosts?.defending || 0)),
-    Math.min(99, (stats.dribbling || 50) + (boosts?.dribbling || 0)),
-    Math.min(99, (stats.physical || 50) + (boosts?.physical || 0)),
-  ];
+  // attrs: six { k, v, b } (outfield PAC…PHY or keeper DIV…POS)
+  const labels = attrs.map((a) => a.k);
+  const values = attrs.map((a) => Math.max(1, Math.min(99, (a.v || 50) + (a.b || 0))));
 
   const getPoint = (index, radius) => {
     const angle = (Math.PI * 2 * index) / 6 - Math.PI / 2;
@@ -1055,9 +1068,10 @@ function SectionBubble({ title, children, style: extraStyle }) {
 
 // ─── Current Season Card (Top5 style: league + stats grid + team footer) ────
 function CurrentSeasonCard({ player, team, seasonStats, currentSeason }) {
+  // (hook before the early return: hooks must run on every render)
+  const { state } = useGame();
   if (!seasonStats) return null;
 
-  const { state } = useGame();
   const leagueName = state.leagueData?.leagueName || "League";
   const leagueLogoUrl =
     state.leagueData?.leagueLogoUrl ||
@@ -1065,8 +1079,11 @@ function CurrentSeasonCard({ player, team, seasonStats, currentSeason }) {
       ? `https://api.sportsapipro.com/v1/football/images/competitions/${state.leagueData.leagueApiId}?imageVersion=1`
       : null);
 
-  // Collect top stats
+  // Collect top stats — the season aggregates count every match (cups and
+  // Europe included); the per-match log is only a fallback for old saves
   const avgRating = (() => {
+    if (seasonStats.matchRatingCount > 0)
+      return seasonStats.matchRating / seasonStats.matchRatingCount;
     const matchIds = [
       ...new Set((seasonStats.matches || []).map((m) => m.matchId)),
     ];
@@ -1089,7 +1106,7 @@ function CurrentSeasonCard({ player, team, seasonStats, currentSeason }) {
       : null;
   })();
 
-  const apps = new Set(
+  const apps = seasonStats.appearances || new Set(
     (seasonStats.matches || [])
       .filter(
         (m) =>
@@ -1105,8 +1122,12 @@ function CurrentSeasonCard({ player, team, seasonStats, currentSeason }) {
       label: "RTG",
       color: avgRating != null ? theme.getRatingColor(avgRating) : null,
     },
-    { value: String(seasonStats.goals || 0), label: isGK ? "GC" : "GLS" },
-    { value: String(seasonStats.assists || 0), label: isGK ? "CS" : "AST" },
+    isGK
+      ? { value: String(seasonStats.goalsAgainst || 0), label: "GC" }
+      : { value: String(seasonStats.goals || 0), label: "GLS" },
+    isGK
+      ? { value: String(seasonStats.cleanSheets || 0), label: "CS" }
+      : { value: String(seasonStats.assists || 0), label: "AST" },
     { value: String(apps), label: "APP" },
   ];
 
@@ -1174,6 +1195,8 @@ const PlayerScreen = ({ route, navigation }) => {
   const [activeTab, setActiveTab] = useState("Main");
   const [selectedBadge, setSelectedBadge] = useState(null);
   const [matchPage, setMatchPage] = useState(0);
+  const [openSeasonRow, setOpenSeasonRow] = useState(null);
+  const [openHonour, setOpenHonour] = useState(null);
   const scrollY = useRef(new Animated.Value(0)).current;
   const [headerHeight, setHeaderHeight] = useState(200);
 
@@ -1216,18 +1239,24 @@ const PlayerScreen = ({ route, navigation }) => {
 
   const careerStats = useMemo(() => getPlayerCareerStats(player), [player]);
   const boosts = useMemo(() => getStatBoosts(player), [player]);
+  // Keepers are shown with their goalkeeping attributes (DIV/HAN/KIC/REF/SPD/POS)
+  const isKeeper = player.position === "GK";
+  const attrRows = useMemo(
+    () => (isKeeper ? goalkeeperAttributes(player, boosts) : outfieldAttributes(player, boosts)),
+    [player, boosts, isKeeper],
+  );
   const badges = useMemo(() => getPlayerBadges(player), [player]);
   const seasonStats = player.statistics?.[state.currentSeason];
 
   // Team matches for game log
   // Game log: only matches where this player actually appeared
+  // (a player signed mid-season keeps the games he played for his old club)
   const teamMatches = useMemo(() => {
     if (!team) return [];
     return state.matches
       .filter(
         (m) =>
           m.played &&
-          (m.homeTeam === team.id || m.awayTeam === team.id) &&
           (m.season || 1) === state.currentSeason &&
           // Only include matches where the player has an appearance event
           (seasonStats?.matches || []).some(
@@ -1560,7 +1589,7 @@ const PlayerScreen = ({ route, navigation }) => {
       )}
 
       {/* Player Attributes — hexagon left, list right */}
-      <SectionBubble title="Player Attributes">
+      <SectionBubble title={isKeeper ? "Goalkeeper Attributes" : "Player Attributes"}>
         <View
           style={{
             flexDirection: "row",
@@ -1575,7 +1604,7 @@ const PlayerScreen = ({ route, navigation }) => {
               justifyContent: "center",
             }}
           >
-            <HexagonChart stats={player} boosts={boosts} />
+            <HexagonChart attrs={attrRows} />
           </View>
 
           {/* Right side - 40% */}
@@ -1585,44 +1614,7 @@ const PlayerScreen = ({ route, navigation }) => {
               paddingLeft: 14,
             }}
           >
-            {[
-              {
-                k: "PAC",
-                full: "Pace",
-                v: player.pace,
-                b: boosts?.pace || 0,
-              },
-              {
-                k: "SHO",
-                full: "Shooting",
-                v: player.shooting,
-                b: boosts?.shooting || 0,
-              },
-              {
-                k: "PAS",
-                full: "Passing",
-                v: player.passing,
-                b: boosts?.passing || 0,
-              },
-              {
-                k: "DEF",
-                full: "Defending",
-                v: player.defending,
-                b: boosts?.defending || 0,
-              },
-              {
-                k: "DRI",
-                full: "Dribbling",
-                v: player.dribbling,
-                b: boosts?.dribbling || 0,
-              },
-              {
-                k: "PHY",
-                full: "Physical",
-                v: player.physical,
-                b: boosts?.physical || 0,
-              },
-            ].map((a) => (
+            {attrRows.map((a) => (
               <View
                 key={a.k}
                 style={{
@@ -1633,8 +1625,11 @@ const PlayerScreen = ({ route, navigation }) => {
                 }}
               >
                 <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
                   style={{
-                    width: 70,
+                    width: 72,
                     fontSize: 12,
                     fontWeight: "700",
                     color: theme.colors.textSecondary,
@@ -2027,12 +2022,25 @@ const PlayerScreen = ({ route, navigation }) => {
           const hasRed = stats.redCards > 0;
           const hasYellow = stats.yellowCards > 0;
 
+          // The club he played this match for (a mid-season signing keeps the
+          // games he played for his old club)
+          const ratedFor = (m.events || []).find((e) => e.type === "match_rating" && e.playerId === player.id)?.teamId;
+          const forId =
+            ratedFor != null && (String(ratedFor) === String(m.homeTeam) || String(ratedFor) === String(m.awayTeam))
+              ? ratedFor
+              : String(m.homeTeam) === String(team?.id) || String(m.awayTeam) === String(team?.id)
+                ? team?.id
+                : null;
+          const pTeam = forId == null ? team : String(forId) === String(team?.id) ? team : teamById(state, forId) || team;
+          const appEntry = (seasonStats?.matches || []).find(
+            (ev) => ev.matchId === m.id && (ev.statType === "appearance" || ev.statType === "substitute_appearance"),
+          );
           return (
             <View key={m.id} style={mcStyles.cardWrap}>
               <MatchCardComponent
                 match={m}
-                playerTeam={team}
-                allTeams={state.teams}
+                playerTeam={pTeam}
+                opponent={matchOpponent(state, m, pTeam?.id, appEntry)}
                 stats4={statValues}
                 yellowCards={stats.yellowCards}
                 redCards={stats.redCards}
@@ -2100,20 +2108,22 @@ const PlayerScreen = ({ route, navigation }) => {
       (a, b) => b - a,
     );
     const isGK = player.position === "GK";
+    // Seasons at clubs of other leagues before he joined (estimated lines)
+    const est = estimatedTotals(player);
 
-    const totalGoals = allSeasons.reduce(
+    const totalGoals = est.g + allSeasons.reduce(
       (s, k) => s + (player.statistics[k]?.goals || 0),
       0,
     );
-    const totalAssists = allSeasons.reduce(
+    const totalAssists = est.a + allSeasons.reduce(
       (s, k) => s + (player.statistics[k]?.assists || 0),
       0,
     );
-    const totalGoalsAgainst = allSeasons.reduce(
+    const totalGoalsAgainst = est.gc + allSeasons.reduce(
       (s, k) => s + (player.statistics[k]?.goalsAgainst || 0),
       0,
     );
-    const totalCleanSheets = allSeasons.reduce(
+    const totalCleanSheets = est.cs + allSeasons.reduce(
       (s, k) => s + (player.statistics[k]?.cleanSheets || 0),
       0,
     );
@@ -2146,15 +2156,25 @@ const PlayerScreen = ({ route, navigation }) => {
       });
     });
     // Season aggregates survive the end-of-season log cleanup, so prefer them
-    const aggSum = allSeasons.reduce((s, k) => s + (player.statistics[k]?.matchRating || 0), 0);
-    const aggCount = allSeasons.reduce((s, k) => s + (player.statistics[k]?.matchRatingCount || 0), 0);
+    const aggSum = est.rs / 10 + allSeasons.reduce((s, k) => s + (player.statistics[k]?.matchRating || 0), 0);
+    const aggCount = est.rc + allSeasons.reduce((s, k) => s + (player.statistics[k]?.matchRatingCount || 0), 0);
     const avgRating =
       aggCount > 0
         ? aggSum / aggCount
         : allRatings.length > 0
           ? allRatings.reduce((s, r) => s + r, 0) / allRatings.length
           : null;
-    const honours = [...(player.awards || [])].sort((a, b) => b.season - a.season || a.rank - b.rank);
+    const honourGroups = honoursBySeason(player);
+    const seasonRows = careerSeasonRows(player);
+    // Cells for a season/competition line: rating from the archived rating
+    // sums (the per-match log is cleared at season end, which is what left
+    // past seasons showing "—"), apps from the aggregate count.
+    const statCells = (l) => {
+      const r = lineRating(l);
+      return isGK
+        ? [r != null ? r.toFixed(1) : "—", String(l.gc || 0), String(l.cs || 0), String(l.ap || 0)]
+        : [r != null ? r.toFixed(1) : "—", String(l.g || 0), String(l.a || 0), String(l.ap || 0)];
+    };
     const rtgStr = avgRating != null ? avgRating.toFixed(1) : "—";
     const rtgColor =
       avgRating != null
@@ -2169,11 +2189,11 @@ const PlayerScreen = ({ route, navigation }) => {
           { label: "MOTM", value: String(totalMotm) },
           {
             label: "APP",
-            value: String(careerStats.appearances),
+            value: String(careerStats.appearances + est.ap),
           },
           {
             label: "MP",
-            value: String(careerStats.minutesPlayed),
+            value: String(careerStats.minutesPlayed + est.mp),
           },
         ]
       : [
@@ -2183,11 +2203,11 @@ const PlayerScreen = ({ route, navigation }) => {
           { label: "MOTM", value: String(totalMotm) },
           {
             label: "APP",
-            value: String(careerStats.appearances),
+            value: String(careerStats.appearances + est.ap),
           },
           {
             label: "MP",
-            value: String(careerStats.minutesPlayed),
+            value: String(careerStats.minutesPlayed + est.mp),
           },
         ];
 
@@ -2233,29 +2253,70 @@ const PlayerScreen = ({ route, navigation }) => {
           </View>
         </SectionBubble>
 
-        {/* Honours */}
+        {/* Honours: one row per season (club badge, club + season, award count); tap for the trophy cabinet */}
         <SectionBubble title="Honours">
-          {honours.length === 0 ? (
+          {honourGroups.length === 0 ? (
             <Text style={{ padding: 14, fontSize: 12, color: theme.colors.textTertiary }}>
               No individual awards yet. End-of-season awards rank the league's top five in each category.
             </Text>
           ) : (
-            <View style={{ paddingVertical: 6 }} testID="player-honours">
-              {honours.map((h, i) => {
-                const def = AWARD_DEFS[h.award] || { name: h.award, icon: "ribbon", color: theme.colors.gold };
-                const medal = h.rank === 1 ? "#FFD23F" : h.rank === 2 ? "#C9D2E3" : h.rank === 3 ? "#D08A4A" : theme.colors.textTertiary;
+            <View testID="player-honours">
+              {honourGroups.map((g, gi) => {
+                const club = clubDisplay(state, g.teamId, player);
+                const open = openHonour === g.key;
+                const wins = g.awards.filter((a) => a.rank === 1).length;
                 return (
-                  <View key={i} style={{ flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingVertical: 7 }}>
-                    <View style={{ width: 30, height: 30, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: theme.alpha(def.color, 0.15) }}>
-                      <Ionicons name={def.icon} size={15} color={def.color} />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ fontSize: 13, fontWeight: "800", color: theme.colors.textPrimary }}>{def.name}</Text>
-                      <Text style={{ fontSize: 11, color: theme.colors.textTertiary }}>Season {h.season}</Text>
-                    </View>
-                    <Text style={{ fontSize: 13, fontWeight: "900", color: medal }}>
-                      {h.rank === 1 ? "Winner" : `${h.rank}${["", "st", "nd", "rd", "th", "th"][h.rank]}`}
-                    </Text>
+                  <View
+                    key={g.key}
+                    style={[
+                      careerStyles.rowWrap,
+                      gi === honourGroups.length - 1 && { borderBottomWidth: 0 },
+                    ]}
+                  >
+                    <TouchableOpacity
+                      activeOpacity={0.7}
+                      onPress={() => setOpenHonour(open ? null : g.key)}
+                      style={careerStyles.row}
+                      testID={`honour-season-${g.season}`}
+                    >
+                      <TeamBadge teamName={club.name} teamColor={club.color} logoUrl={club.logo} size={30} />
+                      <View style={careerStyles.rowLabel}>
+                        <Text style={careerStyles.clubName} numberOfLines={1}>{club.name}</Text>
+                        <Text style={careerStyles.seasonLabel}>Season {g.season}</Text>
+                      </View>
+                      <View style={careerStyles.awardCount}>
+                        <Ionicons name="trophy" size={12} color={wins ? "#FFD23F" : theme.colors.textSecondary} />
+                        <Text style={careerStyles.awardCountText}>{g.awards.length}</Text>
+                      </View>
+                      <Ionicons
+                        name={open ? "chevron-up" : "chevron-down"}
+                        size={14}
+                        color={theme.colors.textTertiary}
+                        style={{ marginLeft: 6 }}
+                      />
+                    </TouchableOpacity>
+                    {open && (
+                      <View style={careerStyles.cabinet}>
+                        {g.awards.map((h, i) => {
+                          const def = AWARD_DEFS[h.award] || { name: h.award, icon: "ribbon", color: theme.colors.gold };
+                          const medal = MEDAL[h.rank] || theme.colors.textTertiary;
+                          return (
+                            <View key={`${h.award}_${i}`} style={careerStyles.trophy}>
+                              <View style={[careerStyles.trophyDisc, { borderColor: medal, backgroundColor: theme.alpha(def.color, 0.14) }]}>
+                                <Ionicons name={def.icon} size={22} color={def.color} />
+                                <View style={[careerStyles.rankPip, { backgroundColor: medal }]}>
+                                  <Text style={careerStyles.rankPipText}>{h.rank}</Text>
+                                </View>
+                              </View>
+                              <Text style={careerStyles.trophyName} numberOfLines={2}>{def.name}</Text>
+                              <Text style={[careerStyles.trophyRank, { color: medal }]}>
+                                {h.rank === 1 ? "Winner" : `${h.rank}${ORD_SUFFIX[h.rank] || "th"} place`}
+                              </Text>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    )}
                   </View>
                 );
               })}
@@ -2263,164 +2324,90 @@ const PlayerScreen = ({ route, navigation }) => {
           )}
         </SectionBubble>
 
-        {/* Season-by-season */}
-        {allSeasons.length > 0 && (
+        {/* Season-by-season: one row per club per season; tap for the competitions */}
+        {seasonRows.length > 0 && (
           <SectionBubble title="Season Stats">
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                paddingHorizontal: 14,
-                paddingVertical: 8,
-                borderBottomWidth: StyleSheet.hairlineWidth,
-                borderBottomColor: theme.colors.cardBorder,
-              }}
-            >
-              <Text
-                style={{
-                  flex: 1,
-                  fontSize: 11,
-                  fontWeight: "700",
-                  color: theme.colors.textTertiary,
-                }}
-              >
-                Season
-              </Text>
+            <View style={careerStyles.headRow}>
+              <Text style={[careerStyles.headCell, { flex: 1, textAlign: "left" }]}>Club</Text>
               {seasonHeaders.map((h) => (
-                <Text
-                  key={h}
-                  style={{
-                    width: 42,
-                    fontSize: 11,
-                    fontWeight: "700",
-                    color: theme.colors.textTertiary,
-                    textAlign: "center",
-                  }}
-                >
-                  {h}
-                </Text>
+                <Text key={h} style={careerStyles.headCell}>{h}</Text>
               ))}
+              <View style={{ width: 18 }} />
             </View>
-            {allSeasons.map((season, i) => {
-              const s = player.statistics[season];
-              const matchIds = new Set(
-                (s.matches || [])
-                  .filter(
-                    (m) =>
-                      m.statType === "appearance" ||
-                      m.statType === "substitute_appearance",
-                  )
-                  .map((m) => m.matchId),
-              );
-              const sMatchIds = [
-                ...new Set((s.matches || []).map((m) => m.matchId)),
-              ];
-              const seasonRatings = [];
-              sMatchIds.forEach((mId) => {
-                const events = s.matches.filter((m) => m.matchId === mId);
-                const storedRating = events.find(
-                  (e) => e.statType === "match_rating",
-                );
-                if (storedRating && storedRating.rating != null) {
-                  seasonRatings.push(storedRating.rating);
-                } else {
-                  let r = 6.5;
-                  r += events.filter((e) => e.statType === "goal").length * 0.8;
-                  r +=
-                    events.filter((e) => e.statType === "assist").length * 0.5;
-                  r += events.filter((e) => e.statType === "save").length * 0.3;
-                  r +=
-                    events.filter((e) => e.statType === "successful_tackle")
-                      .length * 0.1;
-                  seasonRatings.push(Math.min(10, Math.max(1, r)));
-                }
-              });
-              const sAvg =
-                seasonRatings.length > 0
-                  ? seasonRatings.reduce((a, b) => a + b, 0) /
-                    seasonRatings.length
-                  : null;
-              const vals = isGK
-                ? [
-                    sAvg != null ? sAvg.toFixed(1) : "—",
-                    String(s.goalsAgainst || 0),
-                    String(s.cleanSheets || 0),
-                    String(matchIds.size),
-                  ]
-                : [
-                    sAvg != null ? sAvg.toFixed(1) : "—",
-                    String(s.goals || 0),
-                    String(s.assists || 0),
-                    String(matchIds.size),
-                  ];
+            {seasonRows.map((row, ri) => {
+              const club = clubDisplay(state, row.teamId, player);
+              const open = openSeasonRow === row.key;
+              const expandable = row.comps.length > 0;
+              const vals = statCells(row.totals);
               return (
                 <View
-                  key={i}
-                  style={{
-                    flexDirection: "row",
-                    alignItems: "center",
-                    paddingHorizontal: 14,
-                    paddingVertical: 10,
-                    borderBottomWidth:
-                      i === allSeasons.length - 1
-                        ? 0
-                        : StyleSheet.hairlineWidth,
-                    borderBottomColor: theme.colors.cardBorder,
-                  }}
+                  key={row.key}
+                  style={[careerStyles.rowWrap, ri === seasonRows.length - 1 && { borderBottomWidth: 0 }]}
                 >
-                  <View
-                    style={{
-                      flex: 1,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 6,
-                    }}
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    disabled={!expandable}
+                    onPress={() => setOpenSeasonRow(open ? null : row.key)}
+                    style={careerStyles.row}
+                    testID={`season-row-${row.key}`}
                   >
-                    <TeamBadge
-                      teamName={state.leagueData?.leagueName || "League"}
-                      teamColor={
-                        state.leagueData?.leagueColor || theme.colors.accent
-                      }
-                      logoUrl={state.leagueData?.leagueLogoUrl}
-                      size={20}
-                    />
-                    <View>
-                      <Text
-                        style={{
-                          fontSize: 12,
-                          fontWeight: "700",
-                          color: theme.colors.textPrimary,
-                        }}
-                      >
-                        {state.leagueData?.leagueName || "League"}
-                      </Text>
-                      <Text
-                        style={{
-                          fontSize: 10,
-                          color: theme.colors.textSecondary,
-                        }}
-                      >
-                        Season {season}
-                      </Text>
+                    <View style={careerStyles.rowLabel}>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                        <TeamBadge teamName={club.name} teamColor={club.color} logoUrl={club.logo} size={26} />
+                        <View style={{ flex: 1 }}>
+                          <Text style={careerStyles.clubName} numberOfLines={1}>{club.name}</Text>
+                          <Text style={careerStyles.seasonLabel}>Season {row.season}</Text>
+                        </View>
+                      </View>
                     </View>
-                  </View>
-                  {vals.map((v, vi) => (
-                    <Text
-                      key={vi}
-                      style={{
-                        width: 42,
-                        fontSize: 12,
-                        fontWeight: "700",
-                        color:
-                          vi === 0 && v !== "—"
-                            ? theme.getRatingColor(parseFloat(v))
-                            : theme.colors.textSecondary,
-                        textAlign: "center",
-                      }}
-                    >
-                      {v}
-                    </Text>
-                  ))}
+                    {vals.map((v, vi) => (
+                      <Text
+                        key={vi}
+                        style={[
+                          careerStyles.cell,
+                          vi === 0 && v !== "—" && { color: theme.getRatingColor(parseFloat(v)) },
+                        ]}
+                      >
+                        {v}
+                      </Text>
+                    ))}
+                    <Ionicons
+                      name={open ? "chevron-up" : "chevron-down"}
+                      size={13}
+                      color={expandable ? theme.colors.textTertiary : "transparent"}
+                      style={{ width: 18, textAlign: "right" }}
+                    />
+                  </TouchableOpacity>
+                  {open &&
+                    row.comps.map((c, ci) => {
+                      const cv = statCells(c);
+                      return (
+                        <View key={`${c.k}_${c.n}_${ci}`} style={careerStyles.compRow}>
+                          <View style={[careerStyles.rowLabel, { flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 8 }]}>
+                            <View style={[careerStyles.compIcon, { backgroundColor: theme.alpha(COMP_COLOR[c.k] || theme.colors.accent, 0.16) }]}>
+                              <Ionicons name={COMP_ICON[c.k] || "football"} size={11} color={COMP_COLOR[c.k] || theme.colors.accent} />
+                            </View>
+                            <View style={{ flex: 1 }}>
+                              <Text style={careerStyles.compName} numberOfLines={1}>{c.n}</Text>
+                              <Text style={careerStyles.compKind}>{COMP_KIND_LABEL[c.k] || "Competition"}</Text>
+                            </View>
+                          </View>
+                          {cv.map((v, vi) => (
+                            <Text
+                              key={vi}
+                              style={[
+                                careerStyles.cell,
+                                careerStyles.compCell,
+                                vi === 0 && v !== "—" && { color: theme.getRatingColor(parseFloat(v)) },
+                              ]}
+                            >
+                              {v}
+                            </Text>
+                          ))}
+                          <View style={{ width: 18 }} />
+                        </View>
+                      );
+                    })}
                 </View>
               );
             })}
@@ -3471,6 +3458,108 @@ const csStyles = StyleSheet.create({
     fontWeight: "600",
     color: theme.colors.textSecondary,
   },
+});
+
+// Career tab rows (season stats + honours)
+const careerStyles = StyleSheet.create({
+  headRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: theme.colors.cardBorder,
+  },
+  headCell: {
+    width: 38,
+    fontSize: 11,
+    fontWeight: "700",
+    color: theme.colors.textTertiary,
+    textAlign: "center",
+  },
+  rowWrap: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: theme.colors.cardBorder,
+  },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 0,
+  },
+  rowLabel: { flex: 1, minWidth: 0, paddingRight: 6 },
+  clubName: { fontSize: 12.5, fontWeight: "800", color: theme.colors.textPrimary },
+  seasonLabel: { fontSize: 10.5, color: theme.colors.textSecondary, marginTop: 1 },
+  cell: {
+    width: 38,
+    fontSize: 12,
+    fontWeight: "700",
+    color: theme.colors.textSecondary,
+    textAlign: "center",
+  },
+  compRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    backgroundColor: theme.colors.surfaceSecondary,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: theme.colors.cardBorder,
+  },
+  compIcon: { width: 20, height: 20, borderRadius: 6, alignItems: "center", justifyContent: "center" },
+  compName: { fontSize: 11.5, fontWeight: "700", color: theme.colors.textPrimary },
+  compKind: { fontSize: 9.5, color: theme.colors.textTertiary, marginTop: 1 },
+  compCell: { fontSize: 11 },
+  awardCount: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: theme.colors.surfaceSecondary,
+  },
+  awardCountText: { fontSize: 12, fontWeight: "900", color: theme.colors.textPrimary },
+  cabinet: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    gap: 10,
+    paddingHorizontal: 10,
+    paddingTop: 4,
+    paddingBottom: 14,
+    backgroundColor: theme.colors.surfaceSecondary,
+  },
+  trophy: { width: 92, alignItems: "center", paddingTop: 10 },
+  trophyDisc: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    borderWidth: 2,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  rankPip: {
+    position: "absolute",
+    right: -4,
+    bottom: -4,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 3,
+  },
+  rankPipText: { fontSize: 10, fontWeight: "900", color: "#0B0F14" },
+  trophyName: {
+    fontSize: 11,
+    fontWeight: "800",
+    color: theme.colors.textPrimary,
+    textAlign: "center",
+    marginTop: 7,
+  },
+  trophyRank: { fontSize: 10, fontWeight: "800", marginTop: 2 },
 });
 
 export default PlayerScreen;

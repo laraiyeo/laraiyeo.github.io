@@ -454,3 +454,114 @@ export function applyPressConference(state, match, answers, underdog = false) {
     summary: parts.length ? parts.join(" · ") : "The media move on to other stories.",
   };
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Key staff leaving
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Some chairs matter to the fans and the dressing room. Letting a key person
+ * go (releasing them, or hiring over them) costs a one-off hit to fan mood
+ * and squad morale. `fans` / `squad` weight how much each side cares.
+ */
+export const KEY_STAFF_ROLES = {
+  headCoach: { fans: 1, squad: 1, title: "head coach" },
+  assistantManager: { fans: 0.8, squad: 1, title: "assistant manager" },
+  youthCoach: { fans: 0.8, squad: 0.35, title: "head of youth" },
+  physio: { fans: 0.45, squad: 0.8, title: "physio" },
+  fitnessCoach: { fans: 0.3, squad: 0.7, title: "fitness coach" },
+  goalkeepingCoach: { fans: 0.25, squad: 0.5, title: "goalkeeping coach" },
+  attackCoach: { fans: 0.25, squad: 0.5, title: "attacking coach" },
+  defenceCoach: { fans: 0.25, squad: 0.5, title: "defensive coach" },
+  groundsman: { fans: 0.45, squad: 0.15, title: "groundsman" },
+};
+const FAN_HIT_SPREAD = { core: 1, ultras: 1, families: 0.6, casuals: 0.4, corporate: 0.25 };
+
+/** Half stars from a 40–99 staff rating (same scale as clubSystems.halfStars). */
+const staffHalfStars = (rating) => (!rating ? 0 : clamp(Math.round(((rating - 40) / 55) * 10) / 2, 0.5, 5));
+
+/** Seasons at the club (staff who were here before you count one extra). */
+export function staffTenure(state, m) {
+  if (!m) return 0;
+  const since = m.hiredSeason ?? state?.currentSeason ?? 1;
+  return Math.max(0, (state?.currentSeason || 1) - since) + (m.inherited ? 1 : 0);
+}
+
+/**
+ * Is this member of staff "key"? A key role (see KEY_STAFF_ROLES) held by
+ * someone highly rated (3½★+), long-serving and decent (2+ seasons, 2½★+),
+ * or a club servant (4+ seasons). Returns { stars, tenure, why } or null.
+ */
+export function keyStaffInfo(state, m, role = m?.role) {
+  const r = KEY_STAFF_ROLES[role];
+  if (!m || !r) return null;
+  const stars = staffHalfStars(m.rating);
+  const tenure = staffTenure(state, m);
+  let why = null;
+  if (stars >= 4) why = "one of the best in the business";
+  else if (stars >= 3.5) why = "highly rated";
+  if (tenure >= 4) why = why ? `${why} and a club servant` : "a club servant";
+  else if (tenure >= 2 && stars >= 2.5) why = why ? `${why} and long-serving` : "long-serving";
+  return why ? { stars, tenure, why } : null;
+}
+
+/**
+ * One-off cost of losing key staff: { fans, morale, why, softened } where
+ * fans is mood points off the core/ultras (less for other groups) and
+ * morale is points off every player. A clearly better replacement softens
+ * the blow. Returns null for staff who aren't key.
+ */
+export function staffDepartureImpact(state, m, role = m?.role, { replacement } = {}) {
+  const info = keyStaffInfo(state, m, role);
+  if (!info) return null;
+  const r = KEY_STAFF_ROLES[role];
+  const weight = Math.min(2, 0.6 + Math.max(0, info.stars - 2.5) * 0.35 + Math.min(info.tenure, 6) * 0.12);
+  let soften = 1;
+  let softened = null;
+  if (replacement) {
+    const ns = staffHalfStars(replacement.rating);
+    if (ns >= info.stars + 1) (soften = 0.5), (softened = "upgrade");
+    else if (ns >= info.stars) (soften = 0.8), (softened = "like-for-like");
+  }
+  const fans = Math.round(Math.min(8, 3 * weight * r.fans * soften) * 10) / 10;
+  const morale = Math.round(Math.min(8, 3 * weight * r.squad * soften));
+  return { ...info, fans, morale, softened, title: r.title };
+}
+
+/**
+ * Apply a key departure to the state: fan moods and squad morale drop, the
+ * fans' "why" list gets a line, and a mail explains it (mail pops up as a
+ * toast). `how` is "released" or "replaced". Non-key staff: state unchanged.
+ */
+export function applyStaffDeparture(state, m, role = m?.role, { how = "released", replacement } = {}) {
+  const imp = staffDepartureImpact(state, m, role, { replacement });
+  if (!imp || (!imp.fans && !imp.morale)) return state;
+  let s = state;
+  const name = m.name || "They";
+  if (imp.fans && s.fans?.segments) {
+    const segments = { ...s.fans.segments };
+    Object.entries(FAN_HIT_SPREAD).forEach(([k, w]) => {
+      if (!segments[k]) return;
+      segments[k] = { ...segments[k], mood: Math.round(clamp((segments[k].mood ?? 55) - imp.fans * w, 0, 100) * 10) / 10 };
+    });
+    const driver = { label: `${how === "replaced" ? "Replaced" : "Let go"} ${name} (${imp.title})`, delta: -imp.fans, season: s.currentSeason, week: s.currentWeek };
+    s = { ...s, fans: { ...s.fans, segments, drivers: [driver, ...(s.fans.drivers || [])].slice(0, 14) } };
+    if (s.dynamics) s = { ...s, dynamics: { ...s.dynamics, fanMood: clamp((s.dynamics.fanMood || 0) - imp.fans / 80, -0.5, 0.5) } };
+  }
+  if (imp.morale) {
+    s = {
+      ...s,
+      teams: (s.teams || []).map((t) =>
+        t.id === s.playerTeam ? { ...t, players: (t.players || []).map((p) => ({ ...p, morale: clamp((p.morale ?? 75) - imp.morale, 5, 100) })) } : t,
+      ),
+    };
+  }
+  const seasons = imp.tenure ? ` after ${imp.tenure} season${imp.tenure === 1 ? "" : "s"}` : "";
+  const what = how === "replaced" ? `Bringing in ${replacement?.name || "someone new"} over ${name}` : `Letting ${name} go`;
+  const soft = imp.softened === "upgrade" ? " It would have been worse, but most accept the new appointment is a step up." : imp.softened === "like-for-like" ? " People can see the new appointment is no worse, which helps a little." : "";
+  const effects = [imp.fans ? `fan mood −${imp.fans}` : null, imp.morale ? `squad morale −${imp.morale}` : null].filter(Boolean).join(", ");
+  const body = `${what}${seasons} hasn't gone down well. ${name} was ${imp.why}, and the ${imp.title} matters to ${KEY_STAFF_ROLES[role].fans >= KEY_STAFF_ROLES[role].squad ? "the supporters" : "the players"}.${soft}\n\nEffect: ${effects}.`;
+  const subject = `${how === "replaced" ? "Replacing" : "Releasing"} ${name} upsets ${imp.fans >= 1 && imp.morale ? "fans and players" : imp.morale ? "the players" : "the fans"}`;
+  const note = { ...mail(s, `mail_keystaff_${role}_${s.currentSeason}_${s.currentWeek}_${Date.now() % 1e6}`, subject, body, "staff"), link: { screen: "Office", params: { tab: "Staff" } } };
+  return { ...s, mailbox: [note, ...(s.mailbox || [])].slice(0, 200) };
+}

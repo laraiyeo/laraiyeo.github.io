@@ -22,7 +22,9 @@ import { theme } from "../styles/theme";
 import { PlayerFace } from "../components/UI";
 import { formatMoney } from "../utils/clubSystems";
 import { usualWeek, debt } from "../utils/finance";
-import { reportForMail, analyseReport, playerForMail, LINE_LABEL } from "../utils/mailReport";
+import { reportForMail, analyseReport, playerForMail, LINE_LABEL, dataForMail, mailPreview } from "../utils/mailReport";
+import { getBoardObjective } from "../utils/weekFlow";
+import { MailDataView, MailTypeContext, MAIL_DATA_KINDS } from "../components/MailDetail";
 
 const NATIVE_DRIVER = Platform.OS !== "web";
 const PLAYER_MAIL_TYPES = new Set(["transfer", "loan", "injury", "suspension"]);
@@ -43,6 +45,9 @@ const MAIL_TYPE_ICONS = {  suspension: { icon: "card-outline", color: "#FF3B30" 
   board: { icon: "briefcase-outline", color: "#5E98F7" },
   cup: { icon: "trophy-outline", color: "#FFB020" },
   dynamics: { icon: "people-outline", color: "#34C759" },
+  staff: { icon: "people-circle-outline", color: "#5E98F7" },
+  sponsor: { icon: "pricetag-outline", color: "#34C759" },
+  fans: { icon: "megaphone-outline", color: "#FF9500" },
 };
 
 /**
@@ -319,6 +324,13 @@ export function FinanceContext({ state }) {
 export function BoardContext({ state }) {
   const trust = Math.round(state.managerTrust ?? 65);
   const c = trust >= 60 ? theme.colors.win : trust >= 35 ? theme.colors.draw : theme.colors.loss;
+  let obj = null;
+  try {
+    obj = getBoardObjective(state);
+  } catch (e) {
+    obj = null;
+  }
+  const objTone = !obj ? null : obj.status === "on_track" ? theme.colors.win : obj.status === "behind" ? theme.colors.draw : obj.status === "failing" ? theme.colors.loss : theme.colors.textSecondary;
   return (
     <Section title="BOARD CONFIDENCE" icon="briefcase-outline">
       <View style={styles.trustRow}>
@@ -327,6 +339,21 @@ export function BoardContext({ state }) {
         </View>
         <Text style={[styles.finVal, { color: c }]}>{trust}%</Text>
       </View>
+      {obj ? (
+        <View style={styles.factGrid}>
+          <View style={styles.factCell}>
+            <Text style={styles.factLabel}>Board expects</Text>
+            <Text style={styles.factVal} numberOfLines={2}>{obj.label}</Text>
+          </View>
+          <View style={styles.factCell}>
+            <Text style={styles.factLabel}>League position</Text>
+            <Text style={[styles.factVal, { color: objTone }]}>
+              {obj.pos > 0 ? `${obj.pos}${["th", "st", "nd", "rd"][(obj.pos % 100 > 10 && obj.pos % 100 < 14) || obj.pos % 10 > 3 ? 0 : obj.pos % 10]}` : "—"}
+              {obj.status === "on_track" ? " · on track" : obj.status === "behind" ? " · behind" : obj.status === "failing" ? " · failing" : ""}
+            </Text>
+          </View>
+        </View>
+      ) : null}
     </Section>
   );
 }
@@ -334,6 +361,8 @@ export function BoardContext({ state }) {
 const MailboxScreen = ({ navigation, route }) => {
   const { state, dispatch } = useGame();
   const [selectedMail, setSelectedMail] = useState(null);
+  // The prose of a mail with a visual card stays folded away until asked for
+  const [showText, setShowText] = useState(false);
   const mailbox = state.mailbox || [];
   const initialMailId = route?.params?.mailId;
 
@@ -350,11 +379,13 @@ const MailboxScreen = ({ navigation, route }) => {
     const mail = mailbox.find((m) => m.id === initialMailId);
     if (!mail) return;
     openedRef.current = initialMailId;
+    setShowText(false);
     setSelectedMail(mail);
     if (!mail.read) dispatch({ type: gameActions.MARK_MAIL_READ, payload: mail.id });
   }, [initialMailId, mailbox, dispatch]);
 
   const handleOpenMail = (mail) => {
+    setShowText(false);
     setSelectedMail(mail);
     if (!mail.read) {
       dispatch({ type: gameActions.MARK_MAIL_READ, payload: mail.id });
@@ -437,8 +468,8 @@ const MailboxScreen = ({ navigation, route }) => {
             )}
             {mail.answered && <Ionicons name="checkmark-done" size={13} color={theme.colors.accent} />}
           </View>
-          <Text style={styles.mailPreview} numberOfLines={2}>
-            {mail.body}
+          <Text style={styles.mailPreview} numberOfLines={1}>
+            {mailPreview(mail)}
           </Text>
           <Text style={styles.mailTime}>
             S{mail.season || "?"}, W{mail.week || "?"}
@@ -604,33 +635,60 @@ const MailboxScreen = ({ navigation, route }) => {
         }
       >
         {liveMail ? (
-          <>
-            <Text style={styles.modalBody}>{liveMail.body}</Text>
-            {(() => {
-              if (liveMail.type === "match") {
-                const rep = reportForMail(liveMail, state);
-                return rep ? <MatchContext rep={rep} state={state} /> : null;
+          (() => {
+            const nav = (screen, params) => handleAction({ navigate: screen, params: params || {} });
+            // The visual card for this mail, if it has one: the match report, or
+            // the structured payload (or one rebuilt from the save for old mail)
+            let rich = null;
+            if (liveMail.type === "match") {
+              const rep = reportForMail(liveMail, state);
+              rich = rep ? <MatchContext rep={rep} state={state} /> : null;
+            } else {
+              const data = dataForMail(liveMail, state);
+              if (data && MAIL_DATA_KINDS.has(data.kind)) {
+                rich = (
+                  <>
+                    <MailDataView data={data} state={state} dispatch={dispatch} nav={nav} mail={liveMail} />
+                    {liveMail.type === "board" ? <BoardContext state={state} /> : null}
+                  </>
+                );
               }
-              if (PLAYER_MAIL_TYPES.has(liveMail.type)) {
-                const hit = playerForMail(liveMail, state);
-                return hit ? (
-                  <PlayerContext
-                    hit={hit}
-                    state={state}
-                    onOpen={() => handleAction({ navigate: "PlayerDetail", params: { player: hit.player, team: hit.team } })}
-                  />
-                ) : null;
-              }
-              if (liveMail.type === "finance") return <FinanceContext state={state} />;
-              if (liveMail.type === "board") return <BoardContext state={state} />;
-              return null;
-            })()}
-          </>
+            }
+            // A question that needs an answer always shows its text
+            const textFirst = !rich || (liveMail.requiresReply && !liveMail.answered);
+            return (
+              <>
+                {textFirst ? <Text style={styles.modalBody}>{liveMail.body}</Text> : null}
+                {rich || <MailContextFallback mail={liveMail} state={state} nav={nav} onPlayer={(hit) => handleAction({ navigate: "PlayerDetail", params: { player: hit.player, team: hit.team } })} />}
+                {!textFirst && liveMail.body ? (
+                  <View>
+                    <TouchableOpacity style={styles.detailsBtn} onPress={() => setShowText((v) => !v)} activeOpacity={0.75} testID="mail-details-toggle">
+                      <Ionicons name="document-text-outline" size={13} color={theme.colors.textSecondary} />
+                      <Text style={styles.detailsBtnText}>{showText ? "Hide details" : "Details"}</Text>
+                      <Ionicons name={showText ? "chevron-up" : "chevron-down"} size={13} color={theme.colors.textTertiary} />
+                    </TouchableOpacity>
+                    {showText ? <Text style={[styles.modalBody, styles.detailsText]}>{liveMail.body}</Text> : null}
+                  </View>
+                ) : null}
+              </>
+            );
+          })()
         ) : null}
       </MailSheet>
     </View>
   );
 };
+
+/** Context for mail without a visual card: the player, the books, the board, or live club context. */
+function MailContextFallback({ mail: liveMail, state, nav, onPlayer }) {
+  if (PLAYER_MAIL_TYPES.has(liveMail.type)) {
+    const hit = playerForMail(liveMail, state);
+    return hit ? <PlayerContext hit={hit} state={state} onOpen={() => onPlayer(hit)} /> : null;
+  }
+  if (liveMail.type === "finance") return <FinanceContext state={state} />;
+  if (liveMail.type === "board") return <BoardContext state={state} />;
+  return <MailTypeContext mail={liveMail} state={state} nav={nav} />;
+}
 
 const styles = StyleSheet.create({
   container: {
@@ -735,6 +793,9 @@ const styles = StyleSheet.create({
   outcomeText: { fontSize: 11, fontWeight: "700", color: theme.colors.textPrimary },
   linkBtn: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", marginTop: 10, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, backgroundColor: theme.colors.accentSoft },
   linkText: { fontSize: 12, fontWeight: "800", color: theme.colors.accent },
+  detailsBtn: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-start", marginTop: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary },
+  detailsBtnText: { fontSize: 11.5, fontWeight: "800", color: theme.colors.textSecondary },
+  detailsText: { marginTop: 8, fontSize: 13, lineHeight: 19 },
   choiceHint: { fontSize: 10.5, fontWeight: "500", color: theme.colors.textTertiary, marginTop: 3 },
   listContent: {
     paddingHorizontal: 16,

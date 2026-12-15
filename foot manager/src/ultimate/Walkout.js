@@ -110,13 +110,35 @@ export function PlayerFigure({ card, kit, height = 260, silhouette = false, rim 
       {!silhouette && <SvgNumber value={num} color={kit.shirt} />}
       {/* head */}
       {silhouette ? (
-        <G>
-          <Ellipse cx="60" cy="33" rx={20 * HEAD_SCALE + 1} ry={23 * HEAD_SCALE + 1} fill={SHADOW} stroke={rim} strokeOpacity="0.9" strokeWidth="1.4" />
-        </G>
+        <SilhouetteHead seed={seed} />
       ) : (
         <FaceHead seed={seed} transform={HEAD_TRANSFORM} />
       )}
     </Svg>
+  );
+}
+
+/**
+ * The backlit head: exactly the outline FaceHead draws (head, ears, hair) in
+ * solid shadow, with no rim stroke. It used to be a stroked ellipse, which
+ * left a visible ring around the real head while the silhouette faded out.
+ */
+function SilhouetteHead({ seed }) {
+  const { hairStyle } = faceTraits(seed);
+  const HAIR = {
+    0: "M30 38 Q32 18 50 18 Q68 18 70 38 Q66 28 50 27 Q34 28 30 38 Z",
+    1: "M29 40 Q28 15 50 15 Q72 15 71 40 Q68 26 50 25 Q32 26 29 40 Z",
+    2: "M29 40 Q27 14 52 11 Q76 14 71 40 Q66 22 54 24 Q44 20 29 40 Z",
+    3: "M28 36 Q30 14 50 14 Q70 14 72 36 Q60 26 50 26 Q40 26 28 36 Z",
+  };
+  return (
+    <G transform={HEAD_TRANSFORM}>
+      {hairStyle === 3 && <Circle cx="50" cy="38" r="27" fill={SHADOW} />}
+      <Ellipse cx="50" cy="42" rx="20" ry="23" fill={SHADOW} />
+      <Ellipse cx="30" cy="44" rx="3.5" ry="5" fill={SHADOW} />
+      <Ellipse cx="70" cy="44" rx="3.5" ry="5" fill={SHADOW} />
+      {HAIR[hairStyle] ? <Path d={HAIR[hairStyle]} fill={SHADOW} /> : null}
+    </G>
   );
 }
 
@@ -146,7 +168,7 @@ const SPARKS = Array.from({ length: 14 }, (_, i) => (i / 14) * Math.PI * 2);
  * light) and his card lands beside him. Tap moves on one beat; Skip jumps to
  * the card.
  */
-export default function Walkout({ card, onDone }) {
+export default function Walkout({ card, onDone, counter = null }) {
   const { width: winW, height: winH } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [step, setStep] = useState(0);
@@ -474,6 +496,11 @@ export default function Walkout({ card, onDone }) {
           </View>
         )}
       </View>
+      {counter ? (
+        <View style={[styles.counter, { top: insets.top + 14 }]} pointerEvents="none" testID="walkout-counter">
+          <Text style={styles.skipText}>WALKOUT {counter}</Text>
+        </View>
+      ) : null}
       <TouchableOpacity testID="walkout-skip" onPress={skip} style={[styles.skipBtn, { top: insets.top + 14 }]} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
         <Text style={styles.skipText}>{step < LAST ? "SKIP ›" : "CONTINUE ›"}</Text>
       </TouchableOpacity>
@@ -508,4 +535,5 @@ const styles = StyleSheet.create({
   tapText: { marginTop: 10, fontSize: 13, fontWeight: "800", color: "rgba(255,255,255,0.7)" },
   skipBtn: { position: "absolute", top: 18, right: 18, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 18, borderWidth: 1, borderColor: "rgba(255,255,255,0.35)", backgroundColor: "rgba(0,0,0,0.45)" },
   skipText: { fontSize: 12, fontWeight: "900", letterSpacing: 2, color: "#FFFFFF" },
+  counter: { position: "absolute", left: 18, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 18, backgroundColor: "rgba(0,0,0,0.45)" },
 });

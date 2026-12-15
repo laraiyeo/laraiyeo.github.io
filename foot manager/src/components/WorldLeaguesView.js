@@ -4,8 +4,9 @@ import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "./UI";
 import BracketView from "./BracketView";
-import { leagueTable, tierDestinations, totalRounds, userLeagueRows, userDestinations, leaguePlayoff, hasPlayoffs, AUTO_UP, PLAYOFF_SIZE } from "../utils/world";
-import { EURO_COMPS, euroTable, euroBracketRounds, euroStatus, nationsCupBracketRounds } from "../utils/competitions";
+import { leagueTable, tierDestinations, totalRounds, userLeagueRows, userDestinations, leaguePlayoff, hasPlayoffs, AUTO_UP, PLAYOFF_SIZE, tierName } from "../utils/world";
+import { EURO_COMPS, euroTable, euroBracketRounds, euroProjectedRounds, euroStatus, nationsCupBracketRounds, euroCompName, compDisplayName, competitionPlayerStats } from "../utils/competitions";
+import { teamById } from "../utils/teamLookup";
 import { cupBracketRounds } from "../utils/cup";
 import { WORLD_COUNTRIES, SWAP } from "../data/worldLeagues";
 
@@ -40,7 +41,7 @@ export default function WorldLeaguesView({ state, initialKey, initialSection }) 
     return (
       <View style={styles.wrap} testID="world-leagues">
         <Text style={styles.title}>{state.leagueData?.leagueName || "League"}</Text>
-        <LeagueTable state={state} rows={rows} dest={state.leagueData?.destinations || []} teamOf={teamOf} />
+        <LeagueTable state={state} rows={rows} dest={state.leagueData?.destinations || []} teamOf={teamOf} realNames={state.realNames !== false} />
         <Text style={[styles.dim, { marginTop: 10 }]}>The rest of the football world is being prepared…</Text>
       </View>
     );
@@ -69,6 +70,7 @@ function LeaguesSection({ state, initialKey, teamOf }) {
   const [key, setKey] = useState(initialKey && world.leagues[initialKey] ? initialKey : world.userLeague);
   const meta = world.meta?.[key];
   const country = meta?.country;
+  const realNames = world.realNames !== false && state.realNames !== false;
   const countries = useMemo(() => {
     const list = WORLD_COUNTRIES.map((c) => ({ country: c.country, flag: c.flag, keys: c.tiers.map((t) => t.key) }));
     if (world.meta?.[world.userLeague]?.custom) list.unshift({ country: world.meta[world.userLeague].country, flag: "\u{1F30D}", keys: [world.userLeague] });
@@ -107,7 +109,7 @@ function LeaguesSection({ state, initialKey, teamOf }) {
           {countryKeys.map((k) => (
             <TouchableOpacity key={k} testID={`world-div-${k}`} style={[styles.divChip, k === key && styles.chipOn]} onPress={() => setKey(k)}>
               <Text style={[styles.chipText, k === key && styles.chipTextOn]} numberOfLines={1}>
-                {world.meta[k]?.name}
+                {tierName(world, k)}
               </Text>
               {k === world.userLeague && <Ionicons name="star" size={10} color={theme.colors.gold} />}
             </TouchableOpacity>
@@ -116,13 +118,13 @@ function LeaguesSection({ state, initialKey, teamOf }) {
       )}
 
       <View style={styles.headCard}>
-        <Text style={styles.title}>{meta?.name}</Text>
+        <Text style={styles.title}>{tierName(world, key)}</Text>
         <Text style={styles.dim}>
           {meta?.flag} {country} · Division {meta?.level} · {n} clubs · Round {Math.min(played, rounds)}/{rounds}
         </Text>
       </View>
 
-      <LeagueTable state={state} rows={rows} dest={dest} teamOf={teamOf} isUser={isUser} />
+      <LeagueTable state={state} rows={rows} dest={dest} teamOf={teamOf} isUser={isUser} realNames={realNames} />
       {meta && !meta.custom && (
         <Text style={[styles.dim, { marginTop: 6 }]}>
           {meta.level > 1 ? (playoff ? `Top ${AUTO_UP} promoted, ${AUTO_UP + 1}${ordSuffix(AUTO_UP + 1)}–${AUTO_UP + PLAYOFF_SIZE}${ordSuffix(AUTO_UP + PLAYOFF_SIZE)} play off for the last place. ` : `Top ${SWAP} promoted. `) : ""}
@@ -157,14 +159,14 @@ function LeaguesSection({ state, initialKey, teamOf }) {
               .filter((m) => m.to === key)
               .map((m) => (
                 <Text key={`${m.from}${m.dir}`} style={styles.histLine}>
-                  {m.dir === "up" ? "⬆ Promoted in" : "⬇ Relegated in"} from {world.meta[m.from]?.name}: {m.ids.map((id) => teamOf(id).name).join(", ")}
+                  {m.dir === "up" ? "⬆ Promoted in" : "⬇ Relegated in"} from {tierName(world, m.from)}: {m.ids.map((id) => teamOf(id).name).join(", ")}
                 </Text>
               ))}
             {(last.moves || [])
               .filter((m) => m.from === key)
               .map((m) => (
                 <Text key={`out${m.to}${m.dir}`} style={styles.histLine}>
-                  {m.dir === "up" ? "⬆ Went up" : "⬇ Went down"} to {world.meta[m.to]?.name}: {m.ids.map((id) => teamOf(id).name).join(", ")}
+                  {m.dir === "up" ? "⬆ Went up" : "⬇ Went down"} to {tierName(world, m.to)}: {m.ids.map((id) => teamOf(id).name).join(", ")}
                 </Text>
               ))}
           </View>
@@ -194,7 +196,7 @@ function formOf(state, id) {
 const FORM_COLOR = { W: "#22C55E", D: "#F5B942", L: "#F0526B" };
 
 /** Standings table with zone bars; "Full" adds W/D/L, goals and recent form. */
-function LeagueTable({ state, rows, dest, teamOf, isUser = true, zones, zoneLegend = true }) {
+function LeagueTable({ state, rows, dest, teamOf, isUser = true, zones, zoneLegend = true, realNames = true }) {
   const [full, setFull] = useState(false);
   const zone = (pos) => (zones ? zones(pos) : (dest || []).find((d) => pos >= d.position_start && pos <= d.position_end));
   const legend = zones ? [] : dest || [];
@@ -267,7 +269,7 @@ function LeagueTable({ state, rows, dest, teamOf, isUser = true, zones, zoneLege
             <View key={`${d.destination || d.destination_name}${d.position_start}`} style={styles.legendItem}>
               <View style={[styles.dot, { backgroundColor: d.color || "#58a6ff" }]} />
               <Text style={styles.dim}>
-                {d.destination || d.destination_name} ({d.position_start}
+                {compDisplayName(d.destination || d.destination_name, realNames)} ({d.position_start}
                 {d.position_end !== d.position_start ? `–${d.position_end}` : ""})
               </Text>
             </View>
@@ -326,48 +328,55 @@ function EuropeSection({ state, teamOf }) {
   const world = state.world;
   const comps = world.europe?.comps || {};
   const me = String(state.playerTeam);
+  const realNames = world.realNames !== false && state.realNames !== false;
   const mineKey = EURO_COMPS.find((c) => comps[c.key]?.order.includes(me))?.key;
   const [key, setKey] = useState(mineKey || "UCL");
+  const [view, setView] = useState("overview");
   const comp = comps[key];
   const winners = (world.history || []).filter((h) => h.europe?.[key]).slice(0, 6);
-  if (!comp) return <Text style={[styles.dim, { padding: 16 }]}>The European draw happens at the start of the season.</Text>;
-  const rows = euroTable(comp, world.teams);
   const def = EURO_COMPS.find((c) => c.key === key);
+  const chips = (
+    <View style={styles.compRow}>
+      {EURO_COMPS.map((c) => (
+        <TouchableOpacity key={c.key} testID={`euro-${c.key}`} style={[styles.compChip, key === c.key && { borderColor: c.color, backgroundColor: c.color + "22" }]} onPress={() => setKey(c.key)}>
+          <View style={[styles.dot, { backgroundColor: c.color }]} />
+          <Text style={[styles.chipText, key === c.key && { color: theme.colors.textPrimary }]} numberOfLines={1}>
+            {euroCompName(c, realNames)}
+          </Text>
+          {mineKey === c.key && <Ionicons name="star" size={10} color={theme.colors.gold} />}
+        </TouchableOpacity>
+      ))}
+    </View>
+  );
+  if (!comp)
+    return (
+      <>
+        {chips}
+        <Text style={[styles.dim, { padding: 16 }]}>The European draw happens at the start of the season.</Text>
+      </>
+    );
+  const rows = euroTable(comp, world.teams);
   const stage = comp.winner ? "Complete" : comp.ko.length ? comp.ko[comp.ko.length - 1].name : comp.played ? `League phase · Matchday ${comp.played}/${comp.md}` : "League phase starts soon";
   const myStatus = euroStatus(comp, me);
   const zones = (pos) => (pos <= 8 ? { color: "#22C55E" } : pos <= 24 ? { color: "#3B82F6" } : null);
-  return (
+  const koStarted = comp.ko.length > 0;
+  const bracket = (
     <>
-      <View style={styles.compRow}>
-        {EURO_COMPS.map((c) => (
-          <TouchableOpacity key={c.key} testID={`euro-${c.key}`} style={[styles.compChip, key === c.key && { borderColor: c.color, backgroundColor: c.color + "22" }]} onPress={() => setKey(c.key)}>
-            <View style={[styles.dot, { backgroundColor: c.color }]} />
-            <Text style={[styles.chipText, key === c.key && { color: theme.colors.textPrimary }]} numberOfLines={1}>
-              {c.name}
-            </Text>
-            {mineKey === c.key && <Ionicons name="star" size={10} color={theme.colors.gold} />}
-          </TouchableOpacity>
-        ))}
-      </View>
-      <View style={styles.headCard}>
-        <Text style={styles.title}>{def.full}</Text>
-        <Text style={styles.dim}>
-          Season {comp.season} · {stage} · {comp.qualified} league qualifiers, {comp.order.length - comp.qualified} from across Europe
-        </Text>
-        {comp.winner && (
-          <Text style={[styles.histLine, { marginTop: 4 }]}>
-            <Ionicons name="trophy" size={12} color={theme.colors.gold} /> Winners: {teamOf(comp.winner).name}
+      <Text style={styles.section}>{koStarted ? "Knockout stage" : "Knockout stage · projected"}</Text>
+      <View style={styles.card} testID="euro-bracket">
+        {!koStarted && (
+          <Text style={[styles.dim, { marginBottom: 6 }]}>
+            {comp.played
+              ? "If the league phase ended today. Top 8 go straight to the Round of 16; 9th–24th play two-legged knockout play-offs."
+              : "Top 8 go straight to the Round of 16; 9th–24th play two-legged knockout play-offs."}
           </Text>
         )}
-        {myStatus && <Text style={[styles.dim, { color: theme.colors.accent, fontWeight: "800" }]}>Your club: {myStatus}</Text>}
+        <BracketView rounds={koStarted ? euroBracketRounds(comp) : euroProjectedRounds(comp, world.teams)} team={teamOf} highlightId={state.playerTeam} />
       </View>
-
-      <Text style={styles.section}>Knockout stage</Text>
-      <View style={styles.card} testID="euro-bracket">
-        {comp.ko.length === 0 && <Text style={[styles.dim, { marginBottom: 6 }]}>Top 8 go straight to the Round of 16; 9th–24th play two-legged knockout play-offs.</Text>}
-        <BracketView rounds={euroBracketRounds(comp)} team={teamOf} highlightId={state.playerTeam} />
-      </View>
-
+    </>
+  );
+  const table = (
+    <>
       <Text style={styles.section}>League phase</Text>
       <LeagueTable state={state} rows={rows} teamOf={teamOf} isUser={false} zones={zones} />
       <View style={styles.legend}>
@@ -384,31 +393,144 @@ function EuropeSection({ state, teamOf }) {
           <Text style={styles.dim}>Eliminated (25–36)</Text>
         </View>
       </View>
+    </>
+  );
+  const statsMatches = (state.matches || []).filter((m) => m.isEuro && m.euroKey === key && m.season === comp.season);
+  return (
+    <>
+      {chips}
+      <View style={styles.headCard}>
+        <Text style={styles.title}>{euroCompName(def, realNames, true)}</Text>
+        <Text style={styles.dim}>
+          Season {comp.season} · {stage} · {comp.qualified} league qualifiers, {comp.order.length - comp.qualified} from across Europe
+        </Text>
+        {comp.winner && (
+          <Text style={[styles.histLine, { marginTop: 4 }]}>
+            <Ionicons name="trophy" size={12} color={theme.colors.gold} /> Winners: {teamOf(comp.winner).name}
+          </Text>
+        )}
+        {myStatus && <Text style={[styles.dim, { color: theme.colors.accent, fontWeight: "800" }]}>Your club: {myStatus}</Text>}
+      </View>
+      <ViewToggle value={view} onChange={setView} testID="euro-view" />
 
-      {comp.last?.length > 0 && (
+      {view === "stats" ? (
+        <CompStats state={state} matches={statsMatches} teamOf={teamOf} testID="euro-stats" emptyText={comp.order.includes(me) ? "No matches played in this competition yet." : "Player stats are recorded for your club's matches — your club isn't in this competition."} />
+      ) : (
         <>
-          <Text style={styles.section}>Matchday {comp.played} results</Text>
-          <View style={styles.card}>
-            {comp.last.map(([h, a, hg, ag], i) => (
-              <ResultLine key={i} h={h} a={a} hg={hg} ag={ag} teamOf={teamOf} />
-            ))}
-          </View>
-        </>
-      )}
+          {/* Knockouts under way: bracket first. Before them, the table leads and the projected bracket follows. */}
+          {koStarted ? bracket : table}
+          {koStarted ? table : bracket}
 
-      {winners.length > 0 && (
-        <>
-          <Text style={styles.section}>Roll of honour</Text>
-          <View style={styles.card}>
-            {winners.map((h) => (
-              <Text key={h.season} style={styles.histLine}>
-                Season {h.season}: {teamOf(h.europe[key]).name}
-              </Text>
-            ))}
-          </View>
+          {comp.last?.length > 0 && (
+            <>
+              <Text style={styles.section}>Matchday {comp.played} results</Text>
+              <View style={styles.card}>
+                {comp.last.map(([h, a, hg, ag], i) => (
+                  <ResultLine key={i} h={h} a={a} hg={hg} ag={ag} teamOf={teamOf} />
+                ))}
+              </View>
+            </>
+          )}
+
+          {winners.length > 0 && (
+            <>
+              <Text style={styles.section}>Roll of honour</Text>
+              <View style={styles.card}>
+                {winners.map((h) => (
+                  <Text key={h.season} style={styles.histLine}>
+                    Season {h.season}: {teamOf(h.europe[key]).name}
+                  </Text>
+                ))}
+              </View>
+            </>
+          )}
         </>
       )}
     </>
+  );
+}
+
+/** Overview / Stats switch shared by the European and cup views. */
+function ViewToggle({ value, onChange, testID }) {
+  return (
+    <View style={[styles.toggleWrap, { alignSelf: "flex-start", marginTop: 4 }]} testID={testID}>
+      {[
+        ["overview", "Overview"],
+        ["stats", "Player stats"],
+      ].map(([k, label]) => (
+        <TouchableOpacity key={k} testID={`${testID}-${k}`} onPress={() => onChange(k)} style={[styles.toggle, value === k && styles.toggleOn]}>
+          <Text style={[styles.toggleText, value === k && styles.chipTextOn]}>{label}</Text>
+        </TouchableOpacity>
+      ))}
+    </View>
+  );
+}
+
+const STAT_BOARDS = [
+  { key: "scorers", label: "Goals", head: "G", val: (r) => r.goals },
+  { key: "assists", label: "Assists", head: "A", val: (r) => r.assists },
+  { key: "ratings", label: "Rating", head: "Avg", val: (r) => r.rating.toFixed(2) },
+  { key: "cleanSheets", label: "Clean sheets", head: "CS", val: (r) => r.cleanSheets },
+];
+
+/**
+ * Competition leaderboards (top scorers, assists, average rating, clean
+ * sheets) from the stored matches of one competition.
+ */
+export function CompStats({ state, matches, teamOf, emptyText, testID }) {
+  const [board, setBoard] = useState("scorers");
+  const stats = useMemo(() => competitionPlayerStats(matches, (id) => teamById(state, id)), [matches, state.teams, state.euroTeams]);
+  const def = STAT_BOARDS.find((b) => b.key === board) || STAT_BOARDS[0];
+  const list = (stats[board] || []).slice(0, 15);
+  return (
+    <View testID={testID}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+        {STAT_BOARDS.map((b) => (
+          <TouchableOpacity key={b.key} testID={`compstats-${b.key}`} style={[styles.chip, board === b.key && styles.chipOn]} onPress={() => setBoard(b.key)}>
+            <Text style={[styles.chipText, board === b.key && styles.chipTextOn]}>{b.label}</Text>
+          </TouchableOpacity>
+        ))}
+      </ScrollView>
+      <View style={styles.table}>
+        <View style={[styles.row, styles.headRow]}>
+          <Text style={[styles.pos, styles.hText]}>#</Text>
+          <Text style={[styles.club, styles.hText]}>Player</Text>
+          <Text style={[styles.num, styles.hText]}>Apps</Text>
+          <Text style={[styles.pts, styles.hText, { width: 38 }]}>{def.head}</Text>
+        </View>
+        {list.length === 0 ? (
+          <Text style={[styles.dim, { padding: 12 }]}>{stats.matches ? "Nothing recorded yet." : emptyText || "No matches played yet."}</Text>
+        ) : (
+          list.map((r, i) => {
+            const t = teamOf(r.teamId);
+            const mine = String(r.teamId) === String(state.playerTeam);
+            return (
+              <View key={String(r.id)} style={[styles.row, mine && styles.mine, i === list.length - 1 && { borderBottomWidth: 0 }]}>
+                <Text style={styles.pos}>{i + 1}</Text>
+                <View style={[styles.club, styles.clubCell]}>
+                  <TeamBadge teamName={t.name} teamColor={t.color} logoUrl={t.logo} size={18} />
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={[styles.clubText, mine && { color: theme.colors.accent }]} numberOfLines={1}>
+                      {r.name}
+                    </Text>
+                    <Text style={[styles.dim, { marginTop: 0 }]} numberOfLines={1}>
+                      {t.name}
+                      {r.position ? ` · ${r.position}` : ""}
+                    </Text>
+                  </View>
+                </View>
+                <Text style={styles.num}>{r.apps || "–"}</Text>
+                <Text style={[styles.pts, { width: 38 }]}>{def.val(r)}</Text>
+              </View>
+            );
+          })
+        )}
+      </View>
+      <Text style={[styles.dim, { marginTop: 6 }]}>
+        {stats.matches} match{stats.matches === 1 ? "" : "es"} with player data
+        {board === "ratings" ? ` · min ${stats.minApps} app${stats.minApps === 1 ? "" : "s"}` : ""}. Clubs simulated on ratings alone don't add player stats.
+      </Text>
+    </View>
   );
 }
 
@@ -419,12 +541,15 @@ function CupsSection({ state, teamOf }) {
   const list = world.cups?.list || {};
   const countries = WORLD_COUNTRIES.filter((c) => c.country === myCountry || list[c.country]);
   const [country, setCountry] = useState(myCountry && countries.some((c) => c.country === myCountry) ? myCountry : countries[0]?.country);
+  const [view, setView] = useState("overview");
   const mine = country === myCountry;
   const cup = mine ? state.cup : list[country];
   const rounds = mine ? cupBracketRounds(state) : nationsCupBracketRounds(cup);
   const name = cup?.name || "Cup";
   const current = mine ? cup?.rounds?.find((r) => r.drawn && !r.done)?.name : cup?.rounds?.find((r) => !r.done)?.name;
   const winners = (world.history || []).filter((h) => h.cups?.[country]).slice(0, 6);
+  const entrants = mine ? cup?.entrants || cup?.alive?.length : cup?.entrants;
+  const statsMatches = mine && cup ? (state.matches || []).filter((m) => m.isCup && !m.isEuro && m.season === cup.season) : [];
   return (
     <>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
@@ -443,22 +568,34 @@ function CupsSection({ state, teamOf }) {
             <Text style={styles.title}>{name}</Text>
             <Text style={styles.dim}>
               Season {cup.season} · {cup.winner ? `Winners: ${teamOf(cup.winner).name}` : current || "Draw made"}
-              {mine ? " · your domestic cup" : cup.entrants ? ` · ${cup.entrants} clubs` : ""}
+              {mine ? " · your domestic cup" : ""}
+              {entrants ? ` · ${entrants} clubs` : ""}
             </Text>
           </View>
-          <View style={styles.card} testID="nations-cup-bracket">
-            <BracketView rounds={rounds} team={teamOf} highlightId={state.playerTeam} />
-          </View>
-          {!mine && winners.length > 0 && (
+          <ViewToggle value={view} onChange={setView} testID="cup-view" />
+          {view === "stats" ? (
+            mine ? (
+              <CompStats state={state} matches={statsMatches} teamOf={teamOf} testID="cup-stats" emptyText="No cup matches played yet." />
+            ) : (
+              <Text style={[styles.dim, { padding: 12 }]}>This cup is simulated on club ratings, so no player stats are recorded for it.</Text>
+            )
+          ) : (
             <>
-              <Text style={styles.section}>Roll of honour</Text>
-              <View style={styles.card}>
-                {winners.map((h) => (
-                  <Text key={h.season} style={styles.histLine}>
-                    Season {h.season}: {teamOf(h.cups[country]).name}
-                  </Text>
-                ))}
+              <View style={[styles.card, { marginTop: 8 }]} testID="nations-cup-bracket">
+                <BracketView rounds={rounds} team={teamOf} highlightId={state.playerTeam} />
               </View>
+              {!mine && winners.length > 0 && (
+                <>
+                  <Text style={styles.section}>Roll of honour</Text>
+                  <View style={styles.card}>
+                    {winners.map((h) => (
+                      <Text key={h.season} style={styles.histLine}>
+                        Season {h.season}: {teamOf(h.cups[country]).name}
+                      </Text>
+                    ))}
+                  </View>
+                </>
+              )}
             </>
           )}
         </>

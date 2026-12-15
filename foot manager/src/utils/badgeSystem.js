@@ -344,12 +344,13 @@ export const BADGE_DEFINITIONS = {
   },
 };
 
-// Calculate badge progress for a player
-export const calculateBadgeProgress = (player, badgeId) => {
+// Calculate badge progress for a player. Pass the player's career stats when
+// checking several badges at once — aggregating them is the expensive part.
+export const calculateBadgeProgress = (player, badgeId, careerStats) => {
   const badge = BADGE_DEFINITIONS[badgeId];
   if (!badge) return null;
 
-  const playerStats = getPlayerCareerStats(player);
+  const playerStats = careerStats || getPlayerCareerStats(player);
   const progress = {
     bronze: {
       completed: false,
@@ -602,9 +603,12 @@ export const updatePlayerBadges = (player) => {
   const newBadges = [];
   // Never mutate a badges object shared with previous state snapshots
   player.badges = { ...(player.badges || {}) };
+  // Career totals once per player, not once per badge (24× fewer passes
+  // over every season's stats on each matchday)
+  const careerStats = getPlayerCareerStats(player);
 
   Object.keys(BADGE_DEFINITIONS).forEach((badgeId) => {
-    const progress = calculateBadgeProgress(player, badgeId);
+    const progress = calculateBadgeProgress(player, badgeId, careerStats);
 
     if (progress) {
       // Check levels in order: diamond, gold, silver, bronze

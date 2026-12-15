@@ -72,6 +72,7 @@ function Bubble({ style, children, count }) {
  * @param subtitle    text under the name (e.g. the position)
  * @param rating      value for the top-right badge (omit to hide it)
  * @param ratingColor background colour of the rating badge
+ * @param ringColor   optional ring around the headshot (e.g. position fit)
  * @param stats       { goals, assists, yellowCards, redCards, motm, cleanSheets }
  *                    — each shown as a bubble around the face when > 0
  * @param size        headshot diameter (match sim uses 55)
@@ -83,6 +84,7 @@ export default function PitchPlayerTile({
   subtitle,
   rating,
   ratingColor,
+  ringColor,
   stats = {},
   size = 55,
   teamColor,
@@ -120,6 +122,7 @@ export default function PitchPlayerTile({
             playerId={player.id}
             size={size}
             color={(teamColor || theme.colors.accent) + "30"}
+            style={ringColor ? { borderWidth: Math.max(2, Math.round(size * 0.055)), borderColor: ringColor } : undefined}
           />
         ) : (
           <View style={[styles.emptyFace, { width: size, height: size, borderRadius: size / 2 }]}>
@@ -155,19 +158,20 @@ export default function PitchPlayerTile({
           </Bubble>
         )}
 
-        {/* Cards — middle left */}
+        {/* Cards — middle left: one bubble. With both colours the red card
+            sits on top of the yellow, nudged left so the yellow still shows. */}
         {(yellow > 0 || red > 0) && (
-          <View style={[styles.cardRow, { right: size - 8, top: size * 0.38 }]}>
-            {yellow > 0 && (
-              <Bubble count={yellow} style={styles.inline}>
-                <MaterialCommunityIcons name="card" size={icon - 1} color="#facc15" style={{ transform: [{ rotate: "90deg" }] }} />
-              </Bubble>
-            )}
-            {red > 0 && (
-              <Bubble count={red} style={styles.inline}>
-                <MaterialCommunityIcons name="card" size={icon - 1} color="#ef4444" style={{ transform: [{ rotate: "90deg" }] }} />
-              </Bubble>
-            )}
+          <View style={[styles.bubble, styles.bubbleWide, { right: size - 8, top: size * 0.38 }]} testID={testID ? `${testID}-cards` : undefined}>
+            <View style={{ width: yellow > 0 && red > 0 ? icon + 4 : icon - 1, height: icon, justifyContent: "center" }}>
+              {yellow > 0 && (
+                <MaterialCommunityIcons name="card" size={icon - 1} color="#facc15" style={[styles.cardIcon, { right: 0 }]} />
+              )}
+              {red > 0 && (
+                <MaterialCommunityIcons name="card" size={icon - 1} color="#ef4444" style={[styles.cardIcon, { left: 0 }]} />
+              )}
+            </View>
+            {yellow > 0 && <Text style={styles.bubbleCount}>{yellow}</Text>}
+            {red > 0 && <Text style={[styles.bubbleCount, yellow > 0 && { color: "#dc2626", marginLeft: 2 }]}>{red}</Text>}
           </View>
         )}
 
@@ -247,11 +251,10 @@ const styles = StyleSheet.create({
   },
   bubbleWide: { paddingHorizontal: 3, gap: 1 },
   bubbleCount: { fontSize: 9, fontWeight: "900", color: "#000", includeFontPadding: false },
-  inline: { position: "relative" },
   posBottomRight: { bottom: -3 },
   posBottomLeft: { bottom: -3 },
   posTopLeft: { top: -2 },
-  cardRow: { position: "absolute", flexDirection: "row", gap: 2 },
+  cardIcon: { position: "absolute", top: 0, transform: [{ rotate: "90deg" }] },
   flag: { position: "absolute", top: -3, width: 16, height: 16, borderRadius: 8, backgroundColor: "rgba(8,16,28,0.85)", alignItems: "center", justifyContent: "center" },
   metaRow: { marginTop: 3, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, maxWidth: "100%" },
   lastName: { fontSize: 10, fontWeight: "600", lineHeight: 12, color: theme.colors.textPrimary, textAlign: "center", maxWidth: 76 },

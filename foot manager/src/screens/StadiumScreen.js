@@ -6,10 +6,12 @@
  * to redesign it. Every job goes to a builder (three quotes, deposit, stage
  * payments). The Grading panel shows what the inspector wants for this
  * league and the one above. Sandbox mode is a free playground: unlimited
- * money, instant builders, nothing touches the career.
+ * money, instant builders, nothing touches the career. Sandbox layouts can
+ * be saved under a name (state.sandboxDesigns), loaded again later, or
+ * discarded.
  */
 import React, { useEffect, useMemo, useState, useCallback } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, TextInput, useWindowDimensions } from "react-native";
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, TextInput, Modal, KeyboardAvoidingView, Platform, useWindowDimensions } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
@@ -18,10 +20,11 @@ import { formatMoney, FLOODLIGHT_OPTIONS, PITCH_OPTIONS, SEAT_TIERS, getStadiumC
 import {
   BUILDINGS, BUILDING_CATEGORIES, buildCost, upgradeCost, upkeepOf, buildWeeksFor, canBuild, countOf, buildingName, groundBuildings, tickConstruction, facilitiesFromGround,
   STAND_DEFS, STAND_KEYS, CORNER_KEYS, CORNER_STANDS, normalizeStand, getStandType, getRoof, getRoofStyle, cornerCost, cornerSeats, roofCoverage, boardSpaces,
+  floodlightPylons, pylonCorners, CORNER_LABELS,
 } from "../utils/groundBuilder";
-import { clubReducer } from "../utils/clubReducer";
+import { clubReducer, sandboxDesigns, MAX_SANDBOX_DESIGNS } from "../utils/clubReducer";
 import { activeContracts, weeksLeft, stageOf, PAYMENT_PLAN, jobOn } from "../utils/construction";
-import { gradingStatus, promotionMeter, gradingChecks, groundStats, GRADING, projectedClub } from "../utils/grading";
+import { gradingStatus, promotionMeter, gradingChecks, groundStats, GRADING, projectedClub, cornerFloodlightNote } from "../utils/grading";
 import { PITCH_KIT, kitPrice, pitchLabel, groundsmanSentence, pitchModel } from "../utils/pitch";
 import { stadiumDisplayName, standDisplayName } from "../utils/sponsors";
 import GroundMap from "../components/ground/GroundMap";
@@ -32,6 +35,13 @@ import LineChart from "../components/Charts";
 const PANELS = ["Build", "Stands", "Works", "Grading", "Pitch"];
 const CORNER_NAMES = { nw: "North-west corner", ne: "North-east corner", se: "South-east corner", sw: "South-west corner" };
 const SANDBOX_BUDGET = 9_999_999_999;
+
+/** A sandbox copy of the career (optionally with a saved design's stadium and ground). */
+function makeSandbox(career, design) {
+  let s = { ...career, contracts: [], teams: career.teams.map((t) => (t.id === career.playerTeam ? { ...t, budget: SANDBOX_BUDGET } : t)), finances: [] };
+  if (design?.stadium && design?.ground) s = { ...s, stadium: design.stadium, ground: design.ground, facilities: facilitiesFromGround(design.ground, career.facilities) };
+  return s;
+}
 
 /** Sandbox: run the same reducer on a throwaway copy, builders finish at once. */
 function sandboxApply(s, a) {
@@ -128,15 +138,82 @@ export default function StadiumScreen({ navigation, route }) {
     setPlacing(null);
   };
 
-  const toggleSandbox = () => {
-    if (sandbox) {
-      setSandbox(null);
-      setSelected(null);
-      setQuote(null);
-      return;
-    }
-    const s = { ...career, contracts: [], teams: career.teams.map((t) => (t.id === career.playerTeam ? { ...t, budget: SANDBOX_BUDGET } : t)), finances: [] };
+  // ── Sandbox designs ──
+  // sbMeta: which saved design is open (if any) and the stadium/ground it
+  // started from, so we know whether there are unsaved changes.
+  const [sbMeta, setSbMeta] = useState(null);
+  const [designsOpen, setDesignsOpen] = useState(false);
+  const [saveOpen, setSaveOpen] = useState(false);
+  const designs = sandboxDesigns(career);
+  const dirty = !!sandbox && !!sbMeta && (sandbox.stadium !== sbMeta.base.stadium || sandbox.ground !== sbMeta.base.ground);
+
+  const openSandbox = (design = null) => {
+    const s = makeSandbox(career, design);
     setSandbox(s);
+    setSbMeta({ id: design?.id || null, name: design?.name || null, base: { stadium: s.stadium, ground: s.ground } });
+    setSelected(null);
+    setQuote(null);
+    setEditor(null);
+  };
+  const leaveSandbox = () => {
+    setSandbox(null);
+    setSbMeta(null);
+    setSelected(null);
+    setQuote(null);
+    setEditor(null);
+  };
+  const confirmLose = (title, onOk) => {
+    if (!dirty) return onOk();
+    Alert.alert(title, "This sandbox design has changes you haven't saved. They'll be lost.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Discard changes", style: "destructive", onPress: onOk },
+    ]);
+  };
+  const toggleSandbox = () => {
+    if (sandbox) return confirmLose("Leave the sandbox?", leaveSandbox);
+    openSandbox(null);
+  };
+  // Leaving the screen with an unsaved sandbox design: save it or let it go
+  useEffect(() => {
+    if (!dirty || !navigation?.addListener) return undefined;
+    return navigation.addListener("beforeRemove", (e) => {
+      e.preventDefault();
+      Alert.alert("Unsaved sandbox design", "Leave without saving it? Tap Save design in the sandbox bar to keep it.", [
+        { text: "Stay", style: "cancel" },
+        { text: "Leave", style: "destructive", onPress: () => navigation.dispatch(e.data.action) },
+      ]);
+    });
+  }, [navigation, dirty]);
+  const discardSandbox = () => {
+    if (!sandbox || !dirty) return;
+    const design = sbMeta?.id ? designs.find((d) => d.id === sbMeta.id) : null;
+    confirmLose(design ? `Go back to "${design.name}" as saved?` : "Start the sandbox again from your real ground?", () => openSandbox(design));
+  };
+  const saveDesign = (name, asNew) => {
+    if (!sandbox) return;
+    const id = !asNew && sbMeta?.id ? sbMeta.id : `sbx_${Date.now().toString(36)}_${designs.length}`;
+    careerDispatch({ type: "SAVE_SANDBOX_DESIGN", payload: { id, name, stadium: sandbox.stadium, ground: sandbox.ground } });
+    setSbMeta({ id, name: String(name || "").trim() || sbMeta?.name || `Design ${designs.length + 1}`, base: { stadium: sandbox.stadium, ground: sandbox.ground } });
+    setSaveOpen(false);
+  };
+  // Confirm while the list is still up (an alert over a closing modal can get lost on iOS)
+  const loadDesign = (design) =>
+    confirmLose(`Open "${design.name}"?`, () => {
+      setDesignsOpen(false);
+      openSandbox(design);
+    });
+  const deleteDesign = (design) => {
+    Alert.alert(`Delete "${design.name}"?`, "The saved sandbox design is removed. Your real ground isn't affected.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: () => {
+          careerDispatch({ type: "DELETE_SANDBOX_DESIGN", payload: { id: design.id } });
+          if (sbMeta?.id === design.id) setSbMeta((m) => (m ? { ...m, id: null } : m));
+        },
+      },
+    ]);
   };
 
   const sel = selected?.kind === "plot" ? pickPlot(selected.id) : null;
@@ -213,12 +290,37 @@ export default function StadiumScreen({ navigation, route }) {
               </View>
             )}
           </View>
-          {sandbox && (
-            <View style={styles.sandboxBar}>
-              <Ionicons name="flask" size={14} color={theme.colors.violet} />
-              <Text style={styles.sandboxText}>Sandbox: unlimited money and instant builders. Try anything — leave sandbox and it all goes back as it was.</Text>
+          {sandbox ? (
+            <View style={styles.sandboxBar} testID="sandbox-bar">
+              <View style={styles.sandboxHead}>
+                <Ionicons name="flask" size={14} color={theme.colors.violet} />
+                <Text style={styles.sandboxText}>
+                  {sbMeta?.name ? `Design: ${sbMeta.name}` : "New sandbox design"}
+                  <Text style={styles.sandboxSub}>{dirty ? " · unsaved changes" : sbMeta?.id ? " · saved" : ""}</Text>
+                </Text>
+              </View>
+              <Text style={styles.sandboxNote}>Unlimited money and instant builders. Nothing here touches your real ground — save a design to come back to it.</Text>
+              <View style={styles.sandboxBtns}>
+                {[
+                  ["save-outline", sbMeta?.id ? "Save" : "Save design", () => setSaveOpen(true), false, "sandbox-save"],
+                  ["folder-open-outline", `Designs (${designs.length})`, () => setDesignsOpen(true), false, "sandbox-designs"],
+                  ["arrow-undo-outline", "Discard", discardSandbox, !dirty, "sandbox-discard"],
+                  ["exit-outline", "Exit", toggleSandbox, false, "sandbox-exit"],
+                ].map(([icon, label, fn, off, id]) => (
+                  <TouchableOpacity key={id} style={[styles.sbBtn, off && { opacity: 0.4 }]} disabled={off} onPress={fn} testID={id}>
+                    <Ionicons name={icon} size={13} color={theme.colors.violet} />
+                    <Text style={styles.sbBtnText}>{label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
             </View>
-          )}
+          ) : designs.length ? (
+            <TouchableOpacity style={styles.designsHint} onPress={() => setDesignsOpen(true)} testID="sandbox-designs-hint">
+              <Ionicons name="flask-outline" size={13} color={theme.colors.violet} />
+              <Text style={styles.designsHintText}>{designs.length} saved sandbox design{designs.length > 1 ? "s" : ""} · tap to view</Text>
+              <Ionicons name="chevron-forward" size={13} color={theme.colors.violet} />
+            </TouchableOpacity>
+          ) : null}
         </View>
 
         <View style={styles.statsRow}>
@@ -292,7 +394,130 @@ export default function StadiumScreen({ navigation, route }) {
           }}
         />
       )}
+
+      <DesignsModal
+        visible={designsOpen}
+        designs={designs}
+        openId={sandbox ? sbMeta?.id : null}
+        onClose={() => setDesignsOpen(false)}
+        onLoad={loadDesign}
+        onDelete={deleteDesign}
+        onFresh={() =>
+          confirmLose("Start a new sandbox design?", () => {
+            setDesignsOpen(false);
+            openSandbox(null);
+          })
+        }
+      />
+      <NameModal
+        visible={saveOpen}
+        title={sbMeta?.id ? "Save sandbox design" : "Name this design"}
+        initial={sbMeta?.name || `Design ${designs.length + 1}`}
+        maxLength={30}
+        primary={sbMeta?.id ? "Save" : designs.length >= MAX_SANDBOX_DESIGNS ? null : "Save"}
+        secondary={sbMeta?.id && designs.length < MAX_SANDBOX_DESIGNS ? "Save as new" : null}
+        note={!sbMeta?.id && designs.length >= MAX_SANDBOX_DESIGNS ? `You have ${MAX_SANDBOX_DESIGNS} saved designs — delete one to save another.` : "Saved designs stay with this career. Open them again from Designs."}
+        onPrimary={(name) => saveDesign(name, false)}
+        onSecondary={(name) => saveDesign(name, true)}
+        onClose={() => setSaveOpen(false)}
+      />
     </View>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Modals: a name field that stays above the keyboard, and the design list
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A text field in a small card pinned near the top of the screen, inside a
+ * KeyboardAvoidingView — the keyboard can never cover what's being typed.
+ */
+function NameModal({ visible, title, initial, placeholder, maxLength = 40, primary = "Save", secondary, note, onPrimary, onSecondary, onClose }) {
+  const insets = useSafeAreaInsets();
+  const [text, setText] = useState(initial || "");
+  useEffect(() => {
+    if (visible) setText(initial || "");
+  }, [visible]);
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <KeyboardAvoidingView style={styles.modalBack} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={onClose} />
+        <View style={[styles.nameCard, { marginTop: insets.top + 48 }]} testID="name-modal">
+          <Text style={styles.h}>{title}</Text>
+          <TextInput
+            value={text}
+            onChangeText={setText}
+            placeholder={placeholder}
+            placeholderTextColor={theme.colors.textMuted}
+            style={[styles.input, { flex: 0, marginTop: 8 }]}
+            maxLength={maxLength}
+            autoFocus
+            returnKeyType="done"
+            onSubmitEditing={() => (primary ? onPrimary(text) : null)}
+            testID="name-modal-input"
+          />
+          {!!note && <Text style={styles.muted}>{note}</Text>}
+          <View style={styles.nameBtns}>
+            <TouchableOpacity style={styles.ghostBtn} onPress={onClose}>
+              <Text style={styles.ghostBtnText}>Cancel</Text>
+            </TouchableOpacity>
+            {!!secondary && (
+              <TouchableOpacity style={styles.smallBtn} onPress={() => onSecondary(text)} testID="name-modal-secondary">
+                <Text style={styles.smallBtnText}>{secondary}</Text>
+              </TouchableOpacity>
+            )}
+            {!!primary && (
+              <TouchableOpacity style={[styles.smallBtn, styles.smallBtnSolid]} onPress={() => onPrimary(text)} testID="name-modal-save">
+                <Text style={[styles.smallBtnText, { color: "#04120C" }]}>{primary}</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+function DesignsModal({ visible, designs, openId, onClose, onLoad, onDelete, onFresh }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.modalBack}>
+        <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={onClose} />
+        <View style={[styles.nameCard, { marginTop: insets.top + 48, maxHeight: "75%" }]} testID="designs-modal">
+          <View style={styles.sheetHead}>
+            <Text style={styles.h}>Sandbox designs</Text>
+            <TouchableOpacity onPress={onClose}><Ionicons name="close" size={18} color={theme.colors.textTertiary} /></TouchableOpacity>
+          </View>
+          <Text style={styles.lead}>Grounds you've built in the sandbox. Open one to look round it again or keep working on it — nothing here changes your real ground.</Text>
+          <ScrollView style={{ flexGrow: 0, flexShrink: 1 }}>
+            {!designs.length && <Text style={styles.muted}>No saved designs yet. Build something in the sandbox and tap Save design.</Text>}
+            {designs.map((d) => (
+              <View key={d.id} style={[styles.rowItem, openId === d.id && styles.rowItemOn]}>
+                <Ionicons name="flask" size={15} color={theme.colors.violet} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowText} numberOfLines={1}>{d.name}</Text>
+                  <Text style={styles.rowMeta} numberOfLines={1}>
+                    {getStadiumCapacity(d.stadium).toLocaleString()} capacity · {Math.round(roofCoverage(d.stadium) * 100)}% covered · saved S{d.season || 1} W{d.week || 1}
+                  </Text>
+                </View>
+                <TouchableOpacity style={styles.smallBtn} onPress={() => onLoad(d)} testID={`design-open-${d.id}`}>
+                  <Text style={styles.smallBtnText}>{openId === d.id ? "Reopen" : "Open"}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => onDelete(d)} style={{ padding: 4 }} testID={`design-delete-${d.id}`}>
+                  <Ionicons name="trash-outline" size={16} color={theme.colors.error} />
+                </TouchableOpacity>
+              </View>
+            ))}
+          </ScrollView>
+          <TouchableOpacity style={[styles.go, { marginTop: 10 }]} onPress={onFresh} testID="design-fresh">
+            <Ionicons name="add-circle" size={15} color="#04120C" />
+            <Text style={styles.goText}>New design from my ground</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -447,7 +672,7 @@ function PlotSheet({ state, plot, sandbox, dispatch, onBuild, onUpgrade, onClose
 // ─────────────────────────────────────────────────────────────────────────────
 
 function StandsPanel({ state, sandbox, dispatch, selectedCorner, quote, onCornerQuote, onCancelQuote, onStartCorner, onEdit, standNames }) {
-  const [name, setName] = useState(state.stadium?.name || "");
+  const [renaming, setRenaming] = useState(false);
   const budget = state.teams.find((t) => t.id === state.playerTeam)?.budget || 0;
   const option = (key, list, label, costOf, meta) => (
     <View>
@@ -472,10 +697,17 @@ function StandsPanel({ state, sandbox, dispatch, selectedCorner, quote, onCorner
   );
   if (quote) {
     const on = !state.stadium.corners?.[quote.corner];
+    const lightNote = cornerFloodlightNote(state.stadium, quote.corner, on);
     return (
       <View>
         <Text style={styles.h}>{CORNER_NAMES[quote.corner]}: {on ? "fill it in" : "clear it"}</Text>
         <Text style={styles.lead}>{on ? `About ${cornerSeats(state.stadium, quote.corner).toLocaleString()} more places joining ${CORNER_STANDS[quote.corner].map((k) => STAND_DEFS[k].name).join(" and ")}.` : "Take the corner back down to open ground."}</Text>
+        {lightNote && (
+          <View style={styles.floodNote} testID="corner-flood-note">
+            <Ionicons name="flash" size={14} color={theme.colors.warning} />
+            <Text style={styles.floodNoteText}>{lightNote}</Text>
+          </View>
+        )}
         <QuotePicker state={state} job={{ cost: on ? cornerCost(state.stadium, quote.corner) : 200_000, weeks: on ? 8 : 2 }} sandbox={sandbox} onCancel={onCancelQuote} onStart={onStartCorner} />
       </View>
     );
@@ -510,22 +742,51 @@ function StandsPanel({ state, sandbox, dispatch, selectedCorner, quote, onCorner
           <View key={ck} style={[styles.rowItem, selectedCorner === ck && styles.rowItemOn]}>
             <Ionicons name={on ? "square" : "square-outline"} size={16} color={on ? theme.colors.accent : theme.colors.textTertiary} />
             <Text style={styles.rowText}>{CORNER_NAMES[ck]}</Text>
-            <Text style={styles.rowMeta}>{on ? `${cornerSeats(state.stadium, ck).toLocaleString()} places` : job ? "Being built" : "Open"}</Text>
+            <Text style={styles.rowMeta}>{on ? `${cornerSeats(state.stadium, ck).toLocaleString()} places` : job ? "Being built" : floodlightPylons(state.stadium).standing.includes(ck) ? "Open · pylon" : "Open"}</Text>
             <TouchableOpacity disabled={!!job} style={[styles.smallBtn, job && { opacity: 0.4 }]} onPress={() => onCornerQuote(ck)}>
               <Text style={styles.smallBtnText}>{on ? "Clear" : `Fill ${formatMoney(cornerCost(state.stadium, ck))}`}</Text>
             </TouchableOpacity>
           </View>
         );
       })}
-      {option("floodlights", FLOODLIGHT_OPTIONS, "Floodlights", (o) => o.cost, (o) => `${o.lux.toLocaleString()} lux${o.lux >= 1600 ? " · 4 pylons" : " · 2 pylons"}`)}
+      {option("floodlights", FLOODLIGHT_OPTIONS, "Floodlights", (o) => o.cost, (o) => {
+        // Pylons stand in the corners: count the ones a corner stand hasn't replaced
+        const all = pylonCorners(o.lux);
+        const up = all.filter((ck) => !state.stadium?.corners?.[ck]).length;
+        return `${o.lux.toLocaleString()} lux · ${up < all.length ? `${up} of ${all.length}` : all.length} pylons`;
+      })}
+      {floodlightPylons(state.stadium).removed.length > 0 && (
+        <View style={styles.floodNote} testID="pylons-removed-note">
+          <Ionicons name="flash" size={14} color={theme.colors.warning} />
+          <Text style={styles.floodNoteText}>
+            Corner stands replaced the {floodlightPylons(state.stadium).removed.map((ck) => CORNER_LABELS[ck]).join(" and ")} pylon{floodlightPylons(state.stadium).removed.length > 1 ? "s" : ""}, so the lights grade lower. Roof floodlights (a stand extra) shine like Elite LED: each lit stand adds a quarter of Elite LED.
+          </Text>
+        </View>
+      )}
       {option("seatTier", SEAT_TIERS, "Seat comfort", (o) => getStadiumCapacity(state.stadium) * o.costPerSeat, (o) => `Comfort ${o.comfort}/4`)}
       <Text style={styles.label}>Stadium name</Text>
-      <View style={styles.nameRow}>
-        <TextInput value={name} onChangeText={setName} placeholder={stadiumDisplayName(state)} placeholderTextColor={theme.colors.textMuted} style={styles.input} maxLength={40} />
-        <TouchableOpacity style={styles.smallBtn} onPress={() => dispatch({ type: "SET_STADIUM_NAME", payload: { name } })}>
-          <Text style={styles.smallBtnText}>Save</Text>
-        </TouchableOpacity>
-      </View>
+      {/* The field opens in a card at the top of the screen so the keyboard never hides it */}
+      <TouchableOpacity style={styles.nameRow} onPress={() => setRenaming(true)} testID="stadium-rename">
+        <View style={[styles.input, { justifyContent: "center" }]}>
+          <Text style={{ color: theme.colors.textPrimary, fontSize: 13 }} numberOfLines={1}>{state.stadium?.name || stadiumDisplayName(state)}</Text>
+        </View>
+        <View style={styles.smallBtn}>
+          <Text style={styles.smallBtnText}>Rename</Text>
+        </View>
+      </TouchableOpacity>
+      <NameModal
+        visible={renaming}
+        title="Rename the stadium"
+        initial={state.stadium?.name || ""}
+        placeholder={stadiumDisplayName(state)}
+        maxLength={40}
+        note="Leave it blank to go back to the default name."
+        onPrimary={(name) => {
+          dispatch({ type: "SET_STADIUM_NAME", payload: { name } });
+          setRenaming(false);
+        }}
+        onClose={() => setRenaming(false)}
+      />
       {(state.sponsors || []).some((s) => s.slot === "stadiumNaming") && <Text style={styles.muted}>A naming-rights sponsor's name is shown while their deal runs.</Text>}
     </View>
   );
@@ -589,12 +850,15 @@ function GradingPanel({ state }) {
           <Text style={[styles.badge, { color: gs.ok ? theme.colors.success : theme.colors.error }]}>{gs.ok ? "WOULD PASS" : `${gs.short} SHORT`}</Text>
         </View>
         {gs.checks.map((c) => (
-          <View key={c.key} style={styles.checkRow}>
-            <Ionicons name={c.ok ? "checkmark-circle" : "close-circle"} size={14} color={c.ok ? theme.colors.success : theme.colors.error} />
-            <Text style={styles.checkLabel}>{c.label}</Text>
-            <Text style={[styles.checkVal, !c.ok && { color: theme.colors.error }]}>
-              {c.kind === "number" ? `${Math.round(c.have).toLocaleString()} / ${Math.round(c.need).toLocaleString()}` : `${c.have}${c.ok ? "" : ` → ${c.need}`}`}
-            </Text>
+          <View key={c.key}>
+            <View style={styles.checkRow}>
+              <Ionicons name={c.ok ? "checkmark-circle" : "close-circle"} size={14} color={c.ok ? theme.colors.success : theme.colors.error} />
+              <Text style={styles.checkLabel}>{c.label}</Text>
+              <Text style={[styles.checkVal, !c.ok && { color: theme.colors.error }]}>
+                {c.kind === "number" ? `${Math.round(c.have).toLocaleString()} / ${Math.round(c.need).toLocaleString()}` : `${c.have}${c.ok ? "" : ` → ${c.need}`}`}
+              </Text>
+            </View>
+            {!!c.note && <Text style={styles.checkNote}>{c.note}</Text>}
           </View>
         ))}
       </View>
@@ -693,10 +957,24 @@ const styles = StyleSheet.create({
   tool: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 999, backgroundColor: "rgba(8,14,28,0.72)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.25)" },
   toolOn: { backgroundColor: theme.colors.accent },
   toolText: { fontSize: 10, fontWeight: "800", color: "#FFFFFF" },
-  placing: { position: "absolute", left: 8, right: 52, bottom: 8, flexDirection: "row", alignItems: "center", gap: 6, padding: 8, borderRadius: 10, backgroundColor: theme.colors.gold },
+  placing: { position: "absolute", left: 8, right: 52, bottom: 48, flexDirection: "row", alignItems: "center", gap: 6, padding: 8, borderRadius: 10, backgroundColor: theme.colors.gold },
   placingText: { flex: 1, fontSize: 11, fontWeight: "800", color: "#04120C" },
-  sandboxBar: { flexDirection: "row", gap: 8, alignItems: "center", marginTop: 8, padding: 10, borderRadius: 10, backgroundColor: theme.colors.violetSoft },
-  sandboxText: { flex: 1, fontSize: 11, color: theme.colors.violet, fontWeight: "700" },
+  sandboxBar: { marginTop: 8, padding: 10, borderRadius: 10, backgroundColor: theme.colors.violetSoft, gap: 6 },
+  sandboxHead: { flexDirection: "row", gap: 8, alignItems: "center" },
+  sandboxText: { flex: 1, fontSize: 12, color: theme.colors.violet, fontWeight: "900" },
+  sandboxSub: { fontSize: 11, fontWeight: "700" },
+  sandboxNote: { fontSize: 11, color: theme.colors.violet, fontWeight: "600", opacity: 0.85 },
+  sandboxBtns: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  sbBtn: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: theme.colors.violet },
+  sbBtnText: { fontSize: 11, fontWeight: "800", color: theme.colors.violet },
+  designsHint: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 8, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10, backgroundColor: theme.colors.violetSoft },
+  designsHintText: { flex: 1, fontSize: 11, fontWeight: "800", color: theme.colors.violet },
+  modalBack: { flex: 1, alignItems: "center", justifyContent: "flex-start", backgroundColor: "rgba(0,0,0,0.55)", paddingHorizontal: 16 },
+  nameCard: { width: "100%", maxWidth: 480, padding: 16, borderRadius: 16, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
+  nameBtns: { flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 8, marginTop: 10 },
+  ghostBtn: { paddingHorizontal: 12, paddingVertical: 6 },
+  ghostBtnText: { fontSize: 12, fontWeight: "800", color: theme.colors.textSecondary },
+  smallBtnSolid: { backgroundColor: theme.colors.accent },
   statsRow: { flexDirection: "row", gap: 8, paddingHorizontal: 12, marginTop: 10 },
   stat: { flex: 1, alignItems: "center", paddingVertical: 8, borderRadius: 10, backgroundColor: theme.colors.cardBackground },
   statVal: { fontSize: 13, fontWeight: "900", color: theme.colors.textPrimary },
@@ -750,6 +1028,9 @@ const styles = StyleSheet.create({
   checkRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 3 },
   checkLabel: { flex: 1, fontSize: 12, color: theme.colors.textSecondary },
   checkVal: { fontSize: 12, fontWeight: "800", color: theme.colors.textPrimary },
+  checkNote: { fontSize: 11, color: theme.colors.textTertiary, lineHeight: 15, marginLeft: 20, marginBottom: 3 },
+  floodNote: { flexDirection: "row", alignItems: "flex-start", gap: 6, padding: 8, marginBottom: 10, borderRadius: 8, backgroundColor: theme.colors.surfaceTertiary },
+  floodNoteText: { flex: 1, fontSize: 12, lineHeight: 17, color: theme.colors.textSecondary },
   nameRow: { flexDirection: "row", gap: 8, alignItems: "center" },
   input: { flex: 1, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 10, backgroundColor: theme.colors.surfaceSecondary, color: theme.colors.textPrimary, fontSize: 13 },
   pitchHead: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 6 },

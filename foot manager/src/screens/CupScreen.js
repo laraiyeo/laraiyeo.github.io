@@ -8,6 +8,10 @@ import { TeamBadge } from "../components/UI";
 import { cupOverview, winnerOf, cupBracketRounds } from "../utils/cup";
 import BracketView from "../components/BracketView";
 import { formatBonus } from "../utils/objectives";
+import { teamById } from "../utils/teamLookup";
+import { CompStats } from "../components/WorldLeaguesView";
+import { tierName } from "../utils/world";
+import { countryTiers, TIER_BY_KEY, fictionalLeagueShort } from "../data/worldLeagues";
 
 /** Domestic cup: every round's draw and results, prize money and past winners. */
 export default function CupScreen({ navigation }) {
@@ -18,10 +22,26 @@ export default function CupScreen({ navigation }) {
   const [sel, setSel] = useState(null);
   const [view, setView] = useState("rounds");
   const ri = sel ?? (ov?.winner ? ov.rounds.length - 1 : current);
-  const team = (id) => state.teams.find((t) => t.id === id);
+  // Entrants come from every division of the country: clubs outside the
+  // manager's league are looked up in the world (or the guest squads)
+  const team = (id) => teamById(state, id);
   const bracketTeam = (id) => {
     const t = team(id);
     return t ? { name: t.name, short: t.shortName, color: t.teamColor, logo: t.teamLogoUrl } : { name: "TBD" };
+  };
+  // "L1"-style tag for clubs from another division than the manager's
+  const userLevel = TIER_BY_KEY[state.world?.userLeague]?.level;
+  const divTag = (id) => {
+    const lv = ov?.levels?.[String(id)];
+    if (!lv || lv === userLevel) return "";
+    const tier = countryTiers(TIER_BY_KEY[state.world?.userLeague]?.country).find((t) => t.level === lv);
+    if (!tier) return `Div ${lv}`;
+    return state.world?.realNames === false ? fictionalLeagueShort(tier) : tier.short || tierName(state.world, tier.key);
+  };
+  const cupMatches = useMemo(() => (ov ? (state.matches || []).filter((m) => m.isCup && !m.isEuro && m.season === ov.season) : []), [state.matches, ov?.season]);
+  const statsTeam = (id) => {
+    const t = team(id);
+    return t ? { name: t.name, short: t.shortName, color: t.teamColor, logo: t.teamLogoUrl } : { name: "?" };
   };
 
   if (!ov) {
@@ -54,7 +74,7 @@ export default function CupScreen({ navigation }) {
           <View style={{ flex: 1 }}>
             <Text style={[styles.heroText, { color: status.color }]}>{status.text}</Text>
             <Text style={styles.dim}>
-              Season {ov.season} · {ov.rounds.length} rounds · TV fee {formatBonus(ov.tvFee)} · winners' bonus {formatBonus(ov.winnerBonus)}
+              Season {ov.season} · {ov.entrants || ov.alive?.length || 0} clubs · {ov.rounds.length} rounds · TV fee {formatBonus(ov.tvFee)} · winners' bonus {formatBonus(ov.winnerBonus)}
             </Text>
           </View>
         </View>
@@ -63,6 +83,7 @@ export default function CupScreen({ navigation }) {
           {[
             ["rounds", "Rounds", "list"],
             ["bracket", "Bracket", "git-merge"],
+            ["stats", "Stats", "stats-chart"],
           ].map(([k, label, icon]) => (
             <TouchableOpacity key={k} testID={`cup-view-${k}`} style={[styles.segBtn, view === k && styles.segOn]} onPress={() => setView(k)}>
               <Ionicons name={icon} size={13} color={view === k ? theme.colors.accent : theme.colors.textTertiary} />
@@ -74,6 +95,12 @@ export default function CupScreen({ navigation }) {
         {view === "bracket" && (
           <View style={[styles.card, { marginTop: 4 }]} testID="cup-bracket">
             <BracketView rounds={cupBracketRounds(state)} team={bracketTeam} highlightId={state.playerTeam} />
+          </View>
+        )}
+
+        {view === "stats" && (
+          <View style={{ marginTop: 8 }}>
+            <CompStats state={state} matches={cupMatches} teamOf={statsTeam} testID="cup-stats" emptyText="No cup matches played yet." />
           </View>
         )}
 
@@ -94,10 +121,10 @@ export default function CupScreen({ navigation }) {
             <Text style={styles.dim}>Week {round.week} · win {formatBonus(ov.prizes[ri])}</Text>
           </View>
           {!round.drawn && <Text style={styles.dim}>The draw is made after the previous round.</Text>}
-          {round.drawn && !round.ties.length && <Text style={styles.dim}>No ties this round.</Text>}
+          {round.drawn && !round.ties.length && <Text style={styles.dim}>No matches this round.</Text>}
           {myTie && (
             <Text style={[styles.dim, { color: theme.colors.accent, marginBottom: 6 }]}>
-              Your tie{round.tvMatchId === myTie.id ? " · live on TV 📺" : ""}
+              Your match{round.tvMatchId === myTie.id ? " · live on TV 📺" : ""}
             </Text>
           )}
           {round.ties.map((m) => {
@@ -120,6 +147,11 @@ export default function CupScreen({ navigation }) {
                     >
                       {team(id)?.shortName || team(id)?.name}
                     </Text>
+                    {!!divTag(id) && (
+                      <Text style={styles.divTag} numberOfLines={1}>
+                        {divTag(id)}
+                      </Text>
+                    )}
                   </View>
                 ))}
                 <View style={styles.scoreBox}>
@@ -204,6 +236,7 @@ const styles = StyleSheet.create({
   score: { fontSize: 13, fontWeight: "900", color: theme.colors.textPrimary, backgroundColor: theme.colors.surfaceSecondary, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, overflow: "hidden" },
   pens: { fontSize: 9, fontWeight: "800", color: theme.colors.gold, marginTop: 1 },
   tv: { fontSize: 8, fontWeight: "900", color: theme.colors.sky },
+  divTag: { fontSize: 8, fontWeight: "800", color: theme.colors.textTertiary, maxWidth: 70 },
   section: { fontSize: 11, fontWeight: "800", letterSpacing: 1, color: theme.colors.textTertiary, textTransform: "uppercase", marginTop: 16, marginBottom: 8 },
   prizeRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 6, gap: 10 },
   prizeName: { fontSize: 12, fontWeight: "700", color: theme.colors.textSecondary },

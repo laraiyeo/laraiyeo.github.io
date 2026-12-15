@@ -8,6 +8,7 @@ import { theme } from "../styles/theme";
 import { PlayerFace } from "../components/UI";
 import { TRAINING_FOCUS, TRAINING_INTENSITY, defaultTraining } from "../utils/training";
 import { getFacilityLevel } from "../utils/clubSystems";
+import { recoveryOptions, recoverPlayer, conditionLabel, fitnessColor, fitnessCeiling, JADED_AT, weeklyRestDays, daysToRecover, typicalRecoveryProjection } from "../utils/fitness";
 
 export default function TrainingScreen({ navigation }) {
   const { state, dispatch } = useGame();
@@ -30,6 +31,46 @@ export default function TrainingScreen({ navigation }) {
   const improving = (team?.players || []).filter((p) => p.trainingDelta);
   const growthMult = (intensity.growth * (1 + (facility - 1) * 0.07) * (1 + (coach?.rating || 0) / 220)).toFixed(2);
 
+  // Condition: what this week's training does to the legs (utils/fitness.js)
+  const medical = getFacilityLevel(state.facilities, "medicalCentre");
+  const ro = useMemo(
+    () => recoveryOptions({ intensity: training.intensity, focus: training.focus, fitnessCoachRating: fitCoach?.rating || 0, medicalLevel: medical }),
+    [training.intensity, training.focus, fitCoach?.rating, medical],
+  );
+  // Recovery speed vs a normal week with no fitness staff (100%)
+  const recoverySpeed = Math.round(ro.recovery * 100);
+  // Days of recovery the next Continue gives: 7 after one game, fewer in a
+  // congested week (league + cup / Europe), the same rule ADVANCE_WEEK uses.
+  const restDays = useMemo(
+    () => (state.playerTeam ? weeklyRestDays(state.matches, state.currentWeek, [state.playerTeam])[state.playerTeam] ?? 7 : 7),
+    [state.matches, state.currentWeek, state.playerTeam],
+  );
+  const matchPending = useMemo(
+    () => (state.matches || []).some((m) => m.week === state.currentWeek && !m.played && (m.homeTeam === state.playerTeam || m.awayTeam === state.playerTeam)),
+    [state.matches, state.currentWeek, state.playerTeam],
+  );
+  // A typical starter after a balanced 90 minutes, under each intensity
+  const outlook = useMemo(() => {
+    const opts = (intensity) => recoveryOptions({ intensity, focus: training.focus, fitnessCoachRating: fitCoach?.rating || 0, medicalLevel: medical });
+    return {
+      current: typicalRecoveryProjection(ro, restDays),
+      byIntensity: Object.fromEntries(Object.keys(TRAINING_INTENSITY).map((id) => [id, typicalRecoveryProjection(opts(id), 7)])),
+    };
+  }, [ro, restDays, training.focus, fitCoach?.rating, medical]);
+  const condition = useMemo(() => {
+    const list = (team?.players || [])
+      .filter((p) => !p.loanedOut)
+      .map((p) => ({ p, next: recoverPlayer(p, restDays, ro), freshIn: daysToRecover(p, ro, 95) }))
+      .sort((a, b) => (a.p.fitness ?? 100) - (b.p.fitness ?? 100));
+    const fit = list.map((x) => x.p.fitness ?? 100);
+    return {
+      list,
+      avg: fit.length ? Math.round(fit.reduce((a, b) => a + b, 0) / fit.length) : 100,
+      jaded: list.filter((x) => (x.p.fatigue || 0) >= JADED_AT).length,
+      tired: list.filter((x) => (x.p.fitness ?? 100) < 75).length,
+    };
+  }, [team, ro, restDays]);
+
   return (
     <View style={styles.container}>
       <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
@@ -43,7 +84,8 @@ export default function TrainingScreen({ navigation }) {
         <View style={styles.summary}>
           {[
             ["Growth", `×${growthMult}`, theme.colors.accent],
-            ["Recovery", `+${Math.round(intensity.recovery + (fitCoach?.rating || 0) * 0.06 + (training.focus === "recovery" ? 12 : 0))}%/wk`, theme.colors.sky],
+            ["Recovery", `${recoverySpeed}%`, theme.colors.sky],
+            ["Fatigue load", ro.load > 0 ? `+${ro.load.toFixed(1)}/wk` : "None", ro.load >= 4 ? theme.colors.rose : theme.colors.amber],
             ["Injury risk", `×${intensity.injury}`, theme.colors.rose],
           ].map(([l, v, c]) => (
             <View key={l} style={styles.summaryItem}>
@@ -77,6 +119,67 @@ export default function TrainingScreen({ navigation }) {
             return (
               <TouchableOpacity key={id} testID={`intensity-${id}`} style={[styles.seg, on && { backgroundColor: theme.alpha(t.color, 0.2), borderColor: t.color }]} onPress={() => dispatch({ type: gameActions.SET_TRAINING, payload: { intensity: id } })}>
                 <Text style={[styles.segText, on && { color: t.color }]}>{t.name}</Text>
+                <Text style={styles.segSub}>90' → {outlook.byIntensity[id]?.nextWeek ?? "–"}%</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+        {intensity.note ? <Text style={[styles.dim, { marginTop: 6 }]}>{intensity.note}</Text> : null}
+        <View testID="recovery-outlook" style={[styles.card, { marginTop: 10 }]}>
+          <Text style={styles.outlookTitle}>Projected recovery</Text>
+          <View style={styles.outlookRow}>
+            {[
+              ["Full 90'", outlook.current.after],
+              [restDays < 7 ? `Next Continue (${restDays}d)` : "Next week", outlook.current.nextWeek],
+              ["2 weeks rest", outlook.current.twoWeeks],
+            ].map(([l, v], i) => (
+              <React.Fragment key={l}>
+                {i > 0 && <Ionicons name="arrow-forward" size={14} color={theme.colors.textTertiary} />}
+                <View style={styles.outlookItem}>
+                  <Text style={[styles.outlookVal, { color: fitnessColor(v) }]}>{v}%</Text>
+                  <Text style={styles.summaryLabel}>{l}</Text>
+                </View>
+              </React.Fragment>
+            ))}
+          </View>
+          <Text style={styles.dim}>
+            A typical starter after a balanced 90 minutes with this training. Players who play every week settle below full condition — rotate, or use a Light / Recovery week to get them back to 100%.
+          </Text>
+        </View>
+        <Text style={styles.dim}>
+          Matches drain condition by minutes played — more with attacking mentalities, high pressing and fast tempo. Players recover day by day: a midweek fixture leaves only 3 days to recover, and tired players play below themselves and get injured more.
+        </Text>
+
+        <Text style={styles.section}>Squad Condition</Text>
+        <View style={styles.card}>
+          <View style={styles.condHead}>
+            <Text style={styles.condStat}>Avg <Text style={{ color: fitnessColor(condition.avg) }}>{condition.avg}%</Text></Text>
+            <Text style={styles.condStat}>Tired <Text style={{ color: condition.tired ? theme.colors.amber : theme.colors.textSecondary }}>{condition.tired}</Text></Text>
+            <Text style={styles.condStat}>Jaded <Text style={{ color: condition.jaded ? theme.colors.rose : theme.colors.textSecondary }}>{condition.jaded}</Text></Text>
+            <Text style={[styles.dim, { marginLeft: "auto" }]}>{matchPending ? "if rested this week" : "after next Continue"} ({restDays}d) →</Text>
+          </View>
+          {condition.list.slice(0, 14).map(({ p, next, freshIn }) => {
+            const f = p.fitness ?? 100;
+            const lab = conditionLabel(p);
+            const capped = fitnessCeiling(p.fatigue || 0) < 100 && (p.fatigue || 0) >= 5;
+            return (
+              <TouchableOpacity key={p.id} testID={`condition-${p.id}`} style={styles.row} onPress={() => navigation.navigate("PlayerDetail", { player: p, team })}>
+                <PlayerFace name={p.name} faceUrl={p.playerFaceUrl} playerId={p.id} size={26} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.name} numberOfLines={1}>{p.name}</Text>
+                  <Text style={styles.dim}>
+                    {p.position} · <Text style={{ color: lab.color, fontWeight: "800" }}>{lab.label}</Text>
+                    {capped ? ` · fatigue ${Math.round(p.fatigue)}` : ""}
+                    {freshIn ? ` · fresh in ${freshIn >= 35 ? "5+ wks" : freshIn > 10 ? `~${Math.round(freshIn / 7)} wks` : `${freshIn}d`}` : ""}
+                    {p.injured ? " · injured" : ""}
+                  </Text>
+                </View>
+                <View style={styles.potTrack}>
+                  <View style={[styles.potFill, { width: `${f}%`, backgroundColor: fitnessColor(f) }]} />
+                </View>
+                <Text style={[styles.potText, { width: 76, color: fitnessColor(f) }]}>
+                  {f}%<Text style={{ color: theme.colors.textTertiary, fontWeight: "700" }}> →{next.fitness ?? 100}</Text>
+                </Text>
               </TouchableOpacity>
             );
           })}
@@ -157,6 +260,11 @@ const styles = StyleSheet.create({
   segment: { flexDirection: "row", gap: 8 },
   seg: { flex: 1, paddingVertical: 10, borderRadius: 10, alignItems: "center", backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: "transparent" },
   segText: { fontSize: 12, fontWeight: "800", color: theme.colors.textSecondary },
+  segSub: { fontSize: 9, fontWeight: "700", color: theme.colors.textTertiary, marginTop: 2 },
+  outlookTitle: { fontSize: 12, fontWeight: "800", color: theme.colors.textPrimary, marginBottom: 8 },
+  outlookRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },
+  outlookItem: { flex: 1, alignItems: "center" },
+  outlookVal: { fontSize: 18, fontWeight: "900" },
   card: { padding: 10, borderRadius: 12, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   row: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 6 },
   name: { flex: 1, fontSize: 13, fontWeight: "700", color: theme.colors.textPrimary },
@@ -164,4 +272,6 @@ const styles = StyleSheet.create({
   potTrack: { width: 60, height: 5, borderRadius: 3, backgroundColor: theme.colors.surfaceTertiary, overflow: "hidden" },
   potFill: { height: "100%", backgroundColor: theme.colors.accent },
   potText: { width: 54, textAlign: "right", fontSize: 12, fontWeight: "900", color: theme.colors.textPrimary },
+  condHead: { flexDirection: "row", alignItems: "center", gap: 12, paddingBottom: 6, marginBottom: 2, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder },
+  condStat: { fontSize: 12, fontWeight: "800", color: theme.colors.textSecondary },
 });

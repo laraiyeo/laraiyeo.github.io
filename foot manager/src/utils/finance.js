@@ -200,6 +200,144 @@ export function usualWeek(state, n = 8) {
   return { weeks, lines, in: inn, out, net: inn + out };
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Money in and out in a usual week (Finances screen)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Income streams, biggest usually first. `icon` is an Ionicons name. */
+export const FLOW_IN = {
+  tv: { label: "TV Money", icon: "tv" },
+  matchday: { label: "Matchday", icon: "ticket" },
+  sponsors: { label: "Sponsors", icon: "megaphone" },
+  merit: { label: "League Merit", icon: "trophy" },
+  merch: { label: "Merchandise", icon: "cart" },
+  trade: { label: "Ground Trade", icon: "storefront" },
+  events: { label: "Events", icon: "calendar" },
+  other: { label: "Other", icon: "wallet" },
+};
+export const FLOW_OUT = {
+  wages: { label: "Player Wages", icon: "people" },
+  staff: { label: "Staff Wages", icon: "briefcase" },
+  upkeep: { label: "Ground Upkeep", icon: "construct" },
+  budgets: { label: "Budgets", icon: "pie-chart" },
+  loans: { label: "Loan Repayments", icon: "card" },
+  bonuses: { label: "Win Bonuses", icon: "ribbon" },
+  matchday: { label: "Matchday Costs", icon: "shield" },
+  events: { label: "Events", icon: "calendar" },
+  other: { label: "Other", icon: "wallet" },
+};
+
+/** computeWeeklyIncome / computeWeeklyCosts line labels → stream keys. */
+const INCOME_LINE = {
+  "TV & Broadcasting": "tv",
+  "League Merit": "merit",
+  Merchandise: "merch",
+  Sponsors: "sponsors",
+  "Ticket Sales": "matchday",
+  "Food & Drink": "matchday",
+  Hospitality: "matchday",
+};
+const COST_LINE = { "Player Wages": "wages", "Staff Wages": "staff" };
+
+/**
+ * Entries that are not part of a usual week: building and upgrades, transfer
+ * and loan fees, borrowed money, prizes, grants, one-off bonuses and the
+ * random events' windfalls and bills.
+ */
+const ONE_OFF_TYPES = new Set([
+  "construction", "facility", "transfer", "transfer_in", "transfer_out", "loan_income",
+  "grant", "prize", "cup", "objective", "award", "event", "staff", "academy",
+]);
+const ONE_OFF_SPONSOR = /paid up front|signing bonus|deal early/i;
+const isWeeklyLump = (f) => f.type === "income" && /^Weekly income/i.test(f.description || "");
+const isWeeklyCosts = (f) => f.type === "wage" && /^Weekly costs/i.test(f.description || "");
+
+/** True when a ledger entry is a usual, recurring bit of money. */
+export function isRecurringEntry(f) {
+  if (!f || typeof f.amount !== "number" || !f.amount) return false;
+  if (ONE_OFF_TYPES.has(f.type)) return false;
+  if (f.type === "loan" && f.amount > 0) return false; // the money borrowed
+  if (f.type === "bonus" && f.amount > 0) return false; // season/cup bonuses
+  if (f.type === "sponsor" && ONE_OFF_SPONSOR.test(f.description || "")) return false;
+  return true;
+}
+
+/** Split a lump by line shares; lines map label → key. */
+function splitLump(amount, lines, map, fallback) {
+  const parts = (lines || []).filter((l) => map[l.label] && l.amount);
+  const sum = parts.reduce((s, l) => s + l.amount, 0);
+  if (!parts.length || !sum) return [[fallback, amount]];
+  return parts.map((l) => [map[l.label], (amount * l.amount) / sum]);
+}
+
+function streamsOf(f, report) {
+  const a = f.amount;
+  if (isWeeklyLump(f)) return splitLump(a, f.breakdown || report?.income?.lines, INCOME_LINE, "tv");
+  if (isWeeklyCosts(f)) return splitLump(a, f.breakdown || report?.costs?.lines, COST_LINE, "wages");
+  if (a > 0) {
+    if (f.type === "matchday") return [["matchday", a]];
+    if (f.type === "sponsor") return [["sponsors", a]];
+    if (f.type === "income") return [["trade", a]];
+    if (f.type === "events") return [["events", a]];
+    return [["other", a]];
+  }
+  switch (f.type) {
+    case "wage": return [["wages", a]];
+    case "upkeep": return [["upkeep", a]];
+    case "budgets": return [["budgets", a]];
+    case "loan": return [["loans", a]];
+    case "bonus": return [["bonuses", a]];
+    case "matchcost": return [["matchday", a]];
+    case "events": return [["events", a]];
+    default: return [["other", a]];
+  }
+}
+
+const weekKey = (f) => `${f.season ?? 0}_${f.week ?? 0}`;
+
+/**
+ * A usual week's money, from the last `n` weeks of the ledger (across a season
+ * change too): the average a week for each income stream and each cost,
+ * leaving out building, upgrades, transfers and other one-offs.
+ *
+ * Old weekly-income entries carry no breakdown; they are split by the shares
+ * of the last weekly report instead.
+ *
+ * @returns {{ weeks, income: [{key,label,icon,amount}], out: [{key,label,icon,amount}],
+ *             in: number, outTotal: number, net: number }}
+ *          amounts are positive; lists are sorted biggest first.
+ */
+export function weeklyFlow(state, n = 10) {
+  const entries = (state?.finances || []).filter((f) => f && f.week != null && isRecurringEntry(f));
+  // The n most recent weeks that saw any recurring money
+  const keys = [...new Set(entries.map(weekKey))]
+    .map((k) => k.split("_").map(Number))
+    .sort((x, y) => y[0] - x[0] || y[1] - x[1])
+    .slice(0, n)
+    .map(([s, w]) => `${s}_${w}`);
+  const inWindow = new Set(keys);
+  const weeks = keys.length;
+  const inn = {};
+  const out = {};
+  entries.forEach((f) => {
+    if (!inWindow.has(weekKey(f))) return;
+    streamsOf(f, state.weeklyReport).forEach(([k, v]) => {
+      if (v > 0) inn[k] = (inn[k] || 0) + v;
+      else out[k] = (out[k] || 0) - v;
+    });
+  });
+  const list = (acc, meta) =>
+    Object.entries(acc)
+      .map(([key, total]) => ({ key, label: meta[key]?.label || meta.other.label, icon: meta[key]?.icon || meta.other.icon, amount: Math.round(total / Math.max(1, weeks)) }))
+      .filter((x) => x.amount > 0)
+      .sort((a, b) => b.amount - a.amount);
+  const income = list(inn, FLOW_IN);
+  const outList = list(out, FLOW_OUT);
+  const tIn = income.reduce((s, x) => s + x.amount, 0);
+  const tOut = outList.reduce((s, x) => s + x.amount, 0);
+  return { weeks, income, out: outList, in: tIn, outTotal: tOut, net: tIn - tOut };
+}
+
 /** Treasurer's one-liner. */
 export function treasurerSentence(state) {
   const u = usualWeek(state);

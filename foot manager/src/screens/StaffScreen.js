@@ -17,12 +17,15 @@ import {
   getStaffWageBill,
   formatMoney,
 } from "../utils/clubSystems";
+import { renewAnswer, raiseLabel } from "../utils/staffSystem";
+import { RenewPicker } from "../components/StaffRenew";
 
 const TABS = ["My Staff", "Market"];
 
 export default function StaffScreen({ navigation }) {
   const { state, dispatch } = useGame();
   const [tab, setTab] = useState("My Staff");
+  const [renewing, setRenewing] = useState(null);
   const playerTeam = state.teams.find((t) => t.id === state.playerTeam);
   const staff = state.staff || {};
   const market = state.staffMarket || [];
@@ -70,6 +73,18 @@ export default function StaffScreen({ navigation }) {
     );
   };
 
+  // New deal at a 5% / 7.5% / 10% rise: they may turn a low one down
+  const offerRenew = (role, raise, years) => {
+    const member = staff[role];
+    if (!member) return;
+    const r = renewAnswer(state, { ...member, role }, raise, years);
+    dispatch({ type: "STAFF_RENEW", payload: { role, raise, years } });
+    if (r.ok) {
+      setRenewing(null);
+      Alert.alert(`${member.name} signed`, `${years} year${years > 1 ? "s" : ""} at ${formatMoney(r.offer.wage)}/wk (${raiseLabel(raise)}).`);
+    }
+  };
+
   const renderStaffCard = (role, member) => {
     const def = STAFF_ROLES[role];
     return (
@@ -107,13 +122,32 @@ export default function StaffScreen({ navigation }) {
               <Text style={styles.wageText}>
                 {formatMoney(member.wage)}/wk · {member.contract}y left
               </Text>
-              <TouchableOpacity
-                style={styles.fireBtn}
-                onPress={() => handleFire(role)}
-              >
-                <Text style={styles.fireBtnText}>Release</Text>
-              </TouchableOpacity>
+              <View style={{ flexDirection: "row", gap: 6 }}>
+                <TouchableOpacity
+                  style={styles.renewBtn}
+                  onPress={() => setRenewing(renewing === role ? null : role)}
+                  testID={`staff-renew-${role}`}
+                >
+                  <Text style={styles.renewBtnText}>Renew +5–10%</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.fireBtn}
+                  onPress={() => handleFire(role)}
+                >
+                  <Text style={styles.fireBtnText}>Release</Text>
+                </TouchableOpacity>
+              </View>
             </View>
+            {renewing === role ? (
+              <RenewPicker
+                state={state}
+                member={{ ...member, role }}
+                budget={playerTeam?.budget || 0}
+                onCancel={() => setRenewing(null)}
+                onOffer={(raise, years) => offerRenew(role, raise, years)}
+                testID={`staff-renew-${role}`}
+              />
+            ) : null}
           </>
         ) : (
           <Text style={styles.vacantText}>
@@ -389,6 +423,15 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.rose,
   },
   fireBtnText: { fontSize: 11, fontWeight: "800", color: theme.colors.rose },
+  renewBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: theme.borderRadius.pill,
+    backgroundColor: theme.colors.accentSoft,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.accent,
+  },
+  renewBtnText: { fontSize: 11, fontWeight: "800", color: theme.colors.accent },
   hireBtn: {
     paddingHorizontal: 12,
     paddingVertical: 7,

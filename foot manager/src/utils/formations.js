@@ -149,10 +149,6 @@ export const FIT_COLOR = {
   unconvincing: "#F0526B",
 };
 
-/**
- * Best XI for a formation using role ratings (greedy, strongest slot first).
- * @returns [{ slot, player }]
- */
 const CANON = { LCB: "CB", RCB: "CB", LDM: "CDM", RDM: "CDM", LCM: "CM", RCM: "CM", LAM: "CAM", RAM: "CAM", LS: "ST", RS: "ST" };
 
 /** Does the player list this role among his real positions? */
@@ -167,19 +163,28 @@ export function isNaturalIn(player, role) {
   return list.some((x) => (CANON[x] || x) === want);
 }
 
-export function autoPickXI(players, formation) {
+/**
+ * Best XI for a formation (global greedy over every slot/player pair).
+ * @param opts.score optional (player, slot) => base score; defaults to the
+ *                   player's rating in that role. Natural fits, keepers in
+ *                   goal and fitness are always factored in on top.
+ * @returns [{ slot, player }]
+ */
+export function autoPickXI(players, formation, opts = {}) {
   const slots = getFormationSlots(formation);
-  const pool = (players || []).filter((p) => !p.injured && !p.suspended && !p.loanedOut);
+  const pool = (players || []).filter((p) => p && !p.injured && !p.suspended && !p.loanedOut);
   const out = slots.map((slot) => ({ slot, player: null }));
+  const base = typeof opts.score === "function" ? opts.score : (p, slot) => positionRating(p, slot.role);
   // Global greedy over every (slot, player) pair: natural fits and fitness
   // break ties, so a midfielder isn't dropped into centre-back just because
   // that slot was filled first.
   const pairs = [];
   slots.forEach((slot, i) => {
     for (const p of pool) {
-      let score = positionRating(p, slot.role);
+      let score = base(p, slot);
       if (isNaturalIn(p, slot.role)) score += 1.5;
       if (slot.group === "GK" && p.position !== "GK") score -= 40;
+      if (slot.group !== "GK" && p.position === "GK") score -= 40;
       if (p.fitness != null && p.fitness < 70) score -= (70 - p.fitness) * 0.3;
       pairs.push({ i, p, score });
     }
@@ -192,6 +197,71 @@ export function autoPickXI(players, formation) {
     used.add(p.id);
   }
   return out;
+}
+
+/**
+ * Try every formation and keep the one whose best XI scores highest.
+ * @param opts.formations formations to consider (default: all)
+ * @param opts.score      (player, slot) => score used both to pick and to
+ *                        rate the XI (default: role rating)
+ * @param opts.bonus      (formation) => extra points on the XI average, e.g.
+ *                        tactical familiarity
+ * @returns { formation, xi, score }
+ */
+export function bestFormationXI(players, opts = {}) {
+  const formations = opts.formations?.length ? opts.formations : FORMATION_LIST;
+  const value = typeof opts.score === "function" ? opts.score : (p, slot) => positionRating(p, slot.role);
+  let best = null;
+  for (const f of formations) {
+    const xi = autoPickXI(players, f, { score: opts.score });
+    const avg = xi.reduce((s, e) => s + (e.player ? value(e.player, e.slot) : 0), 0) / 11;
+    const total = avg + (opts.bonus ? opts.bonus(f) || 0 : 0);
+    if (!best || total > best.score + 1e-9) best = { formation: f, xi, score: total };
+  }
+  return best;
+}
+
+/**
+ * A balanced substitutes' bench from the players not in the XI: a back-up
+ * keeper first, then cover for each outfield line, then the best of the rest.
+ * @returns player[] (at most `size`)
+ */
+export function pickBench(players, xiIds, size = 9) {
+  const taken = new Set((xiIds || []).filter(Boolean));
+  const pool = (players || [])
+    .filter((p) => p && !taken.has(p.id) && !p.injured && !p.suspended && !p.loanedOut)
+    .sort((a, b) => (b.overall || 0) - (a.overall || 0));
+  const bench = [];
+  const add = (p) => {
+    if (p && bench.length < size && !bench.includes(p)) bench.push(p);
+  };
+  add(pool.find((p) => p.position === "GK"));
+  for (const g of ["DEF", "MID", "FWD"]) add(pool.find((p) => p.position === g && !bench.includes(p)));
+  // The rest by quality, but outfielders before a third keeper
+  for (const p of pool) if (p.position !== "GK") add(p);
+  for (const p of pool) add(p);
+  return bench;
+}
+
+/** Season form: average match rating, or null before a rated appearance. */
+export function playerForm(player, season) {
+  const st = player?.statistics?.[season];
+  return st?.matchRatingCount ? st.matchRating / st.matchRatingCount : null;
+}
+
+/**
+ * Selection score for a "best XI by form": season match ratings (shrunk
+ * towards an average 6.5 so one good cameo doesn't beat a season of 7.5s),
+ * minus a penalty for playing out of position. Unrated players sit at 6.0;
+ * the role rating only breaks ties.
+ */
+export function formSelectionScore(player, slot, season) {
+  const st = player?.statistics?.[season];
+  const n = st?.matchRatingCount || 0;
+  const form = n ? ((st.matchRating || 0) + 6.5 * 2) / (n + 2) : 6.0;
+  const eff = positionRating(player, slot.role);
+  const misfit = Math.max(0, (player?.overall || 0) - eff);
+  return form * 10 - misfit * 0.6 + eff * 0.05;
 }
 
 /** Team rating of an XI given slot assignments. */

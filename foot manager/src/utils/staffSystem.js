@@ -7,6 +7,7 @@
  * keep reading `rating`. Skill is shown as 1–5 stars derived from rating.
  */
 import { STAFF_ROLES, staffStars, halfStars, getScoutAccuracy, getFacilityLevel } from "./clubSystems";
+import { hash01 } from "./clubScale";
 
 export { staffStars, halfStars, getScoutAccuracy };
 
@@ -200,6 +201,78 @@ export function generateMarket(state, count = 18) {
 // Renewals build on what they're paid now (wages already follow the league's money)
 export const renewTerms = (m) => ({ wage: Math.round(((m.wage || staffWage(m.role, m.rating)) * 1.06) / 100) * 100, contract: 3, fee: Math.round((m.wage || staffWage(m.role, m.rating)) * 2) });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Contract renewals at a chosen pay rise (Staff screen, Club Office and the
+// "contracts ended" mail all use these). The manager picks a rise of 5%, 7.5%
+// or 10% and a length; the member may turn a low offer down depending on how
+// good they are, how happy they are and their character. Answers are fixed per
+// member, season and offer, so asking again with the same terms changes
+// nothing, and a refused rise rules out anything lower that season.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const RENEW_RAISES = [0.05, 0.075, 0.1];
+export const RENEW_YEARS = [1, 2, 3];
+export const raiseLabel = (r) => `+${Math.round((r || 0) * 1000) / 10}%`;
+
+/** Wage, length and signing fee for a renewal at `raise` (0.05 – 0.10) for `years`. */
+export function renewOffer(m, raise = RENEW_RAISES[0], years = 3) {
+  const now = m?.wage || staffWage(m?.role, m?.rating || 60);
+  const r = Math.max(0, Math.min(0.25, Number(raise) || 0));
+  const y = Math.max(1, Math.min(3, Math.round(Number(years) || 1)));
+  return {
+    raise: r,
+    contract: y,
+    current: now,
+    wage: Math.round((now * (1 + r)) / 100) * 100,
+    // Signing fee: a week's wages for a one-year deal up to two for three years
+    fee: Math.round(now * (0.5 + 0.5 * y)),
+  };
+}
+
+/**
+ * Chance (0.05 – 0.97) the member signs. Better staff expect more, settled staff
+ * sign more readily, Loyal ones nearly always, Mercenaries want the big number.
+ * `expired`: the contract has already run out (they're a little harder to keep).
+ */
+export function renewChance(state, m, raise = RENEW_RAISES[0], years = 3, { expired = false } = {}) {
+  if (!m) return 0;
+  const stars = halfStars(m.rating) || 2.5;
+  const merc = m.character === "Mercenary" ? 1.6 : 1;
+  let p = 0.6 + (raise - 0.05) * 7 * merc;
+  p += ((m.morale ?? 65) - 60) / 90;
+  p -= Math.max(0, stars - 2.5) * 0.07;
+  p += { Loyal: 0.15, Steady: 0.05, Ambitious: -0.06, Mercenary: -0.08, "Hot-headed": -0.03 }[m.character] || 0;
+  if (m.promise?.broken) p -= 0.25;
+  if (m.idealContract) p -= 0.04 * Math.abs(years - m.idealContract);
+  const team = state?.teams?.find((t) => t.id === state.playerTeam);
+  if (team?.reputation != null) p += (team.reputation - (45 + stars * 9)) / 160;
+  if (expired) p -= 0.05;
+  return Number.isFinite(p) ? Math.max(0.05, Math.min(0.97, p)) : 0.5;
+}
+
+/** Why this rise can't be offered right now (they already turned down as much), or null. */
+export function renewBlock(state, m, raise) {
+  const t = m?.renewTalks;
+  if (!t || t.season !== state?.currentSeason) return null;
+  if (t.refusedAt != null && raise <= t.refusedAt + 1e-9) return `Turned down ${raiseLabel(t.refusedAt)}`;
+  return null;
+}
+
+/**
+ * The member's answer to an offer: { ok, chance, offer, member } where `member`
+ * is the updated member (new wage/contract when ok, the refusal noted when not).
+ */
+export function renewAnswer(state, m, raise, years, opts = {}) {
+  const offer = renewOffer(m, raise, years);
+  const chance = renewChance(state, m, offer.raise, offer.contract, opts);
+  const roll = hash01(`renew_${m?.id || m?.name}_${state?.currentSeason || 1}_${Math.round(offer.raise * 1000)}_${offer.contract}`);
+  const ok = !renewBlock(state, m, offer.raise) && roll < chance;
+  const member = ok
+    ? { ...m, wage: offer.wage, contract: offer.contract, morale: Math.min(100, (m.morale ?? 65) + 4), renewTalks: undefined }
+    : { ...m, renewTalks: { season: state?.currentSeason || 1, refusedAt: Math.max(offer.raise, m?.renewTalks?.season === state?.currentSeason ? m.renewTalks.refusedAt ?? 0 : 0) } };
+  return { ok, chance, offer, member };
+}
+
 /** Strength bonus for the live engine from the coaching staff. */
 export function getMatchPrepBoost(state) {
   const r = (k) => state.staff?.[k]?.rating || 0;
@@ -281,4 +354,63 @@ export function boostIntake(prevTeam, team, stars) {
       old.has(p.id) ? p : { ...p, potential: Math.min(88, (p.potential || 50) + stars), academyPotential: Math.min(88, (p.academyPotential || p.potential || 50) + stars), proPotential: Math.min(95, (p.proPotential || 60) + stars), youthCoachBoost: stars },
     ),
   };
+}
+
+/** Key of a member inside a "contracts ended" mail (old staff may have no id). */
+export const expiredKey = (m) => String(m?.id ?? m?.name ?? "");
+
+/**
+ * STAFF_EXPIRED_DECISION { mailId, staffId, decision: "release" | "renew", raise, years }
+ * — the manager's answer, from the mail, for one member whose contract ran out.
+ * "release" just lets them go (the contract is over: nothing to pay). "renew"
+ * offers a new deal at a pay rise; if they sign they're back in their chair (if
+ * it is still empty) and the signing fee is paid. A refusal rules out anything
+ * up to that rise; a refusal at the top rise means they're gone.
+ * The decision is kept in the mail's payload (`data.decisions[key]`).
+ */
+export function expiredStaffDecision(s, p = {}, pay) {
+  const mail = (s.mailbox || []).find((x) => x.id === p.mailId);
+  const d = mail?.data;
+  if (!d || d.kind !== "staffExpired") return s;
+  const key = String(p.staffId ?? "");
+  const m = (d.staff || []).find((x) => expiredKey(x) === key);
+  if (!m || d.decisions?.[key]) return s;
+  const patch = (st, member, decision) => ({
+    ...st,
+    mailbox: (st.mailbox || []).map((x) =>
+      x.id !== mail.id
+        ? x
+        : {
+            ...x,
+            read: true,
+            data: {
+              ...x.data,
+              staff: (x.data.staff || []).map((y) => (expiredKey(y) === key ? member : y)),
+              decisions: decision ? { ...(x.data.decisions || {}), [key]: decision } : x.data.decisions || {},
+            },
+          },
+    ),
+  });
+  if (p.decision === "release") return patch(s, m, { status: "released", season: s.currentSeason, week: s.currentWeek });
+  if (p.decision !== "renew") return s;
+  const role = m.role;
+  if (!role || !STAFF_ROLES[role] || s.staff?.[role]) return s; // the chair has been filled since
+  const r = renewAnswer(s, m, p.raise ?? RENEW_RAISES[0], p.years ?? 2, { expired: true });
+  if (!r.ok) {
+    const last = r.offer.raise >= RENEW_RAISES[RENEW_RAISES.length - 1] - 1e-9;
+    return patch(s, r.member, last ? { status: "refused", raise: r.offer.raise, season: s.currentSeason, week: s.currentWeek } : null);
+  }
+  const team = s.teams?.find((t) => t.id === s.playerTeam);
+  if ((team?.budget || 0) < r.offer.fee) return s;
+  const back = { ...r.member, role, hiredSeason: m.hiredSeason ?? s.currentSeason, hiredWeek: m.hiredWeek ?? s.currentWeek };
+  let next = { ...s, staff: { ...(s.staff || {}), [role]: back } };
+  next = patch(next, r.member, { status: "renewed", raise: r.offer.raise, years: r.offer.contract, wage: r.offer.wage, season: s.currentSeason, week: s.currentWeek });
+  return typeof pay === "function" ? pay(next, -r.offer.fee, "staff", `${m.name} re-signed for ${r.offer.contract} year${r.offer.contract > 1 ? "s" : ""} (${raiseLabel(r.offer.raise)} pay)`) : next;
+}
+
+/** Members of a "contracts ended" mail still waiting for an answer. */
+export function expiredUndecided(mail) {
+  const d = mail?.data;
+  if (d?.kind !== "staffExpired") return [];
+  return (d.staff || []).filter((m) => !d.decisions?.[expiredKey(m)]);
 }

@@ -48,6 +48,7 @@ import { getMatchLineup } from "../engine/liveMatchEngine";
 import { getFormationSlots } from "../utils/formations";
 
 import { teamById } from "../utils/teamLookup";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const TABS = ["Main", "Commentary", "Stats"];
 
@@ -1227,81 +1228,198 @@ function MomentumChart({ events, homeId, awayId }) {
   );
 }
 
-// ─── Player Heatmap (deterministic, derived from position & events) ──────────
-// The heatmap is memoised on (player.id, position, events) so re-renders of the
-// parent modal never recompute the grid. Random jitter is seeded from the
-// player id so the same player always shows the same map (no flicker).
-const HEAT_COLS = 12;
-const HEAT_ROWS = 8;
+// ─── Player Heatmap (deterministic, derived from role, minutes & events) ─────
+// The pitch is drawn horizontally (own goal on the left, attacking to the
+// right). A player's map is a kernel-density estimate over "touches": a
+// seeded cloud around the anchor of his role (left back hugs the top flank,
+// a striker lives on the edge of the box, …) sized by the minutes he played,
+// plus the match's own events (shots and goals in the box, tackles and
+// clearances deeper, saves in the six-yard box). Memoised per player/match.
+const HEAT_COLS = 32; // along the length of the pitch
+const HEAT_ROWS = 20; // across its width
 const HEAT_PITCH_H = 180;
 const HEAT_PITCH_W = SCREEN_WIDTH - 52;
 const HEAT_CELL_W = HEAT_PITCH_W / HEAT_COLS;
 const HEAT_CELL_H = HEAT_PITCH_H / HEAT_ROWS;
-const HEAT_RENDER_THRESHOLD = 0.15;
+const HEAT_RENDER_THRESHOLD = 0.07;
 
-const HEAT_POS_CENTERS = {
-  GK: { cx: 6, cy: 1.5, spread: 2 },
-  DEF: { cx: 6, cy: 3, spread: 4 },
-  MID: { cx: 6, cy: 5, spread: 5 },
-  FWD: { cx: 6, cy: 7, spread: 3 },
+// Role anchors: x = 0 own goal line → 1 opponent's goal line, y = 0 top
+// (left flank when attacking right) → 1 bottom. sx/sy = spread.
+const HEAT_ROLES = {
+  GK: { x: 0.06, y: 0.5, sx: 0.035, sy: 0.1 },
+  CB: { x: 0.22, y: 0.5, sx: 0.09, sy: 0.12, central: true },
+  LB: { x: 0.34, y: 0.13, sx: 0.17, sy: 0.07 },
+  RB: { x: 0.34, y: 0.87, sx: 0.17, sy: 0.07 },
+  LWB: { x: 0.44, y: 0.11, sx: 0.2, sy: 0.07 },
+  RWB: { x: 0.44, y: 0.89, sx: 0.2, sy: 0.07 },
+  CDM: { x: 0.38, y: 0.5, sx: 0.12, sy: 0.16, central: true },
+  CM: { x: 0.5, y: 0.5, sx: 0.16, sy: 0.17, central: true },
+  LM: { x: 0.56, y: 0.15, sx: 0.18, sy: 0.08 },
+  RM: { x: 0.56, y: 0.85, sx: 0.18, sy: 0.08 },
+  CAM: { x: 0.64, y: 0.5, sx: 0.13, sy: 0.17, central: true },
+  LW: { x: 0.72, y: 0.16, sx: 0.14, sy: 0.09 },
+  RW: { x: 0.72, y: 0.84, sx: 0.14, sy: 0.09 },
+  CF: { x: 0.74, y: 0.5, sx: 0.12, sy: 0.14, central: true },
+  ST: { x: 0.8, y: 0.5, sx: 0.1, sy: 0.13, central: true },
 };
+const HEAT_GROUP_ROLE = { GK: "GK", DEF: "CB", MID: "CM", FWD: "ST" };
+const HEAT_ROLE_ALIAS = { LCB: "CB", RCB: "CB", SW: "CB", LDM: "CDM", RDM: "CDM", DM: "CDM", LCM: "CM", RCM: "CM", AM: "CAM", LAM: "CAM", RAM: "CAM", LF: "CF", RF: "CF", LS: "ST", RS: "ST" };
 
-// Cheap deterministic hash → [0,1)
-function seededUnit(seed) {
-  let x = Math.sin(seed * 12.9898) * 43758.5453;
-  return x - Math.floor(x);
+function heatRoleOf(player) {
+  const raw = [player.role, player.slotRole, String(player.originalPositions || player.original_positions || "").split(",")[0]]
+    .map((r) => String(r || "").trim().toUpperCase())
+    .find((r) => r && (HEAT_ROLES[r] || HEAT_ROLE_ALIAS[r]));
+  const role = raw ? HEAT_ROLE_ALIAS[raw] || raw : HEAT_GROUP_ROLE[player.position] || "CM";
+  // A listed role from the wrong line (keeper listed as ST…) falls back to the group
+  if (player.position === "GK") return "GK";
+  return role === "GK" ? HEAT_GROUP_ROLE[player.position] || "CM" : role;
 }
 
-function buildHeatCells(player, matchEvents) {
-  const center = HEAT_POS_CENTERS[player.position] || HEAT_POS_CENTERS.MID;
-  const cells = new Array(HEAT_COLS * HEAT_ROWS).fill(0);
-  const idSeed = String(player.id)
-    .split("")
-    .reduce((s, ch) => s + ch.charCodeAt(0), 0);
-
-  for (let r = 0; r < HEAT_ROWS; r++) {
-    for (let c = 0; c < HEAT_COLS; c++) {
-      const dx = c - center.cx;
-      const dy = r - center.cy;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-      const intensity = Math.max(0, 1 - dist / center.spread);
-      const jitter = 0.5 + seededUnit(idSeed + r * HEAT_COLS + c) * 0.5;
-      cells[r * HEAT_COLS + c] = intensity * jitter;
-    }
+/** Small seeded PRNG (mulberry32) so the same player/match always looks the same. */
+function heatRng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const heatHash = (s) => {
+  let h = 2166136261;
+  const str = String(s);
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
   }
+  return h >>> 0;
+};
 
-  (matchEvents || []).forEach((ev) => {
-    if (ev.playerId !== player.id && ev.assistId !== player.id) return;
-    const zone = (ev.minute || 45) < 45 ? 0.3 : 0.7;
-    const baseRow = Math.floor(zone * HEAT_ROWS);
-    for (let dr = -1; dr <= 1; dr++) {
-      for (let dc = -2; dc <= 2; dc++) {
-        const r = Math.max(0, Math.min(HEAT_ROWS - 1, baseRow + dr));
-        const c = Math.max(0, Math.min(HEAT_COLS - 1, center.cx + dc));
-        cells[r * HEAT_COLS + c] = Math.min(1, cells[r * HEAT_COLS + c] + 0.4);
+/** Minutes on the pitch from the stored line-ups / substitution events (null = didn't play). */
+function heatMinutes(player, match, matchEvents) {
+  const id = player.id;
+  const subs = (matchEvents || []).filter((e) => e.type === "substitution");
+  const off = subs.find((e) => e.playerOutId === id);
+  const on = subs.find((e) => e.playerInId === id);
+  const red = (matchEvents || []).find((e) => e.type === "red_card" && e.playerId === id);
+  const lineups = match?.lineups ? Object.values(match.lineups) : [];
+  const started = lineups.length ? lineups.some((l) => (l?.starters || []).includes(id)) : !on;
+  if (!started && !on) return null;
+  const from = started ? 0 : on?.minute || 60;
+  const to = Math.min(off?.minute || 90, red?.minute || 90);
+  return Math.max(4, to - from);
+}
+
+function buildHeatCells(player, matchEvents, match) {
+  const cells = new Array(HEAT_COLS * HEAT_ROWS).fill(0);
+  const minutes = heatMinutes(player, match, matchEvents);
+  if (minutes == null) return { cells, played: false };
+  const roleKey = heatRoleOf(player);
+  const role = HEAT_ROLES[roleKey] || HEAT_ROLES.CM;
+  const r = heatRng(heatHash(`${player.id}|${match?.id ?? ""}`));
+  const gauss = () => {
+    // Box–Muller
+    const u = Math.max(1e-6, r());
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * r());
+  };
+  const clamp01 = (v) => Math.max(0.01, Math.min(0.99, v));
+  // Central players drift to one side (left/right centre-back, box-to-box…)
+  const lane = role.central ? (r() - 0.5) * 0.28 : 0;
+  const ax = role.x + (r() - 0.5) * 0.06;
+  const ay = role.y + lane;
+  const pts = [];
+  const add = (x, y, w = 1) => pts.push([clamp01(x), clamp01(y), w]);
+  const touches = Math.round(18 + 42 * (minutes / 90));
+  for (let i = 0; i < touches; i++) {
+    // Phases of play: mostly in position, sometimes pushed up or pinned back
+    const phase = r();
+    const push = phase < 0.22 ? 0.13 : phase > 0.85 ? -0.1 : 0;
+    add(ax + push + gauss() * role.sx, ay + gauss() * role.sy, 1);
+  }
+  // The match's own events for this player, placed where they happen
+  const mine = (e) => e.playerId === player.id || (e.player && player.name && e.player === player.name && !e.playerId);
+  (matchEvents || []).forEach((e) => {
+    if (e.type === "goal" && e.assistId === player.id) return add(0.8 + gauss() * 0.06, ay * 0.5 + 0.25 + gauss() * 0.12, 2.2);
+    if (!mine(e)) return;
+    switch (e.type) {
+      case "goal":
+      case "shot_on_target":
+      case "shot_off_target":
+      case "blocked_shot":
+        add(0.86 + gauss() * 0.05, 0.5 + (ay - 0.5) * 0.4 + gauss() * 0.1, e.type === "goal" ? 3 : 1.8);
+        break;
+      case "key_pass":
+      case "successful_dribble":
+        add(Math.max(ax, 0.6) + gauss() * 0.08, ay + gauss() * 0.1, 1.6);
+        break;
+      case "tackle_won":
+      case "interception":
+      case "ball_recovery":
+      case "foul":
+        add(ax - 0.06 + gauss() * 0.08, ay + gauss() * 0.1, 1.5);
+        break;
+      case "clearance":
+      case "aerial_duel_won":
+        add(Math.min(ax, 0.25) + gauss() * 0.05, 0.5 + (ay - 0.5) * 0.6 + gauss() * 0.1, 1.5);
+        break;
+      case "save":
+        add(0.04 + Math.abs(gauss()) * 0.03, 0.5 + gauss() * 0.08, 2);
+        break;
+      default:
+        break;
+    }
+  });
+  // Gaussian kernel density over the grid
+  const sigma = 1.55;
+  const k2 = 2 * sigma * sigma;
+  const reach = Math.ceil(sigma * 3);
+  pts.forEach(([x, y, w]) => {
+    const cx = x * HEAT_COLS - 0.5;
+    const cy = y * HEAT_ROWS - 0.5;
+    const c0 = Math.max(0, Math.floor(cx - reach));
+    const c1 = Math.min(HEAT_COLS - 1, Math.ceil(cx + reach));
+    const r0 = Math.max(0, Math.floor(cy - reach));
+    const r1 = Math.min(HEAT_ROWS - 1, Math.ceil(cy + reach));
+    for (let row = r0; row <= r1; row++) {
+      for (let c = c0; c <= c1; c++) {
+        const dx = c - cx;
+        const dy = row - cy;
+        cells[row * HEAT_COLS + c] += w * Math.exp(-(dx * dx + dy * dy) / k2);
       }
     }
   });
-
-  return cells;
+  return { cells, played: true, role: roleKey, minutes };
 }
 
+// Classic heatmap ramp: transparent → green → yellow → orange → red
 function heatColor(intensity) {
   const t = Math.max(0, Math.min(1, intensity));
-  const g = Math.round(210 - t * 180);
-  const b = Math.max(0, Math.round(70 - t * 60));
-  const a = 0.06 + t * 0.84;
-  return `rgba(255,${g},${b},${a.toFixed(3)})`;
+  const stops = [
+    [0, [46, 204, 113]],
+    [0.4, [241, 196, 15]],
+    [0.7, [243, 112, 33]],
+    [1, [231, 29, 54]],
+  ];
+  let i = 0;
+  while (i < stops.length - 2 && t > stops[i + 1][0]) i++;
+  const [t0, c0] = stops[i];
+  const [t1, c1] = stops[i + 1];
+  const f = (t - t0) / Math.max(1e-6, t1 - t0);
+  const ch = (k) => Math.round(c0[k] + (c1[k] - c0[k]) * f);
+  const a = Math.min(0.92, 0.12 + t * 0.85);
+  return `rgba(${ch(0)},${ch(1)},${ch(2)},${a.toFixed(3)})`;
 }
 
-function PlayerHeatmap({ player, teamColor, matchEvents }) {
-  const cells = useMemo(
-    () => (player ? buildHeatCells(player, matchEvents) : []),
-    [player?.id, player?.position, matchEvents],
+function PlayerHeatmap({ player, teamColor, matchEvents, match }) {
+  const heat = useMemo(
+    () => (player ? buildHeatCells(player, matchEvents, match) : { cells: [], played: false }),
+    [player?.id, player?.position, player?.role, matchEvents, match?.id, match?.lineups],
   );
 
   if (!player) return null;
 
+  const cells = heat.cells;
   const maxVal = Math.max(0.01, ...cells);
 
   return (
@@ -1332,6 +1450,7 @@ function PlayerHeatmap({ player, teamColor, matchEvents }) {
           ]}
         >
           {player.name}
+          {heat.played ? ` · ${heat.role} · ${heat.minutes}'` : ""}
         </Text>
       </View>
       <View
@@ -1340,32 +1459,41 @@ function PlayerHeatmap({ player, teamColor, matchEvents }) {
           { backgroundColor: "#0F3D24", height: HEAT_PITCH_H },
         ]}
       >
+        {/* Density (drawn first, pitch lines on top) — slightly oversized
+            cells overlap so the gradient reads as one smooth surface */}
+        <Svg width={HEAT_PITCH_W} height={HEAT_PITCH_H} style={{ position: "absolute", left: 0, top: 0 }}>
+          {cells.map((val, idx) => {
+            const normalized = val / maxVal;
+            if (normalized <= HEAT_RENDER_THRESHOLD) return null;
+            const row = Math.floor(idx / HEAT_COLS);
+            const col = idx % HEAT_COLS;
+            return (
+              <Rect
+                key={idx}
+                x={col * HEAT_CELL_W - 0.5}
+                y={row * HEAT_CELL_H - 0.5}
+                width={HEAT_CELL_W + 1}
+                height={HEAT_CELL_H + 1}
+                fill={heatColor(normalized)}
+              />
+            );
+          })}
+        </Svg>
         {/* Pitch markings */}
         <View style={styles.heatmapPitchOutline} />
         <View style={styles.heatmapPitchMidline} />
         <View style={styles.heatmapPitchCenterCircle} />
         <View style={styles.heatmapPitchLeftBox} />
         <View style={styles.heatmapPitchRightBox} />
-        {/* Heatmap cells using absolute positioning to avoid flex-wrap artifacts */}
-        {cells.map((val, idx) => {
-          const normalized = val / maxVal;
-          if (normalized <= HEAT_RENDER_THRESHOLD) return null;
-          const row = Math.floor(idx / HEAT_COLS);
-          const col = idx % HEAT_COLS;
-          return (
-            <View
-              key={idx}
-              style={{
-                position: "absolute",
-                left: col * HEAT_CELL_W,
-                top: row * HEAT_CELL_H,
-                width: HEAT_CELL_W,
-                height: HEAT_CELL_H,
-                backgroundColor: heatColor(normalized),
-              }}
-            />
-          );
-        })}
+        {!heat.played && (
+          <View style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, alignItems: "center", justifyContent: "center" }}>
+            <Text style={{ color: "#FFFFFF", fontSize: 12, fontWeight: "800", opacity: 0.85 }}>Did not play</Text>
+          </View>
+        )}
+      </View>
+      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 16, marginTop: -6, marginBottom: 12 }}>
+        <Text style={{ fontSize: 10, fontWeight: "700", color: theme.colors.textTertiary }}>Own goal</Text>
+        <Text style={{ fontSize: 10, fontWeight: "800", color: theme.colors.textSecondary }}>Attacking direction →</Text>
       </View>
     </View>
   );
@@ -1712,6 +1840,7 @@ function PlayerDetailModal({
               player={player}
               teamColor={color}
               matchEvents={matchEvents || []}
+              match={match}
             />
 
             {/* Stat rows */}
@@ -2505,6 +2634,15 @@ function StatsSection({ stats, homeTeam, awayTeam, homeColor, awayColor }) {
           {renderStatRow("Passes", stats.passes[0], stats.passes[1])}
           {renderStatRow("Tackles", stats.tackles[0], stats.tackles[1])}
           {renderStatRow("Saves", stats.saves[0], stats.saves[1])}
+          {[
+            ["Interceptions", "interceptions"],
+            ["Clearances", "clearances"],
+            ["Offsides", "offsides"],
+          ].map(([label, k]) =>
+            Array.isArray(stats[k]) && stats[k][0] + stats[k][1] > 0 ? (
+              <React.Fragment key={k}>{renderStatRow(label, stats[k][0], stats[k][1])}</React.Fragment>
+            ) : null,
+          )}
         </View>
       </View>
     </View>
@@ -3030,6 +3168,9 @@ const MatchDetailScreen = ({ route, navigation }) => {
 
   const scrollY = useRef(new Animated.Value(0)).current;
   const [headerH, setHeaderH] = useState(200);
+  // Safe-area aware top spacing (notch / status bar), never tighter than 24pt
+  const insets = useSafeAreaInsets();
+  const topInset = Math.max(24, insets.top || 0);
 
   const match = state.matches.find((m) => m.id === matchId);
 
@@ -5053,103 +5194,104 @@ const MatchDetailScreen = ({ route, navigation }) => {
   });
   const stickyMiniHeight = scrollY.interpolate({
     inputRange: [threshold, threshold + 40],
-    outputRange: [0, 100],
+    outputRange: [0, 100 + Math.max(0, topInset - 30)],
     extrapolate: "clamp",
   });
 
   const matchStats = useMemo(() => {
-    // Use persisted stats if available AND match is finished
-    if (match?.matchStats && !displayIsLive) {
-      // Live-engine matches store a leaner stats object; make sure every
-      // field the stats widgets read is a [home, away] pair.
-      const KEYS = [
-        "possession", "shots", "shotsOnTarget", "corners", "fouls", "yellowCards",
-        "redCards", "passes", "tackles", "saves", "offsides", "interceptions",
-        "clearances", "aerialDuelsWon", "ballRecoveries", "dribbles", "keyPasses", "blocks",
-      ];
-      const out = { ...match.matchStats };
-      KEYS.forEach((k) => {
-        const v = out[k];
-        if (!Array.isArray(v) || v.length < 2) out[k] = k === "possession" ? [50, 50] : [0, 0];
-        else out[k] = [Number(v[0]) || 0, Number(v[1]) || 0];
-      });
-      return out;
-    }
-    // Compute from events (live sim or pre-existing saves without matchStats)
-    const base = {
-      possession: [50, 50],
-      shots: [0, 0],
-      shotsOnTarget: [0, 0],
-      corners: [0, 0],
-      fouls: [0, 0],
-      yellowCards: [0, 0],
-      redCards: [0, 0],
-      passes: [0, 0],
-      tackles: [0, 0],
-      saves: [0, 0],
-    };
+    // Team stats always start from THIS match's own events (every match keeps
+    // its event list, CPU games included, plus the engine's "stats"/"corners"
+    // summaries), so a CPU-simulated game shows its real numbers rather than
+    // zeros. Stats the match persisted itself (live engine, AI pass/tackle
+    // totals) take precedence key by key.
+    const KEYS = [
+      "possession", "shots", "shotsOnTarget", "corners", "fouls", "yellowCards",
+      "redCards", "passes", "tackles", "saves", "offsides", "interceptions",
+      "clearances", "aerialDuelsWon", "ballRecoveries", "dribbles", "keyPasses", "blocks",
+    ];
+    const base = Object.fromEntries(KEYS.map((k) => [k, k === "possession" ? [50, 50] : [0, 0]]));
+    const isHome = (ev) =>
+      String(ev.team ?? ev.teamId) === String(match.homeTeam) || String(ev.teamId) === String(match.homeTeam);
     let homePoss = 0;
     let awayPoss = 0;
+    let summary = null;
+    let corners = null;
     // Only count events that represent actual ball activity for possession
     const POSSESSION_EVENT_TYPES = new Set([
-      "goal",
-      "shot_on_target",
-      "shot_off_target",
-      "blocked_shot",
-      "save",
-      "key_pass",
-      "successful_dribble",
-      "tackle_won",
-      "clearance",
-      "aerial_duel_won",
-      "ball_recovery",
-      "interception",
-      "corner",
-      "free_kick",
-      "throw_in",
-      "foul",
-      "foul_won",
+      "goal", "shot_on_target", "shot_off_target", "blocked_shot", "save", "key_pass",
+      "successful_dribble", "tackle_won", "clearance", "aerial_duel_won", "ball_recovery",
+      "interception", "corner", "free_kick", "throw_in", "foul", "foul_won",
     ]);
+    const COUNT = {
+      shot_off_target: ["shots"],
+      blocked_shot: ["shots", "blocks"],
+      yellow_card: ["yellowCards"],
+      red_card: ["redCards"],
+      corner: ["corners"],
+      foul: ["fouls"],
+      tackle_won: ["tackles"],
+      offside: ["offsides"],
+      interception: ["interceptions"],
+      clearance: ["clearances"],
+      aerial_duel_won: ["aerialDuelsWon"],
+      ball_recovery: ["ballRecoveries"],
+      successful_dribble: ["dribbles"],
+      key_pass: ["keyPasses"],
+    };
     sortedEvents.forEach((ev) => {
+      if (ev.type === "stats") return void (summary = ev);
+      if (ev.type === "corners") return void (corners = ev);
       // Skip meta-events (match_rating, etc.)
       if (ev.type === "match_rating" || ev.type === "substitution") return;
-      const idx =
-        ev.team === match.homeTeam || ev.teamId === match.homeTeam ? 0 : 1;
-      if (ev.type === "goal") {
+      const idx = isHome(ev) ? 0 : 1;
+      if (ev.type === "goal" || ev.type === "shot_on_target") {
+        if (ev.type === "goal" && ev.ownGoal) return;
         base.shotsOnTarget[idx]++;
         base.shots[idx]++;
       }
-      if (ev.type === "shot_on_target") {
-        base.shotsOnTarget[idx]++;
-        base.shots[idx]++;
-      }
-      if (ev.type === "shot_off_target") base.shots[idx]++;
-      if (ev.type === "blocked_shot") base.shots[idx]++;
+      // A save is made by the keeper of the team the event belongs to
       if (ev.type === "save") base.saves[idx]++;
-      if (ev.type === "yellow_card") base.yellowCards[idx]++;
-      if (ev.type === "red_card") base.redCards[idx]++;
-      if (ev.type === "corner") base.corners[idx]++;
-      if (ev.type === "foul") base.fouls[idx]++;
-      if (ev.type === "tackle_won") base.tackles[idx]++;
-      // Count possession-worthy events per team
+      (COUNT[ev.type] || []).forEach((k) => base[k][idx]++);
       if (POSSESSION_EVENT_TYPES.has(ev.type)) {
         if (idx === 0) homePoss++;
         else awayPoss++;
       }
     });
     const totalPoss = homePoss + awayPoss;
-    if (totalPoss > 0) {
-      base.possession = [
-        Math.round((homePoss / totalPoss) * 100),
-        100 - Math.round((homePoss / totalPoss) * 100),
+    if (summary && Number.isFinite(summary.homePossession)) {
+      base.possession = [summary.homePossession, 100 - summary.homePossession];
+    } else if (totalPoss > 0) {
+      base.possession = [Math.round((homePoss / totalPoss) * 100), 100 - Math.round((homePoss / totalPoss) * 100)];
+    }
+    if (summary) {
+      // The engine's own shot totals include chances that never became events
+      base.shots = [Math.max(base.shots[0], summary.homeShots || 0), Math.max(base.shots[1], summary.awayShots || 0)];
+      base.shotsOnTarget = [Math.max(base.shotsOnTarget[0], summary.homeShotsOnTarget || 0), Math.max(base.shotsOnTarget[1], summary.awayShotsOnTarget || 0)];
+      if (!base.fouls[0] && !base.fouls[1]) base.fouls = [summary.homeFouls || 0, summary.awayFouls || 0];
+    }
+    if (corners && !base.corners[0] && !base.corners[1]) base.corners = [corners.homeCorners || 0, corners.awayCorners || 0];
+    // Keepers can't make more saves than the shots on target they faced (minus goals)
+    if (!displayIsLive && match.played) {
+      base.saves = [
+        Math.max(base.saves[0], Math.max(0, base.shotsOnTarget[1] - (displayAwayScore || 0))),
+        Math.max(base.saves[1], Math.max(0, base.shotsOnTarget[0] - (displayHomeScore || 0))),
       ];
     }
+    if (match?.matchStats && !displayIsLive) {
+      // Live-engine matches store a fuller stats object; use any real pair it has
+      KEYS.forEach((k) => {
+        const v = match.matchStats[k];
+        if (!Array.isArray(v) || v.length < 2) return;
+        const pair = [Number(v[0]) || 0, Number(v[1]) || 0];
+        if (k === "possession" ? pair[0] + pair[1] > 0 : match.liveSimulated || pair[0] || pair[1]) base[k] = pair;
+      });
+    }
     return base;
-  }, [sortedEvents, match?.matchStats, match.homeTeam, displayIsLive]);
+  }, [sortedEvents, match?.matchStats, match.homeTeam, match.liveSimulated, match.played, displayIsLive, displayHomeScore, displayAwayScore]);
 
   const renderHeader = () => (
     <View
-      style={[styles.header, { backgroundColor: theme.colors.secondary }]}
+      style={[styles.header, { backgroundColor: theme.colors.secondary, paddingTop: topInset + (navigation.canGoBack() ? 58 : 26) }]}
       onLayout={(e) => setHeaderH(e.nativeEvent.layout.height)}
     >
       <HeaderGradient
@@ -5165,7 +5307,7 @@ const MatchDetailScreen = ({ route, navigation }) => {
           style={{
             position: "absolute",
             left: 14,
-            top: 50,
+            top: topInset + 10,
             width: 38,
             height: 38,
             borderRadius: 19,
@@ -5633,7 +5775,7 @@ const MatchDetailScreen = ({ route, navigation }) => {
                 flexDirection: "row",
                 alignItems: "center",
                 justifyContent: "space-between",
-                transform: [{ translateY: 15 }],
+                transform: [{ translateY: 15 + Math.max(0, topInset - 30) / 2 }],
               }}
             >
               <View style={[styles.miniSide, { justifyContent: "flex-start" }]}>

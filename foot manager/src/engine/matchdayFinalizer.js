@@ -20,7 +20,8 @@ import {
   generateTOTW,
 } from "../utils/matchSimulation";
 import { updatePlayerBadges } from "../utils/badgeSystem";
-import { buildMatchReport } from "../utils/mailReport";
+import { buildMatchReport, totwData, playerSnap } from "../utils/mailReport";
+import { applyFixtureFitness } from "../utils/matchFitness";
 
 const INJURY_TYPES = [
   "Hamstring strain",
@@ -154,6 +155,8 @@ export function finalizeMatchday(state, result, helpers) {
             subject: `Injury: ${p.name}`,
             body: `${p.name} suffered a ${i.type.toLowerCase()} (${i.severity}). The medical team expects him to miss ${i.gamesOut} match${i.gamesOut > 1 ? "es" : ""}.`,
             type: "injury",
+            playerId: p.id,
+            data: { kind: "injury", playerId: p.id, player: playerSnap(p), injuryType: i.type, severity: i.severity, gamesOut: i.gamesOut, minute: i.minute ?? null },
           });
       });
   }
@@ -202,6 +205,7 @@ export function finalizeMatchday(state, result, helpers) {
         subject: `Team of the Week — Week ${match.week}`,
         body: `${mine.map((e) => e.playerName).join(", ")} ${mine.length > 1 ? "have" : "has"} been named in the Team of the Week.`,
         type: "totw",
+        data: totwData(totw, matches, s),
       });
   }
 
@@ -216,6 +220,8 @@ export function finalizeMatchday(state, result, helpers) {
         subject: `Badge earned: ${e.playerName}`,
         body: `${e.playerName} has earned the ${e.level[0].toUpperCase()}${e.level.slice(1)} ${e.badgeName} badge (+${e.boost} ${e.statBoost}).`,
         type: "totw",
+        playerId: e.playerId,
+        data: { kind: "badge", playerId: e.playerId, name: e.playerName, badgeName: e.badgeName, level: e.level, boost: e.boost, statBoost: e.statBoost },
       }),
     );
 
@@ -302,8 +308,10 @@ export function applyBadges(s, playedMatches) {
           ...t,
           players: t.players.map((p) => {
             const clone = { ...p };
+            let gained = 0;
             try {
-              updatePlayerBadges(clone).forEach((nb) =>
+              updatePlayerBadges(clone).forEach((nb) => {
+                gained++;
                 earned.push({
                   teamId: t.id,
                   playerId: p.id,
@@ -312,12 +320,13 @@ export function applyBadges(s, playedMatches) {
                   badgeName: nb.badge.name,
                   statBoost: nb.badge.statBoost,
                   boost: LEVEL_BOOST[nb.level] || 1,
-                }),
-              );
+                });
+              });
             } catch {
               // badge errors must never block a matchday
             }
-            return clone;
+            // Unchanged players keep their object (cheaper re-renders and saves)
+            return gained || !p.badges ? clone : p;
           }),
         }
       : t,
@@ -325,41 +334,11 @@ export function applyBadges(s, playedMatches) {
   return { state: { ...s, teams }, earned };
 }
 
-function applyMatchFitness(s, newlyPlayed, helpers) {
-  const { gameReducer, gameActions } = helpers;
-  const staminaBatch = [];
-  newlyPlayed.forEach((m) => {
-    [m.homeTeam, m.awayTeam].forEach((teamId) => {
-      const team = s.teams.find((t) => t.id === teamId);
-      if (!team) return;
-      const played = new Set();
-      const lu = m.lineups?.[teamId];
-      if (lu) {
-        lu.starters.forEach((id) => played.add(id));
-        (lu.subs || []).forEach((sb) => played.add(sb.playerId));
-      } else {
-        team.players
-          .filter((p) => !p.injured && !p.suspended)
-          .sort((a, b) => b.overall - a.overall)
-          .slice(0, 11)
-          .forEach((p) => played.add(p.id));
-      }
-      const updates = {};
-      team.players.forEach((p) => {
-        const start = p.fitness ?? 100;
-        if (played.has(p.id)) {
-          const end = m.playerEnergy?.[p.id];
-          updates[p.id] =
-            end != null ? Math.round(start - (start - end) * 0.5) : Math.max(55, start - 14);
-        } else {
-          updates[p.id] = Math.min(100, start + 18);
-        }
-      });
-      staminaBatch.push({ teamId, updates });
-    });
-  });
-  s = gameReducer(s, { type: gameActions.BATCH_UPDATE_STAMINA, payload: staminaBatch });
-  return s;
+// Fitness: the full drain each player took is persisted (scaled by minutes
+// played), unused players get nothing for free, and a club with another
+// fixture later this week recovers only the midweek turnaround (matchFitness.js).
+function applyMatchFitness(s, newlyPlayed) {
+  return applyFixtureFitness(s, newlyPlayed);
 }
 
 function applyDiscipline(s, newlyPlayed, playerTeam, helpers) {
@@ -402,6 +381,8 @@ function applyDiscipline(s, newlyPlayed, playerTeam, helpers) {
             subject: `Suspension: ${p.name}`,
             body: `${p.name} was sent off and will miss the next 2 matches.`,
             type: "suspension",
+            playerId: p.id,
+            data: { kind: "suspension", playerId: p.id, player: playerSnap(p), games: 2, reason: "Red card" },
           });
       });
   }

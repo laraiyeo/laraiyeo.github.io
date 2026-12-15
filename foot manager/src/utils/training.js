@@ -6,6 +6,8 @@
  * facility and staff upgrades have a visible effect on the squad.
  */
 
+import { recoverPlayer, recoveryOptions, injuryRiskMult } from "./fitness";
+
 export const TRAINING_FOCUS = {
   balanced: { name: "Balanced", icon: "options", color: "#4DA3FF", attrs: ["pace", "shooting", "passing", "defending", "dribbling", "physical"], desc: "All-round development" },
   attacking: { name: "Attacking", icon: "flash", color: "#FF5C7A", attrs: ["shooting", "dribbling", "pace"], desc: "Finishing, movement and flair" },
@@ -16,10 +18,12 @@ export const TRAINING_FOCUS = {
   recovery: { name: "Recovery", icon: "bed", color: "#00C7BE", attrs: [], desc: "Maximum fitness recovery" },
 };
 
+// `recovery` is kept for old callers; the real recovery model lives in
+// fitness.js (TRAINING_FITNESS: recovery speed, weekly load, fatigue fade).
 export const TRAINING_INTENSITY = {
-  light: { name: "Light", growth: 0.6, recovery: 30, injury: 0.4, color: "#00C7BE" },
-  normal: { name: "Normal", growth: 1, recovery: 22, injury: 1, color: "#4DA3FF" },
-  hard: { name: "Hard", growth: 1.45, recovery: 13, injury: 2.4, color: "#FF5C7A" },
+  light: { name: "Light", growth: 0.6, recovery: 30, injury: 0.4, color: "#00C7BE", note: "Fast recovery, sheds fatigue — slow development" },
+  normal: { name: "Normal", growth: 1, recovery: 22, injury: 1, color: "#4DA3FF", note: "Steady recovery and development" },
+  hard: { name: "Hard", growth: 1.45, recovery: 13, injury: 2.4, color: "#FF5C7A", note: "Faster growth, but legs recover ~25% slower and fatigue builds" },
 };
 
 export const defaultTraining = () => ({ focus: "balanced", intensity: "normal" });
@@ -44,25 +48,26 @@ export function getTrainingMatchBoost(training) {
  * Apply one week of training.
  * @returns { teams, report }  report summarises growth for the inbox.
  */
-export function applyWeeklyTraining(teams, { playerTeamId, training, facilityLevel = 1, coachRating = 0, fitnessCoachRating = 0, medicalLevel = 1, rng = Math.random }) {
+export function applyWeeklyTraining(teams, { playerTeamId, training, facilityLevel = 1, coachRating = 0, fitnessCoachRating = 0, medicalLevel = 1, restDays = null, rng = Math.random }) {
   const t = training || defaultTraining();
   const focus = TRAINING_FOCUS[t.focus] || TRAINING_FOCUS.balanced;
   const inten = TRAINING_INTENSITY[t.intensity] || TRAINING_INTENSITY.normal;
   const facilityMult = 1 + (facilityLevel - 1) * 0.07;
   const coachMult = 1 + coachRating / 220;
   const report = { improved: [], injured: [] };
+  // Recovery is time-based (fitness.js): the days left in this week after the
+  // club's fixtures — 7 after one game, 4 after a midweek tie, 3 after three.
+  const userRecovery = recoveryOptions({ intensity: t.intensity, focus: t.focus, fitnessCoachRating, medicalLevel });
+  const aiRecovery = recoveryOptions();
 
   const nextTeams = teams.map((team) => {
     const isUser = team.id === playerTeamId;
+    const days = restDays?.[team.id] ?? 7;
+    const ro = isUser ? userRecovery : aiRecovery;
     return {
       ...team,
       players: team.players.map((p) => {
-        // Recovery — everyone, every week
-        let recovery = 22;
-        if (isUser) {
-          recovery = inten.recovery + fitnessCoachRating * 0.06 + (t.focus === "recovery" ? 12 : 0);
-        }
-        let next = { ...p, fitness: clamp(Math.round((p.fitness ?? 100) + recovery), 0, 100) };
+        let next = { ...recoverPlayer(p, days, ro) };
         if (!isUser) return next;
 
         delete next.trainingDelta;
@@ -92,7 +97,8 @@ export function applyWeeklyTraining(teams, { playerTeamId, training, facilityLev
         }
 
         // Training-ground knocks
-        const injuryChance = 0.0035 * inten.injury * (1 - (medicalLevel - 1) * 0.05);
+        // Training-ground knocks: tired, jaded bodies break down more often
+        const injuryChance = 0.0035 * inten.injury * (1 - (medicalLevel - 1) * 0.05) * injuryRiskMult(next.fitness, next.fatigue);
         if (rng() < injuryChance) {
           next.injured = 1 + Math.floor(rng() * 2);
           next.injuryType = "Training knock";

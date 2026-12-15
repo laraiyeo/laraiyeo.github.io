@@ -21,6 +21,7 @@ import {
   sponsorSummary,
   brandShort,
   migrateSponsor,
+  traitWeekly,
 } from "../utils/sponsors";
 
 const C = theme.colors;
@@ -60,6 +61,32 @@ function BrandChip({ name, color, size = 38 }) {
   return (
     <View style={[styles.brand, { width: size, height: size, borderRadius: size * 0.28, backgroundColor: color || C.sky }]}>
       <Text style={[styles.brandText, { fontSize: size * 0.3, color: isLight(color) ? "#1A1206" : "#FFFFFF" }]}>{brandShort(name || "?") || "?"}</Text>
+    </View>
+  );
+}
+
+const SEG_WORD = { ultras: "the ultras", core: "core fans", families: "families", casuals: "casual fans", corporate: "corporate guests" };
+
+/** Fan trait of a firm (local favourite, betting firm…): what it does to the
+ *  fans every week while it's signed, scaled by how visible the space is. */
+function TraitNote({ d, signed }) {
+  const w = safe(() => traitWeekly(d), null);
+  if (!w) return null;
+  const good = w.trait.tone > 0;
+  const color = good ? C.success : C.error;
+  const groups = Object.keys(w.trait.segs).slice(0, 3).map((k) => SEG_WORD[k] || k).join(", ");
+  return (
+    <View style={[styles.trait, { backgroundColor: theme.alpha(color, 0.08), borderColor: theme.alpha(color, 0.35) }]} testID={`sponsors-trait-${d.id || d.slot}`}>
+      <Ionicons name={w.trait.icon || (good ? "heart" : "warning")} size={14} color={color} />
+      <View style={{ flex: 1, marginLeft: 8 }}>
+        <Text style={[styles.traitTitle, { color }]}>
+          {w.trait.label} · fan mood {good ? "up" : "down"} {signed ? "every week" : "while signed"} ({good ? "+" : "−"}
+          {Math.abs(w.perWeek).toFixed(2)}/wk)
+        </Text>
+        <Text style={styles.tiny}>
+          {w.trait.desc} Mostly felt by {groups}.
+        </Text>
+      </View>
     </View>
   );
 }
@@ -106,7 +133,10 @@ export default function SponsorsScreen({ navigation }) {
   const sign = (o, slot) =>
     Alert.alert(
       `Sign ${o.name}?`,
-      `${slot?.name || "Space"}: ${o.structure === "upfront" ? `${formatMoney(o.upfrontTotal)} up front` : `${formatMoney(o.amount)}${cadence(o.pay)}`} for ${plural(o.seasons || 1, "season")}${o.signingBonus ? `, plus a ${formatMoney(o.signingBonus)} signing bonus` : ""}.\n\nThe other firms bidding for this space will walk away.`,
+      `${slot?.name || "Space"}: ${o.structure === "upfront" ? `${formatMoney(o.upfrontTotal)} up front` : `${formatMoney(o.amount)}${cadence(o.pay)}`} for ${plural(o.seasons || 1, "season")}${o.signingBonus ? `, plus a ${formatMoney(o.signingBonus)} signing bonus` : ""}.${(() => {
+        const w = safe(() => traitWeekly(o), null);
+        return w ? `\n\n${w.trait.label}: fan mood ${w.trait.tone > 0 ? "rises" : "falls"} a little every week while they're on the club.` : "";
+      })()}\n\nThe other firms bidding for this space will walk away.`,
       [
         { text: "Cancel", style: "cancel" },
         { text: "Sign", onPress: () => dispatch({ type: "SIGN_SPONSOR_OFFER", payload: { offerId: o.id } }) },
@@ -295,6 +325,7 @@ function DealCard({ slot, d, onEnd }) {
         {d.autoSigned ? <Pill icon="person-outline" label="Signed by the commercial manager" color={C.violet} /> : null}
       </View>
       {pers ? <Text style={[styles.tiny, { marginTop: 6 }]}>{pers.desc}</Text> : null}
+      <TraitNote d={d} signed />
       <TouchableOpacity style={styles.endBtn} onPress={onEnd} testID={`sponsors-end-${slot.id}`}>
         <Ionicons name="close-circle-outline" size={14} color={C.error} />
         <Text style={styles.endText}>End deal · costs {formatMoney(penaltyFor(d))}</Text>
@@ -367,6 +398,8 @@ function EmptySlot({ slot, offers, now, every, open, onToggle, onSign }) {
                   <Stat label="Signing bonus" value={o.signingBonus ? formatMoney(o.signingBonus) : "None"} color={o.signingBonus ? C.success : C.textTertiary} />
                 </View>
 
+                <TraitNote d={o} />
+
                 <TouchableOpacity style={styles.signBtn} onPress={() => onSign(o)} testID={`sponsors-sign-${o.id}`} activeOpacity={0.85}>
                   <Ionicons name="create-outline" size={14} color="#1A1206" />
                   <Text style={styles.signText}>Sign {o.name}</Text>
@@ -437,6 +470,8 @@ const styles = StyleSheet.create({
   pillRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 10 },
   pill: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingVertical: 3, borderRadius: theme.borderRadius.pill, borderWidth: StyleSheet.hairlineWidth },
   pillText: { fontSize: 10.5, fontWeight: "700" },
+  trait: { flexDirection: "row", alignItems: "flex-start", marginTop: 10, padding: 8, borderRadius: theme.borderRadius.sm, borderWidth: StyleSheet.hairlineWidth },
+  traitTitle: { fontSize: 11.5, fontWeight: "800" },
   endBtn: { flexDirection: "row", alignItems: "center", alignSelf: "flex-start", gap: 5, marginTop: 10, paddingVertical: 6, paddingHorizontal: 10, borderRadius: theme.borderRadius.pill, backgroundColor: theme.alpha(C.error, 0.1), borderWidth: StyleSheet.hairlineWidth, borderColor: theme.alpha(C.error, 0.4) },
   endText: { fontSize: 11, fontWeight: "800", color: C.error },
 

@@ -39,6 +39,8 @@ function GeneratedCrest({ name, color, size = 40 }) {
   const emblem = (h >> 10) % 4;
   const id = `cr${h % 100000}`;
   const ini = initialsOf(name);
+  const R = 28;
+  const cy = emblem === 0 ? 58 : emblem === 3 ? 50 : 54;
   return (
     <Svg width={size} height={size} viewBox="0 0 100 100">
       <Defs>
@@ -55,9 +57,11 @@ function GeneratedCrest({ name, color, size = 40 }) {
         {pattern === 4 && <Rect x={0} y={0} width={100} height={30} fill={dark} />}
       </G>
       <Path d={shape} fill="none" stroke={dark} strokeWidth={5} />
-      <Circle cx={50} cy={emblem === 3 ? 46 : 54} r={20} fill={dark} opacity={0.88} />
-      {emblem === 0 && <Polygon points="50,11 53.5,19 62,19 55,24 58,32 50,27 42,32 45,24 38,19 46.5,19" fill="#F4D03F" />}
-      <SvgText x={50} y={emblem === 3 ? 52 : 61} fill="#FFFFFF" fontSize={ini.length >= 3 ? 15 : 19} fontWeight="900" textAnchor="middle">
+      {/* Emblem disc: large enough to read at badge sizes (radius 28 of the 100 box) */}
+      <Circle cx={50} cy={cy} r={R} fill={dark} opacity={0.9} />
+      <Circle cx={50} cy={cy} r={R - 3.5} fill="none" stroke={light} strokeWidth={1.6} opacity={0.55} />
+      {emblem === 0 && <Polygon points="50,10 52.8,16.5 59.5,16.5 54.2,20.6 56.3,27 50,23.2 43.7,27 45.8,20.6 40.5,16.5 47.2,16.5" fill="#F4D03F" />}
+      <SvgText x={50} y={cy + (ini.length >= 3 ? 7.5 : 9)} fill="#FFFFFF" fontSize={ini.length >= 3 ? 21 : 26} fontWeight="900" textAnchor="middle">
         {ini}
       </SvgText>
     </Svg>

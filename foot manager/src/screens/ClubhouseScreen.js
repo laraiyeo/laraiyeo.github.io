@@ -52,6 +52,7 @@ import {
 import { slotsFree } from "../utils/clubReducer";
 import { followerEffects, mediaForecast, initialFollowers } from "../utils/media";
 import { groundEffects, BUILDINGS, FAN_SEGMENT_KEYS } from "../utils/groundBuilder";
+import { clubHonours, honoursBySeason, trophyCount } from "../utils/honours";
 
 const TABS = ["Fans", "Matchday", "Prices", "Events", "Honours"];
 const KIND_ORDER = ["Fundraiser", "Community", "Business", "Football"];
@@ -59,6 +60,7 @@ const KIND_ICON = { Fundraiser: "cash", Community: "heart", Business: "briefcase
 const C = theme.colors;
 const GREEN = "#22C55E";
 const RED = "#F0526B";
+const HONOUR_COLOR = { league: C.gold, playoff: C.gold, promotion: GREEN, cup: C.silver, europe: C.sky };
 const FAN_REACTION = { Delighted: { color: GREEN, icon: "happy" }, Happy: { color: "#4DA3FF", icon: "thumbs-up" }, Grumbling: { color: "#F5B942", icon: "sad" }, Furious: { color: RED, icon: "flame" } };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -340,7 +342,7 @@ export default function ClubhouseScreen({ navigation, route }) {
     <View style={styles.container} testID="clubhouse-screen">
       <Header navigation={navigation} sub={team.name} />
       <View style={styles.tabBarWrap}>
-        <View style={styles.tabBar}>
+        <View style={styles.tabBar} testID="clubhouse-tabbar">
           {TABS.map((t) => (
             <TouchableOpacity key={t} testID={`clubhouse-tab-${t}`} style={[styles.tab, tab === t && styles.tabActive]} onPress={() => setTab(t)}>
               <Text style={[styles.tabText, tab === t && styles.tabTextActive]} numberOfLines={1}>
@@ -848,7 +850,7 @@ function MatchdayTab({ state, initialMatchId, onPrices, navigation }) {
   return (
     <View testID="clubhouse-matchday">
       <Section>Home games this season</Section>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.matchPicker}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.matchPickerWrap} contentContainerStyle={styles.matchPicker}>
         {records.map((r) => {
           const on = r === rec;
           const res = r.result || {};
@@ -953,7 +955,7 @@ function PricesTab({ state, dispatch, width }) {
         {ticketing.mode === "manual" && (
           <Stepper testID="clubhouse-ticket-stepper" value={proj.price} small={tSmall} big={tBig} min={tMin} max={tMax} onChange={(v) => set({ mode: "manual", price: v })} />
         )}
-        <Note icon="pricetag">{`The going rate is ${fmtPrice(auto)}: cheap at ${fmtPrice(cheap)}, dear at ${fmtPrice(dear)}.`}</Note>
+        <Note icon="pricetag">{`The going rate is ${fmtPrice(auto)}: cheap at ${fmtPrice(cheap)}, high at ${fmtPrice(dear)}.`}</Note>
         {ticketing.mode === "manual" && proj.price >= dear && <Note icon="warning" color={RED}>Above {fmtPrice(dear)} the fans get angry every week, and families and casuals stop coming first.</Note>}
         {ticketing.mode === "manual" && proj.price > auto * 1.08 && proj.price < dear && <Note icon="alert-circle" color={C.gold}>Above the going rate the fans' mood slips a little every week.</Note>}
         {ticketing.mode === "manual" && proj.price < auto * 0.92 && <Note icon="happy" color={GREEN}>Cheap tickets lift the mood every week — families most of all.</Note>}
@@ -979,7 +981,7 @@ function PricesTab({ state, dispatch, width }) {
               </View>
             </View>
             <Note icon="analytics">{`Most money before the fans turn furious: ${fmtPrice(sweep.best.price)} — ${fmtNum(sweep.best.crowd)} fans, ${formatMoney(sweep.best.takings)} net, fans ${sweep.best.fanMood.toLowerCase()}.`}</Note>
-            <Note icon="warning" color={C.gold}>Dearer still takes a little more on the day, but furious fans lose mood every week and the crowds shrink.</Note>
+            <Note icon="warning" color={C.gold}>Higher prices take a little more on the day, but furious fans lose mood every week and the crowds shrink.</Note>
             {sweep.best.price !== proj.price && (
               <View style={[styles.chipRow, { marginTop: 8 }]}>
                 <LinkBtn icon="flash" text={`Charge ${fmtPrice(sweep.best.price)}`} onPress={() => set({ mode: "manual", price: sweep.best.price })} testID="clubhouse-ticket-best" />
@@ -1107,7 +1109,7 @@ function EventsTab({ state, team, dispatch, navigation }) {
       </Card>
 
       <Section>Next {CALENDAR_WEEKS} weeks</Section>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.calStrip}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.calStripWrap} contentContainerStyle={styles.calStrip}>
         {weeks.map((w) => {
           const on = w.week === sel.week;
           return (
@@ -1275,28 +1277,27 @@ function HonoursTab({ state, team }) {
     const bySeason = new Map();
     hist.forEach((h) => bySeason.set(h.season, { season: h.season, h }));
     fanSeasons.forEach((f) => bySeason.set(f.season, { ...(bySeason.get(f.season) || { season: f.season }), f }));
+    // Cups, European trophies, titles and play-offs (utils/honours.js)
+    const trophies = clubHonours(state, team).map((h) => ({ ...h, color: HONOUR_COLOR[h.kind] || C.silver }));
+    const perSeason = honoursBySeason(trophies);
+    // A season still in progress gets a card once something has been won in it
+    if (perSeason.has(Number(state.currentSeason)) && !bySeason.has(state.currentSeason)) {
+      bySeason.set(state.currentSeason, { season: state.currentSeason, current: true });
+    }
     const seasons = [...bySeason.values()].filter((s) => s.season != null).sort((a, b) => b.season - a.season);
-
-    const trophies = [];
-    hist.forEach((h) => {
-      if (h.position === 1) trophies.push({ key: `lg${h.season}`, season: h.season, name: `${h.league || "League"} champions`, icon: "trophy", color: C.gold });
-      else if (h.move === "promoted") trophies.push({ key: `pr${h.season}`, season: h.season, name: `Promoted from the ${h.league || "league"}`, icon: "arrow-up-circle", color: GREEN });
-    });
-    (Array.isArray(team?.trophies) ? team.trophies : []).forEach((t, i) => trophies.push({ key: `cup${i}`, season: t.season, name: t.name || "Cup", icon: "trophy", color: C.silver }));
-    trophies.sort((a, b) => (b.season || 0) - (a.season || 0));
 
     const att = (state.fans?.attendance || []).filter((a) => a && a.attendance);
     const record = att.reduce((b, a) => (!b || a.attendance > b.attendance ? a : b), null);
     const thisSeason = att.filter((a) => a.season === state.currentSeason);
     const avgNow = thisSeason.length ? Math.round(thisSeason.reduce((s, a) => s + a.attendance, 0) / thisSeason.length) : 0;
-    return { seasons, trophies, record, avgNow, homeNow: thisSeason.length };
-  }, [state.seasonHistory, state.fans, state.currentSeason, team]);
+    return { seasons, trophies, perSeason, record, avgNow, homeNow: thisSeason.length };
+  }, [state.seasonHistory, state.fans, state.currentSeason, state.cupHistory, state.playoff, state.playerTeam, team]);
 
   return (
     <View testID="clubhouse-honours">
       <LinearGradient colors={theme.gradients.gold} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.hero, { borderWidth: 0 }]}>
         <Text style={[styles.kicker, { color: "rgba(0,0,0,0.55)" }]}>TROPHY CABINET</Text>
-        <Text style={[styles.heroNum, { color: "#1A1206" }]}>{data.trophies.filter((t) => t.icon === "trophy").length}</Text>
+        <Text style={[styles.heroNum, { color: "#1A1206" }]}>{trophyCount(data.trophies)}</Text>
         <Text style={{ fontSize: 11, color: "rgba(0,0,0,0.6)" }}>
           {data.trophies.length ? `${data.trophies.length} honour${data.trophies.length > 1 ? "s" : ""} since you took over` : "Nothing in it yet. Win something."}
         </Text>
@@ -1307,7 +1308,7 @@ function HonoursTab({ state, team }) {
           {data.trophies.map((t, i) => (
             <View key={t.key} style={[styles.ledgerRow, i > 0 && styles.ledgerDivider]}>
               <Ionicons name={t.icon} size={16} color={t.color} />
-              <Text style={styles.ledgerLabel}>{t.name}</Text>
+              <Text style={styles.ledgerLabel}>{t.kind === "cup" || t.kind === "europe" ? `${t.name} winners` : t.name}</Text>
               {t.season != null && <Text style={styles.dim}>Season {t.season}</Text>}
             </View>
           ))}
@@ -1325,16 +1326,18 @@ function HonoursTab({ state, team }) {
 
       <Section>Seasons</Section>
       {data.seasons.length === 0 && <Empty icon="calendar-outline" title="First season in progress">Finished seasons appear here with the final position, crowds and the fans' verdict.</Empty>}
-      {data.seasons.map(({ season, h, f }) => {
+      {data.seasons.map(({ season, h, f, current }) => {
         const ml = f?.mood != null ? moodLabel(f.mood) : null;
         const moveCol = h?.move === "promoted" ? GREEN : h?.move === "relegated" ? RED : null;
+        // Cups won that season (the league title already shows as the trophy icon)
+        const cups = (data.perSeason.get(Number(season)) || []).filter((t) => t.kind !== "league" && t.kind !== "promotion");
         return (
           <Card key={season} testID={`clubhouse-season-${season}`}>
             <View style={styles.rowBetween}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.kicker}>SEASON {season}</Text>
+                <Text style={styles.kicker}>SEASON {season}{current ? " · IN PROGRESS" : ""}</Text>
                 <Text style={styles.cardTitle} numberOfLines={1}>
-                  {h?.position ? `${ordinal(h.position)}${h.league ? ` in the ${h.league}` : ""}` : h?.league || "—"}
+                  {h?.position ? `${ordinal(h.position)}${h.league ? ` in the ${h.league}` : ""}` : h?.league || (current ? state.leagueData?.leagueName || "This season" : "—")}
                 </Text>
               </View>
               {h?.position === 1 && <Ionicons name="trophy" size={20} color={C.gold} />}
@@ -1344,6 +1347,18 @@ function HonoursTab({ state, team }) {
                 </View>
               )}
             </View>
+            {cups.length > 0 && (
+              <View style={styles.cupList} testID={`clubhouse-season-${season}-cups`}>
+                {cups.map((t) => (
+                  <View key={t.key} style={[styles.cupRow, { borderColor: theme.alpha(t.color, 0.35), backgroundColor: theme.alpha(t.color, 0.08) }]}>
+                    <Ionicons name={t.kind === "europe" ? "star" : "trophy"} size={14} color={t.color} />
+                    <Text style={[styles.cupName, { color: t.color }]} numberOfLines={1}>
+                      {t.kind === "playoff" ? t.name : `${t.name} winners`}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            )}
             <View style={[styles.chipRow, { marginTop: 8 }]}>
               {h?.points != null && <MiniTag icon="podium" text={`${h.points} pts`} />}
               {!!h?.competition && <MiniTag icon="star" text={h.competition} color={C.gold} />}
@@ -1369,17 +1384,23 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     paddingTop: 56,
-    paddingBottom: 14,
+    paddingBottom: 2,
     paddingHorizontal: 16,
     backgroundColor: C.secondary,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: C.cardBorder,
   },
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: C.surfaceSecondary },
   headerTitle: { fontSize: 19, fontWeight: "800", color: C.textPrimary, letterSpacing: -0.3 },
   headerSub: { fontSize: 11, color: C.textTertiary, marginTop: 1 },
-  tabBarWrap: { width: "100%", maxWidth: 820, alignSelf: "center" },
-  tabBar: { flexDirection: "row", paddingHorizontal: 16, paddingTop: 12, gap: 6 },
+  // The sticky tab bar: same padding on all four sides, on the header's
+  // background with a bottom rule, so content scrolls under a clear edge.
+  tabBarWrap: {
+    width: "100%",
+    flexShrink: 0,
+    backgroundColor: C.secondary,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: C.cardBorder,
+  },
+  tabBar: { flexDirection: "row", paddingHorizontal: 16, paddingTop: 12, paddingBottom: 12, gap: 6, width: "100%", maxWidth: 820, alignSelf: "center" },
   tab: {
     flex: 1,
     paddingVertical: 8,
@@ -1459,7 +1480,12 @@ const styles = StyleSheet.create({
   miniTagText: { fontSize: 10.5, fontWeight: "700" },
   linkBtn: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: theme.alpha(C.accent, 0.5), backgroundColor: C.accentSoft },
   linkText: { fontSize: 11.5, fontWeight: "800", color: C.accent },
-  matchPicker: { gap: 8, paddingBottom: 4 },
+  // Room between the home-game picker and the report below it
+  matchPickerWrap: { flexGrow: 0, flexShrink: 0, marginBottom: 14 },
+  matchPicker: { gap: 8, paddingVertical: 2 },
+  cupList: { gap: 6, marginTop: 10 },
+  cupRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth },
+  cupName: { flex: 1, fontSize: 12.5, fontWeight: "800" },
   matchChip: { width: 112, padding: 9, borderRadius: 12, backgroundColor: C.cardBackground, borderWidth: 1, borderColor: C.cardBorder },
   matchChipOn: { borderColor: C.accent, backgroundColor: C.accentSoft },
   matchChipName: { fontSize: 12, fontWeight: "800", color: C.textSecondary, marginTop: 2 },
@@ -1479,7 +1505,8 @@ const styles = StyleSheet.create({
   reactText: { fontSize: 13, fontWeight: "900" },
   promoRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8 },
 
-  calStrip: { gap: 8, paddingBottom: 8 },
+  calStrip: { gap: 8, paddingVertical: 2 },
+  calStripWrap: { flexGrow: 0, flexShrink: 0, marginBottom: 10 },
   weekCell: { width: 104, padding: 9, borderRadius: 12, backgroundColor: C.cardBackground, borderWidth: 1, borderColor: C.cardBorder },
   weekCellOn: { borderColor: C.accent, backgroundColor: C.accentSoft },
   weekFixture: { fontSize: 11, color: C.textPrimary, marginTop: 4, fontWeight: "700" },

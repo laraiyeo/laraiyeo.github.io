@@ -19,7 +19,16 @@ import {
   seasonReward,
   careerSeasonPrize,
   marketRefreshInfo,
+  processTransferList,
+  TRANSFER_SLOTS,
+  placeCards,
+  fillFromPile,
+  unassignedCards,
+  canAddCards,
+  combineProblem,
 } from "./utCore";
+import { myPlayerReducer, myPlayerAfterRivals, migrateMyPlayer, guardMyPlayerAction } from "./utCareer";
+import { ladderReducer } from "./utLadder";
 
 export const emptySeason = () => ({ games: 0, pts: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 });
 
@@ -48,10 +57,22 @@ export function migrate(state) {
     next = { ...next, league: makeLeague(next.division, (Date.now() ^ (next.stats?.matches || 0) * 97) >>> 0), season: emptySeason() };
   }
   if (!next.marketRefresh) next = { ...next, marketRefresh: { period: marketRefreshInfo(next).period, count: next.market ? 1 : 0 } };
-  return next;
+  if (!Array.isArray(next.transferList)) next = { ...next, transferList: [] };
+  if (!Array.isArray(next.saleLog)) next = { ...next, saleLog: [] };
+  if (!Array.isArray(next.form)) next = { ...next, form: [] };
+  // Older saves only kept the best pull's name: find the card in the club if it's still there
+  const best = next.stats?.best;
+  if (best && !best.card && best.card !== false) {
+    const match = Object.values(next.cards || {}).find((c) => c && (c.name === best.name || c.realName === best.name) && c.ovr <= (best.ovr || 0));
+    next = { ...next, stats: { ...next.stats, best: { ...best, card: match ? { ...match, level: 0 } : false } } };
+  }
+  return migrateMyPlayer(next);
 }
 
-export function reducer(state, action) {
+export function reducer(state, actionIn) {
+  // My Player can't be sold, listed, trained, merged, combined or used in SBCs
+  const action = guardMyPlayerAction(state, actionIn);
+  if (!action) return state;
   switch (action.type) {
     case "LOAD":
       return migrate(action.payload);
@@ -77,6 +98,9 @@ export function reducer(state, action) {
         marketRefresh: { period: 0, count: 0 },
         unopened: ["premium_gold"],
         stats: { packs: 0, matches: 0, wins: 0, goals: 0, best: null },
+        transferList: [],
+        saleLog: [],
+        form: [],
       };
     }
     case "RESET":
@@ -99,22 +123,70 @@ export function reducer(state, action) {
     case "CLAIM_FREE":
       return { ...state, lastFreePack: todayKey(), unopened: [...state.unopened, FREE_PACK_ID] };
     case "ADD_CARDS": {
-      const cards = { ...state.cards };
-      action.cards.forEach((c) => (cards[c.uid] = c));
-      const best = [...action.cards, state.stats.best].filter(Boolean).sort((a, b) => cardRating(b) - cardRating(a))[0];
-      let next = { ...state, cards, stats: { ...state.stats, packs: state.stats.packs + (action.fromPack ? 1 : 0), best: best ? { name: best.name, ovr: cardRating(best) } : null } };
+      // Club cap (CLUB_LIMIT): whatever doesn't fit waits in the unassigned pile
+      const { cards, unassigned } = placeCards(state, action.cards);
+      // Best pull keeps a snapshot of the whole card so the home tab can show it
+      const prev = state.stats.best;
+      const top = action.cards.filter(Boolean).sort((a, b) => cardRating(b) - cardRating(a))[0];
+      const best = top && (!prev || cardRating(top) > (prev.ovr || 0)) ? { name: top.name, ovr: cardRating(top), card: { ...top }, at: Date.now() } : prev || null;
+      let next = { ...state, cards, unassigned, stats: { ...state.stats, packs: state.stats.packs + (action.fromPack ? 1 : 0), best } };
       if (action.fromPack) next = bumpDaily(next, "packs");
       return next;
     }
     case "SELL": {
+      // Quick sell from the club or from the unassigned pile
       const cards = { ...state.cards };
+      const pile = unassignedCards(state);
+      const gone = new Set();
       let coins = 0;
       (action.uids || []).forEach((u) => {
-        if (!cards[u]) return;
-        coins += action.market ? Math.round(action.prices?.[u] || 0) : quickSellValue(cards[u]);
+        const c = cards[u] || (!gone.has(u) && pile.find((p) => p.uid === u));
+        if (!c) return;
+        // Always the quick-sell value: market sales go through the transfer list (LIST_CARD)
+        coins += quickSellValue(c);
         delete cards[u];
+        gone.add(u);
       });
-      return { ...state, cards, coins: state.coins + coins, squad: cleanSquad(state.squad, cards) };
+      const next = { ...state, cards, coins: state.coins + coins, squad: cleanSquad(state.squad, cards) };
+      if (pile.length || Array.isArray(state.unassigned)) next.unassigned = pile.filter((p) => !gone.has(p.uid));
+      return next;
+    }
+    case "PACK_DONE": {
+      // Pack summary closed: quick sell the marked cards, then move waiting cards in while there's room
+      const sold = reducer(state, { type: "SELL", uids: action.sell || [] });
+      return fillFromPile(sold);
+    }
+    case "CLAIM_UNASSIGNED":
+      // Move waiting cards into the club (the chosen ones, else best first) while there's room
+      return fillFromPile(state, action.uids || null);
+    case "COMBINE": {
+      // 3 club cards (not in the XI/bench) → the new card built by combineResult
+      if (!action.card || combineProblem(state, action.uids)) return state;
+      const cards = { ...state.cards };
+      action.uids.forEach((u) => delete cards[u]);
+      cards[action.card.uid] = action.card;
+      return { ...state, cards, squad: cleanSquad(state.squad, cards), stats: { ...state.stats, combines: (state.stats.combines || 0) + 1 } };
+    }
+    case "LIST_CARD": {
+      // Put a card on the transfer list: it leaves the club (or the unassigned pile) until it sells or expires
+      const pile = unassignedCards(state);
+      const fromPile = !state.cards[action.uid] && pile.find((p) => p.uid === action.uid);
+      const c = state.cards[action.uid] || fromPile;
+      const list = state.transferList || [];
+      if (!c || c.untradeable || list.length >= TRANSFER_SLOTS || !(action.price > 0)) return state;
+      if (state.squad.xi.includes(c.uid) || state.squad.bench.includes(c.uid)) return state;
+      const cards = { ...state.cards };
+      delete cards[c.uid];
+      const next = { ...state, cards, transferList: [...list, { card: c, price: Math.round(action.price), listedAt: state.stats.matches || 0 }] };
+      if (fromPile) next.unassigned = pile.filter((p) => p.uid !== c.uid);
+      return next;
+    }
+    case "UNLIST_CARD": {
+      // Taking a card off the list needs a free club slot
+      const list = state.transferList || [];
+      const l = list.find((x) => x.card?.uid === action.uid);
+      if (!l || !canAddCards(state, 1)) return state;
+      return { ...state, cards: { ...state.cards, [l.card.uid]: l.card }, transferList: list.filter((x) => x !== l) };
     }
     case "SET_SQUAD":
       return { ...state, squad: cleanSquad(action.squad, state.cards) };
@@ -160,7 +232,8 @@ export function reducer(state, action) {
     }
     case "MARKET_BUY": {
       const l = state.market?.listings?.[action.index];
-      if (!l || state.coins < l.price) return state;
+      // Club cap: no buying while the club is full or overflow is still waiting
+      if (!l || state.coins < l.price || !canAddCards(state, 1)) return state;
       const listings = state.market.listings.filter((_, i) => i !== action.index);
       return { ...state, coins: state.coins - l.price, cards: { ...state.cards, [l.card.uid]: l.card }, market: { ...state.market, listings } };
     }
@@ -179,15 +252,56 @@ export function reducer(state, action) {
       s.pts += res === "w" ? 3 : res === "d" ? 1 : 0;
       s.gf += gf;
       s.ga += ga;
+      const prevPos = standings(base.league).find((r) => r.user)?.pos || 0;
       const league = recordLeagueRound(base.league, gf, ga);
       const pos = standings(league).find((r) => r.user)?.pos || 0;
+      const matches = base.stats.matches + 1;
+      // Transfer list: buyers are checked after every match
+      const tl = processTransferList(base.transferList || [], matches);
+      // Unsold cards come back to the club; if it filled up meanwhile they wait in the unassigned pile
+      const back = tl.expired.length ? placeCards(base, tl.expired) : { cards: base.cards, unassigned: base.unassigned };
+      const sales =
+        tl.sold.length || tl.expired.length
+          ? { sold: tl.sold.map((x) => ({ name: x.card.name, ovr: cardRating(x.card), price: x.price, net: x.net })), expired: tl.expired.map((c) => c.name) }
+          : null;
+      const saleLog = sales
+        ? [
+            ...tl.sold.map((x) => ({ kind: "sold", name: x.card.name, ovr: cardRating(x.card), price: x.price, net: x.net, match: matches })),
+            ...tl.expired.map((c) => ({ kind: "expired", name: c.name, ovr: cardRating(c), match: matches })),
+            ...(base.saleLog || []),
+          ].slice(0, 15)
+        : base.saleLog || [];
+      const formEntry = { res, gf, ga, opponent: action.opponent, color: action.opponentColor || null, division: base.division, round: league.round, at: Date.now() };
       let next = {
         ...base,
-        coins: base.coins + reward,
+        cards: back.cards,
+        ...(back.unassigned ? { unassigned: back.unassigned } : null),
+        coins: base.coins + reward + tl.coins,
         season: s,
         league,
-        stats: { ...base.stats, matches: base.stats.matches + 1, wins: base.stats.wins + (res === "w" ? 1 : 0), goals: base.stats.goals + gf },
-        lastResult: { gf, ga, res, opponent: action.opponent, reward, division: base.division, round: league.round, position: pos },
+        transferList: tl.list,
+        saleLog,
+        form: [formEntry, ...(base.form || [])].slice(0, 10),
+        stats: { ...base.stats, matches, wins: base.stats.wins + (res === "w" ? 1 : 0), goals: base.stats.goals + gf },
+        lastResult: {
+          gf,
+          ga,
+          res,
+          opponent: action.opponent,
+          opponentColor: action.opponentColor || null,
+          reward,
+          breakdown: action.breakdown || null,
+          goals: Array.isArray(action.goals) ? action.goals.slice(0, 20) : [],
+          motm: action.motm || null,
+          stats: action.stats || null,
+          division: base.division,
+          round: league.round,
+          position: pos,
+          prevPosition: prevPos,
+          pts: s.pts,
+          sales,
+          at: Date.now(),
+        },
       };
       next = bumpDaily(next, "matches");
       if (res === "w") next = bumpDaily(next, "wins");
@@ -216,7 +330,9 @@ export function reducer(state, action) {
           seasonEnd: { ...summary, table: table.map(({ id, name, color, user, p, w, d, l, gf: f, ga: a, gd, pts, pos: ps }) => ({ id, name, color, user, p, w, d, l, gf: f, ga: a, gd, pts, pos: ps })) },
         };
       }
-      return next;
+      // My Player: appearance + goals/assists, and stars + a trophy for a top-3 finish
+      const finished = league.round >= SEASON_GAMES;
+      return myPlayerAfterRivals(next, { goals: action.goals, appeared: action.appeared, xi: base.squad?.xi, motm: action.motm, seasonFinish: finished ? { position: pos, division: base.division, outcome: seasonOutcome(pos, base.division).outcome } : null });
     }
     case "CAREER_REWARDS_PAID": {
       const ids = new Set(action.ids || []);
@@ -228,6 +344,7 @@ export function reducer(state, action) {
     case "ACK_SEASON":
       return { ...state, seasonEnd: null };
     default:
-      return state;
+      // UT modes (utLadder.js / utCareer.js): LADDER_* and MYPLAYER_* actions
+      return myPlayerReducer(ladderReducer(state, action), action);
   }
 }

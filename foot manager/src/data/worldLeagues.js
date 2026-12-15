@@ -286,4 +286,38 @@ export const ALL_TIERS = WORLD_COUNTRIES.flatMap((c) =>
 );
 export const TIER_BY_KEY = Object.fromEntries(ALL_TIERS.map((t) => [t.key, t]));
 export const countryTiers = (country) => ALL_TIERS.filter((t) => t.country === country);
+// ── Unlicensed names ─────────────────────────────────────────────────────────
+// Saves without the licence code never show a real competition brand: leagues
+// become "<Country> First Division", cups "<Country> National Cup".
+export const COUNTRY_ADJECTIVE = {
+  England: "English", Spain: "Spanish", Germany: "German", France: "French", Italy: "Italian",
+  Netherlands: "Dutch", Portugal: "Portuguese", Belgium: "Belgian", Turkey: "Turkish", Scotland: "Scottish",
+  USA: "American", Brazil: "Brazilian", Argentina: "Argentine", Japan: "Japanese", "Saudi Arabia": "Saudi",
+  "South Korea": "Korean",
+};
+const ORDINAL_WORD = ["First", "Second", "Third", "Fourth", "Fifth"];
+const COUNTRY_CODE = {
+  England: "ENG", Spain: "ESP", Germany: "GER", France: "FRA", Italy: "ITA", Netherlands: "NED", Portugal: "POR", Belgium: "BEL",
+  Turkey: "TUR", Scotland: "SCO", USA: "USA", Brazil: "BRA", Argentina: "ARG", Japan: "JPN", "Saudi Arabia": "KSA", "South Korea": "KOR",
+};
+export const countryAdjective = (country) => COUNTRY_ADJECTIVE[country] || (country ? String(country) : "National");
+
+/** "English First Division" for a tier (object or key). */
+export function fictionalLeagueName(tier) {
+  const t = typeof tier === "string" ? TIER_BY_KEY[tier] : tier;
+  if (!t) return "National League";
+  const level = t.level || 1;
+  return `${countryAdjective(t.country)} ${ORDINAL_WORD[level - 1] || `${level}th`} Division`;
+}
+
+/** "ENG 1" style short label for a tier. */
+export function fictionalLeagueShort(tier) {
+  const t = typeof tier === "string" ? TIER_BY_KEY[tier] : tier;
+  if (!t) return "";
+  return `${COUNTRY_CODE[t.country] || String(t.country || "").slice(0, 3).toUpperCase()} ${t.level || 1}`;
+}
+
+/** "English National Cup" for a country. */
+export const fictionalCupName = (country) => `${countryAdjective(country)} National Cup`;
+
 export const levelLabel = (level) => (level === 1 ? "1st Division" : level === 2 ? "2nd Division" : level === 3 ? "3rd Division" : `${level}th Division`);

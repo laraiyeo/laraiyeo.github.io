@@ -5,18 +5,119 @@
  * time, tap anything (a plot, a stand, a corner) to pick it. The scene is
  * painted once into an SVG and moved with transforms, so panning stays
  * smooth even with a couple of thousand polygons on screen.
+ *
+ * Speed:
+ *   • built scenes and their painted views are cached at module level, keyed
+ *     on the inputs, so going back to a screen (or opening the Ground from
+ *     the Club tab) doesn't rebuild what's already been drawn;
+ *   • the heavy SVG mounts after the screen's transition has finished (a
+ *     light placeholder shows meanwhile) so tabs and pushes register at
+ *     once, and later scene changes render as a deferred (interruptible)
+ *     update;
+ *   • non-interactive previews use a lighter level of detail.
+ *
+ * Rotating swings the camera round: a low-poly proxy of the ground is
+ * repainted at in-between angles for ~0.4s, then the full scene is shown at
+ * the new quarter-turn. A compass in the bottom-left says where the view is
+ * from.
  */
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { View, Animated, PanResponder, TouchableOpacity, StyleSheet, Platform, Text as RNText } from "react-native";
-import Svg, { Polygon, Circle, Defs, RadialGradient, Stop, G, Text as SvgText } from "react-native-svg";
+import React, { useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { View, Animated, PanResponder, TouchableOpacity, StyleSheet, Platform, Text as RNText, ActivityIndicator } from "react-native";
+import { NavigationContext } from "@react-navigation/native";
+import Svg, { Polygon, Path, Circle, Defs, RadialGradient, Stop, G, Text as SvgText } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
-import { buildScene, paint, viewBounds, pickAt, tileOutline, areaOutline, standArea, plotCentre, T, rotatePt, project } from "./scene";
+import { buildScene, buildProxyScene, paint, viewBounds, pickAt, tileOutline, areaOutline, standArea, plotCentre, rotatePt, project, viewDirection, northAngle } from "./scene";
+import { STAND_DEFS } from "../../utils/groundBuilder";
 
 const K = 6;
+const ROTATE_MS = 420;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Module-level caches (shared by every map on every screen)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const ids = new WeakMap();
+let nextId = 1;
+const idOf = (o) => {
+  if (!o || typeof o !== "object") return String(o);
+  let id = ids.get(o);
+  if (!id) {
+    id = nextId++;
+    ids.set(o, id);
+  }
+  return id;
+};
+
+const SCENES = new Map(); // key → { scene, painted: Map, proxy }
+const MAX_SCENES = 8;
+
+/** Key for a set of scene inputs: object identity for stadium/ground, values for the rest. */
+export function sceneKey(inp) {
+  return [
+    idOf(inp.stadium), idOf(inp.ground), inp.teamColor || "", (inp.teamColors || []).join(","), (inp.boardColors || []).join(","),
+    inp.ledBoards ? 1 : 0, inp.pitchCondition ?? "", inp.lux ?? "", inp.crowd || 0, inp.standNames ? JSON.stringify(inp.standNames) : "", inp.onlyStadium ? 1 : 0, inp.lod || 0,
+  ].join("|");
+}
+
+function sceneEntry(inp) {
+  const key = sceneKey(inp);
+  let hit = SCENES.get(key);
+  if (hit) {
+    SCENES.delete(key); // refresh LRU position
+    SCENES.set(key, hit);
+    return hit;
+  }
+  hit = { key, inp, scene: buildScene(inp), painted: new Map(), proxy: null };
+  SCENES.set(key, hit);
+  while (SCENES.size > MAX_SCENES) SCENES.delete(SCENES.keys().next().value);
+  return hit;
+}
+
+function paintedFor(entry, view, night) {
+  const k = `${view.rot}|${night ? 1 : 0}|${view.ox}|${view.oy}`;
+  let p = entry.painted.get(k);
+  if (!p) {
+    p = paint(entry.scene, { ...view, night });
+    entry.painted.set(k, p);
+  }
+  return p;
+}
+
+/** Ground-layer polygons merged into one Path per run of the same fill (all flat, same winding). */
+function groundRuns(list) {
+  const runs = [];
+  let cur = null;
+  list.forEach((p) => {
+    const op = p.opacity ?? 1;
+    if (!cur || cur.fill !== p.fill || cur.op !== op) {
+      cur = { fill: p.fill, op, d: [] };
+      runs.push(cur);
+    }
+    cur.d.push(`M${p.d.replace(/ /g, " L")}Z`);
+  });
+  return runs;
+}
+
+const ELEMENTS = new WeakMap(); // painted → React elements (immutable, safe to share)
+function paintedElements(painted) {
+  let el = ELEMENTS.get(painted);
+  if (el) return el;
+  el = (
+    <G>
+      {groundRuns(painted.ground).map((r, i) => <Path key={`g${i}`} d={r.d.join(" ")} fill={r.fill} fillOpacity={r.op} />)}
+      {painted.solids.map((p, i) => <Polygon key={`s${i}`} points={p.d} fill={p.fill} fillOpacity={p.opacity ?? 1} stroke="rgba(0,0,0,0.14)" strokeWidth={0.4} />)}
+    </G>
+  );
+  ELEMENTS.set(painted, el);
+  return el;
+}
+
+const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 
 function MapInner({
   stadium, ground, teamColor, teamColors, boardColors, ledBoards, pitchCondition, lux, crowd = false, night = false, rot = 0,
   selected, plan = false, onPick, height = 360, width, interactive = true, onlyStadium = false, standNames, initialZoom = 1.5, controls = true, focus, testID, onGesture,
+  lod, compass, defer,
 }) {
   // A known width lets the map draw on the first frame (onLayout can be late or missing inside some parents)
   const [box, setBox] = useState({ w: width || 0, h: height });
@@ -24,26 +125,108 @@ function MapInner({
     if (width && width !== box.w) setBox({ w: width, h: height });
   }, [width, height]);
   const v = useMemo(() => viewBounds(K, onlyStadium), [onlyStadium]);
-  const view = useMemo(() => ({ k: K, ox: v.ox, oy: v.oy, rot }), [v, rot]);
+  const detail = lod ?? (interactive ? 0 : 1);
+  const showCompass = compass ?? (interactive && controls && !onlyStadium);
 
-  const scene = useMemo(
-    () => buildScene({ stadium, ground: onlyStadium ? null : ground, teamColor, teamColors, boardColors, ledBoards, pitchCondition, lux, crowd, standNames, onlyStadium }),
-    [stadium, ground, teamColor, teamColors, boardColors, ledBoards, pitchCondition, lux, crowd, standNames, onlyStadium],
+  // Mount the heavy SVG once the screen is up. Inside a stack screen that's
+  // when the push animation ends (mounting a couple of thousand native views
+  // mid-slide stalls it); elsewhere (tabs, modals) it's a couple of frames
+  // later, so the tab switch itself registers at once.
+  const navigation = useContext(NavigationContext);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let live = true;
+    const undo = [];
+    const go = () => live && setReady(true);
+    const inStack = defer !== "frame" && navigation?.getState?.()?.type === "stack" && typeof navigation.addListener === "function";
+    if (inStack) {
+      undo.push(navigation.addListener("transitionEnd", go));
+      const t = setTimeout(go, 600); // no transition to wait for (web, or already shown)
+      undo.push(() => clearTimeout(t));
+    } else {
+      let r2 = 0;
+      const r1 = requestAnimationFrame(() => {
+        r2 = requestAnimationFrame(go);
+      });
+      undo.push(() => {
+        cancelAnimationFrame(r1);
+        cancelAnimationFrame(r2);
+      });
+    }
+    return () => {
+      live = false;
+      undo.forEach((f) => typeof f === "function" && f());
+    };
+  }, []);
+
+  // Rotation: shownRot is what the full scene is painted at; `angle` is the
+  // in-between camera angle while it swings round (null when settled).
+  const [shownRot, setShownRot] = useState(((rot % 4) + 4) % 4);
+  const [angle, setAngle] = useState(null);
+  const anim = useRef({ target: rot, cur: rot, raf: 0, on: false });
+  const view = useMemo(() => ({ k: K, ox: v.ox, oy: v.oy, rot: shownRot }), [v, shownRot]);
+
+  const inputs = useMemo(
+    () => ({ stadium, ground: onlyStadium ? null : ground, teamColor, teamColors, boardColors, ledBoards, pitchCondition: pitchCondition == null ? undefined : Math.round(pitchCondition), lux, crowd, standNames, onlyStadium, lod: detail }),
+    [stadium, ground, teamColor, teamColors, boardColors, ledBoards, pitchCondition, lux, crowd, standNames, onlyStadium, detail],
   );
-  const painted = useMemo(() => paint(scene, { ...view, night }), [scene, view, night]);
+  // Scene changes render as a deferred update: the old map stays up (and the
+  // screen stays responsive) while the new one is built.
+  const dInputs = useDeferredValue(inputs);
+  const entry = useMemo(() => (ready ? sceneEntry(dInputs) : null), [ready, dInputs]);
+  const painted = useMemo(() => (entry ? paintedFor(entry, view, night) : null), [entry, view, night]);
+  const solids = useMemo(() => (painted ? paintedElements(painted) : null), [painted]);
 
-  const solids = useMemo(
-    () => (
+  useEffect(() => {
+    const st = anim.current;
+    let d = (((rot - st.target) % 4) + 4) % 4;
+    if (d === 0) return;
+    if (d === 3) d = -1;
+    const from = st.cur;
+    const to = st.target + d;
+    st.target = to;
+    if (!interactive || !entry) {
+      st.cur = to;
+      setShownRot(((to % 4) + 4) % 4);
+      return;
+    }
+    cancelAnimationFrame(st.raf);
+    st.on = true;
+    const dur = ROTATE_MS * Math.min(2, Math.max(0.6, Math.abs(to - from)));
+    const t0 = Date.now();
+    const step = () => {
+      const t = Math.min(1, (Date.now() - t0) / dur);
+      st.cur = from + (to - from) * ease(t);
+      if (t < 1) {
+        setAngle(st.cur);
+        st.raf = requestAnimationFrame(step);
+      } else {
+        st.cur = to;
+        st.on = false;
+        setAngle(null);
+        setShownRot(((to % 4) + 4) % 4);
+      }
+    };
+    setAngle(from);
+    st.raf = requestAnimationFrame(step);
+  }, [rot]);
+  useEffect(() => () => cancelAnimationFrame(anim.current.raf), []);
+
+  const animating = angle != null && !!entry;
+  if (animating && entry && !entry.proxy) entry.proxy = buildProxyScene(entry.inp);
+  const proxyLayer = useMemo(() => {
+    if (!animating) return null;
+    const p = paint(entry.proxy, { ...view, rot: angle, night });
+    return (
       <G>
-        {painted.ground.map((p, i) => <Polygon key={`g${i}`} points={p.d} fill={p.fill} fillOpacity={p.opacity ?? 1} />)}
-        {painted.solids.map((p, i) => <Polygon key={`s${i}`} points={p.d} fill={p.fill} fillOpacity={p.opacity ?? 1} stroke="rgba(0,0,0,0.14)" strokeWidth={0.4} />)}
+        {groundRuns(p.ground).map((r, i) => <Path key={`pg${i}`} d={r.d.join(" ")} fill={r.fill} fillOpacity={r.op} />)}
+        {p.solids.map((q, i) => <Polygon key={`ps${i}`} points={q.d} fill={q.fill} fillOpacity={q.opacity ?? 1} stroke="rgba(0,0,0,0.14)" strokeWidth={0.4} />)}
       </G>
-    ),
-    [painted],
-  );
+    );
+  }, [animating, entry, angle, view, night]);
 
   const glow = useMemo(
-    () => (night ? painted.lights.map((l, i) => <Circle key={`l${i}`} cx={l.x} cy={l.y} r={l.r * 1.6} fill="url(#lampGlow)" />) : null),
+    () => (night && painted ? painted.lights.map((l, i) => <Circle key={`l${i}`} cx={l.x} cy={l.y} r={l.r * 1.6} fill="url(#lampGlow)" />) : null),
     [night, painted],
   );
 
@@ -82,9 +265,9 @@ function MapInner({
   }, [selected, view]);
 
   const labels = useMemo(
-    () => painted.labels.map((l, i) => (
+    () => (painted ? painted.labels.map((l, i) => (
       <SvgText key={`lb${i}`} x={l.x} y={l.y} fontSize={6} fontWeight="bold" fill={l.color} textAnchor="middle">{l.text}</SvgText>
-    )),
+    )) : null),
     [painted],
   );
 
@@ -122,7 +305,7 @@ function MapInner({
 
   // Centre on the stadium (or a focus point) when laid out / when focus changes
   const centreOn = (wx, wy, s, animate) => {
-    const [px, py] = project(rotatePt([wx, wy, 0], rot), K, v.ox, v.oy);
+    const [px, py] = project(rotatePt([wx, wy, 0], shownRot), K, v.ox, v.oy);
     setT(s, -(px - v.w / 2) * s, -(py - v.h / 2) * s, animate);
   };
   useEffect(() => {
@@ -132,7 +315,8 @@ function MapInner({
   useEffect(() => {
     if (!box.w || !focus) return;
     centreOn(focus.x, focus.y, fit * (focus.zoom || 2.4), true);
-  }, [focus?.x, focus?.y, focus?.zoom, rot]);
+  }, [focus?.x, focus?.y, focus?.zoom, shownRot]);
+  // The camera swings round the ground's centre, so bring that into view first
   useEffect(() => {
     if (box.w) centreOn(45, 45, cur.current.s, false);
   }, [rot]);
@@ -176,6 +360,8 @@ function MapInner({
       },
       onPanResponderRelease: (e) => {
         onGesture?.(false);
+        // No picking while the camera is still swinging round
+        if (anim.current.on) return;
         if (g.current.moved < 8 && Date.now() - g.current.t0 < 450 && onPick) {
           const [cx, cy] = toCanvas(g.current.x0, g.current.y0);
           const pick = pickAt(cx, cy, view);
@@ -206,6 +392,22 @@ function MapInner({
     setT(s, cur.current.x * (s / cur.current.s), cur.current.y * (s / cur.current.s), true);
   };
 
+  // Compass + "viewing from" label (destination of a rotation shows at once)
+  const dir = viewDirection(rot);
+  const needle = useMemo(() => {
+    if (!showCompass) return null;
+    const a = (northAngle(angle ?? shownRot) * Math.PI) / 180;
+    const ux = Math.cos(a), uy = Math.sin(a), px = -uy, py = ux;
+    const c = 15;
+    const P = (x, y) => `${x.toFixed(1)},${y.toFixed(1)}`;
+    return {
+      north: [P(c + ux * 7, c + uy * 7), P(c + px * 2.6, c + py * 2.6), P(c - px * 2.6, c - py * 2.6)].join(" "),
+      south: [P(c - ux * 7, c - uy * 7), P(c + px * 2.6, c + py * 2.6), P(c - px * 2.6, c - py * 2.6)].join(" "),
+      n: [c + ux * 11.2, c + uy * 11.2],
+    };
+  }, [showCompass, angle, shownRot]);
+  const nameOf = (k) => standNames?.[k] || STAND_DEFS[k]?.name || k;
+
   return (
     <View
       ref={wrap}
@@ -218,25 +420,51 @@ function MapInner({
       }}
       {...(interactive ? responder.panHandlers : {})}
     >
-      {box.w > 0 && (
+      {!solids && (
+        <View style={styles.placeholder} pointerEvents="none">
+          <ActivityIndicator size="small" color={night ? "#FFFFFF" : "#2B4A66"} />
+        </View>
+      )}
+      {box.w > 0 && solids && (
         <Animated.View
           pointerEvents="none"
           style={{ position: "absolute", width: v.w, height: v.h, left: (box.w - v.w) / 2, top: (box.h - v.h) / 2, transform: [{ translateX: tx }, { translateY: ty }, { scale }] }}
         >
-          <Svg width={v.w} height={v.h}>
-            <Defs>
-              <RadialGradient id="lampGlow" cx="50%" cy="50%" r="50%">
-                <Stop offset="0" stopColor="#FFF6CC" stopOpacity="0.55" />
-                <Stop offset="1" stopColor="#FFF6CC" stopOpacity="0" />
-              </RadialGradient>
-            </Defs>
-            {solids}
-            {planLayer}
-            {selLayer}
-            {labels}
-            {glow}
-          </Svg>
+          <View style={{ width: v.w, height: v.h, opacity: animating ? 0 : 1 }}>
+            <Svg width={v.w} height={v.h}>
+              <Defs>
+                <RadialGradient id="lampGlow" cx="50%" cy="50%" r="50%">
+                  <Stop offset="0" stopColor="#FFF6CC" stopOpacity="0.55" />
+                  <Stop offset="1" stopColor="#FFF6CC" stopOpacity="0" />
+                </RadialGradient>
+              </Defs>
+              {solids}
+              {planLayer}
+              {selLayer}
+              {labels}
+              {glow}
+            </Svg>
+          </View>
+          {animating && (
+            <View style={[StyleSheet.absoluteFill]}>
+              <Svg width={v.w} height={v.h}>{proxyLayer}</Svg>
+            </View>
+          )}
         </Animated.View>
+      )}
+      {showCompass && needle && (
+        <View style={styles.compass} pointerEvents="none" testID="map-compass">
+          <Svg width={30} height={30}>
+            <Circle cx={15} cy={15} r={14} fill="rgba(8,14,28,0.72)" stroke="rgba(255,255,255,0.3)" strokeWidth={0.8} />
+            <Polygon points={needle.north} fill="#FF5C7A" />
+            <Polygon points={needle.south} fill="#E6ECF5" />
+            <SvgText x={needle.n[0]} y={needle.n[1] + 2.6} fontSize={7} fontWeight="bold" fill="#FFFFFF" textAnchor="middle">N</SvgText>
+          </Svg>
+          <View style={styles.dirBox}>
+            <RNText style={styles.dirText} numberOfLines={1}>Viewing from: {dir.from}</RNText>
+            <RNText style={styles.dirSub} numberOfLines={1}>Nearest: {nameOf(dir.near[0])} · {nameOf(dir.near[1])}</RNText>
+          </View>
+        </View>
       )}
       {interactive && controls && (
         <View style={styles.zoomCol} pointerEvents="box-none">
@@ -262,6 +490,11 @@ const WEB_NO_SCROLL = { touchAction: "none", overscrollBehavior: "contain", user
 
 const styles = StyleSheet.create({
   wrap: { width: "100%", overflow: "hidden", borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.12)" },
+  placeholder: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center" },
   zoomCol: { position: "absolute", right: 8, bottom: 8, gap: 6 },
   zoomBtn: { width: 34, height: 34, borderRadius: 10, backgroundColor: "rgba(8,14,28,0.72)", alignItems: "center", justifyContent: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.25)" },
+  compass: { position: "absolute", left: 8, bottom: 8, right: 52, flexDirection: "row", alignItems: "center", gap: 6 },
+  dirBox: { flexShrink: 1, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, backgroundColor: "rgba(8,14,28,0.72)" },
+  dirText: { fontSize: 10, fontWeight: "900", color: "#FFFFFF" },
+  dirSub: { fontSize: 9, fontWeight: "700", color: "rgba(230,236,245,0.8)" },
 });

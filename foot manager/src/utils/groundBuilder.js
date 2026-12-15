@@ -417,7 +417,7 @@ export const SEAT_PATTERNS = [
 export const STAND_EXTRAS = {
   bigScreen: { name: "Big Screen", icon: "tv", group: "Over the stand", cost: 2_500_000, upkeep: 4_000, weeks: 3, desc: "Replays & stats — casual & corporate fans", mood: { casuals: 3, corporate: 2, families: 1 } },
   scoreboard: { name: "Scoreboard", icon: "time", group: "Over the stand", cost: 450_000, upkeep: 600, weeks: 2, desc: "Classic score & clock", mood: { casuals: 1, core: 1 } },
-  roofLights: { name: "Roof floodlights", icon: "flashlight", group: "Over the stand", cost: 3_500_000, upkeep: 2_500, weeks: 4, needsRoof: true, desc: "Lights along the roof edge. Counts as floodlights for grading.", mood: {} },
+  roofLights: { name: "Roof floodlights", icon: "flashlight", group: "Over the stand", cost: 3_500_000, upkeep: 2_500, weeks: 4, needsRoof: true, desc: "Elite LED lights the full length of the roof edge. Each lit stand counts as a quarter of Elite LED for grading, so they make up for pylons lost to corner stands.", mood: {} },
   nameSign: { name: "Name facing the pitch", icon: "text", group: "Over the stand", cost: 300_000, upkeep: 0, weeks: 1, desc: "Stand-naming sponsors pay 20% more.", mood: { core: 0.5 } },
   execBoxes: { name: "Executive Boxes", icon: "wine", group: "In the stand", cost: 3_500_000, upkeep: 6_000, weeks: 6, seatsOnly: true, desc: "20 glass boxes between the tiers (+240 corporate seats)", mood: { corporate: 5 } },
   awayEnd: { name: "Away end", icon: "swap-horizontal", group: "In the stand", cost: 900_000, upkeep: 800, weeks: 2, desc: "A segregated section for visiting fans. Graded from the second tier.", mood: {} },
@@ -813,6 +813,48 @@ export function boardSpaces(stadium) {
 
 export const cornerCost = (stadium, ck) => Math.round(2_500_000 + cornerSeats(stadium, ck) * SEAT_COST * 1.1);
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Floodlights: corner pylons + roof floodlights
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Roof floodlights shine as brightly as the best pylons (Elite LED). */
+export const ROOF_LIGHT_LUX = 3500;
+export const CORNER_LABELS = { nw: "north-west", ne: "north-east", se: "south-east", sw: "south-west" };
+/** Which corners hold a pylon for a floodlight level: 4 from Enhanced up, else 2 (diagonal). */
+export const pylonCorners = (lux) => (lux >= 1600 ? ["nw", "ne", "se", "sw"] : ["nw", "se"]);
+
+/** The pylons a stadium's floodlights come with, and which are gone because a corner stand was built there. */
+export function floodlightPylons(stadium) {
+  const all = pylonCorners(getFloodlightOption(stadium?.floodlights).lux);
+  const built = (ck) => !!stadium?.corners?.[ck];
+  return { all, standing: all.filter((ck) => !built(ck)), removed: all.filter(built) };
+}
+
+/** Stands whose roof floodlights actually shine (they need a roof to hang from). */
+export function roofLitStands(stadium) {
+  return STAND_KEYS.filter((k) => {
+    const raw = stadium?.stands?.[k];
+    if (!raw?.extras?.roofLights) return false;
+    const st = normalizeStand(raw);
+    return st.type !== "rail" && getRoof(st.roof).cover > 0;
+  });
+}
+
+/**
+ * Lighting level for grading. Pylons give the bought level, shared between
+ * the pylons that still stand (a corner stand takes its corner's pylon down);
+ * each lit roof adds a quarter of Elite LED. Capped at the best on offer.
+ */
+export function floodlightLux(stadium) {
+  const optionLux = getFloodlightOption(stadium?.floodlights).lux;
+  const pylons = floodlightPylons(stadium);
+  const roofLit = roofLitStands(stadium);
+  const pylonLux = pylons.all.length ? (optionLux * pylons.standing.length) / pylons.all.length : 0;
+  const roofLux = (ROOF_LIGHT_LUX * roofLit.length) / STAND_KEYS.length;
+  const lux = Math.round(Math.min(Math.max(ROOF_LIGHT_LUX, optionLux), pylonLux + roofLux));
+  return { lux, optionLux, pylonLux: Math.round(pylonLux), roofLux: Math.round(roofLux), pylons, roofLit };
+}
+
 export function roofCoverage(stadium) {
   const stands = Object.entries(stadium?.stands || {});
   const seats = stands.reduce((s, [, x]) => s + (x?.seats || 0), 0) || 1;
@@ -876,6 +918,8 @@ export function getMatchLook(stadium, { staff, sponsors } = {}) {
     tiers: maxTiers,
     roof: roofCoverage(stadium) >= 0.5,
     floodlights: getFloodlightOption(stadium?.floodlights).lux >= 1600 ? 4 : 2,
+    // Corner pylons still standing (a corner stand takes its pylon down)
+    pylons: floodlightPylons(stadium).standing,
     pitchQuality: Math.min(4, getPitchOption(stadium?.pitch).quality + (groundsman >= 4 ? 1 : 0)),
     boardColors: boards.length ? boards : null,
     stands: Object.fromEntries(STAND_KEYS.map((k) => {

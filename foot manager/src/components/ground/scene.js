@@ -9,6 +9,7 @@
  */
 import {
   STAND_DEFS, STAND_KEYS, CORNER_KEYS, normalizeStand, getStandType, getRoof, getRoofStyle, getWall, totalRows, BUILDINGS,
+  ROOF_LIGHT_LUX, pylonCorners,
 } from "../../utils/groundBuilder";
 import { shade, mix } from "./iso";
 
@@ -21,6 +22,22 @@ const C30 = Math.cos(Math.PI / 6);
 export const SX0 = 30, SX1 = 60, SY0 = 30, SY1 = 60;
 export const PX0 = 36.4, PX1 = 53.6, PY0 = 39.4, PY1 = 50.6;
 const GAP = 0.7;
+
+// Floodlights. Glow radius grows with lux; roof lights shine like Elite LED.
+export const lampRadius = (lux) => 2 + lux / 900;
+const ELITE_LAMP = "#E9F4FF";
+const ROOF_LAMP = ELITE_LAMP;
+/** Pylon foot for each corner (inside the stadium footprint's corner). */
+export const PYLON_SPOTS = { nw: [SX0 + 1, SY0 + 1], ne: [SX1 - 1, SY0 + 1], sw: [SX0 + 1, SY1 - 1], se: [SX1 - 1, SY1 - 1] };
+/**
+ * Night glows spaced along a lit roof edge: `at(a)` gives the world point
+ * `a` along it, `len` its length. Each is as big as an Elite LED pylon's,
+ * a little tighter as they overlap into one band of light.
+ */
+function roofLightGlows(sc, at, len) {
+  const n = Math.max(2, Math.round(len / 4));
+  for (let i = 0; i < n; i++) sc.lights.push({ at: at((len * (i + 0.5)) / n), r: lampRadius(ROOF_LIGHT_LUX) * 0.8, roof: true });
+}
 
 const hashN = (str) => {
   let h = 2166136261;
@@ -93,8 +110,10 @@ function pyramid(sc, cx, cy, z, r, h, color, extra = {}) {
 const flat = (sc, pts2, z, color, extra = {}) => sc.add(pts2.map(([x, y]) => [x, y, z]), color, { n: [0, 0, 1], ground: true, ...extra });
 const rect = (sc, x, y, w, d, z, color, extra) => flat(sc, [[x, y], [x + w, y], [x + w, y + d], [x, y + d]], z, color, extra);
 
-function tree(sc, x, y, s = 1, seed = 0) {
+function tree(sc, x, y, s = 1, seed = 0, lod = 0) {
   const g = ["#2F7D3B", "#3B8F43", "#2A6E35", "#4A9A4A"][Math.floor(seed * 4)];
+  // Previews: one cone, no trunk
+  if (lod) return pyramid(sc, x, y, 0, 1.1 * s, 4 * s, g);
   box(sc, x - 0.15 * s, y - 0.15 * s, 0, 0.3 * s, 0.3 * s, 1.1 * s, "#6B4A2B");
   pyramid(sc, x, y, 0.9 * s, 1.1 * s, 2.6 * s, g);
   pyramid(sc, x, y, 2.2 * s, 0.8 * s, 1.8 * s, shade(g, 1.08));
@@ -117,17 +136,7 @@ function standFrame(key) {
     default: return null;
   }
 }
-function cornerFrame(ck) {
-  const nY = PY0 - GAP, sY = PY1 + GAP, wX = PX0 - GAP, eX = PX1 + GAP;
-  switch (ck) {
-    case "nw": return { o: [SX0 + 0.4, nY], u: [1, 0], v: [0, -1], len: wX - SX0 - 0.4, max: nY - SY0 - 0.4 };
-    case "ne": return { o: [eX, nY], u: [1, 0], v: [0, -1], len: SX1 - 0.4 - eX, max: nY - SY0 - 0.4 };
-    case "sw": return { o: [SX0 + 0.4, sY], u: [1, 0], v: [0, 1], len: wX - SX0 - 0.4, max: SY1 - 0.4 - sY };
-    case "se": return { o: [eX, sY], u: [1, 0], v: [0, 1], len: SX1 - 0.4 - eX, max: SY1 - 0.4 - sY };
-    default: return null;
-  }
-}
-const P = (f, a, d, z) => [f.o[0] + f.u[0] * a + f.v[0] * d, f.o[1] + f.u[1] * a + f.v[1] * d, z];
+const P =(f, a, d, z) => [f.o[0] + f.u[0] * a + f.v[0] * d, f.o[1] + f.u[1] * a + f.v[1] * d, z];
 
 /** Tier profile: [{d0, d1, z0, z1, rows}] fitted into the stand's depth. */
 function tierProfile(st, f) {
@@ -185,18 +194,19 @@ function drawStand(sc, st0, f, opts) {
   const type = getStandType(st.type).id;
   const prof = tierProfile(st, f);
   if (!prof.length) return;
+  const lod = opts.lod || 0;
   const back = prof.reduce((m, p) => Math.max(m, p.d1), 0) + 0.25;
   const top = prof.reduce((m, p) => Math.max(m, p.z1), 0);
   const wall = getWall(st.wall).color;
   const L = f.len;
-  const nSeg = Math.max(3, Math.min(10, Math.round(L / 2.2)));
+  const nSeg = lod >= 2 ? 2 : Math.max(3, Math.min(lod ? 6 : 10, Math.round(L / 2.2)));
   const tag = opts.tag;
   const toward = [-f.v[0], -f.v[1], 0.8];
   const works = st.works && opts.showWorks;
 
   // Seat / terrace bands on each tier
   prof.forEach((p) => {
-    const nBand = Math.min(p.rows, type === "rail" ? 1 : 6);
+    const nBand = Math.min(p.rows, type === "rail" || lod >= 2 ? 1 : lod ? 3 : 6);
     for (let b = 0; b < nBand; b++) {
       const t0 = b / nBand, t1 = (b + 1) / nBand;
       const d0 = p.d0 + (p.d1 - p.d0) * t0, d1 = p.d0 + (p.d1 - p.d0) * t1;
@@ -208,7 +218,7 @@ function drawStand(sc, st0, f, opts) {
         sc.add(pts, works ? mix(col, "#C9B37E", 0.45) : col, { n: faceNormal(pts, toward), tag });
       }
       // Riser at the front of each band reads as rows from a distance
-      if (b === 0 && p.t > 0) {
+      if (b === 0 && p.t > 0 && lod < 2) {
         for (let s = 0; s < nSeg; s++) {
           const a0 = (L * s) / nSeg, a1 = (L * (s + 1)) / nSeg;
           const fp = [P(f, a0, p.d0, p.z0 - 0.55), P(f, a1, p.d0, p.z0 - 0.55), P(f, a1, p.d0, p.z0), P(f, a0, p.d0, p.z0)];
@@ -248,7 +258,7 @@ function drawStand(sc, st0, f, opts) {
     const front = roof.cover >= 1 ? -0.4 : back * 0.48;
     const zr = top + 1.5;
     const arc = style.id === "barrel" ? 0.9 : style.id === "shell" ? 1.6 : 0;
-    const steps = arc ? 3 : 1;
+    const steps = arc && lod < 2 ? 3 : 1;
     const rc = works ? mix(st.roofColor, "#999", 0.5) : st.roofColor;
     for (let s = 0; s < nSeg; s++) {
       const a0 = (L * s) / nSeg, a1 = (L * (s + 1)) / nSeg;
@@ -267,7 +277,9 @@ function drawStand(sc, st0, f, opts) {
     }
     // Supports
     const zF = zr - 0.95;
-    if (style.id === "columns" || style.id === "barrel") {
+    if (lod >= 2) {
+      // Mid-rotation proxy frames skip the steelwork
+    } else if (style.id === "columns" || style.id === "barrel") {
       const n = Math.max(2, Math.round(L / 5));
       for (let i = 0; i <= n; i++) {
         const a = (L * i) / n;
@@ -299,8 +311,17 @@ function drawStand(sc, st0, f, opts) {
       sc.add(tp, "#7D8594", { n: faceNormal(tp, toward), tag });
     }
     if (st.extras?.roofLights) {
-      const lp = [P(f, 0.3, front, zr - 0.05), P(f, L - 0.3, front, zr - 0.05), P(f, L - 0.3, front, zr + 0.12), P(f, 0.3, front, zr + 0.12)];
-      sc.add(lp, "#FFF6C8", { n: faceNormal(lp, toward), tag, glow: true, lamp: true });
+      // A lamp strip set into the fascia, end to end, one piece per roof
+      // segment so the painter sorts it with the roof it hangs from (a single
+      // long strip sorted by its middle got hidden under the end segments).
+      for (let s = 0; s < nSeg; s++) {
+        const a0 = (L * s) / nSeg, a1 = (L * (s + 1)) / nSeg;
+        const shellLift = style.id === "shell" ? (Math.abs((a0 + a1) / 2 - L / 2) / (L / 2)) * 0.8 : 0;
+        const zF = zr - 0.5 + shellLift;
+        const lp = [P(f, a0, front - 0.06, zF - 0.36), P(f, a1, front - 0.06, zF - 0.36), P(f, a1, front - 0.06, zF - 0.06), P(f, a0, front - 0.06, zF - 0.06)];
+        sc.add(lp, ROOF_LAMP, { n: faceNormal(lp, toward), tag, glow: true, lamp: true });
+      }
+      roofLightGlows(sc, (a) => P(f, a, front, zr - 0.7), L);
     }
   }
 
@@ -318,7 +339,153 @@ function drawStand(sc, st0, f, opts) {
   }
 
   // Building work: scaffold + crane
-  if (works) scaffold(sc, P(f, L * 0.15, back * 0.3, 0), P(f, L * 0.85, back * 0.9, 0), wallTop + 1.5, 1, tag);
+  if (works && lod < 2) scaffold(sc, P(f, L * 0.15, back * 0.3, 0), P(f, L * 0.85, back * 0.9, 0), wallTop + 1.5, 1, tag);
+}
+
+/**
+ * Corner arcs: each corner is a quarter-bowl centred on the pitch's corner
+ * flag. φ runs from the stand at `a0` to the stand at `a1`; at either end the
+ * arc's cross-section is exactly that stand's own end profile, so the bowl
+ * sweeps round and joins both neighbours without a step.
+ */
+export const CORNER_ARCS = {
+  nw: { c: [PX0, PY0], a0: Math.PI, a1: Math.PI * 1.5, A: "west", B: "north" },
+  ne: { c: [PX1, PY0], a0: Math.PI * 1.5, a1: Math.PI * 2, A: "north", B: "east" },
+  se: { c: [PX1, PY1], a0: 0, a1: Math.PI * 0.5, A: "east", B: "south" },
+  sw: { c: [PX0, PY1], a0: Math.PI * 0.5, a1: Math.PI, A: "south", B: "west" },
+};
+
+/** Point on a corner arc: t 0→1 along the arc, d back from the front, z up. */
+export function cornerPoint(ck, t, d, z) {
+  const k = CORNER_ARCS[ck];
+  const phi = k.a0 + (k.a1 - k.a0) * t;
+  const r = GAP + d;
+  return [k.c[0] + Math.cos(phi) * r, k.c[1] + Math.sin(phi) * r, z];
+}
+
+/**
+ * The tier profile of a corner at t (0..1): each tier blends from stand A's
+ * end (t = 0) to stand B's end (t = 1). Only the tiers both stands have are
+ * carried round, so the bowl never stands taller than either neighbour.
+ */
+export function cornerProfileAt(profA, profB, t) {
+  const n = Math.min(profA.length, profB.length);
+  const lerp = (a, b) => a + (b - a) * t;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const a = profA[i], b = profB[i];
+    out.push({ d0: lerp(a.d0, b.d0), d1: lerp(a.d1, b.d1), z0: lerp(a.z0, b.z0), z1: lerp(a.z1, b.z1), rows: Math.max(1, Math.round(lerp(a.rows, b.rows))), t: i });
+  }
+  return out;
+}
+
+/** A curved corner fill joining its two neighbouring stands. */
+function drawCorner(sc, ck, stadium, opts) {
+  const arc = CORNER_ARCS[ck];
+  const rawA = stadium.stands?.[arc.A];
+  const rawB = stadium.stands?.[arc.B];
+  if (!rawA && !rawB) return;
+  const stA = normalizeStand(rawA || rawB);
+  const stB = normalizeStand(rawB || rawA);
+  const profA = tierProfile(stA, standFrame(arc.A));
+  const profB = tierProfile(stB, standFrame(arc.B));
+  if (!profA.length || !profB.length) return;
+  // Looks (type, colours, roof, cladding) come from the lower of the two, as before
+  const topOf = (p) => p.reduce((m, q) => Math.max(m, q.z1), 0);
+  const st = { ...(topOf(profA) <= topOf(profB) ? stA : stB), extras: {}, works: null };
+  const type = getStandType(st.type).id;
+  const lod = opts.lod || 0;
+  const tag = opts.tag;
+  const wall = getWall(st.wall).color;
+  const nArc = lod >= 2 ? 3 : lod ? 4 : 6;
+  const Q = (t, d, z) => cornerPoint(ck, t, d, z);
+  // Profiles at every arc node
+  const nodes = [];
+  for (let i = 0; i <= nArc; i++) {
+    const t = i / nArc;
+    const prof = cornerProfileAt(profA, profB, t);
+    const back = prof.reduce((m, p) => Math.max(m, p.d1), 0) + 0.25;
+    const top = prof.reduce((m, p) => Math.max(m, p.z1), 0);
+    nodes.push({ t, prof, back, top });
+  }
+  const nTier = nodes[0].prof.length;
+  const towardAt = (t) => {
+    const phi = arc.a0 + (arc.a1 - arc.a0) * t;
+    return [-Math.cos(phi), -Math.sin(phi), 0.8];
+  };
+
+  for (let s = 0; s < nArc; s++) {
+    const A = nodes[s], B = nodes[s + 1];
+    const toward = towardAt((A.t + B.t) / 2);
+    for (let ti = 0; ti < nTier; ti++) {
+      const pa = A.prof[ti], pb = B.prof[ti];
+      const nBand = Math.min(Math.min(pa.rows, pb.rows), type === "rail" || lod >= 2 ? 1 : lod ? 2 : 3);
+      for (let b = 0; b < nBand; b++) {
+        const f0 = b / nBand, f1 = (b + 1) / nBand;
+        const at = (p, f) => [p.d0 + (p.d1 - p.d0) * f, p.z0 + (p.z1 - p.z0) * f];
+        const [da0, za0] = at(pa, f0), [da1, za1] = at(pa, f1), [db0, zb0] = at(pb, f0), [db1, zb1] = at(pb, f1);
+        const pts = [Q(A.t, da0, za0), Q(B.t, db0, zb0), Q(B.t, db1, zb1), Q(A.t, da1, za1)];
+        const col = seatColorFor(st, s, b + ti * 7, nArc, nBand, opts.crowd, opts.teamColors);
+        sc.add(pts, col, { n: faceNormal(pts, toward), tag });
+      }
+      // Riser under the front of an upper tier
+      if (ti > 0 && lod < 2) {
+        const fp = [Q(A.t, pa.d0, pa.z0 - 0.55), Q(B.t, pb.d0, pb.z0 - 0.55), Q(B.t, pb.d0, pb.z0), Q(A.t, pa.d0, pa.z0)];
+        sc.add(fp, st.fasciaColor || "#1E2533", { n: faceNormal(fp, toward), tag });
+      }
+    }
+    // Front rail
+    const rp = [Q(A.t, -0.05, 0.25), Q(B.t, -0.05, 0.25), Q(B.t, -0.05, 0.6), Q(A.t, -0.05, 0.6)];
+    sc.add(rp, type === "rail" ? "#D8D8D8" : shade(wall, 0.8), { n: faceNormal(rp, toward), tag });
+    // Back wall (cladding) following the curve
+    const wp = [Q(A.t, A.back, 0), Q(B.t, B.back, 0), Q(B.t, B.back, B.top + 0.35), Q(A.t, A.back, A.top + 0.35)];
+    sc.add(wp, wall, { n: faceNormal(wp, [-toward[0], -toward[1], 0]), tag, windows: st.wall === "glass" });
+  }
+  // Ends only where there's no stand to butt up against
+  [[0, rawA], [nArc, rawB]].forEach(([i, raw]) => {
+    if (raw) return;
+    const nd = nodes[i];
+    const pts = [Q(nd.t, 0, 0), Q(nd.t, 0, 0.25)];
+    nd.prof.forEach((p) => {
+      if (p.t) pts.push(Q(nd.t, p.d0, p.z0 - 0.55));
+      pts.push(Q(nd.t, p.d0, p.z0), Q(nd.t, p.d1, p.z1));
+    });
+    pts.push(Q(nd.t, nd.back, nd.top + 0.35), Q(nd.t, nd.back, 0));
+    const phi = arc.a0 + (arc.a1 - arc.a0) * nd.t;
+    const side = i === 0 ? -1 : 1; // tangent direction leaving the arc
+    sc.add(pts, shade(wall, 0.92), { n: [-Math.sin(phi) * side, Math.cos(phi) * side, 0], tag });
+  });
+
+  // Roof, curved with the bowl
+  const roof = getRoof(st.roof);
+  if (roof.cover > 0 && type !== "rail") {
+    const rc = st.roofColor || "#8E99AB";
+    // Roof floodlights on a neighbour carry on round the corner's roof edge
+    const lit = !!(rawA?.extras?.roofLights || rawB?.extras?.roofLights);
+    const frontAt = (nd) => (roof.cover >= 1 ? -0.4 : nd.back * 0.48);
+    for (let s = 0; s < nArc; s++) {
+      const A = nodes[s], B = nodes[s + 1];
+      const frontA = roof.cover >= 1 ? -0.4 : A.back * 0.48, frontB = roof.cover >= 1 ? -0.4 : B.back * 0.48;
+      const zA = A.top + 1.5, zB = B.top + 1.5;
+      const rp = [Q(A.t, A.back + 0.3, zA), Q(B.t, B.back + 0.3, zB), Q(B.t, frontB, zB - 0.5), Q(A.t, frontA, zA - 0.5)];
+      sc.add(rp, rc, { n: faceNormal(rp, [0, 0, 1]), tag, two: true, roof: true });
+      if (lod < 2) {
+        const fp = [Q(A.t, frontA, zA - 0.95), Q(B.t, frontB, zB - 0.95), Q(B.t, frontB, zB - 0.5), Q(A.t, frontA, zA - 0.5)];
+        sc.add(fp, st.fasciaColor || "#1E2533", { n: faceNormal(fp, towardAt((A.t + B.t) / 2)), tag });
+      }
+      if (lit) {
+        const lp = [Q(A.t, frontA - 0.06, zA - 0.86), Q(B.t, frontB - 0.06, zB - 0.86), Q(B.t, frontB - 0.06, zB - 0.56), Q(A.t, frontA - 0.06, zA - 0.56)];
+        sc.add(lp, ROOF_LAMP, { n: faceNormal(lp, towardAt((A.t + B.t) / 2)), tag, glow: true, lamp: true });
+      }
+    }
+    if (lit) {
+      // Arc length of the roof edge, for spacing the glows
+      const mid = nodes[Math.floor(nArc / 2)];
+      const r = GAP + frontAt(mid);
+      const len = Math.abs(arc.a1 - arc.a0) * Math.max(1, r);
+      roofLightGlows(sc, (a) => Q(a / len, frontAt(mid), mid.top + 1.5 - 0.7), len);
+    }
+  }
 }
 
 /** Scaffold poles, netting and a tower crane around a footprint. */
@@ -341,18 +508,18 @@ function scaffold(sc, a, b, h, progress = 0.5, tag) {
 // Pitch, floodlights, boards
 // ─────────────────────────────────────────────────────────────────────────────
 
-function drawPitch(sc, o) {
+function drawPitch(sc, o, lod = 0) {
   const cond = o.pitchCondition ?? 70;
   const base = mix("#8A7A45", "#3E9E46", Math.max(0, Math.min(1, cond / 90)));
   rect(sc, SX0 + 0.2, SY0 + 0.2, SX1 - SX0 - 0.4, SY1 - SY0 - 0.4, 0.01, "#4C8A4A");
   rect(sc, PX0 - GAP + 0.1, PY0 - GAP + 0.1, PX1 - PX0 + 2 * GAP - 0.2, PY1 - PY0 + 2 * GAP - 0.2, 0.015, shade(base, 0.85));
-  const stripes = 12;
+  const stripes = lod >= 2 ? 6 : 12;
   for (let i = 0; i < stripes; i++) {
     const x0 = PX0 + ((PX1 - PX0) * i) / stripes;
     rect(sc, x0, PY0, (PX1 - PX0) / stripes, PY1 - PY0, 0.02, i % 2 ? base : shade(base, 1.09), { pitch: true });
   }
   // Worn goalmouths when the pitch is poor
-  if (cond < 60) {
+  if (cond < 60 && lod < 2) {
     const wear = (60 - cond) / 60;
     [[PX0 + 0.3], [PX1 - 3.3]].forEach(([x]) => rect(sc, x, (PY0 + PY1) / 2 - 2.2, 3, 4.4, 0.025, mix(base, "#7A5C34", 0.5 + wear * 0.4), { pitch: true, opacity: 0.4 + wear * 0.5 }));
     rect(sc, (PX0 + PX1) / 2 - 1.5, (PY0 + PY1) / 2 - 1.5, 3, 3, 0.025, mix(base, "#7A5C34", 0.4 + wear * 0.4), { pitch: true, opacity: 0.3 + wear * 0.4 });
@@ -368,12 +535,10 @@ function drawPitch(sc, o) {
   L(PX0, PY0, PX1, PY0); L(PX0, PY1, PX1, PY1); L(PX0, PY0, PX0, PY1); L(PX1, PY0, PX1, PY1);
   const mx = (PX0 + PX1) / 2, my = (PY0 + PY1) / 2;
   L(mx, PY0, mx, PY1);
-  const circle = [];
-  for (let i = 0; i <= 20; i++) {
-    const a = (i / 20) * Math.PI * 2;
-    circle.push([mx + Math.cos(a) * 1.5, my + Math.sin(a) * 1.5]);
-  }
-  for (let i = 0; i < 20; i++) L(circle[i][0], circle[i][1], circle[i + 1][0], circle[i + 1][1]);
+  if (lod >= 2) return;
+  // Centre circle as one ring polygon (outer loop round, inner loop back)
+  const ring = (r) => Array.from({ length: 21 }, (_, i) => [mx + Math.cos((i / 20) * Math.PI * 2) * r, my + Math.sin((i / 20) * Math.PI * 2) * r]);
+  flat(sc, [...ring(1.5 + lw), ...ring(1.5 - lw).reverse()], 0.03, line, { line: true });
   [[PX0, 1], [PX1, -1]].forEach(([x, dir]) => {
     L(x, my - 3.3, x + dir * 2.7, my - 3.3); L(x + dir * 2.7, my - 3.3, x + dir * 2.7, my + 3.3); L(x, my + 3.3, x + dir * 2.7, my + 3.3);
     L(x, my - 1.5, x + dir * 0.9, my - 1.5); L(x + dir * 0.9, my - 1.5, x + dir * 0.9, my + 1.5); L(x, my + 1.5, x + dir * 0.9, my + 1.5);
@@ -400,14 +565,15 @@ function drawPitch(sc, o) {
 
 function drawFloodlights(sc, o) {
   const lux = o.lux || 800;
-  const masts = lux >= 1600 ? [[SX0 + 1, SY0 + 1], [SX1 - 1, SY0 + 1], [SX0 + 1, SY1 - 1], [SX1 - 1, SY1 - 1]] : [[SX0 + 1, SY0 + 1], [SX1 - 1, SY1 - 1]];
+  // A corner stand takes down the pylon standing in its corner
+  const masts = pylonCorners(lux).filter((ck) => !o.stadium?.corners?.[ck]).map((ck) => PYLON_SPOTS[ck]);
   const h = lux >= 3500 ? 18 : lux >= 2400 ? 16 : lux >= 1600 ? 14 : 12;
-  masts.forEach(([x, y], i) => {
+  masts.forEach(([x, y]) => {
     box(sc, x - 0.18, y - 0.18, 0, 0.36, 0.36, h, "#AEB4BF", { extra: { mast: true } });
     const dx = x < 45 ? 1 : -1, dy = y < 45 ? 1 : -1;
     const hx = x - 1.1, hy = y - 0.2;
-    sc.add([[hx, hy, h - 0.2], [hx + 2.2, hy, h - 0.2], [hx + 2.2, hy, h + 1.3], [hx, hy, h + 1.3]], lux >= 3500 ? "#E9F4FF" : "#FFF3C2", { two: true, n: [dx, dy, 0.3], glow: true, lamp: true });
-    sc.lights.push({ at: [x, y, h + 0.5], r: 2 + lux / 900 });
+    sc.add([[hx, hy, h - 0.2], [hx + 2.2, hy, h - 0.2], [hx + 2.2, hy, h + 1.3], [hx, hy, h + 1.3]], lux >= 3500 ? ELITE_LAMP : "#FFF3C2", { two: true, n: [dx, dy, 0.3], glow: true, lamp: true });
+    sc.lights.push({ at: [x, y, h + 0.5], r: lampRadius(lux) });
   });
 }
 
@@ -614,7 +780,7 @@ function drawBuilding(sc, b, x0, y0, o) {
   }
 }
 
-function drawHouses(sc, p) {
+function drawHouses(sc, p, lod = 0) {
   const tag = { kind: "plot", id: p.id };
   const x0 = p.x * T, y0 = p.y * T;
   rect(sc, x0 + 0.3, y0 + 0.3, T - 0.6, T - 0.6, 0.015, "#7FB069", { tag });
@@ -623,27 +789,57 @@ function drawHouses(sc, p) {
   const n = 3;
   const walls = ["#B5654A", "#C99A6B", "#E2D3B5", "#A3B8C9", "#C8B6A6"];
   const roofs = ["#4A3B36", "#5C4A42", "#3D4552", "#6B4E3D"];
+  if (lod) {
+    // Previews: the three houses as one terraced row under a single roof
+    const wc = walls[Math.floor(hashN(`${p.id}w0`) * walls.length)];
+    const rc = roofs[Math.floor(hashN(`${p.id}r0`) * roofs.length)];
+    if (along) gableHouse(sc, x0 + 1, y0 + 1.5, 7.9, 3.2, 1.7, 1.1, wc, rc, true, { tag });
+    else gableHouse(sc, x0 + 1.5, y0 + 1, 3.2, 7.9, 1.7, 1.1, wc, rc, false, { tag });
+    return tree(sc, along ? x0 + 8 : x0 + 7.5, along ? y0 + 7.5 : y0 + 8.2, 0.7, r, lod);
+  }
   for (let i = 0; i < n; i++) {
     const wc = walls[Math.floor(hashN(`${p.id}w${i}`) * walls.length)];
     const rc = roofs[Math.floor(hashN(`${p.id}r${i}`) * roofs.length)];
     if (along) gableHouse(sc, x0 + 1 + i * 2.7, y0 + 1.5, 2.5, 3.2, 1.7, 1.1, wc, rc, false, { tag });
     else gableHouse(sc, x0 + 1.5, y0 + 1 + i * 2.7, 3.2, 2.5, 1.7, 1.1, wc, rc, true, { tag });
   }
-  tree(sc, along ? x0 + 8 : x0 + 7.5, along ? y0 + 7.5 : y0 + 8.2, 0.7, r);
+  tree(sc, along ? x0 + 8 : x0 + 7.5, along ? y0 + 7.5 : y0 + 8.2, 0.7, r, lod);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The whole ground
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** Proxy stand-in for a plot: one block per plot (rotation frames only). */
+function drawPlotProxy(sc, p) {
+  const x0 = p.x * T, y0 = p.y * T;
+  const tag = { kind: "plot", id: p.id };
+  if (!p.owned) {
+    rect(sc, x0 + 0.3, y0 + 0.3, T - 0.6, T - 0.6, 0.015, "#7FB069", { tag });
+    box(sc, x0 + 1.3, y0 + 1.3, 0, T - 2.6, T - 4.2, 2.2, "#B5654A", { top: "#4A3B36", extra: { tag } });
+    return;
+  }
+  if (!p.building) return rect(sc, x0 + 0.4, y0 + 0.4, T - 0.8, T - 0.8, 0.01, "#79B562", { tag, empty: true });
+  const b = p.building;
+  const lv = lift(b.level);
+  const col = BUILDINGS[b.type]?.color || "#888888";
+  rect(sc, x0 + 0.5, y0 + 0.5, T - 1, T - 1, 0.02, "#B9B4A8", { tag });
+  const flatTypes = { trainingGround: 1, trainingPitch: 1, carPark: 1, fanZone: 1, fiveASide: 1 };
+  if (flatTypes[b.type]) rect(sc, x0 + 1, y0 + 1, T - 2, T - 2, 0.03, b.type === "carPark" ? "#4A4F59" : b.type === "fanZone" ? "#6E5E9E" : "#3E9E46", { tag });
+  else box(sc, x0 + 1.8, y0 + 1.8, 0, T - 3.6, T - 3.6, Math.min(12, 1.4 + lv * 0.5), col, { top: shade(col, 1.15), extra: { tag } });
+}
+
 /**
  * Build the scene. `o` = { stadium, ground, teamColor, teamColors, boardColors,
- * pitchCondition, lux, crowd (0..1 or false), standNames, onlyStadium }.
+ * pitchCondition, lux, crowd (0..1 or false), standNames, onlyStadium, lod }.
+ * lod: 0 = full detail, 1 = preview (fewer seat bands/segments, no road
+ * dashes), 2 = proxy for rotation frames (a few hundred polygons).
  */
 export function buildScene(o) {
   const sc = makeScene();
   sc.labels = [];
   sc.lights = [];
+  const lod = o.lod || 0;
   const g = -8, G = WORLD + 8;
   if (!o.onlyStadium) {
     rect(sc, g, g, G - g, G - g, 0, "#6FA85A");
@@ -652,61 +848,70 @@ export function buildScene(o) {
     rect(sc, -3.2, WORLD + 0.6, WORLD + 6.4, 2.6, 0.005, "#55595F");
     rect(sc, -3.2, -0.6, 2.6, WORLD + 1.2, 0.005, "#55595F");
     rect(sc, WORLD + 0.6, -0.6, 2.6, WORLD + 1.2, 0.005, "#55595F");
-    for (let i = 0; i < 24; i++) {
-      rect(sc, -1 + i * 4, -2, 1.6, 0.18, 0.008, "#E9E2C6");
-      rect(sc, -1 + i * 4, WORLD + 1.8, 1.6, 0.18, 0.008, "#E9E2C6");
+    if (!lod) {
+      for (let i = 0; i < 24; i++) {
+        rect(sc, -1 + i * 4, -2, 1.6, 0.18, 0.008, "#E9E2C6");
+        rect(sc, -1 + i * 4, WORLD + 1.8, 1.6, 0.18, 0.008, "#E9E2C6");
+      }
     }
     rect(sc, SX0 - 1.2, SY0 - 1.2, SX1 - SX0 + 2.4, SY1 - SY0 + 2.4, 0.008, "#BFB8A8");
     // Plots
     (o.ground?.plots || []).forEach((p) => {
+      if (lod >= 2) return drawPlotProxy(sc, p);
       const x0 = p.x * T, y0 = p.y * T;
-      if (!p.owned) return drawHouses(sc, p);
+      if (!p.owned) return drawHouses(sc, p, lod);
       if (!p.building) {
         rect(sc, x0 + 0.4, y0 + 0.4, T - 0.8, T - 0.8, 0.01, "#79B562", { tag: { kind: "plot", id: p.id }, empty: true });
-        if (hashN(p.id) > 0.55) tree(sc, x0 + 2 + hashN(`${p.id}t`) * 6, y0 + 2 + hashN(`${p.id}u`) * 6, 0.8, hashN(`${p.id}v`));
+        if (hashN(p.id) > 0.55) tree(sc, x0 + 2 + hashN(`${p.id}t`) * 6, y0 + 2 + hashN(`${p.id}u`) * 6, 0.8, hashN(`${p.id}v`), lod);
         return;
       }
       drawBuilding(sc, { ...p.building, plotId: p.id }, x0, y0, o);
     });
     // Trees on the verges
-    for (let i = 0; i < 14; i++) {
-      const r = hashN(`verge${i}`);
-      tree(sc, i % 2 ? -5.5 : WORLD + 5.5, 4 + i * 6.2, 0.9, r);
+    if (lod < 2) {
+      for (let i = 0; i < 14; i++) {
+        const r = hashN(`verge${i}`);
+        tree(sc, i % 2 ? -5.5 : WORLD + 5.5, 4 + i * 6.2, 0.9, r, lod);
+      }
     }
   }
-  drawPitch(sc, o);
+  drawPitch(sc, o, lod);
   const stadium = o.stadium || {};
   STAND_KEYS.forEach((k) => {
     const st = stadium.stands?.[k];
     if (!st) return;
-    drawStand(sc, st, standFrame(k), { tag: { kind: "stand", id: k }, crowd: o.crowd, teamColors: o.teamColors, showWorks: true, name: o.standNames?.[k] });
+    drawStand(sc, st, standFrame(k), { tag: { kind: "stand", id: k }, crowd: o.crowd, teamColors: o.teamColors, showWorks: true, name: o.standNames?.[k], lod });
   });
   CORNER_KEYS.forEach((ck) => {
     if (!stadium.corners?.[ck]) return;
-    // A corner fill copies the SHORTER of its two neighbours (tiers, rows, type,
-    // roof), so it meets both stands at that height instead of poking above one.
-    const a = stadium.stands?.[ck[0] === "n" ? "north" : "south"];
-    const b2 = stadium.stands?.[ck[1] === "w" ? "west" : "east"];
-    const cands = [a, b2].filter(Boolean).map((st) => normalizeStand(st));
-    if (!cands.length) return;
-    const f = cornerFrame(ck);
-    const height = (st) => tierProfile(st, f).reduce((m, p) => Math.max(m, p.z1), 0);
-    const short = cands.reduce((lo, st) => (height(st) < height(lo) ? st : lo));
-    const corner = { ...short, extras: {}, works: null };
-    drawStand(sc, corner, f, { tag: { kind: "corner", id: ck }, crowd: o.crowd, teamColors: o.teamColors });
+    // A corner fill is a curved bowl that sweeps from one neighbour's end
+    // profile to the other's (see drawCorner), styled like the lower stand.
+    drawCorner(sc, ck, stadium, { tag: { kind: "corner", id: ck }, crowd: o.crowd, teamColors: o.teamColors, lod });
   });
   drawFloodlights(sc, o);
   return sc;
 }
+
+/** Proxy (low-poly) version of the ground, cheap enough to repaint every frame of a rotation. */
+export const buildProxyScene = (o) => buildScene({ ...o, lod: 2 });
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Projection & painting
 // ─────────────────────────────────────────────────────────────────────────────
 
 const CX = WORLD / 2, CY = WORLD / 2;
-/** Quarter-turn rotation of a world point about the ground's centre. */
+/**
+ * Rotation of a world point about the ground's centre, in quarter turns.
+ * Whole numbers are exact; fractions (used while the camera swings round
+ * between two views) rotate by rot × 90°.
+ */
 export function rotatePt([x, y, z], rot) {
   const dx = x - CX, dy = y - CY;
+  if (!Number.isInteger(rot)) {
+    const a = rot * (Math.PI / 2);
+    const c = Math.cos(a), s = Math.sin(a);
+    return [CX + dx * c - dy * s, CY + dx * s + dy * c, z];
+  }
   switch (((rot % 4) + 4) % 4) {
     case 1: return [CX - dy, CY + dx, z];
     case 2: return [CX - dx, CY - dy, z];
@@ -716,6 +921,11 @@ export function rotatePt([x, y, z], rot) {
 }
 const rotateN = (n, rot) => {
   const [x, y, z] = n;
+  if (!Number.isInteger(rot)) {
+    const a = rot * (Math.PI / 2);
+    const c = Math.cos(a), s = Math.sin(a);
+    return [x * c - y * s, x * s + y * c, z];
+  }
   switch (((rot % 4) + 4) % 4) {
     case 1: return [-y, x, z];
     case 2: return [-x, -y, z];
@@ -723,6 +933,26 @@ const rotateN = (n, rot) => {
     default: return n;
   }
 };
+
+const COMPASS = ["South-east", "North-east", "North-west", "South-west"];
+const NEAR_STANDS = [["south", "east"], ["north", "east"], ["north", "west"], ["south", "west"]];
+/**
+ * Where the camera stands for a quarter-turn view: the compass corner it
+ * looks from and the two stands nearest to it (bottom of the screen).
+ */
+export function viewDirection(rot) {
+  const r = ((Math.round(rot) % 4) + 4) % 4;
+  return { rot: r, from: COMPASS[r], near: NEAR_STANDS[r], far: NEAR_STANDS[(r + 2) % 4] };
+}
+/**
+ * Screen-space angle (degrees, 0 = pointing right, 90 = down) that world
+ * north points to at rotation `rot` (fractions allowed) — for a compass.
+ */
+export function northAngle(rot) {
+  const a = rot * (Math.PI / 2);
+  const vx = Math.sin(a), vy = -Math.cos(a); // north (0,-1) rotated
+  return (Math.atan2((vx + vy) * 0.5, (vx - vy) * C30) * 180) / Math.PI;
+}
 export function unrotatePt([x, y], rot) {
   const p = rotatePt([x, y, 0], (4 - (rot % 4)) % 4);
   return [p[0], p[1]];

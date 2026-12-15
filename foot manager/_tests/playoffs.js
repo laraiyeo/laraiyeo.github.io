@@ -111,10 +111,10 @@ const ok = (c, msg) => {
   const aw = A.computeSeasonAwards({ ...s, world: half });
   const gb = aw.goldenBall;
   ok(gb.length === 5, "five Golden Ball contenders mid-season");
-  ok(gb.some((e) => e.league && e.league !== "Premier League"), `pool spans other leagues: ${gb.map((e) => `${e.name} (${e.league})`).join(", ")}`);
+  ok(gb.some((e) => e.league && !["Premier League", "English First Division"].includes(e.league)), `pool spans other leagues: ${gb.map((e) => `${e.name} (${e.league})`).join(", ")}`);
   let s2 = await worldCareer("ENG2", "");
   const gb2 = A.computeSeasonAwards({ ...s2, world: W.advanceWorld(s2.world, 30, 46) }).goldenBall;
-  ok(gb2.length && gb2.every((e) => ["Premier League", "La Liga", "Serie A", "Bundesliga", "Ligue 1"].includes(e.league)), "Championship save: Golden Ball only from the big five top flights");
+  ok(gb2.length && gb2.every((e) => ["Premier League", "La Liga", "Serie A", "Bundesliga", "Ligue 1", "English First Division", "Spanish First Division", "Italian First Division", "German First Division", "French First Division"].includes(e.league)), "Championship save: Golden Ball only from the big five top flights");
   const partial = { ...s, world: { ...half, leagues: { ENG1: half.leagues.ENG1, ESP1: half.leagues.ESP1 } } };
   ok(A.computeSeasonAwards(partial).goldenBall.length > 0, "save missing some leagues still produces a Golden Ball list");
   ok(A.computeSeasonAwards({ ...s, world: null }).goldenBall !== undefined, "no world: falls back to the manager's league");

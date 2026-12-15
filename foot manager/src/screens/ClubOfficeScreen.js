@@ -16,7 +16,10 @@ import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
-import { STAFF_ROLES, halfStars, formatMoney } from "../utils/clubSystems";
+import { STAFF_ROLES, halfStars, formatMoney, staffComparison, candidateHighlight } from "../utils/clubSystems";
+import { staffDepartureImpact } from "../utils/dynamics";
+import { renewAnswer, raiseLabel } from "../utils/staffSystem";
+import { RenewPicker } from "../components/StaffRenew";
 import {
   STAFF_GROUPS,
   SUBSTATS,
@@ -79,6 +82,11 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const moodColor = (m) => (m >= 70 ? C.success : m >= 45 ? C.gold : C.error);
 const chanceColor = (p) => (p < 0.3 ? C.error : p < 0.55 ? C.amber : p < 0.8 ? C.sky : C.success);
 const firstName = (n) => (n || "").split(" ")[0] || n;
+// Hiring cards: left edge for offered / interviewed / fills an empty chair,
+// and the "vs who you have" line in red / grey / green.
+const HIGHLIGHT_COLOR = { offered: C.success, interviewed: C.sky, empty: C.amber };
+const CMP_COLOR = { worse: C.error, same: C.textTertiary, better: C.success };
+const hitText = (h) => [h?.fans ? `fan mood −${h.fans}` : null, h?.morale ? `squad morale −${h.morale}` : null].filter(Boolean).join(" and ") || "a little goodwill";
 
 // Which staff chair spends each budget (win bonus belongs to the squad).
 const BUDGET_ROLE = Object.fromEntries(Object.entries(ROLE_BUDGET).filter(([, b]) => b !== "winBonus").map(([r, b]) => [b, r]));
@@ -341,6 +349,7 @@ function StaffTab({ state, dispatch, budget, onFind }) {
 function StaffCard({ role, m, state, dispatch, budget, onFind, onMarket }) {
   const def = STAFF_ROLES[role];
   const sentence = safe(() => staffSentence(state, role), "");
+  const [renewing, setRenewing] = useState(false);
 
   if (!m) {
     return (
@@ -373,21 +382,29 @@ function StaffCard({ role, m, state, dispatch, budget, onFind, onMarket }) {
   const rBlock = budget < terms.fee ? `Not enough money (needs ${formatMoney(terms.fee)})` : null;
   const sev = safe(() => severance(m), 0);
   const timeOpen = promise && promise.type === "time" && !promise.broken && (m.contract || 0) > 0;
+  // Key staff (long-serving or highly rated): losing them upsets fans and players
+  const keyHit = safe(() => staffDepartureImpact(state, m, role), null);
+  const keyText = keyHit ? `\n\n${firstName(m.name)} is ${keyHit.why}. Letting them go will cost ${hitText(keyHit)}.` : "";
 
   const course = () =>
     Alert.alert(`Send ${firstName(m.name)} on a course?`, `Costs ${formatMoney(cCost)}. Skill goes up by 4 to 8 points, and their wage by 6%. They can't go again for ten weeks.`, [
       { text: "Cancel", style: "cancel" },
       { text: `Pay ${formatMoney(cCost)}`, onPress: () => dispatch({ type: "STAFF_COURSE", payload: { role } }) },
     ]);
-  const renew = () =>
-    Alert.alert(`New deal for ${m.name}?`, `${terms.contract} years at ${formatMoney(terms.wage)}/wk (now ${formatMoney(m.wage || 0)}/wk). Signing fee ${formatMoney(terms.fee)}.`, [
-      { text: "Cancel", style: "cancel" },
-      { text: "Offer the deal", onPress: () => dispatch({ type: "STAFF_RENEW", payload: { role } }) },
-    ]);
+  // Renewal: pick a 5% / 7.5% / 10% rise and a length (StaffRenew.js); they may say no
+  const renew = () => setRenewing((v) => !v);
+  const offerRenew = (raise, years) => {
+    const r = safe(() => renewAnswer(state, { ...m, role }, raise, years), null);
+    dispatch({ type: "STAFF_RENEW", payload: { role, raise, years } });
+    if (r?.ok) {
+      setRenewing(false);
+      Alert.alert(`${m.name} signed`, `${plural(years, "year")} at ${formatMoney(r.offer.wage)}/wk (${raiseLabel(raise)}).`);
+    }
+  };
   const release = () =>
     Alert.alert(
       `Release ${m.name}?`,
-      `Severance: ${formatMoney(sev)} (two weeks' wages for every year left).${timeOpen ? `\n\nYou promised ${firstName(m.name)} time to build. Letting them go before the contract's up breaks that promise, and future candidates will hear about it.` : ""}`,
+      `Severance: ${formatMoney(sev)} (two weeks' wages for every year left).${keyText}${timeOpen ? `\n\nYou promised ${firstName(m.name)} time to build. Letting them go before the contract's up breaks that promise, and future candidates will hear about it.` : ""}`,
       [
         { text: "Keep them", style: "cancel" },
         { text: "Release", style: "destructive", onPress: () => dispatch({ type: "FIRE_STAFF", payload: { role } }) },
@@ -417,6 +434,7 @@ function StaffCard({ role, m, state, dispatch, budget, onFind, onMarket }) {
         <Pill icon="document-text-outline" label={m.contract ? `${plural(m.contract, "year")} left` : "Contract ending"} color={m.contract ? C.sky : C.amber} />
         <Pill icon={mood === "Settled" ? "happy-outline" : mood === "Content" ? "remove-circle-outline" : "sad-outline"} label={mood} color={moodColor(morale)} />
         {m.character ? <Pill icon="person-outline" label={m.character} color={C.violet} /> : null}
+        {keyHit ? <Pill icon="key-outline" label="Key staff" color={C.amber} /> : null}
       </View>
 
       {promise ? (
@@ -433,10 +451,11 @@ function StaffCard({ role, m, state, dispatch, budget, onFind, onMarket }) {
 
       <View style={[styles.row, { marginTop: 10, gap: 8 }]}>
         <Btn style={{ flex: 1 }} label="Course" sub={formatMoney(cCost)} icon="school-outline" color={C.sky} disabled={!!cBlock} onPress={course} testID={`office-course-${role}`} />
-        <Btn style={{ flex: 1 }} label="Renew" sub={`${formatMoney(terms.fee)} · ${terms.contract} yrs`} icon="refresh" color={C.accent} disabled={!!rBlock} onPress={renew} testID={`office-renew-${role}`} />
+        <Btn style={{ flex: 1 }} label="Renew" sub="+5% to +10%" icon="refresh" color={C.accent} disabled={!!rBlock} onPress={renew} testID={`office-renew-${role}`} />
         <Btn style={{ flex: 1 }} label="Release" sub={sev ? formatMoney(sev) : "Free"} icon="exit-outline" color={C.error} onPress={release} testID={`office-release-${role}`} />
       </View>
       {cBlock ? <Reason text={`Course: ${cBlock}`} /> : null}
+      {renewing ? <RenewPicker state={state} member={{ ...m, role }} budget={budget} onCancel={() => setRenewing(false)} onOffer={offerRenew} testID={`office-renew-${role}`} /> : null}
       {rBlock ? <Reason text={`Renew: ${rBlock}`} /> : null}
     </View>
   );
@@ -523,7 +542,7 @@ function HiringTab({ state, dispatch, free, budget, roleFilter, setRoleFilter, o
         </View>
       </View>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 12, marginHorizontal: -16 }} contentContainerStyle={{ paddingHorizontal: 16, gap: 6 }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chipScrollContent}>
         {chips.map((ch) => {
           const on = roleFilter === ch.key;
           const col = ch.color || C.accent;
@@ -542,7 +561,7 @@ function HiringTab({ state, dispatch, free, budget, roleFilter, setRoleFilter, o
       </ScrollView>
 
       {roleFilter !== "all" && roleFilter !== "empty" && STAFF_ROLES[roleFilter] ? (
-        <Text style={[styles.small, { marginTop: 10 }]}>
+        <Text style={[styles.small, { marginBottom: 10 }]}>
           {staff[roleFilter]
             ? `${STAFF_ROLES[roleFilter].name}: ${staff[roleFilter].name} (${rangeText(halfStars(staff[roleFilter].rating), halfStars(staff[roleFilter].rating))}) is in the chair now.`
             : `${STAFF_ROLES[roleFilter].name}: the chair's empty. ${STAFF_ROLES[roleFilter].description}.`}
@@ -580,10 +599,18 @@ function CandidateCard({ c, state, dispatch, free, budget, open, onToggle, draft
   const [lo, hi] = view.stars || [0, 0];
   const leaves = c.leavesIn ?? 6;
   const current = state.staff?.[c.role];
-  const status = c.offer ? { label: "Offer made", color: C.gold, icon: "hourglass-outline" } : c.interviewing ? { label: "Interview booked", color: C.sky, icon: "calendar-outline" } : c.interviewed ? { label: "Interviewed", color: C.success, icon: "checkmark-circle-outline" } : null;
+  // Border-left: offer out (green) > interviewed (blue) > fills an empty chair (orange)
+  const highlight = safe(() => candidateHighlight(c, state.staff || {}), null);
+  const edge = HIGHLIGHT_COLOR[highlight];
+  const status = c.offer ? { label: "Offer made", color: C.success, icon: "hourglass-outline" } : c.interviewing ? { label: "Interview booked", color: C.sky, icon: "calendar-outline" } : c.interviewed ? { label: "Interviewed", color: C.sky, icon: "checkmark-circle-outline" } : !current ? { label: "Empty chair", color: C.amber, icon: "alert-circle-outline" } : null;
+  // Compared on the low end of what you can see of them
+  const cmp = current ? safe(() => staffComparison(lo, halfStars(current.rating)), null) : null;
 
   return (
-    <View style={[styles.card, open && { borderColor: theme.alpha(def.color, 0.5) }]} testID={`office-candidate-${c.id}`}>
+    <View
+      style={[styles.card, open && { borderColor: theme.alpha(def.color, 0.5) }, edge && { borderLeftWidth: 3, borderLeftColor: edge }]}
+      testID={`office-candidate-${c.id}`}
+    >
       <TouchableOpacity activeOpacity={0.85} onPress={onToggle}>
         <View style={styles.row}>
           <View style={[styles.roleIcon, { backgroundColor: theme.alpha(def.color, 0.15) }]}>
@@ -600,6 +627,11 @@ function CandidateCard({ c, state, dispatch, free, budget, open, onToggle, draft
             </Text>
           </View>
           <View style={{ alignItems: "flex-end" }}>
+            {cmp ? (
+              <Text style={[styles.cmpText, { color: CMP_COLOR[cmp.key] }]} numberOfLines={1} testID={`office-compare-${c.id}`}>
+                {cmp.key === "better" ? "Better than" : cmp.key === "worse" ? "Worse than" : "About the same as"} {firstName(current.name) || "current"}
+              </Text>
+            ) : null}
             <Stars lo={lo} hi={hi} size={13} />
             <Text style={styles.tiny}>{rangeText(lo, hi)}</Text>
           </View>
@@ -624,6 +656,7 @@ function CandidateDetail({ c, view, state, dispatch, free, budget, current, draf
   const def = STAFF_ROLES[c.role];
   const known = view.known;
   const suited = suitedNote(state, c, view);
+  const replaceHit = current ? safe(() => staffDepartureImpact(state, current, c.role, { replacement: c }), null) : null;
   const offer = {
     wageMult: draft?.wageMult ?? 1,
     contract: draft?.contract ?? (known ? c.idealContract || 2 : 2),
@@ -694,6 +727,7 @@ function CandidateDetail({ c, view, state, dispatch, free, budget, current, draf
       </View>
 
       {current ? <Reason text={`Hiring them replaces ${current.name}, who'd be paid off ${formatMoney(safe(() => severance(current), 0))}.`} /> : null}
+      {replaceHit ? <Reason text={`${firstName(current.name)} is ${replaceHit.why}: replacing them will cost ${hitText(replaceHit)}${replaceHit.softened ? " (less than it could be, as the newcomer is no worse)" : ""}.`} /> : null}
 
       {/* Interview */}
       <View style={[styles.block, { marginTop: 12 }]}>
@@ -1221,6 +1255,7 @@ const styles = StyleSheet.create({
   memberName: { fontSize: 15, fontWeight: "700", color: C.textPrimary, marginTop: 1 },
   small: { fontSize: 12, color: C.textSecondary, lineHeight: 17 },
   tiny: { fontSize: 10.5, color: C.textTertiary, lineHeight: 14, marginTop: 1 },
+  cmpText: { fontSize: 10.5, fontWeight: "800", marginBottom: 3, maxWidth: 150 },
   reason: { fontSize: 11, color: C.amber, marginTop: 6, lineHeight: 15 },
 
   pillRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 10 },
@@ -1245,6 +1280,9 @@ const styles = StyleSheet.create({
   infoCard: { flexDirection: "row", alignItems: "flex-start", padding: 12, borderRadius: theme.borderRadius.md, backgroundColor: theme.alpha(C.sky, 0.07), borderWidth: StyleSheet.hairlineWidth, borderColor: theme.alpha(C.sky, 0.3) },
   infoTitle: { fontSize: 13, fontWeight: "800", color: C.textPrimary, marginBottom: 2 },
 
+  // Hiring category chips: equal room above and below, so the row doesn't sit on the first card
+  chipScroll: { flexGrow: 0, flexShrink: 0, marginTop: 12, marginBottom: 12, marginHorizontal: -16 },
+  chipScrollContent: { paddingHorizontal: 16, paddingVertical: 2, gap: 6, alignItems: "center" },
   chip: { flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingVertical: 7, borderRadius: theme.borderRadius.pill, backgroundColor: C.surfaceSecondary, borderWidth: 1, borderColor: C.cardBorder },
   chipDot: { width: 6, height: 6, borderRadius: 3, marginRight: 6 },
   chipText: { fontSize: 11.5, fontWeight: "700", color: C.textSecondary },

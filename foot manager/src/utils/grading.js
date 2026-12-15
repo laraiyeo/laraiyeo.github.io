@@ -7,8 +7,7 @@
  * counts. Fail it and the next club up the table goes up instead. You also
  * have to stay graded for the level you're at, or the league fines you.
  */
-import { STAND_KEYS, standPlaces, standSeated, getRoof, groundEffects, normalizeStand, recomputeStadium, BUILDINGS } from "./groundBuilder";
-import { getFloodlightOption } from "./clubSystems";
+import { STAND_KEYS, standPlaces, standSeated, getRoof, groundEffects, normalizeStand, recomputeStadium, BUILDINGS, floodlightLux, CORNER_LABELS, CORNER_STANDS, STAND_DEFS } from "./groundBuilder";
 import { leagueLevel, leagueAbove, currentLeagueMeta, moneyScale } from "./clubScale";
 import { weeksLeft } from "./construction";
 
@@ -20,7 +19,9 @@ export const GRADING = {
 };
 export const gradeFor = (level) => GRADING[Math.max(1, Math.min(3, level || 1))];
 
-const LUX_NAME = (lux) => (lux >= 3500 ? "Elite LED" : lux >= 2400 ? "Broadcast" : lux >= 1600 ? "Enhanced" : "Standard");
+/** Lighting grade by lux. Below Standard (a pylon lost to a corner stand, say) is "Patchy". */
+export const luxName = (lux) => (lux >= 3500 ? "Elite LED" : lux >= 2400 ? "Broadcast" : lux >= 1600 ? "Enhanced" : lux >= 800 ? "Standard" : "Patchy");
+const LUX_NAME = luxName;
 
 export function getSeasonLength(state) {
   return (state.matches || []).reduce((mx, m) => (m.isCup ? mx : Math.max(mx, m.week || 0)), 0) || 38;
@@ -55,7 +56,6 @@ export function groundStats(stadium, ground) {
   let places = 0;
   let seated = 0;
   let covered = 0;
-  let roofLights = 0;
   let awayEnd = false;
   let pressBox = false;
   STAND_KEYS.forEach((k) => {
@@ -64,17 +64,48 @@ export function groundStats(stadium, ground) {
     places += p;
     seated += standSeated(k, { ...st, works: null });
     covered += p * getRoof(st.roof).cover;
-    if (st.extras?.roofLights) roofLights++;
     if (st.extras?.awayEnd) awayEnd = true;
     if (st.extras?.pressBox) pressBox = true;
   });
   places += stadium?.cornerSeats || 0;
   seated += stadium?.cornerSeats || 0;
   const ge = groundEffects(ground);
-  let lux = getFloodlightOption(stadium?.floodlights).lux;
-  if (roofLights >= 4) lux = Math.max(lux, 2400);
-  else if (roofLights >= 2) lux = Math.max(lux, 1600);
-  return { places: Math.round(places), seated: Math.round(seated), covered: Math.round(covered), lux, awayEnd, pressBox, toilets: ge.toiletCapacity, changing: ge.changingRooms, firstAid: ge.firstAid, police: ge.policeBox, media: ge.mediaCentre };
+  // Pylons lost to corner stands count against the lights; roof floodlights count as Elite LED
+  const fl = floodlightLux(stadium);
+  const lux = fl.lux;
+  return { places: Math.round(places), seated: Math.round(seated), covered: Math.round(covered), lux, pylons: fl.pylons.standing.length, pylonsTotal: fl.pylons.all.length, pylonsRemoved: fl.pylons.removed, roofLit: fl.roofLit.length, awayEnd, pressBox, toilets: ge.toiletCapacity, changing: ge.changingRooms, firstAid: ge.firstAid, police: ge.policeBox, media: ge.mediaCentre };
+}
+
+/** Why the lights grade as they do, when corners or roof lights change it (else null). */
+export function floodlightNote(stats) {
+  const gone = stats?.pylonsRemoved || [];
+  const lit = stats?.roofLit || 0;
+  if (!gone.length && !lit) return null;
+  const parts = [];
+  if (gone.length) parts.push(`The ${listOf(gone.map((ck) => CORNER_LABELS[ck]))} pylon${gone.length > 1 ? "s" : ""} came down for corner stands`);
+  if (lit) parts.push(`${lit} stand${lit > 1 ? "s have" : " has"} roof floodlights, each worth a quarter of Elite LED`);
+  else parts.push("fit roof floodlights to make up the light");
+  return `${parts.join("; ")}.`;
+}
+const listOf = (xs) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
+/**
+ * What filling (on = true) or clearing a corner does to the lights, for the
+ * build quote: null when no pylon stands in that corner.
+ */
+export function cornerFloodlightNote(stadium, ck, on = true) {
+  const before = floodlightLux(stadium);
+  if (!before.pylons.all.includes(ck)) return null;
+  const after = floodlightLux({ ...stadium, corners: { ...(stadium?.corners || {}), [ck]: on } });
+  const where = CORNER_LABELS[ck];
+  const fmt = (fl) => `${luxName(fl.lux)} (${fl.lux.toLocaleString()} lux)`;
+  if (!on) return after.lux > before.lux ? `Clearing it puts the ${where} floodlight pylon back up: lighting goes from ${fmt(before)} to ${fmt(after)}.` : `Clearing it puts the ${where} floodlight pylon back up.`;
+  if (after.lux >= before.lux) return `Building here takes down the ${where} floodlight pylon, but your roof floodlights keep the lighting at ${luxName(after.lux)}.`;
+  const unlit = STAND_KEYS.filter((k) => !after.roofLit.includes(k));
+  const near = CORNER_STANDS[ck].filter((k) => unlit.includes(k));
+  const fit = (near.length ? near : unlit).map((k) => STAND_DEFS[k].name);
+  const drop = luxName(after.lux) !== luxName(before.lux) ? `lighting drops from ${fmt(before)} to ${fmt(after)}` : `lighting falls to ${fmt(after)}`;
+  return `Building here takes down the ${where} floodlight pylon: ${drop}.${fit.length ? ` Fit roof floodlights to the ${fit.join(" or ")} to keep your lighting grade.` : ""}`;
 }
 
 /** Every grading check for a level, with what's there and what's needed. */
@@ -88,7 +119,7 @@ export function gradingChecks(stats, level) {
       ? { key: "seated", label: "All-seater", have: stats.seated, need: stats.places, ok: stats.seated >= stats.places, short: stats.places - stats.seated, fix: "Stands", icon: "grid", kind: "number" }
       : num("seated", "Seated places", stats.seated, g.seated, "Stands", "grid"),
     num("covered", "Under cover", stats.covered, g.covered, "Roof", "umbrella"),
-    { key: "floodlights", label: "Floodlights", have: LUX_NAME(stats.lux), need: LUX_NAME(g.lux), ok: stats.lux >= g.lux, fix: "Floodlights", icon: "flash", kind: "text" },
+    { key: "floodlights", label: "Floodlights", have: LUX_NAME(stats.lux), need: LUX_NAME(g.lux), ok: stats.lux >= g.lux, fix: "Floodlights", icon: "flash", kind: "text", note: floodlightNote(stats) },
     num("toilets", "Toilets (fans served)", stats.toilets, g.toilets, "Toilet Block", "water"),
     { key: "changing", label: "Changing rooms", have: stats.changing ? BUILDINGS.changingRooms.levelNames[stats.changing - 1] : "None", need: BUILDINGS.changingRooms.levelNames[g.changing - 1], ok: stats.changing >= g.changing, fix: "Changing Rooms", icon: "shirt", kind: "text" },
   ];

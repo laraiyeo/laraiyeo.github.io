@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, PanResponder, Alert, Platform } from "react-native";
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, PanResponder, Alert, TextInput } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -15,12 +15,27 @@ import {
   fitLevel,
   FIT_COLOR,
   autoPickXI,
-  isNaturalIn,
+  bestFormationXI,
+  pickBench,
 } from "../utils/formations";
-import { MENTALITIES, SLIDERS, TOGGLES, SET_PIECES, PRESETS, teamTactics, tacticalComplexity } from "../utils/tactics";
+import { MENTALITIES, SLIDERS, TOGGLES, SET_PIECES, teamTactics, tacticalComplexity } from "../utils/tactics";
+import {
+  allPresets,
+  presetPatch,
+  presetMatches,
+  makeCustomPreset,
+  sanitizeRules,
+  makeRule,
+  describeRule,
+  RULE_WHEN,
+  RULE_MINUTES,
+  RULE_ACTIONS,
+  MAX_CUSTOM_PRESETS,
+  MAX_RULES,
+} from "../utils/matchPlan";
 import { getMatchLineup } from "../engine/liveMatchEngine";
 
-const TABS = ["Lineup", "Instructions", "Set Pieces"];
+const TABS = ["Lineup", "Instructions", "Conditions", "Set Pieces"];
 const BENCH_SIZE = 9;
 const LONG_PRESS_MS = 230;
 const lastName = (n) => String(n || "").trim().split(" ").pop();
@@ -86,6 +101,13 @@ export default function TacticsBoardScreen({ navigation }) {
   const [scrollOn, setScrollOn] = useState(true);
   const [W, setW] = useState(360);
   const [openTaker, setOpenTaker] = useState(null);
+  const [autoNote, setAutoNote] = useState(null);
+  // Custom presets & match conditions (old saves have neither)
+  const [customPresets, setCustomPresets] = useState(() => (Array.isArray(team?.customPresets) ? team.customPresets : []));
+  const [rules, setRules] = useState(() => sanitizeRules(team?.matchTriggers));
+  const [naming, setNaming] = useState(null); // text of the preset being saved, or null
+  const [draft, setDraft] = useState({ when: "losing1", fromMinute: 60, type: "preset", value: null });
+  const [autoSubOn, setAutoSubOn] = useState(() => team?.autoSub !== false);
 
   const slots = useMemo(() => getFormationSlots(formation), [formation]);
   const reserves = useMemo(() => {
@@ -172,21 +194,63 @@ export default function TacticsBoardScreen({ navigation }) {
     // Keep the same eleven, re-seat them in their best roles for the new shape
     const current = xi.map((id) => byId[id]).filter(Boolean);
     const placed = autoPickXI(current.length >= 11 ? current : players, f);
+    setAutoNote(null);
     setFormation(f);
     setXi(placed.map((e) => e.player?.id || null));
   };
 
+  // Try every shape and keep the strongest XI. Familiarity is weighed at half
+  // its match-engine effect (it grows back with every match, the XI edge
+  // stays), so an unplayed shape needs a real edge to win. The bench is
+  // always filled (back-up keeper first).
   const autoPick = () => {
-    const placed = autoPickXI(players, formation);
+    const fam = team.tacticFamiliarity || {};
+    const best = bestFormationXI(players, {
+      bonus: (f) => 0.5 * Math.max(-3, Math.min(2, ((fam[f] ?? (f === formation ? 60 : 45)) - 60) / 20)),
+    });
+    const f = best?.formation || formation;
+    const placed = best?.xi || autoPickXI(players, f);
     const ids = placed.map((e) => e.player?.id || null);
-    const taken = new Set(ids);
-    const nb = players
-      .filter((p) => !taken.has(p.id) && !p.injured && !p.suspended && !p.loanedOut)
-      .sort((a, b) => b.overall - a.overall)
-      .slice(0, 7)
-      .map((p) => p.id);
+    const nb = pickBench(players, ids, BENCH_SIZE).map((p) => p.id);
+    const xiRating = Math.round(placed.reduce((s, e) => s + (e.player ? positionRating(e.player, e.slot.role) : 0), 0) / 11);
+    setAutoNote(f === formation ? `${f} is still the best fit for this squad (XI ${xiRating}).` : `Switched to ${f} — the strongest XI this squad can field (XI ${xiRating}).${fam[f] == null ? " A new shape takes a few matches to learn." : ""}`);
+    setFormation(f);
     setXi(ids);
     setBench(nb);
+  };
+
+  // ── Custom presets & conditions ──
+  const saveCustomPresets = (list, nextRules) => {
+    setCustomPresets(list);
+    const payload = { teamId: team.id, customPresets: list };
+    if (nextRules) {
+      setRules(nextRules);
+      payload.matchTriggers = nextRules;
+    }
+    dispatch({ type: gameActions.UPDATE_TACTICS, payload });
+  };
+  const saveRules = (list) => {
+    setRules(list);
+    dispatch({ type: gameActions.UPDATE_TACTICS, payload: { teamId: team.id, matchTriggers: list } });
+  };
+  const addCustomPreset = () => {
+    const name = String(naming || "").trim();
+    if (!name || customPresets.length >= MAX_CUSTOM_PRESETS) return;
+    saveCustomPresets([...customPresets, makeCustomPreset(name, tactics)]);
+    setNaming(null);
+  };
+  const deleteCustomPreset = (id) => {
+    // Conditions that switch to this preset would do nothing any more
+    const nextRules = rules.filter((r) => !(r.action?.type === "preset" && r.action.value === id));
+    saveCustomPresets(
+      customPresets.filter((p) => p.id !== id),
+      nextRules.length !== rules.length ? nextRules : null,
+    );
+    if (draft.type === "preset" && draft.value === id) setDraft((d) => ({ ...d, value: null }));
+  };
+  const addRule = () => {
+    if (draft.value == null || rules.length >= MAX_RULES) return;
+    saveRules([...rules, makeRule(draft.when, draft.fromMinute, { type: draft.type, value: draft.value })]);
   };
 
   // ── Drag & drop ──
@@ -303,6 +367,8 @@ export default function TacticsBoardScreen({ navigation }) {
   const rating = Math.round(xiPlayers.reduce((s, e) => s + (e.p ? positionRating(e.p, e.slot.role) : 0), 0) / 11);
   const familiarity = Math.round(team.tacticFamiliarity?.[formation] ?? 60);
   const complexity = tacticalComplexity(tactics);
+  const presets = allPresets(customPresets);
+  const activePreset = presets.find((p) => presetMatches(p, tactics)) || null;
   const selId = selected ? idAt(selected) : null;
   const selPlayer = selId ? byId[selId] : null;
   const isSel = (zone, index) => selected && selected.zone === zone && selected.index === index;
@@ -388,7 +454,7 @@ export default function TacticsBoardScreen({ navigation }) {
         ))}
       </View>
 
-      <ScrollView scrollEnabled={scrollOn} contentContainerStyle={{ padding: 14, paddingBottom: insets.bottom + 40 }} onScroll={measureBoard} scrollEventThrottle={64}>
+      <ScrollView scrollEnabled={scrollOn} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 14, paddingBottom: insets.bottom + 40 }} onScroll={measureBoard} scrollEventThrottle={64}>
         {tab === "Lineup" && (
           <>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingBottom: 10 }}>
@@ -411,6 +477,12 @@ export default function TacticsBoardScreen({ navigation }) {
                 <Text style={styles.autoText}>Auto pick</Text>
               </TouchableOpacity>
             </View>
+            {autoNote ? (
+              <View style={styles.autoNote} testID="auto-pick-note">
+                <Ionicons name="sparkles" size={12} color={theme.colors.accent} />
+                <Text style={styles.autoNoteText}>{autoNote}</Text>
+              </View>
+            ) : null}
             <Text style={styles.hint}>Hold & drag a player onto another to swap them — or tap one, then tap another. Anyone can play anywhere; the badge shows their rating in that role.</Text>
 
             <View
@@ -481,13 +553,57 @@ export default function TacticsBoardScreen({ navigation }) {
         {tab === "Instructions" && (
           <>
             <Text style={styles.section}>Presets</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-              {PRESETS.map((p) => (
-                <TouchableOpacity key={p.id} testID={`preset-${p.id}`} style={styles.fChip} onPress={() => updateTactics({ ...p.tactics })}>
-                  <Text style={styles.fChipText}>{p.label}</Text>
+            <View style={styles.chipWrap}>
+              {presets.map((p) => {
+                const on = presetMatches(p, tactics);
+                return (
+                  <View key={p.id} style={[styles.fChip, styles.presetChip, on && styles.fChipOn]}>
+                    <TouchableOpacity testID={`preset-${p.id}`} onPress={() => updateTactics(presetPatch(p))} style={styles.presetChipMain}>
+                      {on && <Ionicons name="checkmark-circle" size={13} color={theme.colors.accent} />}
+                      {p.custom && !on && <Ionicons name="person" size={11} color={theme.colors.textTertiary} />}
+                      <Text style={[styles.fChipText, on && { color: theme.colors.accent }]}>{p.label}</Text>
+                    </TouchableOpacity>
+                    {p.custom && (
+                      <TouchableOpacity testID={`preset-delete-${p.id}`} onPress={() => deleteCustomPreset(p.id)} hitSlop={{ top: 8, bottom: 8, left: 4, right: 6 }} style={{ marginLeft: -6, paddingRight: 9, paddingVertical: 6 }}>
+                        <Ionicons name="close-circle" size={15} color={theme.colors.textTertiary} />
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                );
+              })}
+              {naming == null && customPresets.length < MAX_CUSTOM_PRESETS && (
+                <TouchableOpacity testID="preset-save-current" style={[styles.fChip, styles.presetChip, styles.saveChip]} onPress={() => setNaming("")}>
+                  <Ionicons name="add" size={13} color={theme.colors.accent} />
+                  <Text style={[styles.fChipText, { color: theme.colors.accent }]}>Save current</Text>
                 </TouchableOpacity>
-              ))}
-            </ScrollView>
+              )}
+            </View>
+            {naming != null && (
+              <View style={styles.nameRow}>
+                <TextInput
+                  testID="preset-name-input"
+                  value={naming}
+                  onChangeText={setNaming}
+                  placeholder="Preset name"
+                  placeholderTextColor={theme.colors.textMuted}
+                  style={styles.nameInput}
+                  maxLength={24}
+                  autoFocus
+                  onSubmitEditing={addCustomPreset}
+                  returnKeyType="done"
+                />
+                <TouchableOpacity testID="preset-name-save" style={[styles.autoBtn, !naming.trim() && { opacity: 0.45 }]} disabled={!naming.trim()} onPress={addCustomPreset}>
+                  <Ionicons name="save" size={13} color="#04120C" />
+                  <Text style={styles.autoText}>Save</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.iconBtnSmall} onPress={() => setNaming(null)}>
+                  <Ionicons name="close" size={16} color={theme.colors.textSecondary} />
+                </TouchableOpacity>
+              </View>
+            )}
+            <Text style={styles.hint}>
+              {activePreset ? `Current instructions: ${activePreset.label}.` : "Custom instructions — change anything below, then save it as your own preset."} Your presets can also be used in Conditions.
+            </Text>
 
             <Text style={styles.section}>Mentality</Text>
             <View style={styles.mentalityRow}>
@@ -536,6 +652,119 @@ export default function TacticsBoardScreen({ navigation }) {
               <Text style={styles.hint}>
                 Tactical complexity: {complexity}/10. {complexity > 6 ? "A complex system takes longer to learn — familiarity grows with every match you play." : "Simple instructions are easy for the squad to execute."}
               </Text>
+            </View>
+          </>
+        )}
+
+        {tab === "Conditions" && (
+          <>
+            <Text style={styles.section}>Substitutions</Text>
+            <TouchableOpacity
+              testID="toggle-autoSub"
+              style={styles.toggleRow}
+              onPress={() => {
+                const next = !autoSubOn;
+                setAutoSubOn(next);
+                dispatch({ type: gameActions.UPDATE_TACTICS, payload: { teamId: team.id, autoSub: next } });
+              }}
+            >
+              <Ionicons name="person-circle" size={16} color={theme.colors.textSecondary} />
+              <Text style={styles.toggleLabel}>Assistant makes fatigue subs (at kick-off)</Text>
+              <View style={[styles.toggleTrack, autoSubOn && { backgroundColor: theme.colors.accent }]}>
+                <View style={[styles.toggleKnob, autoSubOn && { alignSelf: "flex-end" }]} />
+              </View>
+            </TouchableOpacity>
+
+            <Text style={styles.section}>Match plan · {rules.length}/{MAX_RULES}</Text>
+            {rules.length === 0 ? (
+              <Text style={styles.hint}>No conditions yet. Add one below — e.g. "If losing by 1 after 60' → use Gegenpress".</Text>
+            ) : (
+              rules.map((r) => {
+                const on = r.enabled !== false;
+                return (
+                  <View key={r.id} testID={`rule-${r.id}`} style={[styles.ruleRow, !on && { opacity: 0.55 }]}>
+                    <Ionicons name="git-branch" size={14} color={on ? theme.colors.accent : theme.colors.textTertiary} />
+                    <Text style={styles.ruleText}>{describeRule(r, customPresets)}</Text>
+                    <TouchableOpacity
+                      testID={`rule-toggle-${r.id}`}
+                      onPress={() => saveRules(rules.map((x) => (x.id === r.id ? { ...x, enabled: !on } : x)))}
+                      style={[styles.toggleTrack, on && { backgroundColor: theme.colors.accent }]}
+                    >
+                      <View style={[styles.toggleKnob, on && { alignSelf: "flex-end" }]} />
+                    </TouchableOpacity>
+                    <TouchableOpacity testID={`rule-delete-${r.id}`} onPress={() => saveRules(rules.filter((x) => x.id !== r.id))} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                      <Ionicons name="trash" size={16} color={theme.colors.rose} />
+                    </TouchableOpacity>
+                  </View>
+                );
+              })
+            )}
+            <Text style={styles.hint}>
+              Conditions fire by themselves in live matches and instant results the moment they become true, with a note in the commentary. A condition can fire again only after it stops being true (e.g. you equalise, then fall behind again). Later conditions win when several fire together.
+            </Text>
+
+            <Text style={styles.section}>New condition</Text>
+            <View style={styles.sliderCard}>
+              <Text style={styles.builderLabel}>When</Text>
+              <View style={styles.chipWrap}>
+                {RULE_WHEN.map((w) => (
+                  <TouchableOpacity key={w.id} testID={`rule-when-${w.id}`} style={[styles.fChip, draft.when === w.id && styles.fChipOn]} onPress={() => setDraft((d) => ({ ...d, when: w.id }))}>
+                    <Text style={[styles.fChipText, draft.when === w.id && { color: theme.colors.accent }]}>{w.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <Text style={styles.builderLabel}>From minute</Text>
+              <View style={styles.chipWrap}>
+                {RULE_MINUTES.map((mn) => (
+                  <TouchableOpacity key={mn} testID={`rule-min-${mn}`} style={[styles.fChip, draft.fromMinute === mn && styles.fChipOn]} onPress={() => setDraft((d) => ({ ...d, fromMinute: mn }))}>
+                    <Text style={[styles.fChipText, draft.fromMinute === mn && { color: theme.colors.accent }]}>{mn ? `${mn}'` : "Any time"}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <Text style={styles.builderLabel}>Then</Text>
+              <View style={styles.chipWrap}>
+                {RULE_ACTIONS.map((a) => (
+                  <TouchableOpacity
+                    key={a.id}
+                    testID={`rule-action-${a.id}`}
+                    style={[styles.fChip, draft.type === a.id && styles.fChipOn]}
+                    onPress={() => setDraft((d) => (d.type === a.id ? d : { ...d, type: a.id, value: a.id === "autoSub" ? false : null }))}
+                  >
+                    <Text style={[styles.fChipText, draft.type === a.id && { color: theme.colors.accent }]}>{a.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <View style={[styles.chipWrap, { marginTop: 8 }]}>
+                {(draft.type === "preset"
+                  ? presets.map((p) => [p.id, p.label])
+                  : draft.type === "mentality"
+                    ? MENTALITIES.map((m) => [m.id, m.label])
+                    : draft.type === "formation"
+                      ? FORMATION_LIST.map((f) => [f, f])
+                      : [[false, "Turn off"], [true, "Turn on"]]
+                ).map(([val, label]) => {
+                  const on = draft.value === val;
+                  return (
+                    <TouchableOpacity key={String(val)} testID={`rule-value-${val}`} style={[styles.fChip, styles.valueChip, on && styles.fChipOn]} onPress={() => setDraft((d) => ({ ...d, value: val }))}>
+                      <Text style={[styles.fChipText, on && { color: theme.colors.accent }]}>{label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+              {draft.value != null && (
+                <Text style={[styles.hint, { color: theme.colors.textSecondary }]}>
+                  {describeRule({ when: draft.when, fromMinute: draft.fromMinute, action: { type: draft.type, value: draft.value } }, customPresets)}
+                </Text>
+              )}
+              <TouchableOpacity
+                testID="rule-add"
+                style={[styles.autoBtn, { alignSelf: "flex-start", marginTop: 6 }, (draft.value == null || rules.length >= MAX_RULES) && { opacity: 0.45 }]}
+                disabled={draft.value == null || rules.length >= MAX_RULES}
+                onPress={addRule}
+              >
+                <Ionicons name="add" size={14} color="#04120C" />
+                <Text style={styles.autoText}>Add condition</Text>
+              </TouchableOpacity>
             </View>
           </>
         )}
@@ -609,6 +838,19 @@ const styles = StyleSheet.create({
   fChip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.cardBorder },
   fChipOn: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accentSoft },
   fChipText: { fontSize: 12, fontWeight: "800", color: theme.colors.textSecondary },
+  chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  presetChip: { flexDirection: "row", alignItems: "center", paddingHorizontal: 0, paddingVertical: 0 },
+  presetChipMain: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 12, paddingVertical: 7 },
+  saveChip: { gap: 3, paddingHorizontal: 12, paddingVertical: 7, borderStyle: "dashed", borderColor: theme.colors.accent, backgroundColor: "transparent" },
+  valueChip: { paddingHorizontal: 10, paddingVertical: 6 },
+  nameRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 },
+  nameInput: { flex: 1, height: 36, paddingHorizontal: 12, borderRadius: 10, fontSize: 13, color: theme.colors.textPrimary, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.cardBorder },
+  iconBtnSmall: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
+  autoNote: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 8, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 10, backgroundColor: theme.colors.accentSoft },
+  autoNoteText: { flex: 1, fontSize: 11, fontWeight: "700", color: theme.colors.textPrimary },
+  ruleRow: { flexDirection: "row", alignItems: "center", gap: 10, padding: 12, marginBottom: 6, borderRadius: 12, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
+  ruleText: { flex: 1, fontSize: 12, fontWeight: "700", color: theme.colors.textPrimary, lineHeight: 17 },
+  builderLabel: { fontSize: 10, fontWeight: "800", letterSpacing: 0.8, color: theme.colors.textTertiary, textTransform: "uppercase", marginTop: 8, marginBottom: 6 },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   meta: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8 },
   metaLabel: { fontSize: 11, fontWeight: "700", color: theme.colors.textTertiary },

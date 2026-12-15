@@ -1039,4 +1039,7 @@ const styles = StyleSheet.create({
   bannerSub2: { fontSize: 10, fontWeight: "700", color: "#9AA8C2", marginTop: 1 },
 });
 
-export default MatchPitch;
+// Memoised: the match screen re-renders for every commentary line and clock
+// tick, but the pitch only needs to when its own props change (it animates
+// itself from refs).
+export default memo(MatchPitch);

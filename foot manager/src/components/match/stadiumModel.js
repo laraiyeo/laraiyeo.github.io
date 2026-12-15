@@ -11,13 +11,16 @@
  *   2. a SCENE: the model projected through the match camera into a flat list
  *      of SVG draw ops (polygons, lines, dashed crowd rows).
  */
-import { normalizeStand, ROOF_COLORS } from "../../utils/groundBuilder";
+import { normalizeStand, ROOF_COLORS, pylonCorners } from "../../utils/groundBuilder";
 import { PITCH_L, PITCH_W } from "../../engine/choreographer";
 
 const SIDES = ["north", "east", "south", "west"];
 const CORNERS = { nw: ["north", "west"], ne: ["north", "east"], se: ["south", "east"], sw: ["south", "west"] };
 const PER_ROW = { north: 260, south: 260, east: 180, west: 180 };
 const WALL = { brick: "#8A4B38", concrete: "#9AA0A8", steel: "#5B6B80", glass: "#7FB8E0" };
+const ROOF_LAMP = "#E9F4FF"; // Elite LED white
+/** Where each corner's floodlight pylon stands, `back` metres behind the stands. */
+const pylonSpot = (ck, back) => [ck[1] === "w" ? -F - back : PITCH_L + F + back, ck[0] === "n" ? -F - back : PITCH_W + F + back];
 
 // ── Small helpers ────────────────────────────────────────────────────────────
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -202,13 +205,17 @@ export function userGroundModel(look, stadium, { fill = 0.85, awayFill = 0.6, ho
   const away = awayEnd || (stands.east ? "east" : stands.west ? "west" : null);
   if (away) stands[away] = { ...stands[away], away: [0.55, 0.95], awayFill };
   const capacity = SIDES.reduce((s, k) => s + (stadium?.stands?.[k]?.seats || 0), 0);
-  const roofLights = SIDES.some((k) => stands[k]?.roofLights);
+  // Pylons the user's floodlights came with, less any a corner stand replaced.
+  // Roof floodlights are drawn per stand (stands[k].roofLights) and don't hide the pylons.
+  const floodlights = look?.floodlights || 2;
+  const pylons = Array.isArray(look?.pylons) ? look.pylons : pylonCorners(floodlights > 2 ? 1600 : 800).filter((ck) => !stadium?.corners?.[ck]);
   return {
-    key: `user|${JSON.stringify(stands)}|${JSON.stringify(stadium?.corners || {})}|${look?.floodlights}`,
+    key: `user|${JSON.stringify(stands)}|${JSON.stringify(stadium?.corners || {})}|${floodlights}|${pylons.join(",")}`,
     stands,
     corners: { ...(stadium?.corners || {}) },
-    floodlights: look?.floodlights || 2,
-    roofLights,
+    floodlights,
+    pylons,
+    roofLights: false,
     skyline: capacity >= 30000 ? "city" : capacity >= 9000 ? "town" : "trees",
     seed: hashStr(stadium?.name || "home"),
   };
@@ -293,14 +300,29 @@ function surfFor(side, span) {
   if (side === "west") return (u, d, z) => [-F - d, a + (b - a) * u, z];
   return (u, d, z) => [PITCH_L + F + d, a + (b - a) * u, z];
 }
-function cornerSurf(ck) {
+/** Which stand each corner arc starts (u = 0) and ends (u = 1) at. */
+export const CORNER_ENDS = { nw: ["west", "north"], ne: ["north", "east"], se: ["east", "south"], sw: ["south", "west"] };
+/**
+ * Corner arc surface. `blend` = { d0, d1, z0, z1 } scales the corner's
+ * depth and height from one end to the other, so a corner drawn with the
+ * lower stand's profile swells to meet the bigger stand at its other end.
+ */
+function cornerSurf(ck, blend = null) {
   const cx = ck[1] === "w" ? -F : PITCH_L + F;
   const cy = ck[0] === "n" ? -F : PITCH_W + F;
   const [a0, a1] = { nw: [Math.PI, Math.PI * 1.5], ne: [Math.PI * 1.5, Math.PI * 2], se: [0, Math.PI * 0.5], sw: [Math.PI * 0.5, Math.PI] }[ck];
   return (u, d, z) => {
     const th = a0 + (a1 - a0) * u;
-    return [cx + Math.cos(th) * d, cy + Math.sin(th) * d, z];
+    const sd = blend ? blend.d0 + (blend.d1 - blend.d0) * u : 1;
+    const sz = blend ? blend.z0 + (blend.z1 - blend.z0) * u : 1;
+    return [cx + Math.cos(th) * d * sd, cy + Math.sin(th) * d * sd, z * sz];
   };
+}
+/** Scale factors taking `ref` (the profile a corner is drawn with) to each end stand's drawn profile. */
+export function cornerBlend(ref, endA, endB) {
+  if (!ref || !endA || !endB) return null;
+  const s = (p, k) => Math.max(0.5, Math.min(2.5, p[k] / Math.max(0.01, ref[k])));
+  return { d0: s(endA, "dBack"), d1: s(endB, "dBack"), z0: s(endA, "zTop"), z1: s(endB, "zTop") };
 }
 
 function dashFor(R, coverage, unit) {
@@ -331,6 +353,7 @@ export function buildStadiumScene(P, model, { cw, ch, homeColor = "#00B36E", awa
   const back = [];
   const front = [];
   const behind = []; // masts and pylons: behind every stand
+  const roofGlows = []; // roof floodlight glows, over the pitch's edge like the near masts'
   const poly = (out, pts, fill, extra = {}) =>
     out.push({ t: "poly", pts: pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" "), fill, ...extra });
   const line = (out, pts, stroke, sw, extra = {}) =>
@@ -518,7 +541,19 @@ export function buildStadiumScene(P, model, { cw, ch, homeColor = "#00B36E", awa
       const edgeW = clamp(P.ppm * 0.55 * (style === "goalpost" ? 2.2 : style === "shell" ? 1.6 : 1.2), 1.2, 7);
       line(out, frontEdge, st.fasciaColor || "#1E2533", edgeW + 1.2);
       line(out, frontEdge, roofC, edgeW);
-      if (model.roofLights || st.roofLights) line(out, frontEdge, "#FFF7D6", 2, { dash: "1.5,4", op: 0.95, glow: true });
+      if (model.roofLights || st.roofLights) {
+        // Roof floodlights: one unbroken lamp strip the full length of the
+        // roof edge, a halo round it, and glows as big as an Elite LED pylon's
+        line(out, frontEdge, ROOF_LAMP, edgeW + 7, { op: 0.22 });
+        line(out, frontEdge, ROOF_LAMP, edgeW + 3, { op: 0.45 });
+        line(out, frontEdge, "#FFFFFF", Math.max(2, edgeW * 0.8), { glow: true });
+        const nG = isCorner ? 2 : 5;
+        for (let i = 0; i < nG; i++) {
+          const u = uMin + ((uMax - uMin) * (i + 0.5)) / nG;
+          const c = proj(surf(u, rg.dFront, rg.zBack + lift(u)));
+          roofGlows.push({ t: "circle", cx: c.x, cy: c.y, r: cw * 0.05, fill: "url(#glow)", roofLight: true });
+        }
+      }
       if (style === "columns" && !isCorner) {
         for (let i = 1; i < 8; i++) {
           const u = uMin + ((uMax - uMin) * i) / 8;
@@ -554,14 +589,20 @@ export function buildStadiumScene(P, model, { cw, ch, homeColor = "#00B36E", awa
     }
   };
 
-  // Floodlight masts (behind everything) — or lights along the roofs
+  // Floodlight masts (behind everything) — or lights along the roofs.
+  // Masts stand in the corners; a corner stand takes its corner's mast down.
+  // `model.pylons` (the user's ground) lists the corners that still have one.
   const lights = [];
   const mastTop = maxTop + 12 * k + 6;
-  if (!model.roofLights) {
-    const pts =
-      model.floodlights > 2
-        ? [[-F - maxBack * 0.55 - 6, -F - maxBack * 0.55 - 6], [PITCH_L + F + maxBack * 0.55 + 6, -F - maxBack * 0.55 - 6], [-F - maxBack * 0.55 - 6, PITCH_W + F + maxBack * 0.55 + 6], [PITCH_L + F + maxBack * 0.55 + 6, PITCH_W + F + maxBack * 0.55 + 6]]
-        : [[PITCH_L * 0.22, -F - (profiles.north?.dBack || 4) - 4], [PITCH_L * 0.78, -F - (profiles.north?.dBack || 4) - 4]];
+  const cornerPylons = Array.isArray(model.pylons)
+    ? model.pylons
+    : !model.roofLights && model.floodlights > 2
+      ? ["nw", "ne", "sw", "se"].filter((ck) => !corners[ck])
+      : null;
+  if (cornerPylons || !model.roofLights) {
+    const pts = cornerPylons
+      ? cornerPylons.filter((ck) => /^[ns][ew]$/.test(ck)).map((ck) => pylonSpot(ck, maxBack * 0.55 + 6))
+      : [[PITCH_L * 0.22, -F - (profiles.north?.dBack || 4) - 4], [PITCH_L * 0.78, -F - (profiles.north?.dBack || 4) - 4]];
     pts.forEach(([x, y]) => {
       const base = P(x, y, 0);
       const top = P(x, y, model.floodlights > 2 ? mastTop : Math.max(8, maxTop + 6));
@@ -577,14 +618,26 @@ export function buildStadiumScene(P, model, { cw, ch, homeColor = "#00B36E", awa
     out.push({ t: "rect", x: l.top.x - w / 2, y: l.top.y - 3, w, h: 5 * l.size, fill: "#FFF7D6" });
   });
 
+  // The near (south) stand is drawn cut down to its first tier, roofless; the
+  // near corners blend towards that, not its full profile
+  const southDrawn = stands.south ? profile({ ...stands.south, tiers: [Math.min(stands.south.tiers?.[0] || 6, 12)] }, k) : null;
+  const drawnProfile = (s) => (s === "south" ? southDrawn : profiles[s]);
+  const cornerFor = (ck) => {
+    const [a, b] = CORNERS[ck];
+    const st = profiles[a].dBack <= profiles[b].dBack ? stands[a] : stands[b];
+    const pr = profile(st, k);
+    const [e0, e1] = CORNER_ENDS[ck];
+    return { st, pr, surf: cornerSurf(ck, cornerBlend(pr, drawnProfile(e0), drawnProfile(e1))) };
+  };
+
   // Far stand, far corners, ends — back to front
   if (stands.north) drawStand(back, stands.north, profiles.north, surfFor("north", span("north")), { K: 1, vrMax: 14 });
   ["nw", "ne"].forEach((ck) => {
     if (!corners[ck]) return;
     const [a, b] = CORNERS[ck];
     if (!stands[a] || !stands[b]) return;
-    const st = profiles[a].dBack <= profiles[b].dBack ? stands[a] : stands[b];
-    drawStand(back, { ...st, away: null, bigScreen: false, scoreboard: false, banners: 0 }, profile(st, k), cornerSurf(ck), { K: 6, vrMax: 8, isCorner: true, liftF: 0.5 });
+    const { st, pr, surf } = cornerFor(ck);
+    drawStand(back, { ...st, away: null, bigScreen: false, scoreboard: false, banners: 0, roofLights: !!(stands[a].roofLights || stands[b].roofLights) }, pr, surf, { K: 6, vrMax: 8, isCorner: true, liftF: 0.5 });
   });
   ["west", "east"].forEach((s) => {
     if (!stands[s]) return;
@@ -598,13 +651,12 @@ export function buildStadiumScene(P, model, { cw, ch, homeColor = "#00B36E", awa
     if (!corners[ck]) return;
     const [a, b] = CORNERS[ck];
     if (!stands[a] || !stands[b]) return;
-    const st = profiles[a].dBack <= profiles[b].dBack ? stands[a] : stands[b];
-    drawStand(front, { ...st, away: null, bigScreen: false, scoreboard: false, banners: 0, roof: "none" }, profile(st, k), cornerSurf(ck), { K: 5, vrMax: 5, isCorner: true });
+    const { st, pr, surf } = cornerFor(ck);
+    drawStand(front, { ...st, away: null, bigScreen: false, scoreboard: false, banners: 0, roof: "none" }, pr, surf, { K: 5, vrMax: 5, isCorner: true });
   });
   if (stands.south) {
     const st = { ...stands.south, roof: "none", bigScreen: false, scoreboard: false };
-    const pr = profile({ ...st, tiers: [Math.min(stands.south.tiers[0] || 6, 12)] }, k);
-    drawStand(front, st, pr, surfFor("south", span("south")), { K: 1, vrMax: 5 });
+    drawStand(front, st, southDrawn, surfFor("south", span("south")), { K: 1, vrMax: 5 });
   }
 
   // Skyline on the horizon — only small grounds leave room to see it
@@ -640,5 +692,5 @@ export function buildStadiumScene(P, model, { cw, ch, homeColor = "#00B36E", awa
       }
     }
   }
-  return { back: [...sky, ...ground, ...behind, ...back], front: [...front, ...nearLights], lights, horizon, k };
+  return { back: [...sky, ...ground, ...behind, ...back], front: [...roofGlows, ...front, ...nearLights], lights, horizon, k };
 }

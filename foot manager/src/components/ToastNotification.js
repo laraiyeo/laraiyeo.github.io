@@ -23,6 +23,9 @@ const MAIL_TYPE_ICONS = {
   board: { icon: "briefcase", color: "#64A8FF" },
   cup: { icon: "trophy-outline", color: "#FFB020" },
   dynamics: { icon: "people", color: "#00E08A" },
+  staff: { icon: "people-circle", color: "#64A8FF" },
+  sponsor: { icon: "pricetag", color: "#30D158" },
+  fans: { icon: "megaphone", color: "#FF9F0A" },
 };
 
 /**

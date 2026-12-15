@@ -15,6 +15,7 @@ import { groundEffects, stadiumMood, roofCoverage, fanBaseFor, execBoxCount, FAN
 import { followerEffects, initialFollowers } from "./media";
 import { budgetIndex, COMMUNITY_MOOD } from "./budgets";
 import { pitchHomeEdge } from "./pitch";
+import { sponsorFanEffects } from "./sponsors";
 
 export const SEGMENTS = {
   ultras: { name: "Ultras", icon: "flame", color: "#FF5C7A", share: 0.06, rate: 0.95, price: 0.5, result: 1.4, comfort: 0.2, star: 0.4, transfer: 1.2, atmosphere: 1.5, desc: "Drums, flags, every away day. Want a loud end and a winning side." },
@@ -158,7 +159,7 @@ export function attendanceContext(state, match) {
     { key: "table", label: "League position", icon: "podium", f: played > 2 ? (0.5 - (pos - 1) / Math.max(1, n - 1)) * 0.2 : 0, w: "result" },
     { key: "opponent", label: opp ? `Opponent: ${opp.name}` : "Opponent", icon: "shield", f: opp ? clamp(((opp.reputation || 60) - rep) / 100 * 0.6 + (topReps.includes(opp.id) ? 0.06 : 0), -0.12, 0.2) : 0, w: "star" },
     { key: "derby", label: "Local derby", icon: "flame", f: opp && isDerby(team, opp) ? 0.18 : 0, w: "atmosphere", base: 0.6 },
-    { key: "cup", label: match?.isCup ? `${match.competition || "Cup"} tie` : "Cup tie", icon: "trophy", f: match?.isCup ? 0.05 + (/final/i.test(match.round || "") ? 0.15 : 0) : 0, w: "star" },
+    { key: "cup", label: match?.isCup ? `${match.competition || "Cup"} match` : "Cup match", icon: "trophy", f: match?.isCup ? 0.05 + (/final/i.test(match.round || "") ? 0.15 : 0) : 0, w: "star" },
     { key: "stars", label: `Star players (${stars})`, icon: "star", f: Math.min(0.12, stars * 0.025) + recentSignings * 0.03, w: "star" },
     { key: "comfort", label: "Stadium comfort (seats, roof)", icon: "umbrella", f: (comfort - 1) * 0.025 + cover * 0.05 - 0.02, w: "comfort" },
     { key: "facilities", label: "Bars, food & facilities", icon: "beer", f: ge.attendance.access + ge.attendance.fanZone + Math.min(0.06, (ge.servingCapacity - 6000) / 300000) + stadiumStars * 0.004, w: "comfort" },
@@ -418,12 +419,21 @@ export function weeklyFans(state, doneWeek) {
   const welfare = staffStars(state.staff?.welfareOfficer?.rating || 0);
   const community = COMMUNITY_MOOD[budgetIndex(state, "community")] + welfare * 0.04;
   if (community > 0.2) drivers.push({ label: "Community work", delta: Math.round(community * 10) / 10 });
+
+  // Sponsors with a fan trait pull on the mood every week they're signed
+  const sf = sponsorFanEffects(state);
+  if (sf.deals.length) {
+    const net = sf.deals.reduce((a, d) => a + d.perWeek, 0);
+    const names = sf.deals.map((d) => d.name).join(", ");
+    if (Math.abs(net) >= 0.05) drivers.push({ label: `Sponsors: ${names}`, delta: Math.round(net * 10) / 10 || (net > 0 ? 0.1 : -0.1) });
+  }
   FAN_SEGMENT_KEYS.forEach((k) => {
     const d = SEGMENTS[k];
     const cur = fans.segments?.[k]?.mood ?? 55;
     const baseline = 52 + Math.min(25, (ge.mood[k] || 0) + (sm[k] || 0)) * 0.9;
     let m = cur;
     m += resultDelta * d.result + tableDelta * d.result + priceDelta * d.price + transferDelta * d.transfer;
+    m += sf.seg[k] || 0;
     m += (baseline - m) * 0.07;
     if (k === "families") m += community;
     if (k === "core") m += community * 0.5;

@@ -1,5 +1,5 @@
-import React, { useMemo } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, useWindowDimensions } from "react-native";
+import React, { useMemo, useRef, useState, useCallback } from "react";
+import { View, Text, StyleSheet, TouchableOpacity, useWindowDimensions, Animated } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -15,6 +15,7 @@ import { moraleLabel } from "../utils/dynamics";
 import LineChart from "../components/Charts";
 
 import { teamById } from "../utils/teamLookup";
+import { competitionStanding, competitionTag } from "../utils/matchContext";
 const ord = (n) => {
   const s = ["th", "st", "nd", "rd"];
   const v = n % 100;
@@ -141,6 +142,30 @@ export default function PortalScreen({ navigation }) {
   const { width } = useWindowDimensions();
   const team = state.teams.find((t) => t.id === state.playerTeam);
 
+  // Sticky compact header: fades/slides in once the hero has scrolled away
+  const scrollY = useRef(new Animated.Value(0)).current;
+  const [heroH, setHeroH] = useState(0);
+  const [stickyOn, setStickyOn] = useState(false);
+  const stickyAt = Math.max(60, (heroH || insets.top + 90) - 56);
+  const stickyAtRef = useRef(stickyAt);
+  stickyAtRef.current = stickyAt;
+  // Created once: swapping a native-driven onScroll handler after mount is fragile
+  const onScroll = useMemo(
+    () =>
+      Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
+        useNativeDriver: true,
+        listener: (e) => {
+          const on = e.nativeEvent.contentOffset.y > stickyAtRef.current;
+          setStickyOn((prev) => (prev === on ? prev : on));
+        },
+      }),
+    [scrollY],
+  );
+  const onHeroLayout = useCallback((e) => {
+    const h = Math.round(e.nativeEvent.layout.height);
+    setHeroH((prev) => (prev === h ? prev : h));
+  }, []);
+
   const data = useMemo(() => {
     if (!team) return null;
     const next = getNextFixture(state);
@@ -184,6 +209,15 @@ export default function PortalScreen({ navigation }) {
   const { next, objective, objectives, pos, entry, form, injured, suspended, avgFit, avgMorale, scorers, unread, window, last } = data;
   const opp = next ? teamById(state, (next.homeTeam === team.id ? next.awayTeam : next.homeTeam)) : null;
   const isHome = next?.homeTeam === team.id;
+  // Records in the next match's competition (league table, European league phase or the cup run)
+  const standMe = next ? competitionStanding(state, next, team.id) : null;
+  const standOpp = next && opp ? competitionStanding(state, next, opp.id) : null;
+  // On a cup / European match day the hero shows that competition instead of the league
+  const cupDay = !!(next && next.isCup && next.week === state.currentWeek && standMe);
+  const heroKicker = cupDay ? standMe.title || next.competition || "Cup" : state.leagueData?.leagueName || "League";
+  const heroLine = cupDay
+    ? `${standMe.primary}${standMe.secondary && standMe.secondary !== standMe.primary ? ` · ${standMe.secondary}` : ""}`
+    : pos ? `${ord(pos)} · ${entry?.points ?? 0} pts` : "—";
   const trust = state.managerTrust ?? 65;
   const trustColor = trust >= 70 ? "#22C55E" : trust >= 45 ? "#F5B942" : "#F0526B";
   const statusMeta = {
@@ -193,16 +227,26 @@ export default function PortalScreen({ navigation }) {
     neutral: { label: "Season starting", color: theme.colors.textSecondary },
   }[objective?.status || "neutral"];
 
+  const stickyOpacity = scrollY.interpolate({ inputRange: [stickyAt - 30, stickyAt + 10], outputRange: [0, 1], extrapolate: "clamp" });
+  const stickyShift = scrollY.interpolate({ inputRange: [stickyAt - 30, stickyAt + 10], outputRange: [-12, 0], extrapolate: "clamp" });
+
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 24 }} testID="portal">
-      <LinearGradient colors={[theme.alpha(team.teamColor || "#00E08A", 0.35), theme.colors.primary]} style={[styles.hero, { paddingTop: insets.top + 14 }]}>
+    <View style={styles.container}>
+    <Animated.ScrollView
+      style={styles.container}
+      contentContainerStyle={{ paddingBottom: 24 }}
+      testID="portal"
+      onScroll={onScroll}
+      scrollEventThrottle={16}
+    >
+      <LinearGradient onLayout={onHeroLayout} colors={[theme.alpha(team.teamColor || "#00E08A", 0.35), theme.colors.primary]} style={[styles.hero, { paddingTop: insets.top + 14 }]}>
         <View style={styles.heroRow}>
           <TeamBadge teamName={team.name} teamColor={team.teamColor} logoUrl={team.teamLogoUrl} size={56} />
           <View style={{ flex: 1 }}>
-            <Text style={styles.kicker}>{(state.leagueData?.leagueName || "League").toUpperCase()}</Text>
+            <Text style={[styles.kicker, cupDay && { color: theme.colors.gold }]} numberOfLines={1} testID="hero-kicker">{heroKicker.toUpperCase()}</Text>
             <Text style={styles.clubName} numberOfLines={1}>{team.name}</Text>
-            <Text style={styles.heroMeta}>
-              {pos ? `${ord(pos)} · ${entry?.points ?? 0} pts` : "—"} · Budget {formatMoney(team.budget)}
+            <Text style={styles.heroMeta} numberOfLines={1} testID="hero-meta">
+              {heroLine} · Budget {formatMoney(team.budget)}
             </Text>
           </View>
           <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.navigate("Settings")}>
@@ -213,28 +257,46 @@ export default function PortalScreen({ navigation }) {
 
       <View style={styles.body}>
         {next && opp && (
-          <TouchableOpacity testID="next-match-card" style={styles.nextCard} activeOpacity={0.85} onPress={() => navigation.navigate("MatchDay", { matchId: next.id })}>
+          <TouchableOpacity testID="next-match-card" style={[styles.nextCard, next.isCup && { borderColor: theme.alpha(theme.colors.amber, 0.6) }]} activeOpacity={0.85} onPress={() => navigation.navigate("MatchDay", { matchId: next.id })}>
             <View style={styles.nextHeader}>
-              <Text style={styles.kicker}>NEXT MATCH · WEEK {next.week}</Text>
+              <View style={{ flex: 1, marginRight: 8 }}>
+                <Text style={styles.kicker}>NEXT MATCH · WEEK {next.week}</Text>
+                {next.isCup ? (
+                  <View style={styles.compRow}>
+                    <Ionicons name="trophy" size={11} color={theme.colors.amber} />
+                    <Text style={styles.compText} numberOfLines={1}>{next.competition || "Cup"}{next.round ? ` · ${next.round}` : ""}</Text>
+                  </View>
+                ) : null}
+              </View>
               <View style={[styles.haPill, { backgroundColor: isHome ? theme.colors.accentSoft : theme.colors.skySoft }]}>
                 <Text style={[styles.haText, { color: isHome ? theme.colors.accent : theme.colors.sky }]}>{isHome ? "HOME" : "AWAY"}</Text>
               </View>
             </View>
+            {/* Opponent name sits on the badges' centre line; the standings go in the strip below */}
             <View style={styles.nextRow}>
               <TeamBadge teamName={team.name} teamColor={team.teamColor} logoUrl={team.teamLogoUrl} size={44} />
               <Text style={styles.vs}>vs</Text>
               <TeamBadge teamName={opp.name} teamColor={opp.teamColor} logoUrl={opp.teamLogoUrl} size={44} />
-              <View style={{ flex: 1, marginLeft: 8 }}>
-                <Text style={styles.nextOpp} numberOfLines={1}>{opp.name}</Text>
-                <Text style={styles.dim}>
-                  {(() => {
-                    const p = state.league.findIndex((e) => e.teamId === opp.id) + 1;
-                    return p ? `${ord(p)} in the table` : "";
-                  })()}
-                </Text>
-              </View>
+              <Text style={[styles.nextOpp, { flex: 1, marginLeft: 4 }]} numberOfLines={1} testID="next-opp-name">{opp.name}</Text>
               <Ionicons name="chevron-forward" size={18} color={theme.colors.textTertiary} />
             </View>
+            {standMe && standOpp && (
+              <View style={styles.nextStrip} testID="next-standings">
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.stripLabel} numberOfLines={1}>{team.shortName || team.name}</Text>
+                  <Text style={styles.stripMain} numberOfLines={1}>{standMe.primary}</Text>
+                  {standMe.secondary ? <Text style={styles.dim} numberOfLines={1}>{standMe.secondary}</Text> : null}
+                </View>
+                <View style={styles.stripMid}>
+                  <Text style={styles.stripComp} numberOfLines={1}>{!next.isCup ? "TABLE" : next.isEuro ? competitionTag(next, state) : next.isPlayoff ? "PLAY-OFFS" : "CUP RUN"}</Text>
+                </View>
+                <View style={{ flex: 1, alignItems: "flex-end" }}>
+                  <Text style={[styles.stripLabel, { textAlign: "right" }]} numberOfLines={1}>{opp.shortName || opp.name}</Text>
+                  <Text style={[styles.stripMain, { textAlign: "right" }]} numberOfLines={1}>{standOpp.primary}</Text>
+                  {standOpp.secondary ? <Text style={[styles.dim, { textAlign: "right" }]} numberOfLines={1}>{standOpp.secondary}</Text> : null}
+                </View>
+              </View>
+            )}
           </TouchableOpacity>
         )}
 
@@ -443,7 +505,26 @@ export default function PortalScreen({ navigation }) {
           ))}
         </View>
       </View>
-    </ScrollView>
+    </Animated.ScrollView>
+
+      {/* Compact sticky header — fades in once the hero scrolls out of view */}
+      <Animated.View
+        testID="portal-sticky-header"
+        pointerEvents={stickyOn ? "auto" : "none"}
+        style={[styles.sticky, { paddingTop: insets.top + 6, opacity: stickyOpacity, transform: [{ translateY: stickyShift }] }]}
+      >
+        <TeamBadge teamName={team.name} teamColor={team.teamColor} logoUrl={team.teamLogoUrl} size={30} />
+        <View style={{ flex: 1 }}>
+          <Text style={styles.stickyName} numberOfLines={1}>{team.name}</Text>
+          <Text style={[styles.stickyMeta, cupDay && { color: theme.colors.gold }]} numberOfLines={1}>
+            {cupDay ? `${heroKicker} · ` : ""}{heroLine}{next && opp ? ` · Next: ${isHome ? "vs" : "@"} ${opp.shortName || opp.name}` : ""}
+          </Text>
+        </View>
+        <TouchableOpacity style={styles.stickyBtn} onPress={() => navigation.navigate("Settings")}>
+          <Ionicons name="settings-outline" size={16} color={theme.colors.textPrimary} />
+        </TouchableOpacity>
+      </Animated.View>
+    </View>
   );
 }
 
@@ -482,6 +563,17 @@ const styles = StyleSheet.create({
   confVal: { fontSize: 13, fontWeight: "900", minWidth: 36, textAlign: "right" },
   objFoot: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 4, gap: 8 },
   nextOpp: { fontSize: 16, fontWeight: "800", color: theme.colors.textPrimary },
+  compRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 3 },
+  compText: { flexShrink: 1, fontSize: 11, fontWeight: "800", color: theme.colors.amber },
+  nextStrip: { flexDirection: "row", alignItems: "center", marginTop: 12, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.cardBorder },
+  stripLabel: { fontSize: 9, fontWeight: "800", letterSpacing: 0.8, color: theme.colors.textTertiary, textTransform: "uppercase" },
+  stripMain: { fontSize: 13, fontWeight: "900", color: theme.colors.textPrimary, marginTop: 2 },
+  stripMid: { paddingHorizontal: 8, maxWidth: 90, alignItems: "center" },
+  stripComp: { fontSize: 9, fontWeight: "900", letterSpacing: 1, color: theme.colors.textTertiary },
+  sticky: { position: "absolute", top: 0, left: 0, right: 0, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingBottom: 8, backgroundColor: theme.colors.secondary, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder, zIndex: 10, elevation: 6 },
+  stickyName: { fontSize: 15, fontWeight: "900", color: theme.colors.textPrimary, letterSpacing: -0.2 },
+  stickyMeta: { fontSize: 11, color: theme.colors.textSecondary, marginTop: 1 },
+  stickyBtn: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.08)" },
   dim: { fontSize: 11, color: theme.colors.textTertiary, lineHeight: 16 },
   link: { fontSize: 11, fontWeight: "800", color: theme.colors.accent },
   row2: { flexDirection: "row", gap: 10 },

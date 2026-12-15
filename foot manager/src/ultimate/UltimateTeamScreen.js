@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, Alert, TextInput, Modal } from "react-native";
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, Alert, TextInput, Modal, useWindowDimensions } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -9,6 +9,7 @@ import UTCard from "./UTCard";
 import PackOpening from "./PackOpening";
 import { formatMoney } from "../utils/clubSystems";
 import { SquadTab, ClubTab, SbcTab, MarketTab } from "./UTTabs";
+import ModesTab from "./ModesTab";
 import {
   PACKS,
   PACK_BY_ID,
@@ -30,10 +31,235 @@ import {
   LEAGUE_SIZE,
   TOP_DIVISION,
   BOTTOM_DIVISION,
+  seasonForm,
+  RARITY_STYLE,
+  styleKey,
+  CLUB_LIMIT,
+  clubCount,
+  clubRoom,
+  capacityBlock,
+  unassignedCards,
 } from "./utCore";
+import { TiltCard } from "./UTCard";
 
 const ZONE_COLOR = { promotion: "#22C55E", relegation: "#F0526B" };
 const OUTCOME_LABEL = { promoted: "Promoted!", relegated: "Relegated", champion: "Elite champions!", held: "Division held" };
+const RES_COLOR = { w: "#22C55E", d: "#F5B942", l: "#F0526B" };
+const OUTCOME_ICON = { promoted: ["arrow-up-circle", "#22C55E"], relegated: ["arrow-down-circle", "#F0526B"], champion: ["trophy", "#FFC94A"], held: ["remove-circle", "#8A96A8"] };
+const minuteLabel = (g) => `${g.minute}${g.added ? `+${g.added}` : ""}'`;
+
+/** Home tab: the last Rivals match with scorers, stats and what it paid. */
+function LastMatchCard({ ut }) {
+  const r = ut.lastResult;
+  if (!r) return null;
+  const res = r.res || (r.gf > r.ga ? "w" : r.gf === r.ga ? "d" : "l");
+  const goals = Array.isArray(r.goals) ? r.goals : [];
+  const mine = goals.filter((g) => g.mine);
+  const theirs = goals.filter((g) => !g.mine);
+  const moved = r.prevPosition && r.position ? r.prevPosition - r.position : 0;
+  const salesNet = (r.sales?.sold || []).reduce((s, x) => s + (x.net || 0), 0);
+  const st = r.stats;
+  return (
+    <View style={styles.card} testID="ut-last-match">
+      <View style={styles.lmHead}>
+        <Text style={styles.cardTitle}>Last match</Text>
+        <Text style={[styles.dim, { marginTop: 0, flex: 1 }]} numberOfLines={1}>
+          {" "}· {divisionLabel(r.division ?? ut.division)}{r.round ? ` · Round ${r.round}` : ""}
+        </Text>
+        <View style={[styles.resBadge, { backgroundColor: RES_COLOR[res] }]}>
+          <Text style={styles.resBadgeText}>{res === "w" ? "WIN" : res === "d" ? "DRAW" : "LOSS"}</Text>
+        </View>
+      </View>
+      <View style={styles.lmScore}>
+        <View style={styles.lmSide}>
+          <View style={[styles.clubDot, { width: 12, height: 12, borderRadius: 6, backgroundColor: theme.colors.accent }]} />
+          <Text style={styles.lmTeam} numberOfLines={1}>{ut.clubName}</Text>
+        </View>
+        <Text style={styles.lmGoals}>{r.gf} – {r.ga}</Text>
+        <View style={[styles.lmSide, { justifyContent: "flex-end" }]}>
+          <Text style={[styles.lmTeam, { textAlign: "right" }]} numberOfLines={1}>{r.opponent}</Text>
+          <View style={[styles.clubDot, { width: 12, height: 12, borderRadius: 6, backgroundColor: r.opponentColor || "#8A96A8" }]} />
+        </View>
+      </View>
+      {goals.length > 0 && (
+        <View style={styles.lmScorers}>
+          <View style={{ flex: 1 }}>
+            {mine.map((g, i) => (
+              <Text key={i} style={styles.lmScorer} numberOfLines={1}>⚽ {g.player} {minuteLabel(g)}{g.assist ? ` (${g.assist})` : ""}</Text>
+            ))}
+          </View>
+          <View style={{ flex: 1, alignItems: "flex-end" }}>
+            {theirs.map((g, i) => (
+              <Text key={i} style={[styles.lmScorer, { textAlign: "right" }]} numberOfLines={1}>{g.player} {minuteLabel(g)} ⚽</Text>
+            ))}
+          </View>
+        </View>
+      )}
+      {st?.possession && (
+        <Text style={styles.dim}>
+          Possession {st.possession[0]}–{st.possession[1]}% · Shots {st.shots?.[0]}–{st.shots?.[1]} · xG {Number(st.xg?.[0] || 0).toFixed(1)}–{Number(st.xg?.[1] || 0).toFixed(1)}
+        </Text>
+      )}
+      {r.motm && (
+        <Text style={[styles.dim, { color: theme.colors.gold }]}>
+          ★ Man of the match: {r.motm.name} ({r.motm.mine ? ut.clubName : r.opponent}) · {Number(r.motm.rating).toFixed(1)}
+        </Text>
+      )}
+      <View style={styles.lmFoot}>
+        <View style={styles.lmChip}>
+          <Ionicons name="logo-bitcoin" size={11} color={theme.colors.gold} />
+          <Text style={styles.lmChipText}>+{(r.reward || 0).toLocaleString()}</Text>
+        </View>
+        {r.breakdown && (
+          <Text style={[styles.dim, { marginTop: 0, flex: 1 }]} numberOfLines={2}>
+            {r.breakdown.result} result{r.breakdown.goals ? ` + ${r.breakdown.goals} goals` : ""}{r.breakdown.cleanSheet ? ` + ${r.breakdown.cleanSheet} clean sheet` : ""}
+            {salesNet ? ` · +${salesNet.toLocaleString()} from sales` : ""}
+          </Text>
+        )}
+        {r.position ? (
+          <View style={styles.lmChip}>
+            {moved !== 0 && <Ionicons name={moved > 0 ? "caret-up" : "caret-down"} size={11} color={moved > 0 ? RES_COLOR.w : RES_COLOR.l} />}
+            <Text style={styles.lmChipText}>{ordinal(r.position)}</Text>
+          </View>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+/** Home tab: this season's form + record, and every finished season with the division trend. */
+function RivalsHistory({ ut, me }) {
+  // Newest first; older saves rebuild the current season from the league log
+  const form = (ut.form?.length ? ut.form : [...seasonForm(ut.league)].reverse()).slice(0, 10);
+  const history = ut.history || [];
+  const seasons = [...history].reverse(); // oldest → newest for the trend
+  const promotions = history.filter((h) => h.outcome === "promoted" || h.outcome === "champion").length;
+  const relegations = history.filter((h) => h.outcome === "relegated").length;
+  const bestDiv = history.length ? Math.min(ut.division, ...history.map((h) => h.division)) : ut.division;
+  const totals = history.reduce((t, h) => ({ w: t.w + (h.w || 0), d: t.d + (h.d || 0), l: t.l + (h.l || 0) }), { w: 0, d: 0, l: 0 });
+  return (
+    <>
+      <Text style={styles.section}>Rivals history</Text>
+      <View style={styles.card} testID="ut-rivals-history">
+        <Text style={styles.cardTitle}>This season · {divisionLabel(ut.division)}</Text>
+        <View style={styles.rhRecord}>
+          {[
+            ["P", me?.p ?? 0],
+            ["W", me?.w ?? 0],
+            ["D", me?.d ?? 0],
+            ["L", me?.l ?? 0],
+            ["GF", me?.gf ?? 0],
+            ["GA", me?.ga ?? 0],
+            ["PTS", me?.pts ?? 0],
+          ].map(([k, v]) => (
+            <View key={k} style={styles.rhStat}>
+              <Text style={styles.metaVal}>{v}</Text>
+              <Text style={styles.metaLabel}>{k}</Text>
+            </View>
+          ))}
+        </View>
+        <Text style={[styles.metaLabel, { marginTop: 10 }]}>RECENT FORM (OLDEST → NEWEST)</Text>
+        {form.length ? (
+          <View style={styles.formRow} testID="ut-form">
+            {[...form].reverse().map((f, i) => (
+              <View key={i} style={{ alignItems: "center", gap: 2 }}>
+                <View style={[styles.formChip, { backgroundColor: RES_COLOR[f.res] || "#555" }]}>
+                  <Text style={styles.formChipText}>{(f.res || "?").toUpperCase()}</Text>
+                </View>
+                <Text style={styles.formScore}>{f.gf}-{f.ga}</Text>
+              </View>
+            ))}
+          </View>
+        ) : (
+          <Text style={styles.dim}>No matches played yet this season.</Text>
+        )}
+      </View>
+      {history.length > 0 && (
+        <View style={styles.card}>
+          <View style={styles.rhSummary}>
+            {[
+              ["Seasons", history.length],
+              ["Best", bestDiv === 0 ? "Elite" : `Div ${bestDiv}`],
+              ["Promoted", promotions],
+              ["Relegated", relegations],
+              ["All-time", `${totals.w}-${totals.d}-${totals.l}`],
+            ].map(([k, v]) => (
+              <View key={k} style={styles.rhStat}>
+                <Text style={[styles.metaVal, { fontSize: 14 }]}>{v}</Text>
+                <Text style={styles.metaLabel}>{k.toUpperCase()}</Text>
+              </View>
+            ))}
+          </View>
+          {/* division trend: taller bar = higher division */}
+          <View style={styles.trend} testID="ut-division-trend">
+            {[...seasons.slice(-11).map((h) => ({ div: h.division, outcome: h.outcome })), { div: ut.division, outcome: "now" }].map((h, i) => (
+              <View key={i} style={styles.trendCol}>
+                <View
+                  style={[
+                    styles.trendBar,
+                    {
+                      height: 8 + (BOTTOM_DIVISION - h.div) * 5,
+                      backgroundColor: h.outcome === "now" ? theme.colors.accent : (OUTCOME_ICON[h.outcome] || OUTCOME_ICON.held)[1],
+                      opacity: h.outcome === "now" ? 0.6 : 1,
+                    },
+                  ]}
+                />
+                <Text style={styles.trendLabel}>{h.div === 0 ? "E" : h.div}</Text>
+              </View>
+            ))}
+          </View>
+          {history.slice(0, 6).map((h, i) => {
+            const [icon, color] = OUTCOME_ICON[h.outcome] || OUTCOME_ICON.held;
+            return (
+              <View key={i} style={styles.rhRow}>
+                <Ionicons name={icon} size={16} color={color} />
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.rhTitle} numberOfLines={1}>
+                    {divisionLabel(h.division)} · {h.position ? ordinal(h.position) : "?"}
+                  </Text>
+                  <Text style={[styles.dim, { marginTop: 0 }]}>
+                    {h.pts} pts · {h.w}-{h.d}-{h.l} · {h.gf ?? 0}:{h.ga ?? 0} goals{h.bonus ? ` · +${fmt(h.bonus)}` : ""}
+                  </Text>
+                </View>
+                <Text style={[styles.rhOutcome, { color }]}>{OUTCOME_LABEL[h.outcome] || h.outcome}</Text>
+              </View>
+            );
+          })}
+        </View>
+      )}
+    </>
+  );
+}
+
+/** Home tab: the best card ever pulled, full size — drag it to tilt it. */
+function BestPull({ ut, width, onDragChange }) {
+  const best = ut.stats?.best;
+  if (!best) return null;
+  const card = best.card || null;
+  const st = card ? RARITY_STYLE[styleKey(card)] || RARITY_STYLE.gold : null;
+  return (
+    <>
+      <Text style={styles.section}>Best pull</Text>
+      <View style={[styles.card, { alignItems: "center" }]} testID="ut-best-pull">
+        {card ? (
+          <>
+            <TiltCard card={card} width={width} onDragChange={onDragChange} testID="ut-best-card" />
+            <Text style={[styles.bpRarity, { color: st?.colors?.[0] || theme.colors.gold }]}>{(st?.label || "").toUpperCase()} · {best.ovr}</Text>
+            <Text style={styles.bpName}>{best.name}</Text>
+            <Text style={styles.dim}>
+              {card.club ? `${card.club} · ` : ""}
+              {card.nat || ""}
+              {ut.cards?.[card.uid] ? " · still in your club" : ""}
+            </Text>
+            <Text style={[styles.dim, { fontSize: 10 }]}>Drag the card to tilt it</Text>
+          </>
+        ) : (
+          <Text style={styles.dim}>{best.name} ({best.ovr}) — open a pack to show your best pulls here.</Text>
+        )}
+      </View>
+    </>
+  );
+}
 
 function StandingsTable({ rows, division, testID }) {
   return (
@@ -134,6 +360,7 @@ const TABS = [
   { id: "club", label: "Club", icon: "grid" },
   { id: "sbc", label: "SBC", icon: "extension-puzzle" },
   { id: "market", label: "Market", icon: "pricetags" },
+  { id: "modes", label: "Modes", icon: "trophy" },
 ];
 
 const fmt = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K` : `${n}`);
@@ -146,13 +373,28 @@ export default function UltimateTeamScreen({ navigation }) {
   const [oddsPack, setOddsPack] = useState(null);
   const [clubName, setClubName] = useState("");
   const [busy, setBusy] = useState(false);
+  // Dragging the best-pull card must not scroll the page
+  const [scrollLock, setScrollLock] = useState(false);
+  const { width: winW } = useWindowDimensions();
 
   useEffect(() => {
     loadPool();
   }, [loadPool]);
 
+  // Club cap: explain why new cards can't come in, with a shortcut to the Club tab
+  const blockedByCapacity = (title) => {
+    const why = capacityBlock(ut);
+    if (!why) return false;
+    Alert.alert(title, why, [
+      { text: "Later", style: "cancel" },
+      { text: "Go to Club", onPress: () => setTab("club") },
+    ]);
+    return true;
+  };
+
   const openPackNow = (packId, cost = 0) => {
     if (!pool) return;
+    if (blockedByCapacity("No room for a pack")) return;
     if (cost && ut.coins < cost) {
       Alert.alert("Not enough coins", `This pack costs ${cost.toLocaleString()} coins.`);
       return;
@@ -163,8 +405,10 @@ export default function UltimateTeamScreen({ navigation }) {
     // Snapshot ownership first so the reveal can still flag duplicates
     const owned = new Set(Object.values(ut.cards).map((c) => c.pid));
     // Cards join the club immediately so closing the app mid-reveal never loses a pack
+    // (only what fits: the rest waits in the unassigned pile until the summary resolves it)
+    const room = clubRoom(ut);
     dispatch({ type: "ADD_CARDS", cards, fromPack: true });
-    setOpening({ id: cards[0]?.uid || String(Date.now()), pack: PACK_BY_ID[packId], cards, owned });
+    setOpening({ id: cards[0]?.uid || String(Date.now()), pack: PACK_BY_ID[packId], cards, owned, room, inClub: clubCount(ut) });
   };
 
   if (!loaded || !pool) {
@@ -239,6 +483,9 @@ export default function UltimateTeamScreen({ navigation }) {
   const fixture = nextFixture(ut.league);
   const myZone = me ? positionZone(me.pos, ut.division) : null;
   const projected = me ? seasonReward(me.pos, ut.division) : null;
+  const pileCount = unassignedCards(ut).length;
+  const clubFull = clubRoom(ut) <= 0;
+  const capacityNote = capacityBlock(ut);
 
   return (
     <View style={styles.container}>
@@ -248,12 +495,16 @@ export default function UltimateTeamScreen({ navigation }) {
           <TouchableOpacity key={t.id} testID={`ut-tab-${t.id}`} style={[styles.tab, tab === t.id && styles.tabOn]} onPress={() => setTab(t.id)}>
             <Ionicons name={t.icon} size={15} color={tab === t.id ? theme.colors.accent : theme.colors.textTertiary} />
             <Text style={[styles.tabText, tab === t.id && { color: theme.colors.accent }]}>{t.label}</Text>
+            {t.id === "modes" && ut.myPlayer?.notice ? <View style={styles.badge}><Text style={styles.badgeText}>★</Text></View> : null}
             {t.id === "store" && ut.unopened.length > 0 && <View style={styles.badge}><Text style={styles.badgeText}>{ut.unopened.length}</Text></View>}
+            {t.id === "club" && (pileCount > 0 || clubFull) && (
+              <View style={[styles.badge, { backgroundColor: theme.colors.gold }]} testID="ut-club-full-badge"><Text style={[styles.badgeText, { color: "#04120C" }]}>{pileCount || "!"}</Text></View>
+            )}
           </TouchableOpacity>
         ))}
       </View>
 
-      <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: insets.bottom + 40 }}>
+      <ScrollView scrollEnabled={!scrollLock} contentContainerStyle={{ padding: 14, paddingBottom: insets.bottom + 40 }}>
         {tab === "home" && (
           <>
             <LinearGradient colors={["#3B1F7A", "#141B33"]} style={styles.rivals}>
@@ -338,15 +589,7 @@ export default function UltimateTeamScreen({ navigation }) {
               <Text style={styles.legendText}>{LEAGUE_SIZE} clubs · single round-robin</Text>
             </View>
 
-            {ut.lastResult && (
-              <View style={styles.card}>
-                <Text style={styles.cardTitle}>Last match</Text>
-                <Text style={styles.dim}>
-                  {ut.clubName} {ut.lastResult.gf} – {ut.lastResult.ga} {ut.lastResult.opponent} · +{ut.lastResult.reward} coins
-                  {ut.lastResult.position ? ` · ${ordinal(ut.lastResult.position)} after round ${ut.lastResult.round}` : ""}
-                </Text>
-              </View>
-            )}
+            <LastMatchCard ut={ut} />
 
             <TouchableOpacity
               testID="ut-free-pack"
@@ -387,7 +630,7 @@ export default function UltimateTeamScreen({ navigation }) {
             <Text style={styles.section}>Club stats</Text>
             <View style={styles.statsRow}>
               {[
-                ["Players", Object.keys(ut.cards).length],
+                ["Players", `${clubCount(ut)}/${CLUB_LIMIT}`],
                 ["Packs", ut.stats.packs],
                 ["Matches", ut.stats.matches],
                 ["Wins", ut.stats.wins],
@@ -399,17 +642,8 @@ export default function UltimateTeamScreen({ navigation }) {
                 </View>
               ))}
             </View>
-            {ut.stats.best && <Text style={styles.dim}>Best pull: {ut.stats.best.name} ({ut.stats.best.ovr})</Text>}
-            {ut.history.length > 0 && (
-              <>
-                <Text style={styles.section}>Rivals history</Text>
-                {ut.history.slice(0, 5).map((h, i) => (
-                  <Text key={i} style={styles.dim}>
-                    {divisionLabel(h.division)}: {h.position ? `${ordinal(h.position)}, ` : ""}{h.pts} pts ({h.w}-{h.d}-{h.l}) — {h.outcome}
-                  </Text>
-                ))}
-              </>
-            )}
+            <BestPull ut={ut} width={Math.round(Math.min(210, winW * 0.52))} onDragChange={(d) => setScrollLock(d)} />
+            <RivalsHistory ut={ut} me={me} />
             <TouchableOpacity
               style={[styles.card, { marginTop: 16 }]}
               onPress={() =>
@@ -442,6 +676,16 @@ export default function UltimateTeamScreen({ navigation }) {
                 </ScrollView>
               </>
             )}
+            {capacityNote && (
+              <TouchableOpacity testID="ut-store-full" style={[styles.card, styles.freeRow, { borderColor: theme.colors.gold, borderWidth: 1 }]} onPress={() => setTab("club")}>
+                <Ionicons name="alert-circle" size={20} color={theme.colors.gold} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.cardTitle}>Club {clubCount(ut)}/{CLUB_LIMIT} — packs are locked</Text>
+                  <Text style={styles.dim}>{capacityNote}</Text>
+                </View>
+                <Text style={styles.claim}>CLUB ›</Text>
+              </TouchableOpacity>
+            )}
             <Text style={styles.section}>Store</Text>
             {PACKS.map((p) => (
               <LinearGradient key={p.id} colors={p.color} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.packRow}>
@@ -468,7 +712,8 @@ export default function UltimateTeamScreen({ navigation }) {
         {tab === "squad" && <SquadTab />}
         {tab === "club" && <ClubTab />}
         {tab === "sbc" && <SbcTab />}
-        {tab === "market" && <MarketTab />}
+        {tab === "market" && <MarketTab onGoClub={() => setTab("club")} />}
+        {tab === "modes" && <ModesTab />}
       </ScrollView>
 
       <OddsModal pack={oddsPack} pool={pool} onClose={() => setOddsPack(null)} />
@@ -478,13 +723,17 @@ export default function UltimateTeamScreen({ navigation }) {
         pack={opening?.pack}
         cards={opening?.cards}
         ownedPids={opening?.owned || ownedPids}
+        room={opening?.room}
+        clubBefore={opening?.inClub}
         onFinish={(cards, sellSet) => {
           const list = (cards || []).filter(Boolean);
           const keep = list.filter((c) => !sellSet?.has(c.uid));
           const sell = list.filter((c) => sellSet?.has(c.uid));
-          if (sell.length) dispatch({ type: "SELL", uids: sell.map((c) => c.uid) });
+          // Sell the marked cards, then whatever fits moves in; any overflow stays unassigned
+          dispatch({ type: "PACK_DONE", sell: sell.map((c) => c.uid) });
           setOpening(null);
-          if (keep.length && cardRating(keep[0]) >= 84) setTab("club");
+          const overflow = opening?.room != null && keep.length > opening.room;
+          if (overflow || (keep.length && cardRating(keep[0]) >= 84)) setTab("club");
         }}
       />
     </View>
@@ -577,6 +826,34 @@ const styles = StyleSheet.create({
   legendText: { fontSize: 10, color: theme.colors.textTertiary },
   packName: { fontSize: 15, fontWeight: "900", color: "#FFFFFF", textShadowColor: "rgba(0,0,0,0.4)", textShadowRadius: 3 },
   packDesc: { fontSize: 11, color: "rgba(255,255,255,0.85)", textShadowColor: "rgba(0,0,0,0.4)", textShadowRadius: 3 },
+  lmHead: { flexDirection: "row", alignItems: "center" },
+  resBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
+  resBadgeText: { fontSize: 10, fontWeight: "900", letterSpacing: 1, color: "#04120C" },
+  lmScore: { flexDirection: "row", alignItems: "center", marginTop: 10 },
+  lmSide: { flex: 1, flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 },
+  lmTeam: { flex: 1, fontSize: 13, fontWeight: "900", color: theme.colors.textPrimary },
+  lmGoals: { fontSize: 24, fontWeight: "900", color: theme.colors.textPrimary, paddingHorizontal: 12 },
+  lmScorers: { flexDirection: "row", gap: 10, marginTop: 8, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.cardBorder },
+  lmScorer: { fontSize: 11, fontWeight: "700", color: theme.colors.textSecondary, marginBottom: 2 },
+  lmFoot: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 10 },
+  lmChip: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary },
+  lmChipText: { fontSize: 11, fontWeight: "900", color: theme.colors.textPrimary },
+  rhRecord: { flexDirection: "row", justifyContent: "space-between", marginTop: 8 },
+  rhStat: { alignItems: "center", minWidth: 34 },
+  formRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 6 },
+  formChip: { width: 24, height: 24, borderRadius: 6, alignItems: "center", justifyContent: "center" },
+  formChipText: { fontSize: 11, fontWeight: "900", color: "#04120C" },
+  formScore: { fontSize: 9, fontWeight: "800", color: theme.colors.textTertiary },
+  rhSummary: { flexDirection: "row", justifyContent: "space-between" },
+  trend: { flexDirection: "row", alignItems: "flex-end", gap: 6, height: 72, marginTop: 12, marginBottom: 6, paddingHorizontal: 2 },
+  trendCol: { alignItems: "center", gap: 3 },
+  trendBar: { width: 16, borderRadius: 4 },
+  trendLabel: { fontSize: 9, fontWeight: "800", color: theme.colors.textTertiary },
+  rhRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 7, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.cardBorder },
+  rhTitle: { fontSize: 12.5, fontWeight: "800", color: theme.colors.textPrimary },
+  rhOutcome: { fontSize: 11, fontWeight: "900" },
+  bpRarity: { fontSize: 11, fontWeight: "900", letterSpacing: 2, marginTop: 4 },
+  bpName: { fontSize: 18, fontWeight: "900", color: theme.colors.textPrimary, marginTop: 2 },
   pricePill: { flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: theme.colors.gold },
   priceText: { fontSize: 12, fontWeight: "900", color: "#04120C" },
 });

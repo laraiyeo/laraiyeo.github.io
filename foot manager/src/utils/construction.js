@@ -10,6 +10,8 @@
  * Pure functions; money moves through the `pay` callback the reducer passes in.
  */
 
+import { BUILDINGS, buildCost, upgradeCost } from "./groundBuilder";
+
 export const BUILDERS = [
   { id: "budget", name: "Northgate Builders", priceMult: 0.85, speedMult: 1.4, reliability: 0.62, eventMult: 1.7, blurb: "Cheap. Slow. Sometimes there." },
   { id: "fair", name: "Hartley Bros", priceMult: 1.0, speedMult: 1.0, reliability: 0.86, eventMult: 1, blurb: "A fair price and a fair pace." },
@@ -169,4 +171,36 @@ export function jobOn(state, target) {
     (target.plotId && c.target?.plotId === target.plotId) ||
     (target.corner && c.target?.corner === target.corner),
   );
+}
+
+/**
+ * Facilities screen: where a legacy facility (training ground, academy…)
+ * stands on the ground. { type, level, maxLevel, maxed, cost, upgrading,
+ * noPlot } where `upgrading` is { toLevel, weeksLeft, stalled } while
+ * builders are on it (instant-pay legacy work or a contractor's job), and
+ * `noPlot` says a first build has nowhere to go. Null for unknown keys and
+ * the stadium (which has its own builder).
+ */
+export function facilityStatus(state, key) {
+  const type = Object.keys(BUILDINGS).find((t) => BUILDINGS[t].facility === key);
+  if (!type) return null;
+  const def = BUILDINGS[type];
+  const plots = state?.ground?.plots || [];
+  const plot = plots.find((p) => p.building?.type === type && p.building.work) || plots.find((p) => p.building?.type === type);
+  const b = plot?.building || null;
+  const level = b ? b.level || 0 : state?.ground ? 0 : state?.facilities?.[key]?.level ?? 0;
+  let upgrading = null;
+  if (b?.work) {
+    const c = b.work.contractId ? (state.contracts || []).find((x) => x.id === b.work.contractId) : null;
+    upgrading = {
+      toLevel: b.work.toLevel || level + 1,
+      weeksLeft: c ? weeksLeft(c) : Math.max(1, b.work.weeksLeft || 1),
+      stalled: c?.status === "stalled",
+      builder: c?.builderName || null,
+    };
+  }
+  const maxed = level >= def.maxLevel;
+  const cost = maxed ? Infinity : b ? upgradeCost(type, level) : buildCost(type);
+  const noPlot = !b && !plots.some((p) => p.owned && !p.building);
+  return { key, type, level, maxLevel: def.maxLevel, maxed, cost, upgrading, noPlot, plotId: plot?.id || null };
 }

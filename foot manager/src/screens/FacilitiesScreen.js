@@ -21,45 +21,75 @@ import {
 } from "../utils/clubSystems";
 import GroundMap from "../components/ground/GroundMap";
 import { getFloodlightOption } from "../utils/clubSystems";
+import { facilityStatus } from "../utils/construction";
+
+// The stadium has its own builder (Stadium screen), so it isn't upgraded here.
+const FACILITY_KEYS = Object.keys(FACILITY_DEFS).filter((k) => k !== "stadium");
+
+/** Where a facility stands: level, cost of the next step, work in progress.
+ *  Falls back to the old facilities mirror if the ground can't be read. */
+function statusOf(state, key) {
+  try {
+    const s = facilityStatus(state, key);
+    if (s) return s;
+  } catch (e) {
+    // fall through
+  }
+  const level = getFacilityLevel(state.facilities, key);
+  const maxed = level >= FACILITY_DEFS[key].maxLevel;
+  return { key, level, maxLevel: FACILITY_DEFS[key].maxLevel, maxed, cost: maxed ? Infinity : getFacilityUpgradeCost(key, level), upgrading: null, noPlot: false };
+}
 
 export default function FacilitiesScreen({ navigation }) {
   const { state, dispatch } = useGame();
   const { width: winW } = useWindowDimensions();
   const playerTeam = state.teams.find((t) => t.id === state.playerTeam);
-  const facilities = state.facilities || {};
+  // Stable props so the memoised ground preview doesn't rebuild on every render
+  const teamColors = useMemo(() => [playerTeam?.teamColor || "#C8102E", playerTeam?.teamAwayColor || "#FFFFFF"], [playerTeam?.teamColor, playerTeam?.teamAwayColor]);
 
-  const totalLevel = useMemo(
-    () =>
-      Object.keys(FACILITY_DEFS).reduce(
-        (s, k) => s + getFacilityLevel(facilities, k),
-        0,
-      ),
-    [facilities],
+  // Read straight from the ground + contracts (not the facilities mirror), so
+  // a started upgrade shows as "Upgrading" the moment the reducer returns.
+  const statuses = useMemo(
+    () => Object.fromEntries(FACILITY_KEYS.map((k) => [k, statusOf(state, k)])),
+    [state.ground, state.contracts, state.facilities],
   );
-  const maxTotal = Object.keys(FACILITY_DEFS).length * 10;
+  const totalLevel = FACILITY_KEYS.reduce((s, k) => s + (statuses[k]?.level || 0), 0);
+  const maxTotal = FACILITY_KEYS.reduce((s, k) => s + (statuses[k]?.maxLevel || FACILITY_DEFS[k].maxLevel), 0);
 
   const handleUpgrade = (key) => {
     const def = FACILITY_DEFS[key];
-    const level = getFacilityLevel(facilities, key);
-    if (level >= def.maxLevel) {
+    const st = statuses[key];
+    const level = st.level;
+    if (st.upgrading) {
+      Alert.alert("Already upgrading", `${def.name} is being worked on: about ${st.upgrading.weeksLeft} week${st.upgrading.weeksLeft === 1 ? "" : "s"} to go.`);
+      return;
+    }
+    if (st.maxed) {
       Alert.alert("Max Level", `${def.name} is already fully upgraded.`);
       return;
     }
-    const cost = getFacilityUpgradeCost(key, level);
+    if (st.noPlot) {
+      Alert.alert("No room on the ground", `There's no free plot to build the ${def.name} on. Buy more land on the Stadium screen first.`, [
+        { text: "Later", style: "cancel" },
+        { text: "Go to Stadium", onPress: () => navigation.navigate("Stadium") },
+      ]);
+      return;
+    }
+    const cost = st.cost;
     if (!playerTeam || playerTeam.budget < cost) {
       Alert.alert(
         "Insufficient Funds",
-        `You need ${formatMoney(cost)} to upgrade ${def.name}.`,
+        `You need ${formatMoney(cost)} to ${level ? "upgrade" : "build"} ${def.name}.`,
       );
       return;
     }
     Alert.alert(
-      `Upgrade ${def.name}?`,
-      `Level ${level} → ${level + 1}\nCost: ${formatMoney(cost)}\n\n${def.effect(level + 1)}`,
+      level ? `Upgrade ${def.name}?` : `Build ${def.name}?`,
+      `Level ${level} → ${level + 1}\nCost: ${formatMoney(cost)}\n\n${def.effect(level + 1)}\n\nThe builders need a few weeks; the new level counts once they finish.`,
       [
         { text: "Cancel", style: "cancel" },
         {
-          text: "Upgrade",
+          text: level ? "Upgrade" : "Build",
           onPress: () => dispatch({ type: gameActions.UPGRADE_FACILITY, payload: { key } }),
         },
       ],
@@ -89,7 +119,7 @@ export default function FacilitiesScreen({ navigation }) {
               stadium={state.stadium}
               ground={state.ground}
               teamColor={playerTeam?.teamColor}
-              teamColors={[playerTeam?.teamColor || "#C8102E", "#FFFFFF"]}
+              teamColors={teamColors}
               pitchCondition={state.pitch?.condition}
               lux={getFloodlightOption(state.stadium?.floodlights).lux}
               width={Math.min(winW, 820) - 32}
@@ -127,13 +157,17 @@ export default function FacilitiesScreen({ navigation }) {
           </View>
         </LinearGradient>
 
-        {Object.entries(FACILITY_DEFS).map(([key, def]) => {
-          const level = getFacilityLevel(facilities, key);
-          const cost = getFacilityUpgradeCost(key, level);
-          const maxed = level >= def.maxLevel;
+        {FACILITY_KEYS.map((key) => {
+          const def = FACILITY_DEFS[key];
+          const st = statuses[key];
+          const level = st.level;
+          const cost = st.cost;
+          const maxed = st.maxed;
+          const work = st.upgrading;
           const affordable = playerTeam && playerTeam.budget >= cost;
+          const workColor = work?.stalled ? theme.colors.error : theme.colors.amber;
           return (
-            <View key={key} style={styles.card}>
+            <View key={key} style={[styles.card, work && { borderColor: theme.alpha(workColor, 0.45) }]} testID={`facility-${key}`}>
               <View style={styles.cardTop}>
                 <View
                   style={[
@@ -148,7 +182,7 @@ export default function FacilitiesScreen({ navigation }) {
                   <Text style={styles.cardDesc}>{def.description}</Text>
                 </View>
                 <View style={styles.levelPill}>
-                  <Text style={styles.levelPillText}>LV {level}</Text>
+                  <Text style={styles.levelPillText}>{level ? `LV ${level}` : "NOT BUILT"}</Text>
                 </View>
               </View>
 
@@ -160,7 +194,11 @@ export default function FacilitiesScreen({ navigation }) {
                       styles.pip,
                       {
                         backgroundColor:
-                          i < level ? def.color : theme.colors.surfaceTertiary,
+                          i < level
+                            ? def.color
+                            : work && i < work.toLevel
+                              ? theme.alpha(def.color, 0.35)
+                              : theme.colors.surfaceTertiary,
                       },
                     ]}
                   />
@@ -168,33 +206,55 @@ export default function FacilitiesScreen({ navigation }) {
               </View>
 
               <View style={styles.cardBottom}>
-                <Text style={styles.effectText}>{def.effect(level)}</Text>
-                <TouchableOpacity
-                  style={[
-                    styles.upgradeBtn,
-                    maxed && styles.upgradeBtnMaxed,
-                    !maxed && !affordable && styles.upgradeBtnDisabled,
-                  ]}
-                  onPress={() => handleUpgrade(key)}
-                  disabled={maxed}
-                  activeOpacity={0.8}
-                >
-                  <Text
-                    style={[
-                      styles.upgradeBtnText,
-                      maxed && { color: theme.colors.textTertiary },
-                    ]}
+                <View style={{ flex: 1, marginRight: 8 }}>
+                  <Text style={styles.effectText}>{level ? def.effect(level) : "Not built yet"}</Text>
+                  {work ? (
+                    <Text style={[styles.workText, { color: workColor }]}>
+                      {work.stalled
+                        ? `Work stopped: ${work.builder || "the builders"} want paying`
+                        : `Level ${work.toLevel} next: ${def.effect(work.toLevel)}`}
+                    </Text>
+                  ) : null}
+                </View>
+                {work ? (
+                  <View
+                    style={[styles.upgradeBtn, styles.upgradingBtn, { borderColor: theme.alpha(workColor, 0.5), backgroundColor: theme.alpha(workColor, 0.12) }]}
+                    testID={`facility-upgrading-${key}`}
                   >
-                    {maxed ? "MAX" : formatMoney(cost)}
-                  </Text>
-                  {!maxed && (
-                    <Ionicons
-                      name="arrow-up"
-                      size={13}
-                      color={affordable ? "#04120C" : theme.colors.textTertiary}
-                    />
-                  )}
-                </TouchableOpacity>
+                    <Ionicons name={work.stalled ? "pause-circle" : "construct"} size={13} color={workColor} />
+                    <Text style={[styles.upgradeBtnText, { color: workColor }]}>
+                      {work.stalled ? "On hold" : `Upgrading… ${work.weeksLeft} wk${work.weeksLeft === 1 ? "" : "s"} left`}
+                    </Text>
+                  </View>
+                ) : (
+                  <TouchableOpacity
+                    style={[
+                      styles.upgradeBtn,
+                      maxed && styles.upgradeBtnMaxed,
+                      !maxed && !affordable && styles.upgradeBtnDisabled,
+                    ]}
+                    onPress={() => handleUpgrade(key)}
+                    disabled={maxed}
+                    activeOpacity={0.8}
+                    testID={`facility-upgrade-${key}`}
+                  >
+                    <Text
+                      style={[
+                        styles.upgradeBtnText,
+                        (maxed || !affordable) && { color: theme.colors.textTertiary },
+                      ]}
+                    >
+                      {maxed ? "MAX" : `${level ? "" : "Build · "}${formatMoney(cost)}`}
+                    </Text>
+                    {!maxed && (
+                      <Ionicons
+                        name={level ? "arrow-up" : "hammer"}
+                        size={13}
+                        color={affordable ? "#04120C" : theme.colors.textTertiary}
+                      />
+                    )}
+                  </TouchableOpacity>
+                )}
               </View>
             </View>
           );
@@ -334,7 +394,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "600",
     color: theme.colors.textSecondary,
-    flex: 1,
   },
   upgradeBtn: {
     flexDirection: "row",
@@ -346,6 +405,8 @@ const styles = StyleSheet.create({
     borderRadius: theme.borderRadius.pill,
   },
   upgradeBtnMaxed: { backgroundColor: theme.colors.surfaceSecondary },
+  upgradingBtn: { borderWidth: StyleSheet.hairlineWidth },
+  workText: { fontSize: 11, fontWeight: "700", marginTop: 3 },
   upgradeBtnDisabled: { backgroundColor: theme.colors.surfaceTertiary },
   upgradeBtnText: {
     fontSize: 12,

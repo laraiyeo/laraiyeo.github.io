@@ -24,9 +24,10 @@ import {
   FLOODLIGHT_OPTIONS,
   PITCH_OPTIONS,
 } from "./clubSystems";
-import { generateAcademyPlayers } from "./academy";
+import { runAcademyIntake, intakeContext, intakeMode, ACADEMY_LEAVE_AGE } from "./academy";
 import { finalizeMatchday, simulateRestOfWeek } from "../engine/matchdayFinalizer";
 import { applyWeeklyTraining, defaultTraining } from "./training";
+import { weeklyRestDays } from "./fitness";
 import { generateSeasonObjectives } from "./objectives";
 import { closeSeason } from "./seasonClose";
 import { defaultTicketing } from "./ticketing";
@@ -37,10 +38,14 @@ import { checkJobSecurity, appealBoard, takeJob } from "./jobSecurity";
 import { weeklyDynamics, playerTalk, applyPressConference, fanSentiment } from "./dynamics";
 import { clubActions, isClubAction, clubReducer, clubHooks, pay } from "./clubReducer";
 import { buildWorld, advanceWorld, planRollover, applyRollover, generatedSquadRows, squadRating, tierDestinations, findTierForTeams } from "./world";
-import { fictionalizeTeamRow, fictionalizePlayerRow, hashStr } from "./fictional";
+import { fictionalizeTeamRow, fictionalizeTeamRows, fictionalizePlayerRow, hashStr } from "./fictional";
 import { getSeasonLength, pendingReplies } from "./weekFlow";
-import { isLoanAction, loanReducer, endLoans } from "./loans";
+import { isLoanAction, loanReducer, endLoans, loansOutWeek } from "./loans";
+import { withMailSettings } from "./mailSettings";
+import { academyIntakeData, trainingData, seasonReviewData, playerSnap, teamSnap } from "./mailReport";
 import { doubleRoundRobin, seeded, seededShuffle } from "./sim";
+import { addCompStats, matchIndex, matchOpponent, withWorldHistory } from "./careerStats";
+import { updatePlayerBadges } from "./badgeSystem";
 
 // Only these stat types are read back from a player's per-match game log.
 // High-volume types (every pass, dribble, sprint…) are still counted in the
@@ -74,14 +79,63 @@ export const compactTeamsStats = (teams) =>
       let changed = false;
       for (const [season, st] of Object.entries(p.statistics)) {
         if (st?.matches?.length) {
-          const kept = st.matches.filter((e) => GAME_LOG_TYPES.has(e.statType));
-          if (kept.length !== st.matches.length) changed = true;
+          // Older saves also carried the implied season / playerId on every entry
+          const slim = st.matches.some((e) => e && (e.season !== undefined || e.playerId !== undefined));
+          const kept = st.matches
+            .filter((e) => GAME_LOG_TYPES.has(e.statType))
+            .map((e) => (slim ? (({ season: _s, playerId: _p, ...rest }) => rest)(e) : e));
+          if (slim || kept.length !== st.matches.length) changed = true;
           stats[season] = { ...st, matches: kept };
         } else stats[season] = st;
       }
       return changed ? { ...p, statistics: stats } : p;
     }),
   }));
+
+/**
+ * The player actually being signed. The transfer/loan market builds its own
+ * copies straight from the database (no season stats, awards, badges, team
+ * history, aging or training growth), so a signing must start from the live
+ * player at the selling club and take only the agreed terms from the deal —
+ * otherwise everything he did before joining is wiped. Falls back to the deal
+ * copy for players who aren't at a simulated club.
+ *   terms:     take wage/contract (and value unless keepValue) from the deal
+ */
+export function liveSigning(state, dealPlayer, { keepValue = false, terms = true } = {}) {
+  if (!dealPlayer || dealPlayer.id == null) return dealPlayer;
+  const id = String(dealPlayer.id);
+  let live = null;
+  let owner = null;
+  for (const t of state?.teams || []) {
+    if (t.id === state.playerTeam) continue;
+    const p = (t.players || []).find((x) => String(x.id) === id);
+    if (p) {
+      live = p;
+      owner = t;
+      break;
+    }
+  }
+  // Clubs of other leagues are only simulated as table rows: his record there
+  // is estimated from his quality and the club's results (careerStats.js)
+  if (!live) return withWorldHistory(state, dealPlayer, dealPlayer.teamId);
+  const signed = {
+    ...live,
+    ...(terms
+      ? {
+          wage: dealPlayer.wage ?? live.wage,
+          contract: dealPlayer.contract ?? live.contract,
+          value: keepValue ? live.value : (dealPlayer.value ?? live.value),
+        }
+      : {}),
+    ...(dealPlayer.isLoan ? { isLoan: true } : {}),
+    teamId: owner.id,
+    teamName: owner.name || owner.displayName || live.teamName || dealPlayer.teamName,
+    teamColor: owner.teamColor || live.teamColor || dealPlayer.teamColor || "",
+    teamLogoUrl: owner.teamLogoUrl || live.teamLogoUrl || dealPlayer.teamLogoUrl || "",
+  };
+  // A European / cup guest squad is a stand-in for a world club too
+  return owner.guest ? withWorldHistory(state, signed, owner.id) : signed;
+}
 
 const ordinalSuffix = (n) => {
   const s = ["th", "st", "nd", "rd"];
@@ -561,10 +615,12 @@ export const gameActions = {
   ADD_FINANCE: "ADD_FINANCE",
   UPDATE_TEAM_PLAYERS: "UPDATE_TEAM_PLAYERS",
   UPDATE_ALL_TEAMS: "UPDATE_ALL_TEAMS",
+  REFRESH_PLAYER_BADGES: "REFRESH_PLAYER_BADGES",
   ADD_TRANSFER_HISTORY: "ADD_TRANSFER_HISTORY",
   ADD_LOAN_LISTING: "ADD_LOAN_LISTING",
   ACCEPT_LOAN_OFFER: "ACCEPT_LOAN_OFFER",
   UPDATE_ACADEMY: "UPDATE_ACADEMY",
+  SET_ACADEMY_SETTINGS: "SET_ACADEMY_SETTINGS",
   // ── Club systems ──
   UPGRADE_FACILITY: "UPGRADE_FACILITY",
   UPGRADE_STAND: "UPGRADE_STAND",
@@ -657,7 +713,11 @@ const coreReducer = (state, action) => {
       });
       // Unlicensed mode: look-alike names, generated crests
       if (!realNames) {
-        dbTeams = dbTeams.map((t) => (String(t.team_id) === customId || t.isCustom ? t : fictionalizeTeamRow(t)));
+        // "<place> <colour>" club names, unique within the league (fictional.js)
+        const isOwn = (t) => String(t.team_id) === customId || t.isCustom;
+        const fake = fictionalizeTeamRows(dbTeams.filter((t) => !isOwn(t)), new Set(dbTeams.filter(isOwn).map((t) => t.display_name || t.team_name)));
+        const fakeById = new Map(fake.map((t) => [String(t.team_id), t]));
+        dbTeams = dbTeams.map((t) => (isOwn(t) ? t : fakeById.get(String(t.team_id)) || fictionalizeTeamRow(t)));
         const names = Object.fromEntries(dbTeams.map((t) => [String(t.team_id), t.display_name || t.team_name]));
         // Generated clubs get look-alike names too; their squads are already
         // made-up names, so only the club name on each player follows.
@@ -668,7 +728,7 @@ const coreReducer = (state, action) => {
           if (generatedIds.has(tid)) return { ...p, team_name: names[tid] || p.team_name };
           return fictionalizePlayerRow(p, names);
         });
-        if (String(selectedTeam.team_id) !== customId && !selectedTeam.isCustom) selectedTeam = fictionalizeTeamRow(selectedTeam);
+        if (String(selectedTeam.team_id) !== customId && !selectedTeam.isCustom) selectedTeam = fakeById.get(String(selectedTeam.team_id)) || fictionalizeTeamRow(selectedTeam);
       }
 
       // Convert database teams into the game's team format
@@ -735,10 +795,12 @@ const coreReducer = (state, action) => {
 
       // Generate academy players for the user's team at game start
       const selectedTeamId = String(selectedTeam.team_id);
-      const academyPlayers = generateAcademyPlayers(10);
-      academyPlayers.forEach((p) => {
-        p.teamId = selectedTeamId;
-        p.teamName = selectedTeam.display_name || selectedTeam.team_name;
+      // First intake: its size depends on the club (academy.js); Lv 1 academy, no Head of Youth yet
+      const startRep = realTeams.find((t) => t.id === selectedTeamId)?.reputation ?? 60;
+      const { newPlayers: academyPlayers } = runAcademyIntake([], {
+        ctx: { level: 1, reputation: startRep, youthBudget: startRep >= 70 ? 1 : 0, youthCoachRating: 0 },
+        team: { id: selectedTeamId, name: selectedTeam.display_name || selectedTeam.team_name },
+        season: 1,
       });
       const teamsWithAcademy = realTeams.map((t) =>
         t.id === selectedTeamId ? { ...t, academyPlayers } : t,
@@ -756,6 +818,7 @@ const coreReducer = (state, action) => {
           subject: `Youth Academy Report - Season 1`,
           body: `Welcome, Manager! Your youth academy has been set up with ${academyPlayers.length} young prospects: ${academyNames}. Visit the Academy screen to review their potential and develop them for the senior squad.`,
           type: "academy",
+          data: academyIntakeData(academyPlayers, 1),
           read: false,
           week: 1,
           season: 1,
@@ -883,6 +946,15 @@ const coreReducer = (state, action) => {
               body: `${t.playerName} (${t.position}, ${t.overall} OVR) has been sold to ${t.toTeamName} for $${(t.fee / 1000000).toFixed(1)}M.`,
               type: "transfer",
               playerId: t.playerId,
+              data: {
+                kind: "transfer",
+                direction: "out",
+                playerId: t.playerId,
+                player: { id: t.playerId, name: t.playerName, position: t.position, overall: t.overall, age: t.age },
+                fee: t.fee,
+                from: teamSnap(state.teams.find((x) => x.id === t.fromTeamId)),
+                to: teamSnap(state.teams.find((x) => x.id === t.toTeamId)) || { id: t.toTeamId, name: t.toTeamName },
+              },
               read: false,
               week: state.currentWeek + 1,
               season: state.currentSeason,
@@ -1013,6 +1085,8 @@ const coreReducer = (state, action) => {
           week: state.currentWeek + 1,
           season: state.currentSeason,
           timestamp: Date.now(),
+          // Per-stream split for the Finances screen's usual week (finance.js weeklyFlow)
+          breakdown: income.lines.map((l) => ({ label: l.label, amount: l.amount })),
         });
       }
       if (costs.total < 0) {
@@ -1025,6 +1099,7 @@ const coreReducer = (state, action) => {
           week: state.currentWeek + 1,
           season: state.currentSeason,
           timestamp: Date.now(),
+          breakdown: costs.lines.map((l) => ({ label: l.label, amount: l.amount })),
         });
       }
 
@@ -1041,6 +1116,8 @@ const coreReducer = (state, action) => {
           coachRating: state.staff?.headCoach?.rating || 0,
           fitnessCoachRating: state.staff?.fitnessCoach?.rating || 0,
           medicalLevel: getFacilityLevel(state.facilities, "medicalCentre"),
+          // Days of rest left this week after each club's fixtures (fitness.js)
+          restDays: weeklyRestDays(state.matches, state.currentWeek, teamsWithBudget.map((t) => t.id)),
         });
       if (trainingReport.improved.length || trainingReport.injured.length) {
         const parts = [];
@@ -1062,6 +1139,7 @@ const coreReducer = (state, action) => {
             subject: `Training Report — Week ${state.currentWeek}`,
             body: parts.join(" "),
             type: "training",
+            data: trainingData(trainingReport, teamsWithBudget.find((t) => t.id === state.playerTeam)),
             read: false,
             week: state.currentWeek + 1,
             season: state.currentSeason,
@@ -1112,14 +1190,17 @@ const coreReducer = (state, action) => {
         ...t,
         // Season charts (academy progress, league position, club funds) are
         // per-season views, so their histories start fresh each year.
-        academyPlayers: (t.academyPlayers || []).map((p) => ({ ...p, seasonProgress: [] })),
+        // Academy kids get a year older too (they used to stay 13-16 forever)
+        academyPlayers: (t.academyPlayers || []).map((p) => ({ ...p, age: (p.age || 15) + 1, seasonProgress: [] })),
         players: t.players.map((p) => {
-          if (!p.statistics) return p;
+          // Pre-season: everyone reports back rested
+          const rested = { ...p, fitness: 100, fatigue: 0 };
+          if (!p.statistics) return rested;
           const stats = {};
           for (const [k, v] of Object.entries(p.statistics)) {
             stats[k] = v && v.matches ? { ...v, matches: [] } : v;
           }
-          return { ...p, statistics: stats };
+          return { ...rested, statistics: stats };
         }),
       }));
       // ── Promotion / relegation across the football world ──
@@ -1221,6 +1302,13 @@ const coreReducer = (state, action) => {
               subject: userMove === "promoted" ? "Promoted!" : userMove === "relegated" ? "Relegated" : `${meta.name || "League"} line-up for next season`,
               body: lines.join(" "),
               type: "general",
+              data: {
+                kind: "leagueMove",
+                move: userMove || null,
+                league: meta.name || null,
+                incoming: plan.incoming.map((id) => ({ id, name: nm(id), color: rollover.world.teams[id]?.color || "", logo: rollover.world.teams[id]?.logo || "" })),
+                outgoing: plan.outgoing.map((id) => ({ id, name: nm(id), color: rollover.world.teams[id]?.color || "", logo: rollover.world.teams[id]?.logo || "" })),
+              },
               read: false,
               week: 1,
               season: state.currentSeason + 1,
@@ -1231,28 +1319,38 @@ const coreReducer = (state, action) => {
       }
       const teamsWithAcademy = leagueTeams.map((team) => {
         if (team.id !== state.playerTeam) return team;
-        const existing = team.academyPlayers || [];
-        const space = 10 - existing.length;
-        if (space <= 0) return team;
-        const newPlayers = generateAcademyPlayers(
-          space,
-          state.facilities?.youthAcademy?.level || 1,
-        );
-        // Assign teamId
-        newPlayers.forEach((p) => {
-          p.teamId = team.id;
-          p.teamName = team.name || team.displayName;
+        // Summer intake (academy.js): size from academy level, club, youth
+        // budget and Head of Youth; the manager's keep / auto-release policy
+        const intake = runAcademyIntake(team.academyPlayers || [], {
+          ctx: intakeContext(state, team),
+          mode: intakeMode(state),
+          team,
+          season: state.currentSeason + 1,
         });
+        const { newPlayers } = intake;
+        if (!newPlayers.length && !intake.released.length && !intake.agedOut.length) return team;
         // Send mail
         const names = newPlayers
           .map((p) => `${p.name} (${p.position})`)
           .join(", ");
+        const notes = [];
+        if (intake.agedOut.length) notes.push(`Too old for the academy (${ACADEMY_LEAVE_AGE}) and gone: ${intake.agedOut.map((p) => p.name).join(", ")}.`);
+        if (intake.released.length) notes.push(`Auto-released (not locked): ${intake.released.length} player${intake.released.length === 1 ? "" : "s"}.`);
+        if (intake.turnedAway) notes.push(`The academy is full (${intake.capacity}) — ${intake.turnedAway} more had to be turned away.`);
         newMailbox = [
           {
             id: `mail_academy_${Date.now()}`,
             subject: `New Academy Players - Season ${state.currentSeason + 1}`,
-            body: `${newPlayers.length} new youth players have joined your academy: ${names}. Visit the Academy to review and develop them.`,
+            body: `${newPlayers.length ? `${newPlayers.length} new youth players have joined your academy: ${names}.` : "No new youth players joined your academy this summer."}${notes.length ? ` ${notes.join(" ")}` : ""} Visit the Academy to review and develop them.`,
             type: "academy",
+            data: {
+              ...academyIntakeData(newPlayers, state.currentSeason + 1),
+              intakeMode: intakeMode(state),
+              released: intake.released.length,
+              agedOut: intake.agedOut.map((p) => p.name),
+              turnedAway: intake.turnedAway,
+              capacity: intake.capacity,
+            },
             read: false,
             week: 1,
             season: state.currentSeason + 1,
@@ -1260,7 +1358,7 @@ const coreReducer = (state, action) => {
           },
           ...newMailbox,
         ];
-        return { ...team, academyPlayers: [...existing, ...newPlayers] };
+        return { ...team, academyPlayers: intake.academyPlayers };
       });
 
       // Season review mail + prize money
@@ -1273,6 +1371,15 @@ const coreReducer = (state, action) => {
               seasonQualificationText(state, { competition, finalPos, userMove })
             }${competitionPrize > 0 ? ` Prize money: $${(competitionPrize / 1000000).toFixed(1)}M.` : ""}`,
             type: "general",
+            data: (() => {
+              const squad = state.teams.find((t) => t.id === state.playerTeam)?.players || [];
+              const best = (k) => {
+                const p = [...squad].sort((a, b) => (b.statistics?.[state.currentSeason]?.[k] || 0) - (a.statistics?.[state.currentSeason]?.[k] || 0))[0];
+                const n = p?.statistics?.[state.currentSeason]?.[k] || 0;
+                return n ? { ...playerSnap(p), n } : null;
+              };
+              return seasonReviewData(seasonRecord, finalTable.find((e) => e.teamId === state.playerTeam), { topScorer: best("goals"), topAssister: best("assists"), mostApps: best("appearances") });
+            })(),
             read: false,
             week: 1,
             season: state.currentSeason + 1,
@@ -1380,6 +1487,7 @@ const coreReducer = (state, action) => {
               cornerTaker: action.payload.cornerTaker ?? team.cornerTaker,
               freeKickTaker: action.payload.freeKickTaker ?? team.freeKickTaker,
               matchTriggers: action.payload.matchTriggers ?? team.matchTriggers,
+              customPresets: action.payload.customPresets ?? team.customPresets,
               tactics: action.payload.tactics
                 ? { ...(team.tactics || {}), ...action.payload.tactics }
                 : team.tactics,
@@ -1415,7 +1523,10 @@ const coreReducer = (state, action) => {
       };
 
     case "BUY_PLAYER":
-      const buyPlayer = action.payload.player;
+      // The market hands over a lightweight copy built from the database; the
+      // signing is the live player (stats, awards, badges, history, growth)
+      // with only the agreed terms taken from the deal.
+      const buyPlayer = liveSigning(state, action.payload.player, { keepValue: action.payload.fee != null });
       // Close the previous team history entry (if open) before adding the new one
       const closedHistory = (buyPlayer.teamHistory || []).map(
         (entry, idx, arr) =>
@@ -1470,12 +1581,12 @@ const coreReducer = (state, action) => {
           ...(state.transferHistory || []),
           {
             type: "IN",
-            playerName: action.payload.player.name,
-            playerId: action.payload.player.id,
-            position: action.payload.player.position,
-            overall: action.payload.player.overall,
-            age: action.payload.player.age,
-            amount: action.payload.fee ?? action.payload.player.value,
+            playerName: buyPlayer.name,
+            playerId: buyPlayer.id,
+            position: buyPlayer.position,
+            overall: buyPlayer.overall,
+            age: buyPlayer.age,
+            amount: buyFee,
             ...(action.payload.player.isLoan ? { loan: true } : {}),
             week: state.currentWeek,
             season: state.currentSeason,
@@ -1762,12 +1873,21 @@ const coreReducer = (state, action) => {
               seasonStats.matches = [...seasonStats.matches, matchEvent];
             }
 
+            const singleComp = addCompStats(
+              player.compStats,
+              season,
+              team.id,
+              [action.payload],
+              matchIndex(state.matches, [action.payload]),
+              state.leagueData?.leagueName,
+            );
             const updatedPlayer = {
               ...player,
               statistics: {
                 ...player.statistics,
                 [season]: seasonStats,
               },
+              ...(singleComp !== player.compStats ? { compStats: singleComp } : {}),
             };
             return updatedPlayer;
           }
@@ -1799,16 +1919,35 @@ const coreReducer = (state, action) => {
         byPlayer[p.playerId].push(p);
       }
 
+      // Fixtures referenced by this batch: per-competition career lines
+      const batchMatchById = matchIndex(state.matches, payloads);
+      const batchLeagueName = state.leagueData?.leagueName || "League";
+      // Cup / European / play-off opponents may be clubs that are only guests in
+      // state.teams for the week: the appearance log entry keeps their name so
+      // the player's game log can always show who he played
+      const batchOpp = new Map();
+      const oppNote = (matchId, teamId) => {
+        const m = batchMatchById.get(matchId);
+        if (!m || !(m.isCup || m.isEuro || m.isPlayoff)) return null;
+        const k = `${matchId}|${teamId}`;
+        if (!batchOpp.has(k)) {
+          const o = matchOpponent(state, m, teamId);
+          batchOpp.set(k, o.name !== "Unknown" ? { vs: o.name, ...(o.color ? { vsC: o.color } : {}) } : null);
+        }
+        return batchOpp.get(k);
+      };
       const batchUpdatedTeams = state.teams.map((team) => {
         const updatedPlayers = team.players.map((player) => {
           const playerStats = byPlayer[player.id];
           if (!playerStats) return player;
 
-          // Ensure statistics structure exists
-          if (!player.statistics) player.statistics = {};
+          // Statistics structure (built on copies: reducers must never mutate
+          // the previous state — a replayed action would double-count)
           const season = playerStats[0].season;
-          if (!player.statistics[season]) {
-            player.statistics[season] = {
+          const prevStatistics = player.statistics || {};
+          let baseSeason = prevStatistics[season];
+          if (!baseSeason) {
+            baseSeason = {
               goals: 0,
               assists: 0,
               yellowCards: 0,
@@ -1849,7 +1988,7 @@ const coreReducer = (state, action) => {
             };
           }
 
-          const seasonStats = { ...player.statistics[season] };
+          const seasonStats = { ...baseSeason };
           const matchEvents = [];
 
           for (const p of playerStats) {
@@ -1981,23 +2120,38 @@ const coreReducer = (state, action) => {
             }
 
             if (GAME_LOG_TYPES.has(statType)) {
+              const opp = statType === "appearance" || statType === "substitute_appearance" ? oppNote(matchId, team.id) : null;
+              // The log lives under statistics[season] of this player, so the
+              // entry's season and playerId are implied (dropping them keeps
+              // a full season of logs ~25% smaller in memory and in saves).
+              const { playerId: _logPid, ...logData } = additionalData;
               matchEvents.push({
                 matchId,
                 week,
-                season: ssn,
                 statType,
                 minute,
-                ...additionalData,
+                ...logData,
+                ...(opp || {}),
               });
             }
           }
 
-          if (!seasonStats.matches) seasonStats.matches = [];
-          seasonStats.matches.push(...matchEvents);
+          seasonStats.matches = matchEvents.length
+            ? [...(seasonStats.matches || []), ...matchEvents]
+            : seasonStats.matches || [];
 
+          const compStats = addCompStats(
+            player.compStats,
+            season,
+            team.id,
+            playerStats,
+            batchMatchById,
+            batchLeagueName,
+          );
           return {
             ...player,
-            statistics: { ...player.statistics, [season]: seasonStats },
+            statistics: { ...prevStatistics, [season]: seasonStats },
+            ...(compStats !== player.compStats ? { compStats } : {}),
           };
         });
         return { ...team, players: updatedPlayers };
@@ -2209,7 +2363,7 @@ const coreReducer = (state, action) => {
       return { ...state, teams: staminaUpdatedTeams };
 
     case gameActions.BATCH_UPDATE_STAMINA: {
-      // payload: [{ teamId, updates: { playerId: fitness } }, ...]
+      // payload: [{ teamId, updates: { playerId: fitness | { fitness, fatigue } } }, ...]
       const byTeam = new Map();
       (action.payload || []).forEach((entry) => {
         byTeam.set(entry.teamId, entry.updates || {});
@@ -2222,14 +2376,17 @@ const coreReducer = (state, action) => {
           if (!updates) return team;
           return {
             ...team,
-            players: team.players.map((p) =>
-              updates[p.id] !== undefined
-                ? {
-                    ...p,
-                    fitness: Math.max(0, Math.min(100, updates[p.id])),
-                  }
-                : p,
-            ),
+            players: team.players.map((p) => {
+              const u = updates[p.id];
+              if (u === undefined) return p;
+              if (u && typeof u === "object")
+                return {
+                  ...p,
+                  fitness: Math.max(0, Math.min(100, u.fitness ?? p.fitness ?? 100)),
+                  fatigue: Math.max(0, u.fatigue ?? p.fatigue ?? 0),
+                };
+              return { ...p, fitness: Math.max(0, Math.min(100, u)) };
+            }),
           };
         }),
       };
@@ -2298,6 +2455,28 @@ const coreReducer = (state, action) => {
     case gameActions.UPDATE_ALL_TEAMS:
       return { ...state, teams: action.payload.teams };
 
+    case gameActions.REFRESH_PLAYER_BADGES: {
+      // Re-evaluate badges on the CURRENT squads (after the week's stats
+      // landed). payload: { teamIds?: [] } — omitted = every club.
+      // updatePlayerBadges mutates, so each player is cloned first.
+      const only = action.payload?.teamIds ? new Set(action.payload.teamIds) : null;
+      return {
+        ...state,
+        teams: state.teams.map((team) =>
+          only && !only.has(team.id)
+            ? team
+            : {
+                ...team,
+                players: team.players.map((p) => {
+                  const clone = { ...p };
+                  // unchanged players keep their object identity
+                  return updatePlayerBadges(clone).length || !p.badges ? clone : p;
+                }),
+              },
+        ),
+      };
+    }
+
     case gameActions.ADD_TRANSFER_HISTORY:
       return {
         ...state,
@@ -2361,6 +2540,10 @@ const coreReducer = (state, action) => {
       );
       return { ...state, teams: teamsWithAcademy };
     }
+
+    // Academy intake policy (academy.js): { intakeMode: "keep" | "release" }
+    case gameActions.SET_ACADEMY_SETTINGS:
+      return { ...state, academySettings: { ...(state.academySettings || {}), ...(action.payload || {}) } };
 
     // ── Club systems ──────────────────────────────────────────────────────
 
@@ -3226,11 +3409,19 @@ const HOOKED_ACTIONS = new Set([
   gameActions.FINALIZE_MATCHDAY,
 ]);
 
-export const gameReducer = (state, action) => {
+// Mail settings (mailSettings.js): the settings action, and muted mail categories
+// dropped as they are created
+export const gameReducer = (state, action) => withMailSettings(state, action, gameReducerCore);
+
+const gameReducerCore = (state, action) => {
   // Ground builder, stands, sponsors, fans and staff live in clubReducer.js
   if (isClubAction(action.type)) return clubReducer(state, action);
   // Loans in (loans.js); season-long loans end after the awards, before the rollover
-  if (isLoanAction(action.type)) return loanReducer(state, action);
+  // (the borrowed player is the live one from his parent club, history intact)
+  if (isLoanAction(action.type))
+    return loanReducer(state, action.payload?.player
+      ? { ...action, payload: { ...action.payload, player: liveSigning(state, action.payload.player, { terms: false }) } }
+      : action);
   if (action.type === gameActions.ADVANCE_SEASON && action._closed && state?.playerTeam) state = endLoans(state, { seasonEnd: true });
   const next = clubHooks(state, coreReducer(state, action), action);
   if (!HOOKED_ACTIONS.has(action.type) || next === state || !next?.playerTeam) return next;
@@ -3263,7 +3454,8 @@ export const gameReducer = (state, action) => {
     console.warn("Europe update failed:", e);
   }
   if (action.type === gameActions.ADVANCE_WEEK) {
-    s = endLoans(s); // half-season loans that are over
+    s = endLoans(s); // half-season loans (in and out) that are over
+    s = loansOutWeek(s); // loan-list offers by mail, listings that run out
     try {
       s = weeklyDynamics(s);
     } catch (e) {

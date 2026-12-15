@@ -109,6 +109,7 @@ export default function StandEditor({ visible, standKey, state, sandbox, onClose
             selected={{ kind: "stand", id: standKey }}
             initialZoom={1.15}
             pitchCondition={state.pitch?.condition}
+            defer="frame"
             testID="stand-preview"
           />
         </View>
