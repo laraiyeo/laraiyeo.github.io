@@ -1,6 +1,8 @@
-import React, { memo } from "react";
+import React, { memo, useSyncExternalStore } from "react";
 import Svg, { Path, Rect, Circle, Text as SvgText, Defs, ClipPath, G, Polygon } from "react-native-svg";
 import { hashStr } from "../utils/fictional";
+import { subscribeCrests, crestForName } from "../utils/crest";
+import CrestBadge from "./crest/CrestBadge";
 
 const SHIELDS = [
   "M50 4 L92 16 L88 62 Q80 86 50 98 Q20 86 12 62 L8 16 Z",
@@ -27,8 +29,19 @@ const initialsOf = (name) => {
   return (words[0][0] + words[1][0]).toUpperCase();
 };
 
-/** Deterministic club crest drawn from the club's name and colours. */
-function GeneratedCrest({ name, color, size = 40 }) {
+/**
+ * Deterministic club crest drawn from the club's name and colours.
+ * A designed badge wins: the `crest` prop, or the crest a club in the
+ * current save designed (looked up by name, see the utils/crest.js registry).
+ */
+function GeneratedCrest({ name, color, size = 40, crest }) {
+  const designed = useSyncExternalStore(subscribeCrests, () => crestForName(name), () => crestForName(name));
+  const spec = crest || designed;
+  if (spec) return <CrestBadge spec={spec} size={size} />;
+  return <AutoCrest name={name} color={color} size={size} />;
+}
+
+function AutoCrest({ name, color, size }) {
   const h = hashStr(name || "club");
   const base = color && /^#?[0-9a-f]{3,6}$/i.test(String(color).replace("#", "")) ? (String(color).startsWith("#") ? color : `#${color}`) : ["#C8102E", "#1D4F9C", "#0B6E4F", "#F5A800", "#6A1B9A", "#111111"][h % 6];
   const light = shade(base, 1.45);

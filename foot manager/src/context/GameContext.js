@@ -7,6 +7,7 @@ import React, {
   useState,
   useMemo,
   useRef,
+  use,
 } from "react";
 import { View, Text, ActivityIndicator, StyleSheet, InteractionManager, AppState } from "react-native";
 import { initialGameState, gameReducer, gameActions } from "../utils/gameState";
@@ -17,8 +18,15 @@ import { SIM_EARLY_KICKOFFS, simEarlyKickoffs } from "../engine/earlyKickoffs";
 import { initDatabase } from "../utils/database";
 import { ensureWorld, ensureEuroSquads } from "../utils/worldFlow";
 import { euroSquadsNeeded } from "../utils/europeFlow";
+import { syncCrestRegistry, notifyCrestRegistry } from "../utils/crest";
 
+// What screens read: each screen's own copy (held while it isn't focused,
+// see HoldGameWhenBlurred). Components outside any screen read the live one.
 const GameContext = createContext();
+// The store's latest value. Only the per-screen holds and the UI outside the
+// screens (tab-independent modals, toasts, Ultimate Team) subscribe to it, so a
+// dispatch doesn't reach the consumers inside screens that are held.
+const LiveGameContext = createContext();
 
 // "Delete All Data": the whole career goes and the store is back to a fresh,
 // uninitialised state (a new object, so the provider always re-renders).
@@ -33,7 +41,9 @@ const rootReducer = safeReducer((state, action) => {
 });
 
 export const useGame = () => {
-  const context = useContext(GameContext);
+  // Inside a screen: its (possibly held) copy. Elsewhere: the live value.
+  // (`use` may be called conditionally; the branch never changes for a component.)
+  const context = useContext(GameContext) || use(LiveGameContext);
   if (!context) {
     throw new Error("useGame must be used within a GameProvider");
   }
@@ -43,6 +53,13 @@ export const useGame = () => {
 export const GameProvider = ({ children }) => {
   const [state, dispatch] = useReducer(rootReducer, initialGameState);
   const [booting, setBooting] = useState(true);
+  // Designed club badges: GeneratedCrest finds them by club name (utils/crest.js).
+  // Subscribers are told only when a crest actually changed, not on every
+  // dispatch that touches a squad.
+  const crestsChanged = useMemo(() => syncCrestRegistry(state.teams), [state.teams]);
+  useEffect(() => {
+    if (crestsChanged) notifyCrestRegistry();
+  }, [crestsChanged, state.teams]);
 
   // Initialize database and try to load saved game on mount
   useEffect(() => {
@@ -213,13 +230,32 @@ export const GameProvider = ({ children }) => {
   }
 
   return (
-    <GameContext.Provider
-      value={value}
-    >
+    <LiveGameContext.Provider value={value}>
       {children}
-    </GameContext.Provider>
+    </LiveGameContext.Provider>
   );
 };
+
+/**
+ * A screen that isn't focused (a tab under a pushed card, a card under
+ * another card) keeps the game state it last rendered with: a dispatch from
+ * the screen on top no longer re-renders every screen underneath it. This is
+ * what freezeOnBlur would do, but the JS stack never freezes the screens under
+ * a card (their activity is an animated value). The held screen catches up in
+ * one render as soon as it is focused again. Wrapped in App.js (guard()).
+ * dispatch is the same function either way.
+ *
+ * The hold reads the live context and provides the screen's GameContext; the
+ * root provides only the live one. (A changing GameContext above the screens
+ * would still schedule every consumer inside them: React's context
+ * propagation doesn't stop at a nested provider of the same context.)
+ */
+export function HoldGameWhenBlurred({ active, children }) {
+  const game = useContext(LiveGameContext);
+  const held = useRef(game);
+  if (active || !held.current) held.current = game;
+  return <GameContext.Provider value={held.current}>{children}</GameContext.Provider>;
+}
 
 const splash = StyleSheet.create({
   wrap: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#060B14" },

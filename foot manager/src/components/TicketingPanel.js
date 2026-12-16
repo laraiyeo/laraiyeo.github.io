@@ -7,6 +7,7 @@ import { theme } from "../styles/theme";
 import { matchdayProjection, defaultTicketing } from "../utils/ticketing";
 import { getStadiumCapacity, getStadiumRevenueMultiplier, getFacilityLevel, formatMoney } from "../utils/clubSystems";
 import { leagueWealth } from "../utils/objectives";
+import { standingPosition } from "../utils/standings";
 
 function Stepper({ value, onChange, steps, prefix = "$", testID }) {
   return (
@@ -34,7 +35,7 @@ export default function TicketingPanel() {
   const base = useMemo(() => {
     const stadiumLevel = getFacilityLevel(state.facilities, "stadium");
     const capacity = Math.max(getStadiumCapacity(state.stadium), 20000 + stadiumLevel * 8000);
-    const pos = state.league.findIndex((e) => e.teamId === state.playerTeam) + 1 || 10;
+    const pos = standingPosition(state.league, state.playerTeam) || 10;
     return {
       capacity,
       reputation: team?.reputation ?? 60,

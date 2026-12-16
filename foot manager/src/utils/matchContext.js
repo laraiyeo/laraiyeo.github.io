@@ -174,7 +174,8 @@ export function seasonStart(season = 1) {
 export function matchDate(match, season) {
   const start = seasonStart(match?.season || season || 1);
   const wk = Math.max(1, match?.week || 1);
-  const offset = (wk - 1) * 7 + (match?.isCup ? 4 : 0);
+  // Friendlies carry their own day of the week (0 Sat … 6 Fri)
+  const offset = (wk - 1) * 7 + (match?.day != null ? match.day : match?.isCup ? 4 : 0);
   // Built from y/m/d (not ms) so daylight-saving changes never shift the day
   return new Date(start.getFullYear(), start.getMonth(), start.getDate() + offset, 12);
 }
@@ -264,7 +265,7 @@ const minuteText = (g) => `${g.minute}${g.added ? `+${g.added}` : ""}'`;
 
 /**
  * Group goals by scorer in the order they first scored:
- * [{ key, name, minutes: "44', 85' (P)", count }].
+ * [{ key, name, minutes: "44', 85' (P.)", count }].
  */
 export function groupGoals(goals, { short = true } = {}) {
   const out = [];
@@ -277,7 +278,7 @@ export function groupGoals(goals, { short = true } = {}) {
       idx[key] = row;
       out.push(row);
     }
-    const tag = g.ownGoal ? " (OG)" : g.penalty || g.isPenalty || g.how === "penalty" ? " (P)" : "";
+    const tag = g.ownGoal ? " (OG)" : g.penalty || g.isPenalty || g.how === "penalty" ? " (P.)" : "";
     row.mins.push(`${minuteText(g)}${tag}`);
     row.count++;
   });

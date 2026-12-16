@@ -120,6 +120,8 @@ export default function FacilitiesScreen({ navigation }) {
               ground={state.ground}
               teamColor={playerTeam?.teamColor}
               teamColors={teamColors}
+              crest={playerTeam ? { name: playerTeam.name, color: playerTeam.teamColor, logoUrl: playerTeam.teamLogoUrl || null, crest: playerTeam.crest || null } : null}
+              clubName={playerTeam?.name}
               pitchCondition={state.pitch?.condition}
               lux={getFloodlightOption(state.stadium?.floodlights).lux}
               width={Math.min(winW, 820) - 32}

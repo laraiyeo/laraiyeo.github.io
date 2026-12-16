@@ -39,8 +39,11 @@ function step(s, fn, label) {
     mismatches++;
     if (mismatches <= 3) console.log(`  ledger mismatch (${label}): budget ${budget(n) - b0} vs entries ${added}`);
   }
+  // Answered letters leave the inbox after three weeks; remember them as they pass.
+  for (const m of n.mailbox || []) if (m.answered && m.outcome) answeredSeen.set(m.id, m);
   return n;
 }
+const answeredSeen = new Map();
 const week = (s) => step(s, (x) => h.playWeek(x).s, `week ${s.currentWeek}`);
 
 (async () => {
@@ -179,7 +182,8 @@ const week = (s) => step(s, (x) => h.playWeek(x).s, `week ${s.currentWeek}`);
   ok(kitState.state.pitch.kit.mower, "kit bought from a letter");
   const blocking = s.mailbox.filter((m) => m.requiresReply && !m.answered && m.season === s.currentSeason);
   ok(blocking.length <= 1, "never more than one blocking letter");
-  const answered = s.mailbox.filter((m) => m.answered && m.outcome);
+  for (const m of s.mailbox || []) if (m.answered && m.outcome) answeredSeen.set(m.id, m);
+  const answered = [...answeredSeen.values()];
   ok(answered.length > 0, `answers record "what happened" (${answered.length})`);
 
   ok(scanNaN({ stadium: s.stadium, ground: s.ground, fans: s.fans, pitch: s.pitch, calendar: s.calendar, contracts: s.contracts, budget: budget(s) }).length === 0, "no NaN");

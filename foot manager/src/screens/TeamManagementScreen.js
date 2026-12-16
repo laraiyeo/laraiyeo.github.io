@@ -12,9 +12,12 @@ import {
   ScrollView,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { PlayerFace, TeamBadge } from "../components/UI";
+import { Section, StatTile, Meter, PillTabs, ChipRow, QuickLinks, MiniBars, ordinal, insightStyles as IS } from "../components/InsightBits";
+import { SortControl, useSort } from "../components/SortControl";
 import {
   loanActions,
   loanListing,
@@ -23,8 +26,79 @@ import {
   listingWeeksLeft,
   MAX_LOANS_OUT,
 } from "../utils/loans";
+import {
+  activePlayers,
+  squadOverview,
+  depthChart,
+  ageProfile,
+  contractTimeline,
+  wageStructure,
+  moraleBreakdown,
+  formFitness,
+  registration,
+  sortSquad,
+  SQUAD_SORTS,
+} from "../utils/teamInsights";
 
 const money = (n) => (Math.abs(n || 0) >= 1e6 ? `$${((n || 0) / 1e6).toFixed(1)}M` : `$${Math.round((n || 0) / 1000)}K`);
+const C = theme.colors;
+const TABS = [
+  { key: "overview", label: "Overview", icon: "analytics" },
+  { key: "depth", label: "Depth", icon: "git-network" },
+  { key: "contracts", label: "Contracts", icon: "document-text" },
+  { key: "market", label: "Sell & Loan", icon: "swap-horizontal" },
+];
+const GROUP_CHIPS = [
+  { key: "ALL", label: "All" },
+  { key: "GK", label: "GK" },
+  { key: "DEF", label: "DEF" },
+  { key: "MID", label: "MID" },
+  { key: "FWD", label: "FWD" },
+];
+const SORT_CHIPS = Object.entries(SQUAD_SORTS).map(([key, v]) => ({ key, label: v.label, dir: v.dir }));
+const STATUS_STYLE = {
+  gap: { label: "Gap", color: C.rose },
+  thin: { label: "Thin", color: C.amber },
+  ok: { label: "Covered", color: C.accent },
+};
+const surname = (name = "") => {
+  const parts = String(name).trim().split(/\s+/);
+  return parts.length > 1 ? parts.slice(1).join(" ") : parts[0] || "";
+};
+/** Rank colour: top third green, bottom third rose, else neutral. */
+const rankColor = (rank, size, neutral = false) => {
+  if (neutral || !size) return C.textSecondary;
+  if (rank <= Math.ceil(size / 3)) return C.accent;
+  if (rank > Math.floor((size * 2) / 3)) return C.rose;
+  return C.textSecondary;
+};
+
+/** One coloured strip split by counts: parts [{ count, color }]. */
+function StackBar({ parts, height = 8 }) {
+  const total = parts.reduce((s, p) => s + (p.count || 0), 0) || 1;
+  return (
+    <View style={[styles.stack, { height, borderRadius: height / 2 }]}>
+      {parts.filter((p) => p.count > 0).map((p, i) => (
+        <View key={i} style={{ flex: p.count / total, backgroundColor: p.color }} />
+      ))}
+    </View>
+  );
+}
+
+function Legend({ parts }) {
+  return (
+    <View style={styles.legend}>
+      {parts.map((p) => (
+        <View key={p.label} style={styles.legendItem}>
+          <View style={[styles.legendDot, { backgroundColor: p.color }]} />
+          <Text style={styles.legendText}>
+            {p.label} <Text style={IS.strong}>{p.count}</Text>
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
 // (Alert is mapped onto window.confirm on web by utils/webAlert.js)
 const confirmAction = (title, message, okLabel, onOk) => {
   Alert.alert(title, message, [
@@ -33,7 +107,7 @@ const confirmAction = (title, message, okLabel, onOk) => {
   ]);
 };
 
-export default function TeamManagementScreen({ navigation }) {
+export default function TeamManagementScreen({ navigation, route }) {
   const { state, dispatch } = useGame();
   const playerTeam = state.teams.find((t) => t.id === state.playerTeam);
   const [sellPlayer, setSellPlayer] = useState(null);
@@ -41,10 +115,41 @@ export default function TeamManagementScreen({ navigation }) {
   const [askingPrice, setAskingPrice] = useState("");
   const [buyerOffers, setBuyerOffers] = useState([]);
   const [loanSheetId, setLoanSheetId] = useState(null);
+  const [tab, setTab] = useState(TABS.some((t) => t.key === route?.params?.tab) ? route.params.tab : "overview");
+  const { key: sortKey, dir: sortDir, onSort } = useSort("ovr", SQUAD_SORTS.ovr.dir, SORT_CHIPS);
+  const [group, setGroup] = useState("ALL");
 
   const players = playerTeam?.players || [];
   const outOnLoan = useMemo(() => loanedOut(state), [state.teams, state.playerTeam]);
   const listedCount = players.filter((p) => loanListing(state, p.id)).length;
+  const pendingOffers = useMemo(
+    () => players.reduce((n, p) => n + ((loanListing(state, p.id)?.offers || []).filter((o) => o.status === "pending").length), 0),
+    [players, state.loanedPlayers, state.currentWeek, state.currentSeason],
+  );
+
+  // ── Derived squad data (utils/teamInsights.js) ──
+  const leagueTeams = useMemo(() => {
+    const ids = new Set((state.league || []).map((r) => String(r.teamId)));
+    const inLeague = state.teams.filter((t) => !t.guest && ids.has(String(t.id)));
+    return inLeague.length > 1 ? inLeague : state.teams.filter((t) => !t.guest);
+  }, [state.teams, state.league]);
+  const active = useMemo(() => activePlayers(playerTeam), [playerTeam]);
+  const overview = useMemo(() => squadOverview(playerTeam, leagueTeams), [playerTeam, leagueTeams]);
+  const ages = useMemo(() => ageProfile(active), [active]);
+  const morale = useMemo(() => moraleBreakdown(active, state.dynamics), [active, state.dynamics]);
+  const form = useMemo(() => formFitness(active, state.currentSeason), [active, state.currentSeason]);
+  const reg = useMemo(
+    () => registration(active, { country: state.leagueData?.country, clubId: state.playerTeam }),
+    [active, state.leagueData?.country, state.playerTeam],
+  );
+  const depth = useMemo(() => (tab === "depth" ? depthChart(active) : null), [tab, active]);
+  const contracts = useMemo(() => contractTimeline(active, state.currentSeason), [active, state.currentSeason]);
+  const wages = useMemo(
+    () => (tab === "contracts" ? wageStructure(active, leagueTeams, state.playerTeam) : null),
+    [tab, active, leagueTeams, state.playerTeam],
+  );
+  const marketList = useMemo(() => sortSquad(players, { sort: sortKey, group, dir: sortDir }), [players, sortKey, group, sortDir]);
+  const openPlayer = (p) => navigation.navigate("PlayerDetail", { player: p, team: playerTeam });
 
   // ── Sell Logic ──
   const openSell = (player) => {
@@ -238,12 +343,16 @@ export default function TeamManagementScreen({ navigation }) {
           size={40}
           color={posColor + "22"}
         />
-        <View style={styles.playerInfo}>
+        <TouchableOpacity style={styles.playerInfo} onPress={() => openPlayer(player)} activeOpacity={0.7}>
           <Text style={styles.playerName} numberOfLines={1}>{player.name}</Text>
           <Text style={styles.playerMeta}>
             {player.position} • {player.overall} OVR • Age {player.age}
           </Text>
-        </View>
+          <Text style={styles.playerMeta2} numberOfLines={1}>
+            {money(player.value)} • {money(player.wage)}/wk
+            {player.isLoan ? "" : ` • ${Math.max(1, Math.round(player.contract ?? 1))}yr left`}
+          </Text>
+        </TouchableOpacity>
         {player.isLoan ? (
           // Borrowed players belong to their parent club: no selling or loaning on
           <View style={[styles.actionBtn, { backgroundColor: "#AF52DE" + "22" }]}>
@@ -330,44 +439,389 @@ export default function TeamManagementScreen({ navigation }) {
     </View>
   ) : null;
 
+  // ── Overview tab ──
+  const size = overview.leagueSize;
+  const rankSub = (k) => (size > 1 ? `${ordinal(overview.rank[k])} of ${size}` : null);
+  const renderOverview = () => (
+    <>
+      <LinearGradient colors={theme.gradients.hero} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <TeamBadge teamName={playerTeam?.name} teamColor={playerTeam?.teamColor} logoUrl={playerTeam?.teamLogoUrl} size={44} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.heroKicker}>SQUAD STRENGTH</Text>
+            <Text style={styles.heroTitle} numberOfLines={1}>
+              {size > 1 ? `${ordinal(overview.rank.top11)} best XI in the league` : `Best XI ${overview.top11}`}
+            </Text>
+            <Text style={styles.heroSub} numberOfLines={2}>
+              Best XI averages {overview.top11} OVR (league {overview.leagueAvg.top11}) · {overview.count} players
+              {outOnLoan.length ? ` · ${outOnLoan.length} out on loan` : ""}
+            </Text>
+          </View>
+        </View>
+        <View style={[IS.grid, { marginTop: 12 }]}>
+          <StatTile value={overview.avgOvr} label="Avg OVR" sub={rankSub("avgOvr")} subColor={rankColor(overview.rank.avgOvr, size)} />
+          <StatTile value={overview.avgAge} label="Avg age" sub={size > 1 ? `${ordinal(overview.rank.avgAge)} youngest` : null} />
+          <StatTile value={money(overview.value)} label="Squad value" sub={rankSub("value")} subColor={rankColor(overview.rank.value, size)} />
+          <StatTile value={money(overview.wageBill)} label="Wages / wk" sub={size > 1 ? `${ordinal(overview.rank.wageBill)} highest` : null} />
+        </View>
+      </LinearGradient>
+
+      <Section icon="flash" title="Quick links">
+        <QuickLinks
+          links={[
+            { key: "tactics", label: "Tactics", icon: "easel", onPress: () => navigation.navigate("Tactics") },
+            { key: "training", label: "Training", icon: "barbell", onPress: () => navigation.navigate("Training") },
+            { key: "transfers", label: "Transfers", icon: "swap-horizontal", onPress: () => navigation.navigate("Main", { screen: "Transfers" }) },
+            { key: "dressing", label: "Dressing room", icon: "people", onPress: () => navigation.navigate("Dynamics") },
+          ]}
+        />
+      </Section>
+
+      <Section icon="hourglass" iconColor={C.sky} title="Age profile" right={`avg ${ages.avgAge}`}>
+        <MiniBars
+          bars={ages.bands.map((b, i) => ({
+            key: b.key,
+            label: b.label,
+            value: b.count,
+            note: b.count ? `${b.avgOvr} avg` : "",
+            color: [C.violet, C.sky, C.accent, C.accent, C.amber, C.rose][i],
+          }))}
+          max={ages.max}
+          height={64}
+        />
+        <Text style={[IS.dim, { marginTop: 6 }]}>
+          <Text style={IS.strong}>{ages.phases.developing}</Text> developing (≤23) · <Text style={IS.strong}>{ages.phases.peak}</Text> at their peak (24-29) ·{" "}
+          <Text style={IS.strong}>{ages.phases.veteran}</Text> veterans (30+)
+          {ages.phases.veteran > ages.phases.developing + 3 ? ". An ageing squad: plan for replacements." : ""}
+        </Text>
+      </Section>
+
+      <Section icon="happy" iconColor={morale.color} title="Dressing room" right="Talk to players" onRight={() => navigation.navigate("Dynamics")}>
+        <View style={styles.rowCenter}>
+          <Text style={[styles.bigNum, { color: morale.color }]}>{morale.avg}</Text>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.rowTitle}>Squad morale: {morale.label}</Text>
+            <StackBar parts={morale.buckets} />
+          </View>
+        </View>
+        <Legend parts={morale.buckets.filter((b) => b.count)} />
+        {morale.requests.length > 0 && (
+          <Text style={[IS.body, { marginTop: 8, color: C.rose }]}>
+            Transfer request{morale.requests.length === 1 ? "" : "s"}: {morale.requests.map((p) => p.name).join(", ")}
+          </Text>
+        )}
+        {morale.unhappy.length > 0 ? (
+          <>
+            <Text style={IS.subHead}>Unhappy</Text>
+            {morale.unhappy.slice(0, 4).map((p) => (
+              <TouchableOpacity key={p.id} style={styles.miniRow} onPress={() => openPlayer(p)}>
+                <PlayerFace name={p.name} faceUrl={p.playerFaceUrl} playerId={p.id} size={26} color={theme.getPositionColor(p.position) + "22"} />
+                <Text style={styles.miniName} numberOfLines={1}>{p.name}</Text>
+                <Text style={[styles.miniVal, { color: C.rose }]}>{Math.round(p.morale ?? 0)}</Text>
+              </TouchableOpacity>
+            ))}
+          </>
+        ) : (
+          <Text style={[IS.dim, { marginTop: 6 }]}>Nobody is unhappy right now.</Text>
+        )}
+      </Section>
+
+      <Section icon="pulse" iconColor={C.accent} title="Form & fitness" right={`fitness ${form.avgFitness}%`}>
+        <StackBar parts={form.condition} />
+        <Legend parts={form.condition} />
+        {form.rated > 0 ? (
+          <View style={{ flexDirection: "row", gap: 10, marginTop: 6 }}>
+            <View style={{ flex: 1 }}>
+              <Text style={IS.subHead}>In form</Text>
+              {form.inForm.length ? (
+                form.inForm.map((x) => (
+                  <TouchableOpacity key={x.player.id} style={styles.miniRow} onPress={() => openPlayer(x.player)}>
+                    <Text style={styles.miniName} numberOfLines={1}>{surname(x.player.name)}</Text>
+                    <Text style={[styles.miniVal, { color: theme.getRatingColor(x.avg) }]}>{x.avg.toFixed(1)}</Text>
+                  </TouchableOpacity>
+                ))
+              ) : (
+                <Text style={IS.dim}>Nobody above 6.8</Text>
+              )}
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={IS.subHead}>Struggling</Text>
+              {form.outOfForm.length ? (
+                form.outOfForm.map((x) => (
+                  <TouchableOpacity key={x.player.id} style={styles.miniRow} onPress={() => openPlayer(x.player)}>
+                    <Text style={styles.miniName} numberOfLines={1}>{surname(x.player.name)}</Text>
+                    <Text style={[styles.miniVal, { color: theme.getRatingColor(x.avg) }]}>{x.avg.toFixed(1)}</Text>
+                  </TouchableOpacity>
+                ))
+              ) : (
+                <Text style={IS.dim}>—</Text>
+              )}
+            </View>
+          </View>
+        ) : (
+          <Text style={[IS.dim, { marginTop: 6 }]}>Form shows here once players have a couple of match ratings this season.</Text>
+        )}
+        {(form.injured.length > 0 || form.suspended.length > 0) && (
+          <>
+            <Text style={IS.subHead}>Unavailable</Text>
+            {form.injured.map((p) => (
+              <View key={p.id} style={styles.miniRow}>
+                <Ionicons name="medkit" size={13} color={C.rose} />
+                <Text style={styles.miniName} numberOfLines={1}>{p.name}</Text>
+                <Text style={[styles.miniVal, { color: C.rose }]}>{p.injured}w</Text>
+              </View>
+            ))}
+            {form.suspended.map((p) => (
+              <View key={p.id} style={styles.miniRow}>
+                <Ionicons name="square" size={11} color={C.rose} />
+                <Text style={styles.miniName} numberOfLines={1}>{p.name}</Text>
+                <Text style={[styles.miniVal, { color: C.amber }]}>{p.suspended} match{p.suspended === 1 ? "" : "es"}</Text>
+              </View>
+            ))}
+          </>
+        )}
+      </Section>
+
+      <Section icon="flag" iconColor={C.gold} title="Squad registration" right={`${reg.nationCount} nationalit${reg.nationCount === 1 ? "y" : "ies"}`}>
+        <View style={IS.grid}>
+          {reg.country ? <StatTile value={reg.domestic} label={`From ${reg.country}`} /> : null}
+          {reg.country ? <StatTile value={reg.foreign} label="Foreign" /> : null}
+          <StatTile value={reg.graduates} label="Academy grads" color={reg.graduates ? C.violet : undefined} />
+          <StatTile value={reg.under21} label="Under 21" />
+          {reg.loanees ? <StatTile value={reg.loanees} label="On loan in" /> : null}
+        </View>
+        {reg.nations.length > 0 && (
+          <View style={[styles.legend, { marginTop: 8 }]}>
+            {reg.nations.map((n) => (
+              <View key={n.name} style={styles.nationChip}>
+                <Text style={styles.nationText}>
+                  {n.name} <Text style={IS.strong}>{n.count}</Text>
+                </Text>
+              </View>
+            ))}
+          </View>
+        )}
+      </Section>
+    </>
+  );
+
+  // ── Depth tab ──
+  const renderDepth = () => {
+    if (!depth) return null;
+    const groups = [
+      { key: "GK", label: "Goalkeepers" },
+      { key: "DEF", label: "Defence" },
+      { key: "MID", label: "Midfield" },
+      { key: "FWD", label: "Attack" },
+    ];
+    const nameOf = (k) => depth.slots.find((s) => s.key === k)?.label.toLowerCase();
+    return (
+      <>
+        <Section icon="git-network" title="Positional depth" right={`${depth.gaps.length} gap${depth.gaps.length === 1 ? "" : "s"} · ${depth.thin.length} thin`}>
+          <Text style={IS.body}>
+            {depth.gaps.length
+              ? `Nobody plays ${depth.gaps.map(nameOf).join(", ")}. `
+              : "Every position has someone who can play there. "}
+            {depth.thin.length ? `Short on cover at ${depth.thin.map(nameOf).join(", ")}.` : depth.gaps.length ? "" : "Cover looks healthy."}
+            {depth.weakest
+              ? (() => {
+                  const w = depth.slots.find((x) => x.key === depth.weakest);
+                  return ` Weakest first choice: ${w.label.toLowerCase()} (${surname(w.players[0].player.name)}, ${w.best}).`;
+                })()
+              : ""}
+          </Text>
+          <Text style={[IS.dim, { marginTop: 4 }]}>
+            Built from each player's listed positions. Bold = natural position, faded = can cover. Ratings are for that position.
+          </Text>
+          {(depth.gaps.length > 0 || depth.thin.length > 0) && (
+            <TouchableOpacity style={styles.inlineBtn} onPress={() => navigation.navigate("Main", { screen: "Transfers" })}>
+              <Ionicons name="search" size={13} color={C.accent} />
+              <Text style={styles.inlineBtnText}>Find cover in the transfer market</Text>
+            </TouchableOpacity>
+          )}
+        </Section>
+        {groups.map((g) => (
+          <Section key={g.key} title={g.label} icon="ellipse" iconColor={theme.getPositionColor(g.key)}>
+            {depth.slots
+              .filter((s) => s.group === g.key)
+              .map((s) => {
+                const st = STATUS_STYLE[s.status];
+                return (
+                  <View key={s.key} style={styles.depthRow} testID={`depth-${s.key}`}>
+                    <View style={styles.depthHead}>
+                      <Text style={styles.depthKey}>{s.key}</Text>
+                      <View style={[IS.pill, { backgroundColor: theme.alpha(st.color, 0.15) }]}>
+                        <Text style={[IS.pillText, { color: st.color }]}>{st.label}</Text>
+                      </View>
+                      <Text style={styles.depthNeed}>
+                        {s.players.length}/{s.need}
+                      </Text>
+                    </View>
+                    <View style={styles.depthPlayers}>
+                      {s.players.length ? (
+                        s.players.slice(0, 6).map((x) => (
+                          <TouchableOpacity
+                            key={x.player.id}
+                            onPress={() => openPlayer(x.player)}
+                            style={[styles.depthChip, !x.natural && { opacity: 0.6 }, x.out && { borderColor: C.rose }]}
+                          >
+                            <Text style={[styles.depthChipName, x.natural && { fontWeight: "900" }]} numberOfLines={1}>
+                              {surname(x.player.name)}
+                            </Text>
+                            <Text style={[styles.depthChipVal, { color: theme.getOverallColor(x.rating) }]}>{x.rating}</Text>
+                            {x.out ? <Ionicons name="medkit" size={10} color={C.rose} /> : null}
+                          </TouchableOpacity>
+                        ))
+                      ) : (
+                        <Text style={[IS.dim, { color: C.rose }]}>No one listed here</Text>
+                      )}
+                    </View>
+                  </View>
+                );
+              })}
+          </Section>
+        ))}
+      </>
+    );
+  };
+
+  // ── Contracts tab ──
+  const renderContracts = () => {
+    const keyIds = new Set(contracts.expiringKey.map((p) => p.id));
+    const maxCount = Math.max(1, ...contracts.buckets.map((b) => b.players.length));
+    const bucketColor = { now: C.rose, next: C.amber, y3: C.sky, later: C.accent };
+    return (
+      <>
+        <Section icon="calendar" iconColor={C.amber} title="Contract expiry" right={`${contracts.total} contracts`}>
+          <View style={{ flexDirection: "row", gap: 6 }}>
+            {contracts.buckets.map((b) => (
+              <View key={b.key} style={styles.timelineCol}>
+                <Text style={[styles.timelineCount, { color: bucketColor[b.key] }]}>{b.players.length}</Text>
+                <Meter value={b.players.length / maxCount} color={bucketColor[b.key]} height={5} style={{ flex: 0, alignSelf: "stretch" }} />
+                <Text style={styles.timelineLabel} numberOfLines={1}>{b.label}</Text>
+                <Text style={styles.timelineSub} numberOfLines={1}>
+                  {b.endSeason ? `end of S${b.endSeason}` : "long term"}
+                </Text>
+                <Text style={styles.timelineSub} numberOfLines={1}>{money(b.wages)}/wk</Text>
+              </View>
+            ))}
+          </View>
+          {contracts.expiringKey.length > 0 && (
+            <Text style={[IS.body, { marginTop: 10, color: C.amber }]}>
+              {contracts.expiringKey.length} of your best XI {contracts.expiringKey.length === 1 ? "is" : "are"} in the last year of {contracts.expiringKey.length === 1 ? "his" : "their"} deal.
+            </Text>
+          )}
+        </Section>
+        {contracts.buckets.slice(0, 2).map((b) => (
+          <Section key={b.key} icon="time" iconColor={bucketColor[b.key]} title={`Expiring ${b.label.toLowerCase()}`} right={b.players.length ? `${money(b.value)} in value` : null}>
+            {b.players.length ? (
+              b.players.map((p) => (
+                <View key={p.id} style={styles.contractRow}>
+                  <TouchableOpacity style={styles.contractMain} onPress={() => openPlayer(p)}>
+                    <PlayerFace name={p.name} faceUrl={p.playerFaceUrl} playerId={p.id} size={30} color={theme.getPositionColor(p.position) + "22"} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.miniName} numberOfLines={1}>
+                        {p.name}
+                        {keyIds.has(p.id) ? <Text style={{ color: C.amber }}> · key</Text> : null}
+                      </Text>
+                      <Text style={styles.playerMeta} numberOfLines={1}>
+                        {p.position} • {p.overall} OVR • {p.age}y • {money(p.wage)}/wk
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                  {!p.loanedOut && (
+                    <TouchableOpacity style={[styles.actionBtn, { backgroundColor: "#FF3B30" + "22" }]} onPress={() => openSell(p)}>
+                      <Ionicons name="cash-outline" size={14} color="#FF3B30" />
+                      <Text style={[styles.actionBtnText, { color: "#FF3B30" }]}>Sell</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              ))
+            ) : (
+              <Text style={IS.dim}>Nobody.</Text>
+            )}
+          </Section>
+        ))}
+        {wages && (
+          <Section icon="wallet" iconColor={C.rose} title="Wage structure" right={wages.leagueSize > 1 ? `${ordinal(wages.rank)} of ${wages.leagueSize}` : null}>
+            <View style={IS.grid}>
+              <StatTile value={money(wages.bill)} label="Bill / wk" />
+              <StatTile value={money(wages.leagueAvgBill)} label="League avg" />
+              <StatTile value={money(wages.avgWage)} label="Avg wage" />
+              <StatTile value={money(wages.medianWage)} label="Median" />
+            </View>
+            <View style={[styles.rowCenter, { marginTop: 10 }]}>
+              <Text style={styles.rowLabel}>Top 5 earners</Text>
+              <Meter value={wages.top5Share} color={C.rose} height={6} />
+              <Text style={styles.rowPct}>{Math.round(wages.top5Share * 100)}%</Text>
+            </View>
+            <Text style={IS.subHead}>Top earners</Text>
+            {wages.earners.slice(0, 8).map((e) => (
+              <TouchableOpacity key={e.player.id} style={styles.miniRow} onPress={() => openPlayer(e.player)}>
+                <Text style={[styles.miniName, { flex: 0, width: 110 }]} numberOfLines={1}>{e.player.name}</Text>
+                <Meter value={e.share / Math.max(0.0001, wages.earners[0]?.share || 1)} color={theme.getOverallColor(e.player.overall)} height={5} />
+                <Text style={styles.wageVal}>{money(e.wage)}</Text>
+              </TouchableOpacity>
+            ))}
+            {wages.overpaid.length > 0 && (
+              <Text style={[IS.dim, { marginTop: 8 }]}>
+                Paid like stars, rated below the squad median: <Text style={IS.strong}>{wages.overpaid.map((p) => p.name).join(", ")}</Text>.
+              </Text>
+            )}
+          </Section>
+        )}
+      </>
+    );
+  };
+
   return (
     <View style={styles.container}>
-      {/* Sticky top: header + stats, with room underneath so the list doesn't butt into it */}
+      {/* Sticky top: header + tabs */}
       <View style={styles.stickyTop}>
         <View style={styles.header}>
           <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
             <Ionicons name="chevron-back" size={24} color={theme.colors.textPrimary} />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Team Management</Text>
+          <View style={{ alignItems: "center" }}>
+            <Text style={styles.headerTitle}>Team Management</Text>
+            <Text style={styles.headerSub}>
+              {players.length} players · {listedCount} listed · {outOnLoan.length}/{MAX_LOANS_OUT} out on loan
+            </Text>
+          </View>
           <View style={{ width: 40 }} />
         </View>
-
-        {/* Stats bar */}
-        <View style={styles.statsBar}>
-          <View style={styles.statItem}>
-            <Text style={styles.statValue}>{players.length}</Text>
-            <Text style={styles.statLabel}>Squad</Text>
-          </View>
-          <View style={styles.statItem}>
-            <Text style={styles.statValue}>{listedCount}</Text>
-            <Text style={styles.statLabel}>Listed</Text>
-          </View>
-          <View style={styles.statItem}>
-            <Text style={styles.statValue}>{outOnLoan.length}/{MAX_LOANS_OUT}</Text>
-            <Text style={styles.statLabel}>Out on Loan</Text>
-          </View>
-        </View>
+        <PillTabs
+          tabs={TABS.map((t) => (t.key === "market" && pendingOffers ? { ...t, badge: pendingOffers } : t))}
+          active={tab}
+          onChange={setTab}
+          style={{ paddingTop: 0 }}
+        />
       </View>
 
-      {/* Player list */}
-      <FlatList
-        data={players}
-        renderItem={renderPlayerItem}
-        keyExtractor={(item) => String(item.id)}
-        ListHeaderComponent={outHeader}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 40 }}
-        showsVerticalScrollIndicator={false}
-      />
+      {tab === "market" ? (
+        <FlatList
+          data={marketList}
+          renderItem={renderPlayerItem}
+          keyExtractor={(item) => String(item.id)}
+          ListHeaderComponent={
+            <View>
+              <View style={{ gap: 6, marginBottom: 4 }}>
+                <ChipRow items={GROUP_CHIPS} active={group} onChange={setGroup} label="SHOW" />
+                <SortControl options={SORT_CHIPS} sortKey={sortKey} dir={sortDir} onSort={onSort} color={C.sky} label="SORT" testID="sell-sort" />
+              </View>
+              {outHeader}
+            </View>
+          }
+          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 40 }}
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={12}
+          windowSize={7}
+        />
+      ) : (
+        <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+          {tab === "overview" ? renderOverview() : tab === "depth" ? renderDepth() : renderContracts()}
+        </ScrollView>
+      )}
 
       {/* Sell Modal */}
       <Modal visible={!!sellPlayer} transparent animationType="fade" onRequestClose={() => setSellPlayer(null)}>
@@ -527,6 +981,45 @@ const styles = StyleSheet.create({
   },
   backBtn: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
   headerTitle: { fontSize: 18, fontWeight: "700", color: theme.colors.textPrimary },
+  headerSub: { fontSize: 10.5, color: theme.colors.textTertiary, marginTop: 1 },
+  body: { paddingHorizontal: 14, paddingTop: 12, paddingBottom: 40, gap: 10, width: "100%", maxWidth: 820, alignSelf: "center" },
+  hero: { borderRadius: 16, padding: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: C.cardBorder },
+  heroKicker: { fontSize: 10, fontWeight: "800", letterSpacing: 1.1, color: C.textTertiary },
+  heroTitle: { fontSize: 17, fontWeight: "900", color: C.textPrimary, marginTop: 1 },
+  heroSub: { fontSize: 11, color: C.textSecondary, marginTop: 2 },
+  stack: { flexDirection: "row", overflow: "hidden", backgroundColor: C.surfaceTertiary, marginTop: 4 },
+  legend: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 6 },
+  legendItem: { flexDirection: "row", alignItems: "center", gap: 4 },
+  legendDot: { width: 7, height: 7, borderRadius: 4 },
+  legendText: { fontSize: 10.5, color: C.textSecondary },
+  rowCenter: { flexDirection: "row", alignItems: "center", gap: 10 },
+  bigNum: { fontSize: 28, fontWeight: "900", minWidth: 44 },
+  rowTitle: { fontSize: 12.5, fontWeight: "800", color: C.textPrimary },
+  rowLabel: { fontSize: 11, fontWeight: "700", color: C.textSecondary, width: 92 },
+  rowPct: { fontSize: 11, fontWeight: "900", color: C.textPrimary, width: 36, textAlign: "right" },
+  miniRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4 },
+  miniName: { flex: 1, fontSize: 12, fontWeight: "700", color: C.textPrimary },
+  miniVal: { fontSize: 12, fontWeight: "900", color: C.textPrimary },
+  wageVal: { fontSize: 11.5, fontWeight: "800", color: C.textSecondary, width: 52, textAlign: "right" },
+  nationChip: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: C.surfaceSecondary },
+  nationText: { fontSize: 10.5, color: C.textSecondary },
+  inlineBtn: { flexDirection: "row", alignItems: "center", gap: 5, alignSelf: "flex-start", marginTop: 8, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, backgroundColor: C.accentSoft },
+  inlineBtnText: { fontSize: 11, fontWeight: "800", color: C.accent },
+  depthRow: { paddingVertical: 7, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.cardBorder },
+  depthHead: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 5 },
+  depthKey: { fontSize: 13, fontWeight: "900", color: C.textPrimary, width: 28 },
+  depthNeed: { marginLeft: "auto", fontSize: 10.5, fontWeight: "800", color: C.textTertiary },
+  depthPlayers: { flexDirection: "row", flexWrap: "wrap", gap: 5 },
+  depthChip: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, backgroundColor: C.surfaceSecondary, borderWidth: 1, borderColor: "transparent", maxWidth: "48%" },
+  depthChipName: { fontSize: 11, fontWeight: "600", color: C.textPrimary, flexShrink: 1 },
+  depthChipVal: { fontSize: 11, fontWeight: "900" },
+  timelineCol: { flex: 1, alignItems: "center", gap: 3, padding: 6, borderRadius: 10, backgroundColor: C.surfaceSecondary },
+  timelineCount: { fontSize: 20, fontWeight: "900" },
+  timelineLabel: { fontSize: 10, fontWeight: "800", color: C.textPrimary },
+  timelineSub: { fontSize: 9, fontWeight: "700", color: C.textTertiary },
+  contractRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 6 },
+  contractMain: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8 },
+  playerMeta2: { fontSize: 10.5, color: C.textSecondary, marginTop: 1 },
   statsBar: {
     flexDirection: "row",
     backgroundColor: theme.colors.surface,

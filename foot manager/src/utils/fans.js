@@ -84,7 +84,7 @@ const moodMult = (mood) => 0.6 + (mood / 100) * 0.8;
 /** Last 5 results for the club, -1..1 */
 export function clubForm(state, teamId = state.playerTeam) {
   const ms = (state.matches || [])
-    .filter((m) => m.played && (m.homeTeam === teamId || m.awayTeam === teamId))
+    .filter((m) => m.played && !m.isFriendly && (m.homeTeam === teamId || m.awayTeam === teamId))
     .sort((a, b) => b.week - a.week)
     .slice(0, 5);
   if (!ms.length) return 0;
@@ -304,7 +304,7 @@ export const computeAttendance = (state, match, ticketing = state.ticketing) =>
 
 export function nextHomeMatch(state) {
   return (state.matches || [])
-    .filter((m) => !m.played && m.homeTeam === state.playerTeam)
+    .filter((m) => !m.played && !m.isFriendly && m.homeTeam === state.playerTeam)
     .sort((a, b) => a.week - b.week)[0] || null;
 }
 
@@ -368,7 +368,7 @@ export function weeklyFans(state, doneWeek) {
     const r = resultOf(m, team.id);
     const opp = state.teams.find((t) => t.id === (m.homeTeam === team.id ? m.awayTeam : m.homeTeam));
     const derby = isDerby(team, opp) ? 1.5 : 1;
-    const big = m.isCup ? 1.2 : 1;
+    const big = m.isFriendly ? 0.25 : m.isCup ? 1.2 : 1; // fans shrug off friendlies
     const d = (r.won ? 3.5 + Math.min(3, r.f - r.a) * 0.6 : r.lost ? -4 - Math.min(3, r.a - r.f) * 0.7 : -0.3) * derby * big;
     resultDelta += d;
     drivers.push({ label: `${r.won ? "Win" : r.lost ? "Defeat" : "Draw"} ${r.f}-${r.a} vs ${opp?.name || "opponent"}${derby > 1 ? " (derby)" : ""}`, delta: Math.round(d * 10) / 10 });

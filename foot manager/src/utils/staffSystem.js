@@ -162,6 +162,51 @@ export function candidateView(c) {
   };
 }
 
+/**
+ * In-depth view of someone already at the club (tap a member in the Club
+ * Office or Staff screen): the same skills a hiring candidate shows, but as
+ * the truth (they work for you), plus their deal, mood and time at the club.
+ * Older saves' staff may lack sub-skills, character and the rest: each falls
+ * back to something sensible (sub-skills to their overall stars).
+ */
+export function memberView(m, role, state) {
+  if (!m) return null;
+  const r = role || m.role;
+  const stars = halfStars(m.rating);
+  const morale = Number.isFinite(m.morale) ? m.morale : 65;
+  const subs = (SUBSTATS[r] || []).map(([k, label, desc]) => {
+    const v = Number.isFinite(m.sub?.[k]) ? m.sub[k] : stars;
+    return { key: k, label, desc, value: v, range: [v, v] };
+  });
+  const season = state?.currentSeason || 1;
+  const since = Number.isFinite(m.hiredSeason) ? m.hiredSeason : null;
+  const ch = m.character && CHARACTERS[m.character] ? m.character : null;
+  return {
+    role: r,
+    name: m.name || "Unnamed",
+    rating: m.rating || 0,
+    stars,
+    effStars: effStars({ ...m, morale }),
+    subs,
+    character: ch,
+    characterDesc: ch ? CHARACTERS[ch].desc : null,
+    background: m.background || null,
+    flavour: m.flavour || null,
+    age: Number.isFinite(m.age) ? m.age : null,
+    wage: m.wage || 0,
+    contract: m.contract || 0,
+    idealContract: m.idealContract || null,
+    morale,
+    mood: moodLabelStaff(morale),
+    unsettled: morale < 45,
+    seasons: since != null ? Math.max(0, season - since) : null,
+    inherited: !!m.inherited,
+    promise: m.promise?.type && WANTS[m.promise.type] ? { ...m.promise, label: WANTS[m.promise.type].label, desc: WANTS[m.promise.type].desc } : null,
+    wants: m.wants && WANTS[m.wants] ? WANTS[m.wants].label : null,
+    courses: m.lastCourse ? 1 : 0,
+  };
+}
+
 export const acceptLabel = (p) => (p < 0.3 ? "Unlikely" : p < 0.55 ? "Could go either way" : p < 0.8 ? "Likely" : "Very likely");
 
 /**
@@ -285,7 +330,7 @@ export function staffEffects(state) {
   return [
     { key: "training", label: "Training gains", value: `+${Math.round(((state.staff?.headCoach?.rating || 0) / 220) * 100 + (st("attackCoach") + st("defenceCoach") + st("goalkeepingCoach")) * 4)}%`, icon: "barbell" },
     { key: "injury", label: "Injury recovery", value: `${st("physio") * 8}% faster`, icon: "medkit" },
-    { key: "scout", label: "Scouting accuracy", value: `${Math.round(getScoutAccuracy(state) * 100)}%`, icon: "search" },
+    { key: "scout", label: "Scout's read (OVR)", value: `±${Math.ceil(require("./scouting").baseRatingWidth(state) / 2)}`, icon: "search" },
     { key: "youth", label: "Youth intake", value: `+${st("youthCoach")} potential`, icon: "school" },
     { key: "prep", label: "Match preparation", value: `+${getMatchPrepBoost(state).toFixed(1)}`, icon: "analytics" },
     { key: "sponsor", label: "Sponsor offers", value: `+${st("commercialManager") * 6}%`, icon: "megaphone" },

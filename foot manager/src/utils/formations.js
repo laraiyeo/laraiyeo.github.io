@@ -9,6 +9,8 @@
  */
 import { getSlots } from "./matchChoreography";
 import { getFormationPositions } from "./matchSimulation";
+import { selectionPenalty } from "./fitness";
+import { effectiveRating, selectionScore } from "./effectiveOverall";
 
 export const FORMATION_LIST = ["4-4-2", "4-3-3", "4-2-3-1", "4-5-1", "3-5-2", "3-4-3", "3-3-4", "5-3-2", "5-4-1", "5-2-3"];
 
@@ -167,7 +169,10 @@ export function isNaturalIn(player, role) {
  * Best XI for a formation (global greedy over every slot/player pair).
  * @param opts.score optional (player, slot) => base score; defaults to the
  *                   player's rating in that role. Natural fits, keepers in
- *                   goal and fitness are always factored in on top.
+ *                   goal and fitness are always factored in on top: each
+ *                   rating is taken at today's condition (effectiveOverall.js)
+ *                   and a player under 75% is rested when a comparable
+ *                   fresher option exists (fitness.js selectionPenalty).
  * @returns [{ slot, player }]
  */
 export function autoPickXI(players, formation, opts = {}) {
@@ -185,7 +190,7 @@ export function autoPickXI(players, formation, opts = {}) {
       if (isNaturalIn(p, slot.role)) score += 1.5;
       if (slot.group === "GK" && p.position !== "GK") score -= 40;
       if (slot.group !== "GK" && p.position === "GK") score -= 40;
-      if (p.fitness != null && p.fitness < 70) score -= (70 - p.fitness) * 0.3;
+      if (p.fitness != null) score -= selectionPenalty(p.fitness, positionRating(p, slot.role));
       pairs.push({ i, p, score });
     }
   });
@@ -203,14 +208,16 @@ export function autoPickXI(players, formation, opts = {}) {
  * Try every formation and keep the one whose best XI scores highest.
  * @param opts.formations formations to consider (default: all)
  * @param opts.score      (player, slot) => score used both to pick and to
- *                        rate the XI (default: role rating)
+ *                        rate the XI (default: role rating at today's
+ *                        condition, so a tired squad's shape is judged as it
+ *                        would actually play)
  * @param opts.bonus      (formation) => extra points on the XI average, e.g.
  *                        tactical familiarity
  * @returns { formation, xi, score }
  */
 export function bestFormationXI(players, opts = {}) {
   const formations = opts.formations?.length ? opts.formations : FORMATION_LIST;
-  const value = typeof opts.score === "function" ? opts.score : (p, slot) => positionRating(p, slot.role);
+  const value = typeof opts.score === "function" ? opts.score : (p, slot) => effectiveRating(positionRating(p, slot.role), p.fitness);
   let best = null;
   for (const f of formations) {
     const xi = autoPickXI(players, f, { score: opts.score });
@@ -219,6 +226,34 @@ export function bestFormationXI(players, opts = {}) {
     if (!best || total > best.score + 1e-9) best = { formation: f, xi, score: total };
   }
   return best;
+}
+
+/** Familiarity a shape is assumed to have before the club has any record of it. */
+export const NEUTRAL_FAMILIARITY = 45;
+
+/**
+ * Auto pick's tactical-familiarity edge for `formation`: half the match
+ * engine's effect, clamped to [-1.5, +1]. Depends ONLY on the club's
+ * recorded familiarity (earned in matches) — never on which shape happens to
+ * be selected on screen — so an unrecorded shape (including the club's
+ * starting one) and a shape merely tapped once (recorded at 45 by
+ * UPDATE_LINEUP) are scored the same.
+ */
+export function formationFamiliarityBonus(familiarity, formation) {
+  const v = Number(familiarity?.[formation]);
+  const level = Number.isFinite(v) ? v : NEUTRAL_FAMILIARITY;
+  return 0.5 * Math.max(-3, Math.min(2, (level - 60) / 20));
+}
+
+/**
+ * The Tactics screen's Auto pick: the strongest shape + XI for this squad at
+ * today's condition (fitness-adjusted ratings), with the club's earned
+ * familiarity as a small edge. Deterministic: same squad + same familiarity
+ * record → same formation and XI, whatever is currently selected.
+ * @returns { formation, xi, score }
+ */
+export function autoPickFormation(players, familiarity = {}, opts = {}) {
+  return bestFormationXI(players, { ...opts, bonus: (f) => formationFamiliarityBonus(familiarity, f) });
 }
 
 /**
@@ -230,7 +265,8 @@ export function pickBench(players, xiIds, size = 9) {
   const taken = new Set((xiIds || []).filter(Boolean));
   const pool = (players || [])
     .filter((p) => p && !taken.has(p.id) && !p.injured && !p.suspended && !p.loanedOut)
-    .sort((a, b) => (b.overall || 0) - (a.overall || 0));
+    // By quality at today's condition: a spent starter isn't the first option off the bench
+    .sort((a, b) => selectionScore(b) - selectionScore(a));
   const bench = [];
   const add = (p) => {
     if (p && bench.length < size && !bench.includes(p)) bench.push(p);
@@ -264,9 +300,10 @@ export function formSelectionScore(player, slot, season) {
   return form * 10 - misfit * 0.6 + eff * 0.05;
 }
 
-/** Team rating of an XI given slot assignments. */
-export function lineupRating(entries) {
+/** Team rating of an XI given slot assignments (true ratings; at today's condition with { condition: true }). */
+export function lineupRating(entries, { condition = false } = {}) {
   const list = entries.filter((e) => e.player);
   if (!list.length) return 0;
-  return Math.round(list.reduce((s, e) => s + positionRating(e.player, e.slot.role), 0) / 11);
+  const r = (e) => (condition ? effectiveRating(positionRating(e.player, e.slot.role), e.player.fitness) : positionRating(e.player, e.slot.role));
+  return Math.round(list.reduce((s, e) => s + r(e), 0) / 11);
 }

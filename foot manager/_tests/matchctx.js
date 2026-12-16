@@ -22,7 +22,7 @@ const ok = (c, m) => { console.log(`${c ? "ok  " : "FAIL"} ${m}`); if (!c) fails
   ];
   const g = X.groupGoals(goals);
   ok(g.length === 2 && g[0].name === "D. Solanke" && g[0].count === 3, "one row per scorer, in first-goal order");
-  ok(g[0].minutes === "44', 85' (P), 90+2'", `minutes grouped: ${g[0].minutes}`);
+  ok(g[0].minutes === "44', 85' (P.), 90+2'", `minutes grouped: ${g[0].minutes}`);
   ok(X.groupGoals([]).length === 0 && X.groupGoals(undefined).length === 0, "no goals → empty list");
 
   console.log("== calendar dates");

@@ -30,7 +30,9 @@ const SECTIONS = [
       { id: "Facilities", label: "Facilities", icon: "construct", color: "#FF5C7A", desc: "Upgrade buildings" },
       { id: "Finances", label: "Finances", icon: "wallet", color: "#00E08A", desc: "Ledger & budget" },
       { id: "Sponsors", label: "Sponsors", icon: "megaphone", color: "#FFC94A", desc: "Commercial deals" },
-      { id: "TeamManagement", label: "Contracts", icon: "document-text", color: "#FF8C42", desc: "Sell & loan" },
+      { id: "TeamManagement", label: "Squad Hub", icon: "document-text", color: "#FF8C42", desc: "Depth, contracts, sell & loan" },
+      { id: "Scout", label: "Scout", icon: "telescope", color: "#4DA3FF", desc: "Scouting trips" },
+      { id: "ClubLook", label: "Club Look", icon: "color-palette", color: "#A78BFA", desc: "Badge & colours" },
     ],
   },
   {
@@ -42,6 +44,8 @@ const SECTIONS = [
       { id: "Awards", label: "Awards", icon: "trophy", color: "#FFD23F", desc: "Season honours" },
       { id: "ClubOverview", label: "Season", icon: "stats-chart", color: "#A78BFA", desc: "Season overview" },
       { id: "Dynamics", label: "Dressing Room", icon: "people", color: "#00E08A", desc: "Morale & promises" },
+      { id: "HeadToHead", label: "Head to Head", icon: "git-compare", color: "#FF5C7A", desc: "Rivals & records" },
+      { id: "Friendlies", label: "Friendlies", icon: "football-outline", color: "#4DA3FF", desc: "Book a friendly" },
     ],
   },
   {
@@ -99,6 +103,8 @@ export default function ClubScreen({ navigation }) {
               ground={state.ground}
               teamColor={team?.teamColor}
               teamColors={teamColors}
+              crest={team ? { name: team.name, color: team.teamColor, logoUrl: team.teamLogoUrl || null, crest: team.crest || null } : null}
+              clubName={team?.name}
               pitchCondition={state.pitch?.condition}
               lux={lux}
               height={Math.round(Math.min(winW, 820) * 0.55)}

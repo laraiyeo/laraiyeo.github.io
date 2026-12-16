@@ -17,6 +17,7 @@ import { holdSaves } from "../utils/saveSystem";
 import { theme } from "../styles/theme";
 import { TeamBadge, PlayerFace } from "../components/UI";
 import MatchPitch from "../components/match/MatchPitch";
+import { resolveMatchKits } from "../utils/kits";
 import {
   createLiveMatch,
   stepMinute,
@@ -30,7 +31,7 @@ import {
   estimateOdds,
   getMatchLineup,
 } from "../engine/liveMatchEngine";
-import { buildScript, attackDir, shouldShowMoment } from "../engine/choreographer";
+import { scriptForMoment, attackDir } from "../engine/choreographer";
 import {
   getFacilityLevel,
   getStadiumCapacity,
@@ -88,25 +89,11 @@ const fmtMin = (e) => `${e.minute}${e.added ? `+${e.added}` : ""}'`;
 const TABS = ["Commentary", "Stats", "Squad", "Tactics"];
 
 // ── Colour clash handling ────────────────────────────────────────────────────
-function hexToRgb(hex) {
-  const h = (hex || "").replace("#", "");
-  if (h.length !== 6) return null;
-  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
-}
-function colorDist(a, b) {
-  const x = hexToRgb(a);
-  const y = hexToRgb(b);
-  if (!x || !y) return 999;
-  return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
-}
+// Each club wears its own kit (utils/kits.js): the away side switches to its
+// away kit on a colour clash and keepers are picked to stand out.
 function kitColors(home, away) {
-  const h = hexToRgb(home?.teamColor) ? home.teamColor : "#00B36E";
-  let a = hexToRgb(away?.teamColor) ? away.teamColor : "#E63946";
-  if (colorDist(h, a) < 110) {
-    const alt = hexToRgb(away?.teamAwayColor) ? away.teamAwayColor : "#F5F5F5";
-    a = colorDist(h, alt) >= 110 ? alt : colorDist(h, "#F5F5F5") > 110 ? "#F5F5F5" : "#111111";
-  }
-  return { home: h, away: a };
+  const k = resolveMatchKits(home, away);
+  return { home: k.home.outfield.primary, away: k.away.outfield.primary, homeKit: k.home, awayKit: k.away };
 }
 
 function formOf(matches, teamId) {
@@ -435,6 +422,7 @@ export default function MatchDayScreen({ route, navigation }) {
         while (momentIdx < eng.moments.length) {
           const mo = eng.moments[momentIdx++];
           mo.commentaryEnd = cEnd;
+          mo.momentum = eng.momentum;
           queue.push(mo);
         }
         continue;
@@ -445,16 +433,21 @@ export default function MatchDayScreen({ route, navigation }) {
         minute: mo.minute,
         period: mo.period === "HT" ? "HT" : mo.period === "FT" ? "FT" : mo.period,
       }));
-      if (!shouldShowMoment(mo, highlightsRef.current)) {
-        setDisplay((d) => ({ ...d, commentary: Math.max(d.commentary, mo.commentaryEnd || eng.commentary.length) }));
-        await sleep(110 / speedRef.current);
-        continue;
-      }
-      const ctx = makeCtx(eng, mo.period);
-      const script = buildScript(mo, ctx);
+      // Every minute is played on the pitch: in full when the highlight level
+      // shows it, else briefly as the possession it was (choreographer
+      // buildFlowScript). The commentary and the momentum bar catch up when
+      // the pitch has shown it, never while the players stand still.
+      // (the next moment lets a corner / free-kick taker start walking over early)
+      const ctx = { ...makeCtx(eng, mo.period), next: queue[0] || null };
+      const script = scriptForMoment(mo, highlightsRef.current, ctx);
       if (pitchRef.current) await pitchRef.current.play(script, ctx);
+      else await sleep(110 / speedRef.current);
       if (!mounted.current) break;
-      setDisplay((d) => ({ ...d, commentary: Math.max(d.commentary, mo.commentaryEnd || eng.commentary.length) }));
+      setDisplay((d) => ({
+        ...d,
+        commentary: Math.max(d.commentary, mo.commentaryEnd || eng.commentary.length),
+        momentum: mo.momentum ?? eng.momentum,
+      }));
     }
     loopRunning.current = false;
   }, [finishMatch, makeCtx]);
@@ -480,7 +473,7 @@ export default function MatchDayScreen({ route, navigation }) {
     engineRef.current = eng;
     finishedRef.current = false;
     simulateToEnd(eng);
-    setDisplay((d) => ({ ...d, home: eng.score.home, away: eng.score.away, minute: 90, period: "FT", commentary: eng.commentary.length }));
+    setDisplay((d) => ({ ...d, home: eng.score.home, away: eng.score.away, minute: 90, period: "FT", commentary: eng.commentary.length, momentum: eng.momentum }));
     finishMatch();
   }, [createEngine, finishMatch]);
 
@@ -646,7 +639,10 @@ export default function MatchDayScreen({ route, navigation }) {
             const fl = match.firstLeg;
             let title = "Knock-out match";
             let body = "One match decides it. If it's level after 90 minutes it goes straight to penalties.";
-            if (match.isEuro && match.euroStage === "md") {
+            if (match.isFriendly) {
+              title = "Friendly";
+              body = "Doesn't count for the table, stats or awards — a run-out for minutes, sharpness and your shape. No extra time or penalties.";
+            } else if (match.isEuro && match.euroStage === "md") {
               title = "League phase match";
               body = "Three points for a win, one for a draw. The top 8 go straight to the Round of 16, 9th–24th into the knockout play-offs.";
             } else if (match.noShootout) {
@@ -934,7 +930,8 @@ export default function MatchDayScreen({ route, navigation }) {
   const visibleGoalsHome = shownGoals.filter((g) => g.teamId === homeTeam.id).slice(0, display.home);
   const visibleGoalsAway = shownGoals.filter((g) => g.teamId === awayTeam.id).slice(0, display.away);
   const mySide = eng?.[userSide];
-  const momentum = eng?.momentum || 0;
+  // What the pitch has shown so far, not the engine's minute (it runs ahead)
+  const momentum = display.momentum || 0;
 
   return (
     <View style={styles.container}>
@@ -970,6 +967,8 @@ export default function MatchDayScreen({ route, navigation }) {
           look={look}
           homeColor={kits.home}
           awayColor={kits.away}
+          homeKit={kits.homeKit}
+          awayKit={kits.awayKit}
           paused={paused || halfTime}
           speed={speed}
           camera={camera}
@@ -1018,7 +1017,7 @@ export default function MatchDayScreen({ route, navigation }) {
           const e = engineRef.current;
           if (!e) return;
           simulateToEnd(e);
-          setDisplay((d) => ({ ...d, home: e.score.home, away: e.score.away, minute: 90, period: "FT", commentary: e.commentary.length }));
+          setDisplay((d) => ({ ...d, home: e.score.home, away: e.score.away, minute: 90, period: "FT", commentary: e.commentary.length, momentum: e.momentum }));
           halfTimeRef.current = false;
           setHalfTime(false);
           finishMatch();

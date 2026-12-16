@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path, Rect, Ellipse, Circle, G, Defs, LinearGradient as SvgGradient, Stop } from "react-native-svg";
 import { FaceHead, faceTraits } from "../components/GeneratedFace";
 import UTCard from "./UTCard";
-import { cardRating, RARITY_STYLE, styleKey, WALKOUT_STEPS } from "./utCore";
+import { cardRating, RARITY_STYLE, styleKey, WALKOUT_STEPS, clubInitials, crestFontSize } from "./utCore";
 
 const useNative = Platform.OS !== "web";
 
@@ -29,14 +29,9 @@ const NATION_ISO = {
 };
 export const nationIso = (nat) => NATION_ISO[nat] || null;
 
-const initials = (name) =>
-  String(name || "?")
-    .split(/\s+/)
-    .filter((w) => w.length > 2 || /^[A-Z]/.test(w))
-    .slice(0, 3)
-    .map((w) => w[0])
-    .join("")
-    .toUpperCase() || "FC";
+// Club crest: at most 3 initials (clubInitials), sized to fit the inner circle on one line
+const CREST_INNER = 98;
+const CREST_BORDER = 2;
 
 // The generated face's head (100×100 space) is scaled onto the body's neck
 const HEAD_SCALE = 0.64;
@@ -195,6 +190,8 @@ export default function Walkout({ card, onDone, counter = null }) {
   const cardW = narrow ? Math.min(150, winW * 0.42) : 170;
   const gap = narrow ? 6 : 18;
   const stage = step >= STEP.walk;
+  const crest = clubInitials(card.club);
+  const crestSize = crestFontSize(crest, CREST_INNER - CREST_BORDER * 2 - 8);
 
   // Ambient: beams sweep, floodlights pulse; the stage starts dark and lights up
   useEffect(() => {
@@ -436,7 +433,15 @@ export default function Walkout({ card, onDone, counter = null }) {
           <Animated.View style={[{ alignItems: "center" }, beatStyle]} testID="walkout-club">
             <LinearGradient colors={st.colors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.crest}>
               <View style={[styles.crestInner, { borderColor: st.text }]}>
-                <Text style={[styles.crestText, { color: st.text }]}>{initials(card.club)}</Text>
+                <Text
+                  testID="walkout-crest-text"
+                  style={[styles.crestText, { color: st.text, fontSize: crestSize, letterSpacing: crestSize * 0.03 }]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.5}
+                >
+                  {crest}
+                </Text>
               </View>
             </LinearGradient>
             <Text style={styles.walkBig} numberOfLines={2}>{card.club || "Free agent"}</Text>
@@ -526,8 +531,8 @@ const styles = StyleSheet.create({
   flagWrap: { borderRadius: 8, overflow: "hidden", shadowOpacity: 0.9, shadowRadius: 24, shadowOffset: { width: 0, height: 0 }, elevation: 10, borderWidth: 1, borderColor: "rgba(255,255,255,0.4)" },
   flag: { width: 200, height: 133 },
   crest: { width: 130, height: 130, borderRadius: 65, alignItems: "center", justifyContent: "center", borderWidth: 3, borderColor: "rgba(255,255,255,0.7)" },
-  crestInner: { width: 98, height: 98, borderRadius: 49, borderWidth: 2, alignItems: "center", justifyContent: "center" },
-  crestText: { fontSize: 34, fontWeight: "900", letterSpacing: 1 },
+  crestInner: { width: CREST_INNER, height: CREST_INNER, borderRadius: CREST_INNER / 2, borderWidth: CREST_BORDER, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
+  crestText: { fontWeight: "900", textAlign: "center", includeFontPadding: false },
   tunnel: { position: "absolute" },
   flashRating: { fontSize: 64, fontWeight: "900", textShadowColor: "rgba(0,0,0,0.8)", textShadowRadius: 12 },
   finalRow: { flexDirection: "row", alignItems: "flex-end" },

@@ -6,6 +6,13 @@
  * close out the season.
  */
 
+/**
+ * Day of the week a fixture is played, as an offset from the weekend:
+ * 0 Saturday (league) … 4 Wednesday (cup / Europe) … 6 Friday. Friendlies
+ * carry their own `day`.
+ */
+export const fixtureDay = (m) => (m?.day != null ? m.day : m?.isCup ? 4 : 0);
+
 export function getSeasonLength(state) {
   return (state.matches || []).reduce((mx, m) => (m.isCup ? mx : Math.max(mx, m.week || 0)), 0) || 38;
 }
@@ -20,12 +27,11 @@ export function getUserMatchForWeek(state, week = state.currentWeek) {
       m.week === week &&
       (m.homeTeam === state.playerTeam || m.awayTeam === state.playerTeam),
   );
-  return (
-    mine.find((m) => !m.played && !m.isCup) ||
-    mine.find((m) => !m.played) ||
-    mine.find((m) => !m.isCup) ||
-    mine[0]
-  );
+  // Unplayed games in calendar order (a friendly can sit between the two)
+  const open = mine
+    .filter((m) => !m.played)
+    .sort((a, b) => fixtureDay(a) - fixtureDay(b) || (a.isCup ? 1 : 0) - (b.isCup ? 1 : 0));
+  return open[0] || mine.find((m) => !m.isCup) || mine[0];
 }
 
 export function getNextFixture(state) {
@@ -35,7 +41,7 @@ export function getNextFixture(state) {
         !m.played &&
         (m.homeTeam === state.playerTeam || m.awayTeam === state.playerTeam),
     )
-    .sort((a, b) => a.week - b.week || (a.isCup ? 1 : 0) - (b.isCup ? 1 : 0))[0];
+    .sort((a, b) => a.week - b.week || fixtureDay(a) - fixtureDay(b) || (a.isCup ? 1 : 0) - (b.isCup ? 1 : 0))[0];
 }
 
 /**
@@ -64,8 +70,8 @@ export function getContinueAction(state) {
     const home = userMatch.homeTeam === state.playerTeam;
     return {
       type: "match",
-      label: userMatch.isCup ? "Cup Match" : "Match Day",
-      sub: `${home ? "vs" : "@"} ${teamName(home ? userMatch.awayTeam : userMatch.homeTeam)} · ${userMatch.isCup ? `${userMatch.competition} ${userMatch.round}` : `Week ${state.currentWeek}`}`,
+      label: userMatch.isFriendly ? "Friendly" : userMatch.isCup ? "Cup Match" : "Match Day",
+      sub: `${home ? "vs" : "@"} ${teamName(home ? userMatch.awayTeam : userMatch.homeTeam)} · ${userMatch.isFriendly ? "Club friendly" : userMatch.isCup ? `${userMatch.competition} ${userMatch.round}` : `Week ${state.currentWeek}`}`,
       matchId: userMatch.id,
     };
   }

@@ -38,7 +38,7 @@ export default function CupScreen({ navigation }) {
     if (!tier) return `Div ${lv}`;
     return state.world?.realNames === false ? fictionalLeagueShort(tier) : tier.short || tierName(state.world, tier.key);
   };
-  const cupMatches = useMemo(() => (ov ? (state.matches || []).filter((m) => m.isCup && !m.isEuro && m.season === ov.season) : []), [state.matches, ov?.season]);
+  const cupMatches = useMemo(() => (ov ? (state.matches || []).filter((m) => m.isCup && !m.isEuro && !m.isFriendly && m.season === ov.season) : []), [state.matches, ov?.season]);
   const statsTeam = (id) => {
     const t = team(id);
     return t ? { name: t.name, short: t.shortName, color: t.teamColor, logo: t.teamLogoUrl } : { name: "?" };

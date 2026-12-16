@@ -2,11 +2,40 @@ import React from "react";
 import { View, TouchableOpacity, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { theme } from "../styles/theme";
 
-/** Floating back chevron for stack screens whose own header has none. */
+/**
+ * Back chevron that sits IN a screen's header row (a normal flex child, not
+ * floating over the content). Renders nothing when there is nowhere to go
+ * back to, so a header can always include it.
+ *  <View style={{ flexDirection: "row", alignItems: "center" }}>
+ *    <HeaderBackButton navigation={navigation} />
+ *    <Text>Title</Text>
+ *  </View>
+ */
+export function HeaderBackButton({ navigation, style, testID = "screen-back", size = 34 }) {
+  if (!navigation?.canGoBack?.()) return null;
+  return (
+    <TouchableOpacity
+      testID={testID}
+      onPress={() => navigation.goBack()}
+      style={[styles.inline, { width: size, height: size, borderRadius: size / 2 }, style]}
+      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+      accessibilityRole="button"
+      accessibilityLabel="Back"
+    >
+      <Ionicons name="chevron-back" size={Math.round(size * 0.6)} color={theme.colors.textPrimary} />
+    </TouchableOpacity>
+  );
+}
+
+/**
+ * Floating back chevron (absolute, top-left) — only for full-bleed screens
+ * with no header row to hold one. Prefer HeaderBackButton.
+ */
 export function BackButton({ navigation }) {
   const insets = useSafeAreaInsets();
-  if (!navigation?.canGoBack()) return null;
+  if (!navigation?.canGoBack?.()) return null;
   return (
     <TouchableOpacity
       testID="screen-back"
@@ -19,6 +48,7 @@ export function BackButton({ navigation }) {
   );
 }
 
+/** @deprecated screens now put HeaderBackButton in their own header. */
 export function withBackButton(Screen) {
   const Wrapped = (props) => (
     <View style={{ flex: 1 }}>
@@ -31,6 +61,14 @@ export function withBackButton(Screen) {
 }
 
 const styles = StyleSheet.create({
+  inline: {
+    flexShrink: 0,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: theme.colors.surfaceSecondary,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: theme.colors.cardBorder,
+  },
   btn: {
     position: "absolute",
     left: 10,

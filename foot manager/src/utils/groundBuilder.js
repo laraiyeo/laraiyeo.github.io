@@ -257,7 +257,6 @@ export const countOf = (ground, type) => groundBuildings(ground).filter((b) => b
 export const buildingLevel = (ground, type) =>
   groundBuildings(ground).filter((b) => b.type === type).reduce((m, b) => Math.max(m, b.level || 0), 0);
 
-const totalLevel = (ground, type) => groundBuildings(ground).filter((b) => b.type === type).reduce((s, b) => s + (b.level || 0), 0);
 
 /** Mirror facility buildings into the legacy state.facilities shape. */
 export function facilitiesFromGround(ground, prev) {
@@ -319,7 +318,17 @@ export const FAN_SEGMENT_KEYS = ["ultras", "core", "families", "casuals", "corpo
 
 /** Aggregate effect of everything built on the ground. */
 export function groundEffects(ground) {
-  const L = (t) => totalLevel(ground, t);
+  // One pass over the buildings (this runs for every staff line, matchday and
+  // forecast; it used to rebuild the building list for each of ~40 lookups)
+  const built = groundBuildings(ground);
+  const sum = {};
+  const max = {};
+  for (const b of built) {
+    sum[b.type] = (sum[b.type] || 0) + (b.level || 0);
+    max[b.type] = Math.max(max[b.type] || 0, b.level || 0);
+  }
+  const L = (t) => sum[t] || 0;
+  const M = (t) => max[t] || 0;
   const mood = { ultras: 0, core: 0, families: 0, casuals: 0, corporate: 0 };
   const add = (seg, v) => (mood[seg] += v);
   add("ultras", L("bar") * 1.2 + L("fanZone") * 1);
@@ -331,7 +340,7 @@ export function groundEffects(ground) {
   add("ultras", L("statue") * 0.5);
   add("families", L("fiveASide") * 0.6);
   FAN_SEGMENT_KEYS.forEach((k) => (mood[k] = Math.min(22, mood[k])));
-  const upkeep = groundBuildings(ground).reduce((s, b) => s + upkeepOf(b.type, b.level), 0);
+  const upkeep = built.reduce((s, b) => s + upkeepOf(b.type, b.level), 0);
   return {
     servingCapacity: 6000 + L("foodStand") * 2500 + L("bar") * 2000,
     toiletCapacity: 9000 + L("toilets") * 6000,
@@ -346,16 +355,16 @@ export function groundEffects(ground) {
     fanZoneLevel: L("fanZone"),
     museumLevel: L("museum"),
     hotelLevel: L("hotel"),
-    shopLevel: buildingLevel(ground, "fanShop"),
-    hospitalitySeats: buildingLevel(ground, "hospitality") * 120,
+    shopLevel: M("fanShop"),
+    hospitalitySeats: M("hospitality") * 120,
     trainingPitch: L("trainingPitch"),
     fanGrowth: L("museum") * 0.0004 + L("communityHub") * 0.0006 + L("fanZone") * 0.0002 + L("fiveASide") * 0.0002,
     heritage: L("statue") * 0.02 + L("memorialGates") * 0.01,
-    clubhouseLevel: buildingLevel(ground, "clubhouse"),
-    changingRooms: buildingLevel(ground, "changingRooms"),
-    firstAid: buildingLevel(ground, "firstAid"),
-    policeBox: buildingLevel(ground, "policeBox"),
-    mediaCentre: buildingLevel(ground, "mediaCentre"),
+    clubhouseLevel: M("clubhouse"),
+    changingRooms: M("changingRooms"),
+    firstAid: M("firstAid"),
+    policeBox: M("policeBox"),
+    mediaCentre: M("mediaCentre"),
     fiveASide: L("fiveASide"),
     upkeep,
   };
@@ -396,7 +405,7 @@ export const ROOF_STYLES = [
   { id: "barrel", name: "Barrel", mult: 1.15, desc: "A curved roof, kop style." },
   { id: "goalpost", name: "Goalpost", mult: 1.3, desc: "One great beam on two legs. No pillars in the way." },
   { id: "pylons", name: "Pylons", mult: 1.55, desc: "Hung from masts with cables. A landmark." },
-  { id: "shell", name: "Shell", mult: 1.85, needsFull: true, desc: "A sweeping shell over the whole stand. Needs a full roof." },
+  { id: "shell", name: "Shell", mult: 1.85, needsFull: true, desc: "A sweeping shell over the whole stand. Only on a full roof." },
 ];
 export const ROOF_COLORS = ["#D9DEE7", "#8E99AB", "#3B4456", "#1E2533", "#B23A3A", "#1F4E8C", "#2E6B45", "#E7C35A", "#FFFFFF", "#6B3FA0"];
 export const WALL_MATERIALS = [
@@ -675,6 +684,31 @@ export function applyPreset(st, presetId) {
   const base = normalizeStand(st);
   const f = pr.fields;
   return { ...base, ...f, rows: [...f.rows], extras: { ...base.extras, ...(f.extras || {}) } };
+}
+
+/**
+ * Why a roof support can't be picked for a draft stand (null = it can).
+ * Shown under the greyed-out option in the stand editor.
+ */
+export function roofStyleBlock(draft, styleId) {
+  const style = ROOF_STYLES.find((r) => r.id === styleId);
+  if (!style) return "Unknown roof";
+  const d = draft || {};
+  if ((d.type || "seats") === "rail") return "A rail can't take a roof";
+  if (!d.roof || d.roof === "none") return "Pick a roof cover first";
+  if (style.needsFull && d.roof !== "full") return "Needs a full roof (pick Full roof above)";
+  return null;
+}
+
+/** Why an extra can't be added to a draft stand (null = it can). */
+export function extraBlock(draft, id) {
+  const e = STAND_EXTRAS[id];
+  if (!e) return "Unknown extra";
+  const d = draft || {};
+  if (d.extras?.[id]) return null; // already on: it can always come off
+  if (e.needsRoof && (!d.roof || d.roof === "none" || (d.type || "seats") === "rail")) return "Needs a roof (Roof tab)";
+  if (e.seatsOnly && (d.type || "seats") !== "seats") return "Needs a seated stand (Stand tab)";
+  return null;
 }
 
 /** Problems with a draft stand, as sentences (empty = buildable). */

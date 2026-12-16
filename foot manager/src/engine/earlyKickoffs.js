@@ -10,6 +10,7 @@
  * transition has finished, that simulates only the fixtures it needs.
  */
 import { simulateWeekMatches, processAIMatchStats, updateLeagueTable } from "../utils/matchSimulation";
+import { sortStandings } from "../utils/standings";
 import { applyFixtureFitness } from "../utils/matchFitness";
 
 export const SIM_EARLY_KICKOFFS = "SIM_EARLY_KICKOFFS";
@@ -60,13 +61,8 @@ export function earlyFixtures(state) {
   );
 }
 
-const sortTable = (league) =>
-  [...league].sort(
-    (a, b) =>
-      b.points - a.points ||
-      b.goalsFor - b.goalsAgainst - (a.goalsFor - a.goalsAgainst) ||
-      b.goalsFor - a.goalsFor,
-  );
+// One shared order with every table on screen (points, GD, GF, name, id).
+const sortTable = (league) => sortStandings(league);
 
 /**
  * Play the early fixtures: results, league table, player stats + match

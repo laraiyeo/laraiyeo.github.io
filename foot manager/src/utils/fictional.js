@@ -16,7 +16,7 @@
  */
 import { poolFor, MIXED_POOL } from "../data/namePools";
 
-export const REAL_DATA_CODE = "REALFOOTY26";
+export const REAL_DATA_CODE = "SPORTSHEART";
 
 export const isRealDataCode = (code) =>
   String(code || "")
@@ -375,7 +375,8 @@ export function fictionalizePlayerRow(row, teamNameById) {
   const sp = fakePlayerParts(short, nat);
   return {
     ...row,
-    short_name: fakePlayerName(short, nat),
+    // = fakePlayerName(short, nat), reusing the parts already worked out
+    short_name: !short ? short : sp.single ? sp.last : sp.initialOnly ? `${sp.given[0]}. ${sp.last}` : `${sp.given} ${sp.last}`,
     long_name: sp.single ? fakePlayerName(long, nat) : `${sp.given} ${sp.last}`,
     team_name: tn || fakeTeamName(row.team_name),
     player_face_url: "",

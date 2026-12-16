@@ -1,5 +1,6 @@
 import { resolveShootout, simulateDetachedMatch } from "./cup";
 import { fatiguePenalty, selectionPenalty } from "./fitness";
+import { penaltyTaker } from "../engine/matchEvents";
 // Match simulation engine for football manager game
 
 // Calculate team strength based on formation and player stats
@@ -21,9 +22,9 @@ export const calculateTeamStrength = (team, formation = "4-4-2") => {
       playerStrength += (player.defending + player.physical) / 20;
     if (player.position === "GK") playerStrength += player.defending / 10;
 
-    // Tired legs play below themselves (fitness.js: 80 → -1.3, 60 → -4.7, 45 → -8)
+    // Tired legs play below themselves (fitness.js / effectiveOverall.js: up to −15% of OVR)
     const fitness = player.fitness ?? 100;
-    const staminaPenalty = fatiguePenalty(fitness);
+    const staminaPenalty = fatiguePenalty(fitness, player.overall);
     playerStrength -= staminaPenalty;
 
     totalStrength += playerStrength;
@@ -170,7 +171,7 @@ export const selectStartingEleven = (players, positions) => {
   // Managers rest exhausted players when there is cover (fitness.js)
   const availablePlayers = [...players]
     .filter((p) => !p.injured && !p.suspended && !p.loanedOut)
-    .sort((a, b) => b.overall - selectionPenalty(b.fitness) - (a.overall - selectionPenalty(a.fitness)));
+    .sort((a, b) => b.overall - selectionPenalty(b.fitness, b.overall) - (a.overall - selectionPenalty(a.fitness, a.overall)));
 
   positions.forEach((position) => {
     const player = availablePlayers.find(
@@ -238,7 +239,7 @@ export const selectBestFormation = (team) => {
     let outOfPositionCount = 0;
     for (const [, { player: p, slotPos, natural }] of slotMap) {
       const fitness = p.fitness ?? 100;
-      const staminaPenalty = fatiguePenalty(fitness);
+      const staminaPenalty = fatiguePenalty(fitness, p.overall);
       let pScore = p.overall - staminaPenalty;
       // Position-specific bonuses (bigger impact)
       if (p.position === "FWD") pScore += (p.shooting + p.pace) / 12;
@@ -566,53 +567,64 @@ export const generateMatchEvents = (
   const homeOutfield = homePlayers.filter((p) => p.position !== "GK");
   const awayOutfield = awayPlayers.filter((p) => p.position !== "GK");
 
-  // Generate goals with stat-weighted scorers and assisters (~70% have assists)
-  for (let i = 0; i < homeGoals; i++) {
-    const minute = getMinute();
-    // Weight scorer by shooting, pace, overall — forwards much more likely
-    const scorer = weightedPick(homeOutfield, scorerWeight);
-    const hasAssist = Math.random() < 0.7;
-    const assister = hasAssist
-      ? weightedPick(
-          homePlayers.filter((p) => p.id !== scorer?.id),
-          assisterWeight,
-        )
-      : null;
-    if (scorer) {
-      events.push({
-        type: "goal",
-        team: homeTeam,
-        player: scorer.name,
-        assist: assister?.name || undefined,
-        minute,
-        isPenalty: Math.random() < 0.08,
-        playerId: scorer.id,
-        assistId: assister?.id || undefined,
-      });
+  // Generate goals with stat-weighted scorers and assisters (~70% have assists).
+  // About one goal in twelve comes from the spot: the designated taker (or the
+  // best penalty man in the XI) scores it, with no assist. A few penalties are
+  // missed too, so the award rate (~0.3 a match) matches the live engine.
+  const PEN_GOAL_SHARE = 0.085;
+  const PEN_MISS_RATE = 0.035; // per side per match
+  for (const [tid, goals, outfield, starters, team, oppGK] of [
+    [homeTeam, homeGoals, homeOutfield, homeStarters, home, awayGK],
+    [awayTeam, awayGoals, awayOutfield, awayStarters, away, homeGK],
+  ]) {
+    const pool = (starters || []).filter((p) => p && p.position !== "GK" && !p.injured && !p.suspended);
+    const taker = penaltyTaker(pool.length ? pool : outfield, team?.penaltyTaker);
+    const squad = tid === homeTeam ? homePlayers : awayPlayers;
+    for (let i = 0; i < goals; i++) {
+      const minute = getMinute();
+      if (taker && Math.random() < PEN_GOAL_SHARE) {
+        events.push({
+          type: "goal",
+          team: tid,
+          player: taker.name,
+          minute,
+          penalty: true,
+          isPenalty: true,
+          how: "penalty",
+          playerId: taker.id,
+        });
+        continue;
+      }
+      // Weight scorer by shooting, pace, overall — forwards much more likely
+      const scorer = weightedPick(outfield, scorerWeight);
+      const hasAssist = Math.random() < 0.7;
+      const assister = hasAssist
+        ? weightedPick(
+            squad.filter((p) => p.id !== scorer?.id),
+            assisterWeight,
+          )
+        : null;
+      if (scorer) {
+        events.push({
+          type: "goal",
+          team: tid,
+          player: scorer.name,
+          assist: assister?.name || undefined,
+          minute,
+          isPenalty: false,
+          playerId: scorer.id,
+          assistId: assister?.id || undefined,
+        });
+      }
     }
-  }
-
-  for (let i = 0; i < awayGoals; i++) {
-    const minute = getMinute();
-    const scorer = weightedPick(awayOutfield, scorerWeight);
-    const hasAssist = Math.random() < 0.7;
-    const assister = hasAssist
-      ? weightedPick(
-          awayPlayers.filter((p) => p.id !== scorer?.id),
-          assisterWeight,
-        )
-      : null;
-    if (scorer) {
-      events.push({
-        type: "goal",
-        team: awayTeam,
-        player: scorer.name,
-        assist: assister?.name || undefined,
-        minute,
-        isPenalty: Math.random() < 0.08,
-        playerId: scorer.id,
-        assistId: assister?.id || undefined,
-      });
+    // A missed (saved or skied) penalty: a shot, never a goal
+    if (taker && Math.random() < PEN_MISS_RATE) {
+      const minute = getMinute();
+      const saved = oppGK && Math.random() < 0.62;
+      events.push({ type: saved ? "shot_on_target" : "shot_off_target", team: tid, player: taker.name, playerId: taker.id, minute, penalty: true });
+      events.push({ type: "penalty_missed", team: tid, player: taker.name, playerId: taker.id, minute, saved: !!saved });
+      if (saved)
+        events.push({ type: "save", team: tid === homeTeam ? awayTeam : homeTeam, player: oppGK.name, playerId: oppGK.id, minute, penaltySave: true });
     }
   }
 

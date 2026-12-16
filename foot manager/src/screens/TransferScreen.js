@@ -18,6 +18,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { useGame } from "../context/GameContext";
 import { generateRandomPlayer } from "../utils/gameState";
+import { marketFreeAgents, retiredIdSet } from "../utils/retirement";
 import { theme } from "../styles/theme";
 import {
   getTransferMarketPlayers,
@@ -35,9 +36,13 @@ import {
   marketLoanTerms,
   sortMarket,
   offerHint,
+  baseRatingWidth,
 } from "../utils/scouting";
 import { loanActions, loanAsk, loanedIn, MAX_LOANS_IN, MIN_WAGE_SHARE } from "../utils/loans";
 import { recentTransferRows, rowFeeLabel, RECENT_FILTERS, RECENT_SORTS } from "../utils/recentTransfers";
+import { useSort, SortArrow } from "../components/SortControl";
+import { sortA11yLabel } from "../utils/sorting";
+import { MARKET_SORT_DIRS } from "../utils/scouting";
 import {
   EMPTY_RANGES,
   OVR_BOUNDS,
@@ -61,6 +66,13 @@ const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get("window");
 
 // Scouting bands and market order live in utils/scouting.js (pure, tested)
 export { valuationRange, ratingRange, marketLoanTerms, sortMarket };
+
+// Market sort chips; dir = natural direction (OVR high→low, price cheapest first, age youngest first)
+const MARKET_SORT_CHIPS = [
+  { key: "overall", label: "OVR", dir: MARKET_SORT_DIRS.overall },
+  { key: "value", label: "Price", dir: MARKET_SORT_DIRS.value },
+  { key: "age", label: "Age", dir: MARKET_SORT_DIRS.age },
+];
 
 /** The six face attributes shown on market cards. */
 const FACE_STATS = [
@@ -283,7 +295,7 @@ const GRID_FACE = 48;
 const REFRESH_RESET_MATCHES = 3;
 const REFRESH_STEP = 500;
 
-const TransferScreen = ({ navigation }) => {
+const TransferScreen = ({ navigation, route }) => {
   const { state, dispatch } = useGame();
   // Unlicensed saves (no licence code) show look-alike names and crests
   const realNames = state.realNames !== false;
@@ -292,7 +304,8 @@ const TransferScreen = ({ navigation }) => {
   const [filteredPlayers, setFilteredPlayers] = useState([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [positionFilter, setPositionFilter] = useState("ALL");
-  const [sortBy, setSortBy] = useState("overall"); // overall, value, age
+  // Market sort: overall | value | age — tap the active chip to reverse it
+  const { key: sortBy, dir: sortDir, onSort: setSortBy } = useSort("overall", "desc", MARKET_SORT_CHIPS);
   // OVR / price / age ranges (utils/marketFilters.js). Kept while the screen
   // is mounted; the sheet edits a draft and applies it in one go.
   const [ranges, setRanges] = useState(EMPTY_RANGES);
@@ -315,14 +328,25 @@ const TransferScreen = ({ navigation }) => {
   const [negotiationMessage, setNegotiationMessage] = useState("");
   // Recent transfers view (transferMode "recent"): which moves and in what order
   const [recentFilter, setRecentFilter] = useState("all");
-  const [recentSort, setRecentSort] = useState("date");
+  const { key: recentSort, dir: recentDir, onSort: setRecentSort } = useSort("date", "desc", RECENT_SORTS);
   const [inspectPlayer, setInspectPlayer] = useState(null);
   const [transferMode, setTransferMode] = useState("buy"); // 'buy' | 'loan' | 'recent'
   const [loanDuration, setLoanDuration] = useState("season"); // 'season' | 'half'
   const [loanWageShare, setLoanWageShare] = useState(1); // share of his wage you pay
-  const scoutAccuracy = getScoutAccuracy(state);
+  // Memo key for everything drawn from the scouting bands: the scout (Eye,
+  // morale), the network level and the transfer history (players once at the club)
+  const scoutAccuracy = `${getScoutAccuracy(state)}|${baseRatingWidth(state)}|${(state.transferHistory || []).length}`;
   const [loanFee, setLoanFee] = useState("");
   const rangeMode = transferMode === "loan" ? "loan" : "buy";
+
+  // The Scout screen opens a reported player here: search the market for him
+  useEffect(() => {
+    const q = route?.params?.search;
+    if (!q) return;
+    setTransferMode("buy");
+    setPositionFilter("ALL");
+    setSearchQuery(String(q));
+  }, [route?.params?.search, route?.params?.at]);
 
   // Load team logos from DB once
   useEffect(() => {
@@ -360,6 +384,13 @@ const TransferScreen = ({ navigation }) => {
         // Unlicensed: the same look-alike names the league/world use
         const leagueTeams = Object.fromEntries((state.teams || []).map((t) => [String(t.id), t]));
         const worldTeams = state.world?.teams || {};
+        // Look-alike club names once per club, not once per player (18k rows)
+        const fakeClubs = new Map();
+        const fakeClub = (name, color) => {
+          const k = `${name}|${color}`;
+          if (!fakeClubs.has(k)) fakeClubs.set(k, fakeTeamName(name, color));
+          return fakeClubs.get(k);
+        };
         return dbPlayers.map((p) => {
           const tid = String(p.team_id || 0);
           const dbTeam = teamDataMap[tid] || {};
@@ -369,7 +400,7 @@ const TransferScreen = ({ navigation }) => {
           const teamData = {
             teamName: realNames
               ? realTeamName || "Unknown"
-              : live?.name || wt?.name || fakeTeamName(realTeamName, dbTeam.teamColor) || "Unknown",
+              : live?.name || wt?.name || fakeClub(realTeamName, dbTeam.teamColor) || "Unknown",
             teamColor: live?.teamColor || dbTeam.teamColor || wt?.color || "",
             logoUrl: realNames ? dbTeam.logoUrl || "" : "",
           };
@@ -446,7 +477,11 @@ const TransferScreen = ({ navigation }) => {
   useEffect(() => {
     setIsLoading(true);
     generatePermanentMarket().then((players) => {
-      setTransferMarket(players);
+      // Retired players leave the database-built market; their regens join
+      // it as free agents (retirement.js)
+      const retired = retiredIdSet(state);
+      const listed = retired.size ? players.filter((p) => !retired.has(String(p.id))) : players;
+      setTransferMarket([...marketFreeAgents(state), ...listed]);
       setIsLoading(false);
     });
   }, [state.currentSeason, realNames]);
@@ -543,10 +578,10 @@ const TransferScreen = ({ navigation }) => {
     filtered = filterMarketByRanges(filtered, ranges, state, rangeMode);
 
     // Order by what the scouts report, never the true rating or value
-    filtered = sortMarket(filtered, sortBy, state);
+    filtered = sortMarket(filtered, sortBy, state, sortDir);
 
     setFilteredPlayers(filtered);
-  }, [transferMarket, searchQuery, positionFilter, sortBy, scoutAccuracy, state.playerTeam, ranges, rangeMode]);
+  }, [transferMarket, searchQuery, positionFilter, sortBy, sortDir, scoutAccuracy, state.playerTeam, state.scoutKnowledge, ranges, rangeMode]);
 
   // Get expected wage based on overall
   const getExpectedWage = (ovr) => {
@@ -811,6 +846,11 @@ const TransferScreen = ({ navigation }) => {
       Alert.alert("Loan Limit", `You can only have ${MAX_LOANS_IN} players in on loan.`);
       return;
     }
+    // Free agents (retired players' regens) have no club to borrow from
+    if (player?.regen && player.teamId == null) {
+      Alert.alert("Free Agent", `${player.name} is a free agent: sign him outright instead.`);
+      return;
+    }
     setNegotiationPlayer(player);
     setLoanDuration("season");
     setLoanWageShare(1);
@@ -915,8 +955,8 @@ const TransferScreen = ({ navigation }) => {
   // Recent transfers: every move on record, joined with the player's contract
   const isRecent = transferMode === "recent";
   const recentRows = useMemo(
-    () => (isRecent ? recentTransferRows(state, { filter: recentFilter, query: searchQuery, sort: recentSort }) : []),
-    [isRecent, state.transferHistory, state.teams, state.playerTeam, state.currentSeason, recentFilter, recentSort, searchQuery],
+    () => (isRecent ? recentTransferRows(state, { filter: recentFilter, query: searchQuery, sort: recentSort, dir: recentDir }) : []),
+    [isRecent, state.transferHistory, state.teams, state.playerTeam, state.currentSeason, recentFilter, recentSort, recentDir, searchQuery],
   );
 
   // ── Range filters (OVR / price / age) ──
@@ -1071,7 +1111,7 @@ const TransferScreen = ({ navigation }) => {
   // Reset page when filters change
   useEffect(() => {
     setPage(0);
-  }, [searchQuery, positionFilter, sortBy, transferMarket, transferMode, recentFilter, recentSort, ranges]);
+  }, [searchQuery, positionFilter, sortBy, sortDir, transferMarket, transferMode, recentFilter, recentSort, recentDir, ranges]);
 
   // Tapping a recent transfer opens the player: his page if he's in a league
   // squad, else his market card, else a short note.
@@ -1433,11 +1473,11 @@ const TransferScreen = ({ navigation }) => {
                 </Text>
               </View>
               <Text style={styles.playerAge}>Age {player.age}</Text>
-              <Text style={styles.playerValue}>{priceLabel(player, true)}</Text>
+              <Text style={styles.playerValue} numberOfLines={1}>{priceLabel(player, true)}</Text>
             </View>
           </View>
 
-          {/* OVR (a scouted range unless scouting is elite) */}
+          {/* OVR (a scouted range unless he is or was at the club) */}
           {(() => {
             const rr = ratingRange(player, state);
             const c = theme.getRatingColor(rr.mid / 10);
@@ -1479,36 +1519,39 @@ const TransferScreen = ({ navigation }) => {
               </View>
 
               <View style={styles.expandedFooter}>
-                <View style={styles.expandedFooterItem}>
-                  <Ionicons
-                    name="cash-outline"
-                    size={14}
-                    color={theme.colors.success}
-                  />
-                  <Text style={styles.expandedFooterText}>
-                    {priceLabel(player)}
-                    {transferMode === "loan" ? ` + ${wageLabel(player.wage)}` : ""}
-                  </Text>
-                </View>
-                <View style={styles.expandedFooterItem}>
-                  <Ionicons
-                    name="calendar-outline"
-                    size={14}
-                    color={theme.colors.textTertiary}
-                  />
-                  <Text style={styles.expandedFooterText}>
-                    {player.age} yrs
-                  </Text>
-                </View>
-                <View style={styles.expandedFooterItem}>
-                  <Ionicons
-                    name="document-text-outline"
-                    size={14}
-                    color={theme.colors.textTertiary}
-                  />
-                  <Text style={styles.expandedFooterText}>
-                    {player.contract}yr
-                  </Text>
+                {/* Facts take what is left beside the button (wrap, then truncate) — SIGN never leaves the card */}
+                <View style={styles.expandedFooterInfo}>
+                  <View style={[styles.expandedFooterItem, styles.expandedFooterItemShrink]}>
+                    <Ionicons
+                      name="cash-outline"
+                      size={14}
+                      color={theme.colors.success}
+                    />
+                    <Text style={[styles.expandedFooterText, styles.expandedFooterTextShrink]} numberOfLines={1}>
+                      {priceLabel(player)}
+                      {transferMode === "loan" ? ` + ${wageLabel(player.wage)}` : ""}
+                    </Text>
+                  </View>
+                  <View style={styles.expandedFooterItem}>
+                    <Ionicons
+                      name="calendar-outline"
+                      size={14}
+                      color={theme.colors.textTertiary}
+                    />
+                    <Text style={styles.expandedFooterText}>
+                      {player.age} yrs
+                    </Text>
+                  </View>
+                  <View style={styles.expandedFooterItem}>
+                    <Ionicons
+                      name="document-text-outline"
+                      size={14}
+                      color={theme.colors.textTertiary}
+                    />
+                    <Text style={styles.expandedFooterText}>
+                      {player.contract}yr
+                    </Text>
+                  </View>
                 </View>
 
                 <TouchableOpacity
@@ -1624,12 +1667,16 @@ const TransferScreen = ({ navigation }) => {
                 {RECENT_SORTS.map((s) => (
                   <TouchableOpacity
                     key={s.key}
-                    style={[styles.filterChip, recentSort === s.key && styles.filterChipActive]}
+                    testID={`recent-sort-${s.key}`}
+                    style={[styles.filterChip, recentSort === s.key && styles.filterChipActive, { flexDirection: "row", alignItems: "center", gap: 3 }]}
                     onPress={() => setRecentSort(s.key)}
+                    accessibilityRole="button"
+                    accessibilityLabel={sortA11yLabel(s.label, s.key, recentSort === s.key, recentDir)}
                   >
                     <Text style={[styles.filterChipText, { color: recentSort === s.key ? theme.colors.textPrimary : theme.colors.textSecondary }]}>
                       {s.label}
                     </Text>
+                    {recentSort === s.key ? <SortArrow dir={recentDir} size={11} color={theme.colors.textPrimary} /> : null}
                   </TouchableOpacity>
                 ))}
               </>
@@ -1688,14 +1735,18 @@ const TransferScreen = ({ navigation }) => {
               </TouchableOpacity>
             ))}
             <View style={styles.filterDivider} />
-            {["overall", "value", "age"].map((s) => (
+            {MARKET_SORT_CHIPS.map(({ key: s, label }) => (
               <TouchableOpacity
                 key={s}
+                testID={`market-sort-${s}`}
                 style={[
                   styles.filterChip,
                   sortBy === s && styles.filterChipActive,
+                  { flexDirection: "row", alignItems: "center", gap: 3 },
                 ]}
                 onPress={() => setSortBy(s)}
+                accessibilityRole="button"
+                accessibilityLabel={sortA11yLabel(label, s, sortBy === s, sortDir)}
               >
                 <Text
                   style={[
@@ -1708,8 +1759,9 @@ const TransferScreen = ({ navigation }) => {
                     },
                   ]}
                 >
-                  {s === "overall" ? "OVR" : s === "value" ? "Price" : "Age"}
+                  {label}
                 </Text>
+                {sortBy === s ? <SortArrow dir={sortDir} size={11} color={theme.colors.textPrimary} /> : null}
               </TouchableOpacity>
             ))}
             </>
@@ -2415,7 +2467,8 @@ const styles = StyleSheet.create({
   },
 
   // Info
-  playerInfo: { flex: 1 },
+  // minWidth 0: long names / price ranges truncate instead of pushing the OVR badge off the card (web)
+  playerInfo: { flex: 1, minWidth: 0 },
   playerName: {
     fontSize: 14,
     fontWeight: "700",
@@ -2430,7 +2483,7 @@ const styles = StyleSheet.create({
   posPill: { paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4 },
   posPillText: { fontSize: 9, fontWeight: "800", color: "#fff" },
   playerAge: { fontSize: 12, color: theme.colors.textTertiary },
-  playerValue: { fontSize: 12, fontWeight: "600", color: theme.colors.success },
+  playerValue: { flexShrink: 1, minWidth: 0, fontSize: 12, fontWeight: "600", color: theme.colors.success },
 
   // OVR
   ovrBadge: {
@@ -2441,6 +2494,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     borderWidth: 2,
     marginLeft: 8,
+    flexShrink: 0,
   },
   ovrText: { fontSize: 16, fontWeight: "800" },
   ovrBadgeRange: { width: "auto", minWidth: 40, paddingHorizontal: 4 },
@@ -2492,7 +2546,10 @@ const styles = StyleSheet.create({
     marginTop: 12,
     gap: 12,
   },
+  expandedFooterInfo: { flex: 1, minWidth: 0, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 12, rowGap: 4 },
   expandedFooterItem: { flexDirection: "row", alignItems: "center", gap: 4 },
+  expandedFooterItemShrink: { flexShrink: 1, minWidth: 0, maxWidth: "100%" },
+  expandedFooterTextShrink: { flexShrink: 1, minWidth: 0 },
   expandedFooterText: {
     fontSize: 12,
     color: theme.colors.textSecondary,
@@ -2500,6 +2557,7 @@ const styles = StyleSheet.create({
   },
   signButton: {
     marginLeft: "auto",
+    flexShrink: 0,
     backgroundColor: theme.colors.accent,
     paddingHorizontal: 20,
     paddingVertical: 8,

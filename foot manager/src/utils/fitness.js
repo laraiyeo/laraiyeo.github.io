@@ -112,10 +112,30 @@ export function matchLoad(drain) {
 }
 
 // ── Effect on performance and injuries ─────────────────────────────────────
-/** Overall-rating points a player plays below himself at this condition. */
-export function fatiguePenalty(fitness) {
+/**
+ * The one curve for how condition affects a player's level (used by the
+ * match engine, the instant sims, selection and the squad screens through
+ * effectiveOverall.js). No penalty from FRESH_AT (90%) up; below that the
+ * penalty grows, slightly faster than linearly, to MAX_FITNESS_PENALTY
+ * (15%) of his overall at the fitness floor.
+ *   84 OVR: 80% → −1.2, 70% → −2.8, 60% → −4.4, 45% → −7, 15% → −12.6
+ * (The old flat-points curve gave 80 → −1.3, 60 → −4.7, 45 → −8.7.)
+ */
+export const FRESH_AT = 90;
+export const MAX_FITNESS_PENALTY = 0.15;
+export function fitnessPenaltyShare(fitness) {
   const f = fitness ?? 100;
-  return Math.max(0, 92 - f) * 0.11 + Math.max(0, 70 - f) * 0.12 + Math.max(0, 50 - f) * 0.1;
+  if (!(f < FRESH_AT)) return 0;
+  const x = clamp((FRESH_AT - f) / (FRESH_AT - FITNESS_FLOOR), 0, 1);
+  return MAX_FITNESS_PENALTY * Math.pow(x, 1.15);
+}
+
+/**
+ * Overall-rating points a player plays below himself at this condition.
+ * @param overall his (true) overall or role rating; 80 when unknown
+ */
+export function fatiguePenalty(fitness, overall = 80) {
+  return (overall || 0) * fitnessPenaltyShare(fitness);
 }
 
 /** Multiplier on injury risk: tired and jaded players break down. */
@@ -124,10 +144,21 @@ export function injuryRiskMult(fitness, fatigue = 0) {
   return (1 + Math.max(0, 78 - f) / 22) * (1 + Math.max(0, fatigue || 0) / 70);
 }
 
-/** How much a selector should mark a player down for being tired. */
-export function selectionPenalty(fitness) {
+/** Below this condition a selector rests a player when a comparable fresher one exists. */
+export const REST_BELOW = 75;
+/** Extra mark-down for selection only (on top of the playing penalty) below REST_BELOW. */
+export function restPenalty(fitness) {
   const f = fitness ?? 100;
-  return f >= 80 ? 0 : (80 - f) * 0.45;
+  return f >= REST_BELOW ? 0 : 2 + (REST_BELOW - f) * 0.3;
+}
+
+/**
+ * How much a selector should mark a player down for being tired: what he
+ * would lose on the pitch, plus a rest margin below 75% so a tired star
+ * only keeps his place over a clearly weaker fresh option.
+ */
+export function selectionPenalty(fitness, overall = 80) {
+  return fatiguePenalty(fitness, overall) + restPenalty(fitness);
 }
 
 // ── Recovery ───────────────────────────────────────────────────────────────
@@ -251,7 +282,9 @@ export function weeklyRestDays(matches, week, teamIds) {
  */
 export function daysToRecover(p, ro = recoveryOptions(), target = 95, maxDays = 35) {
   if (!p || (p.fitness ?? 100) >= target) return null;
-  let cur = p;
+  // Day by day on a slim copy (only what recoverPlayer reads): copying the full
+  // player each simulated day made the squad's "fresh in" column slow
+  let cur = { fitness: p.fitness, fatigue: p.fatigue, injured: p.injured, loanedOut: p.loanedOut, age: p.age };
   for (let d = 1; d <= maxDays; d++) {
     cur = recoverPlayer(cur, 1, ro);
     if ((cur.fitness ?? 100) >= target) return d;

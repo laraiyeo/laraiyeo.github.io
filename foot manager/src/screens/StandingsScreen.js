@@ -26,6 +26,7 @@ import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { PlayerFace, TeamBadge } from "../components/UI";
 import WorldLeaguesView from "../components/WorldLeaguesView";
+import { sortStandings } from "../utils/standings";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const TABS = ["World", "Teams", "Stats", "TOTW"];
@@ -36,14 +37,8 @@ const StandingsScreen = ({ navigation, route }) => {
   const [activeTab, setActiveTab] = useState(TABS.includes(route?.params?.tab) ? route.params.tab : "World");
   const [statKey, setStatKey] = useState("goals");
 
-  const sortedLeague = useMemo(() => {
-    return [...state.league].sort(
-      (a, b) =>
-        b.points - a.points ||
-        b.goalsFor - b.goalsAgainst - (a.goalsFor - a.goalsAgainst) ||
-        b.goalsFor - a.goalsFor,
-    );
-  }, [state.league]);
+  // The one table order (utils/standings.js) — the Home tab's mini table uses it too
+  const sortedLeague = useMemo(() => sortStandings(state.league), [state.league]);
 
   const playerPosition =
     sortedLeague.findIndex((e) => e.teamId === state.playerTeam) + 1;
@@ -730,18 +725,22 @@ const StandingsScreen = ({ navigation, route }) => {
     <View style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        {navigation.canGoBack() && (
-          <TouchableOpacity
-            testID="standings-back"
-            style={styles.backBtn}
-            onPress={() => navigation.goBack()}
-          >
-            <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
-          </TouchableOpacity>
-        )}
-        <Text style={styles.headerTitle}>
-          {state.leagueData?.leagueName || "League"}
-        </Text>
+        {/* Back sits in the title row (not floating over it), balanced by a spacer so the title stays centred */}
+        <View style={styles.headerTitleRow}>
+          {navigation.canGoBack() && (
+            <TouchableOpacity
+              testID="standings-back"
+              style={styles.backBtn}
+              onPress={() => navigation.goBack()}
+            >
+              <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
+            </TouchableOpacity>
+          )}
+          <Text style={[styles.headerTitle, styles.headerTitleFlex]} numberOfLines={1}>
+            {state.leagueData?.leagueName || "League"}
+          </Text>
+          {navigation.canGoBack() && <View style={styles.backSpacer} />}
+        </View>
         <Text style={styles.headerSubtitle}>
           Season {state.currentSeason} • Week {state.currentWeek}/
           {state.matches.length > 0
@@ -813,10 +812,11 @@ const styles = StyleSheet.create({
     borderBottomColor: theme.colors.cardBorder,
     alignItems: "center",
   },
+  headerTitleRow: { flexDirection: "row", alignItems: "center", alignSelf: "stretch", gap: 8 },
+  headerTitleFlex: { flex: 1, minWidth: 0, textAlign: "center" },
+  backSpacer: { width: 40, flexShrink: 0 },
   backBtn: {
-    position: "absolute",
-    left: 16,
-    top: 52,
+    flexShrink: 0,
     width: 40,
     height: 40,
     borderRadius: 20,

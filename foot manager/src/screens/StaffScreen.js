@@ -19,6 +19,7 @@ import {
 } from "../utils/clubSystems";
 import { renewAnswer, raiseLabel } from "../utils/staffSystem";
 import { RenewPicker } from "../components/StaffRenew";
+import { StaffMemberDetail } from "../components/StaffDetail";
 
 const TABS = ["My Staff", "Market"];
 
@@ -26,6 +27,8 @@ export default function StaffScreen({ navigation }) {
   const { state, dispatch } = useGame();
   const [tab, setTab] = useState("My Staff");
   const [renewing, setRenewing] = useState(null);
+  // Tap a member of staff for their in-depth stats
+  const [openRole, setOpenRole] = useState(null);
   const playerTeam = state.teams.find((t) => t.id === state.playerTeam);
   const staff = state.staff || {};
   const market = state.staffMarket || [];
@@ -88,8 +91,14 @@ export default function StaffScreen({ navigation }) {
   const renderStaffCard = (role, member) => {
     const def = STAFF_ROLES[role];
     return (
-      <View key={role} style={styles.card}>
-        <View style={styles.cardTop}>
+      <View key={role} style={[styles.card, member && openRole === role && { borderColor: theme.alpha(def.color, 0.5) }]}>
+        <TouchableOpacity
+          activeOpacity={member ? 0.85 : 1}
+          disabled={!member}
+          onPress={() => setOpenRole(openRole === role ? null : role)}
+          style={styles.cardTop}
+          testID={`staff-open-${role}`}
+        >
           <View
             style={[
               styles.iconWrap,
@@ -114,10 +123,25 @@ export default function StaffScreen({ navigation }) {
               <Text style={styles.ratingText}>{member.rating}</Text>
             </View>
           )}
-        </View>
+          {member ? (
+            <Ionicons
+              name={openRole === role ? "chevron-up" : "chevron-down"}
+              size={16}
+              color={theme.colors.textTertiary}
+            />
+          ) : null}
+        </TouchableOpacity>
         {member ? (
           <>
             <Text style={styles.effectText}>{def.effect(member.rating)}</Text>
+            {openRole === role ? (
+              <StaffMemberDetail
+                member={member}
+                role={role}
+                state={state}
+                testID={`staff-detail-${role}`}
+              />
+            ) : null}
             <View style={styles.cardBottom}>
               <Text style={styles.wageText}>
                 {formatMoney(member.wage)}/wk · {member.contract}y left

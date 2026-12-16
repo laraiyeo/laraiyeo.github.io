@@ -89,6 +89,8 @@ export default function StadiumScreen({ navigation, route }) {
   const team = state.teams.find((t) => t.id === state.playerTeam);
   const budget = team?.budget || 0;
   const teamColors = useMemo(() => [team?.teamColor || "#C8102E", team?.teamAwayColor || "#FFFFFF"], [team?.teamColor, team?.teamAwayColor]);
+  // The club's badge as it shows elsewhere (logo, else the generated crest) — laid into the seats
+  const crest = useMemo(() => (team ? { name: team.name, color: team.teamColor, logoUrl: team.teamLogoUrl || null, crest: team.crest || null } : null), [team?.name, team?.teamColor, team?.teamLogoUrl, team?.crest]);
   const boardColors = useMemo(() => (state.sponsors || []).filter((s) => s.slot?.startsWith("board_")).map((s) => s.color).filter(Boolean), [state.sponsors]);
   const standNames = useMemo(() => Object.fromEntries(STAND_KEYS.map((k) => [k, standDisplayName(state, k, STAND_DEFS[k].name)])), [state.sponsors]);
   const meter = useMemo(() => promotionMeter(state), [state.stadium, state.ground, state.league, state.contracts, state.grading]);
@@ -262,6 +264,8 @@ export default function StadiumScreen({ navigation, route }) {
               selected={selected}
               onPick={onPick}
               standNames={standNames}
+              crest={crest}
+              clubName={team?.name}
               height={mapH}
               focus={focus}
               onGesture={setMapBusy}
@@ -381,6 +385,8 @@ export default function StadiumScreen({ navigation, route }) {
           sandbox={!!sandbox}
           teamColors={teamColors}
           standName={standNames[editor]}
+          crest={crest}
+          clubName={team?.name}
           onClose={() => setEditor(null)}
           onRepaint={(key, draft) => {
             dispatch({ type: "APPLY_STAND_DRAFT", payload: { stand: key, draft } });
@@ -594,6 +600,7 @@ function PlotSheet({ state, plot, sandbox, dispatch, onBuild, onUpgrade, onClose
           <Ionicons name="home" size={15} color="#04120C" />
           <Text style={styles.goText}>Buy the houses · {formatMoney(plot.price)}</Text>
         </TouchableOpacity>
+        {budget < plot.price ? <Text style={[styles.short, { marginTop: 6, textAlign: "center" }]}>Can't afford it yet: {formatMoney(plot.price - budget)} short</Text> : null}
         {budget < plot.price && <Text style={styles.err}>{formatMoney(plot.price - budget)} short</Text>}
       </View>
     );
@@ -683,12 +690,12 @@ function StandsPanel({ state, sandbox, dispatch, selectedCorner, quote, onCorner
         return (
           <TouchableOpacity
             key={o.id}
-            style={[styles.rowItem, on && styles.rowItemOn]}
+            style={[styles.rowItem, on && styles.rowItemOn, !on && budget < c && styles.rowOff]}
             disabled={on || budget < c}
             onPress={() => Alert.alert(`${label}: ${o.name}?`, c ? `Cost ${formatMoney(c)}` : "No cost.", [{ text: "Cancel", style: "cancel" }, { text: "Confirm", onPress: () => dispatch({ type: "SET_STADIUM_OPTION", payload: { option: key, value: o.id } }) }])}
           >
             <Text style={[styles.rowText, on && { color: theme.colors.accent }]}>{o.name}</Text>
-            <Text style={styles.rowMeta}>{meta(o)}</Text>
+            <Text style={styles.rowMeta}>{meta(o)}{!on && budget < c ? <Text style={styles.short}>{`\nCan't afford: ${formatMoney(c - budget)} short`}</Text> : null}</Text>
             <Text style={styles.rowCost}>{on ? "In place" : c ? formatMoney(c) : "Free"}</Text>
           </TouchableOpacity>
         );
@@ -916,6 +923,7 @@ function PitchPanel({ state, dispatch, width }) {
             <View style={{ flex: 1 }}>
               <Text style={styles.rowText}>{k.name}</Text>
               <Text style={styles.rowMeta}>{k.desc}</Text>
+              {!own && budget < price ? <Text style={styles.short}>Can't afford: {formatMoney(price - budget)} short</Text> : null}
             </View>
             {own ? <Text style={[styles.rowCost, { color: theme.colors.success }]}>Owned</Text> : (
               <TouchableOpacity style={[styles.smallBtn, budget < price && { opacity: 0.4 }]} disabled={budget < price} onPress={() => dispatch({ type: "BUY_PITCH_KIT", payload: { kit: k.id } })}>
@@ -929,9 +937,9 @@ function PitchPanel({ state, dispatch, width }) {
       {PITCH_OPTIONS.map((o) => {
         const on = (state.stadium?.pitch || "natural") === o.id;
         return (
-          <TouchableOpacity key={o.id} style={[styles.rowItem, on && styles.rowItemOn]} disabled={on || budget < o.cost} onPress={() => Alert.alert(`Relay the pitch as ${o.name}?`, o.cost ? `Cost ${formatMoney(o.cost)}` : "No cost.", [{ text: "Cancel", style: "cancel" }, { text: "Relay it", onPress: () => dispatch({ type: "SET_STADIUM_OPTION", payload: { option: "pitch", value: o.id } }) }])}>
+          <TouchableOpacity key={o.id} style={[styles.rowItem, on && styles.rowItemOn, !on && budget < o.cost && styles.rowOff]} disabled={on || budget < o.cost} onPress={() => Alert.alert(`Relay the pitch as ${o.name}?`, o.cost ? `Cost ${formatMoney(o.cost)}` : "No cost.", [{ text: "Cancel", style: "cancel" }, { text: "Relay it", onPress: () => dispatch({ type: "SET_STADIUM_OPTION", payload: { option: "pitch", value: o.id } }) }])}>
             <Text style={[styles.rowText, on && { color: theme.colors.accent }]}>{o.name}</Text>
-            <Text style={styles.rowMeta}>Quality {o.quality}/4</Text>
+            <Text style={styles.rowMeta}>Quality {o.quality}/4{!on && budget < o.cost ? <Text style={styles.short}>{`\nCan't afford: ${formatMoney(o.cost - budget)} short`}</Text> : null}</Text>
             <Text style={styles.rowCost}>{on ? "Laid" : o.cost ? formatMoney(o.cost) : "Free"}</Text>
           </TouchableOpacity>
         );
@@ -1019,6 +1027,8 @@ const styles = StyleSheet.create({
   rowItemOn: { borderWidth: 1, borderColor: theme.colors.accent },
   rowText: { fontSize: 12, fontWeight: "800", color: theme.colors.textPrimary, flexShrink: 1 },
   rowMeta: { flex: 1, fontSize: 10, color: theme.colors.textTertiary },
+  rowOff: { opacity: 0.7 },
+  short: { fontSize: 10, fontWeight: "800", color: theme.colors.warning },
   rowCost: { fontSize: 11, fontWeight: "900", color: theme.colors.textSecondary },
   smallBtn: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: theme.colors.accentSoft, borderWidth: 1, borderColor: theme.colors.accent },
   smallBtnText: { fontSize: 11, fontWeight: "800", color: theme.colors.accent },

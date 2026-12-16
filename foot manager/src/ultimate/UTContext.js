@@ -33,14 +33,33 @@ export function UTProvider({ children }) {
     })();
   }, []);
 
+  // Persist: debounced (a burst of dispatches → one write), skipped when the
+  // serialised state is unchanged, and flushed when the provider unmounts so
+  // the last change before leaving is never dropped.
+  const latest = useRef({ state, loaded });
+  latest.current = { state, loaded };
+  const lastSaved = useRef(undefined); // undefined: nothing written yet this session
+  const persist = useCallback(() => {
+    const { state: s, loaded: ready } = latest.current;
+    if (!ready) return;
+    const json = s ? JSON.stringify(s) : null;
+    if (json === lastSaved.current) return;
+    lastSaved.current = json;
+    if (json) AsyncStorage.setItem(KEY, json).catch(() => {});
+    else AsyncStorage.removeItem(KEY).catch(() => {});
+  }, []);
   useEffect(() => {
     if (!loaded) return;
     clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => {
-      if (state) AsyncStorage.setItem(KEY, JSON.stringify(state)).catch(() => {});
-      else AsyncStorage.removeItem(KEY).catch(() => {});
-    }, 500);
-  }, [state, loaded]);
+    saveTimer.current = setTimeout(persist, 500);
+  }, [state, loaded, persist]);
+  useEffect(
+    () => () => {
+      clearTimeout(saveTimer.current);
+      persist();
+    },
+    [persist],
+  );
 
   // New day → new daily objectives
   useEffect(() => {

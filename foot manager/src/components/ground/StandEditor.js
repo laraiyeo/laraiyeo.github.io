@@ -13,11 +13,12 @@ import { theme } from "../../styles/theme";
 import { formatMoney } from "../../utils/clubSystems";
 import {
   STAND_DEFS, STAND_KEYS, STAND_TYPES, STAND_ROOFS, ROOF_STYLES, ROOF_COLORS, WALL_MATERIALS, SEAT_PATTERNS, STAND_EXTRAS, EXTRA_GROUPS, STAND_PRESETS,
-  normalizeStand, applyPreset, quoteStand, getStandType, recomputeStadium, tierPlaces,
+  normalizeStand, applyPreset, quoteStand, getStandType, recomputeStadium, tierPlaces, roofStyleBlock, extraBlock,
 } from "../../utils/groundBuilder";
 import { gradingStatus } from "../../utils/grading";
 import { jobOn } from "../../utils/construction";
 import GroundMap from "./GroundMap";
+import { standFocus, PREVIEW_ROT } from "./scene";
 import QuotePicker from "./QuotePicker";
 
 const TABS = ["Style", "Stand", "Roof", "Seats", "Extras"];
@@ -25,7 +26,7 @@ const SEAT_SWATCHES = ["#C8102E", "#132257", "#FFFFFF", "#0057B8", "#FFC94A", "#
 
 const n = (v) => Math.round(v).toLocaleString();
 
-export default function StandEditor({ visible, standKey, state, sandbox, onClose, onBuild, onRepaint, teamColors, standName }) {
+export default function StandEditor({ visible, standKey, state, sandbox, onClose, onBuild, onRepaint, teamColors, standName, crest, clubName }) {
   const insets = useSafeAreaInsets();
   const { width: winW } = useWindowDimensions();
   const [tab, setTab] = useState("Style");
@@ -45,6 +46,10 @@ export default function StandEditor({ visible, standKey, state, sandbox, onClose
   const gNow = useMemo(() => gradingStatus(state, { projected: false }), [state]);
   const gNext = useMemo(() => gradingStatus({ ...state, stadium: draftStadium }, { projected: false }), [state, draftStadium]);
   const busy = jobOn(state, { standKey });
+  // The preview looks at the stand being changed from across the pitch, so
+  // what goes on its seats (crest, name, sections) and in front of it is in view.
+  const boardColors = useMemo(() => (state.sponsors || []).filter((s) => s.slot?.startsWith("board_")).map((s) => s.color).filter(Boolean), [state.sponsors]);
+  const focus = useMemo(() => standFocus(standKey), [standKey]);
   const target = gNext.up || gNext.stay;
   const targetNow = gNow.up || gNow.stay;
 
@@ -106,6 +111,12 @@ export default function StandEditor({ visible, standKey, state, sandbox, onClose
             onlyStadium
             height={Math.min(260, Math.round(winW * 0.55))}
             teamColors={teamColors}
+            teamColor={teamColors?.[0]}
+            boardColors={boardColors}
+            crest={crest}
+            clubName={clubName}
+            rot={PREVIEW_ROT[standKey] || 0}
+            focus={focus}
             selected={{ kind: "stand", id: standKey }}
             initialZoom={1.15}
             pitchCondition={state.pitch?.condition}
@@ -214,10 +225,13 @@ export default function StandEditor({ visible, standKey, state, sandbox, onClose
                     <Text style={styles.label}>Support</Text>
                     <View style={styles.chips}>
                       {ROOF_STYLES.map((r) => {
-                        const off = r.needsFull && draft.roof !== "full";
+                        const why = roofStyleBlock(draft, r.id);
                         return (
-                          <TouchableOpacity key={r.id} disabled={off} style={[styles.chip, draft.roofStyle === r.id && styles.chipOn, off && { opacity: 0.4 }]} onPress={() => set({ roofStyle: r.id })}>
-                            <Text style={[styles.chipText, draft.roofStyle === r.id && styles.chipTextOn]}>{r.name}</Text>
+                          <TouchableOpacity key={r.id} disabled={!!why} style={[styles.chip, draft.roofStyle === r.id && styles.chipOn, why && styles.chipOff]} onPress={() => set({ roofStyle: r.id })} testID={`roof-style-${r.id}`}>
+                            <View>
+                              <Text style={[styles.chipText, draft.roofStyle === r.id && styles.chipTextOn, why && { color: theme.colors.textTertiary }]}>{r.name}</Text>
+                              {why ? <Text style={styles.chipWhy}>{why}</Text> : null}
+                            </View>
                           </TouchableOpacity>
                         );
                       })}
@@ -248,6 +262,7 @@ export default function StandEditor({ visible, standKey, state, sandbox, onClose
                   </TouchableOpacity>
                 ))}
               </View>
+              {draft.pattern === "crest" && <Text style={styles.hint}>{draft.type === "seats" ? "The club's badge is laid into the seats of the lower tier, facing the pitch." : "Crests need seats: terraces and rails are painted in the main colour."}</Text>}
             </>
           )}
 
@@ -256,13 +271,14 @@ export default function StandEditor({ visible, standKey, state, sandbox, onClose
               <Text style={styles.label}>{grp}</Text>
               {Object.entries(STAND_EXTRAS).filter(([, e]) => e.group === grp).map(([id, e]) => {
                 const on = !!draft.extras?.[id];
-                const blocked = !on && ((e.needsRoof && draft.roof === "none") ? "Needs a roof" : (e.seatsOnly && draft.type !== "seats") ? "Needs a seated stand" : null);
+                const blocked = extraBlock(draft, id);
                 return (
                   <TouchableOpacity key={id} disabled={!!blocked} style={[styles.card, on && styles.cardOn, blocked && { opacity: 0.5 }]} onPress={() => set({ extras: { ...draft.extras, [id]: !on, ...(id === "boards" && !on ? { ledBoards: false } : {}), ...(id === "ledBoards" && !on ? { boards: false } : {}) } })} testID={`extra-${id}`}>
                     <Ionicons name={e.icon} size={18} color={on ? theme.colors.accent : theme.colors.textSecondary} />
                     <View style={{ flex: 1 }}>
                       <Text style={styles.cardTitle}>{e.name}</Text>
-                      <Text style={styles.cardDesc}>{blocked || e.desc}</Text>
+                      <Text style={styles.cardDesc}>{e.desc}</Text>
+                      {blocked ? <Text style={styles.why}>Can't add: {blocked}</Text> : null}
                     </View>
                     <View style={{ alignItems: "flex-end" }}>
                       <Text style={styles.cardCost}>{formatMoney(e.cost)}</Text>
@@ -400,6 +416,9 @@ const styles = StyleSheet.create({
   chipOn: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accentSoft },
   chipText: { fontSize: 11, fontWeight: "700", color: theme.colors.textSecondary },
   chipTextOn: { color: theme.colors.accent },
+  chipOff: { opacity: 0.75, borderStyle: "dashed", borderColor: theme.colors.cardBorder },
+  chipWhy: { fontSize: 9, fontWeight: "700", color: theme.colors.warning, marginTop: 1 },
+  why: { fontSize: 10, fontWeight: "800", color: theme.colors.warning, marginTop: 3 },
   dot: { width: 10, height: 10, borderRadius: 5 },
   stepRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   stepHint: { flex: 1, fontSize: 10, color: theme.colors.textTertiary },

@@ -8,6 +8,8 @@ import { applySeasonAwards, AWARD_DEFS } from "./awards";
 import { awardsData, objectivesData } from "./mailReport";
 import { simulateLeagueTo } from "./world";
 import { worldTablesSnapshot } from "./careerStats";
+import { newYearOf, lastAgedYear, runYearlyAging, tickContracts } from "./aging";
+import { rollRetirements, retireAtSeasonEnd } from "./retirement";
 
 /** Seasons of world tables kept for the careers of players signed from other leagues. */
 const WORLD_TABLE_SEASONS = 6;
@@ -120,7 +122,7 @@ export function closeSeason(state) {
   mails.push({
     id: `mail_awards_${season}_${now}`,
     subject: `Season ${season} Awards${gala.lines.some((l) => l.rank === 1) ? " — your players won!" : ""}`,
-    body: `${winners.join("\n")}${mine.length ? `\n\nYour nominees:\n${mine.join("\n")}\nTotal: ${formatBonus(gala.bonus)}` : "\n\nNone of your players made the top five this year."}`,
+    body: `${winners.join("\n")}${mine.length ? `\n\nYour nominees:\n${mine.join("\n")}\nTotal: ${formatBonus(gala.bonus)}` : "\n\nNone of your players made the top three this year."}`,
     type: "award",
     data: awardsData(gala.record, gala.lines, gala.bonus, state.playerTeam),
   });
@@ -143,4 +145,26 @@ export function closeSeason(state) {
     },
   };
   return s;
+}
+
+// ── Players at the rollover: birthdays that didn't happen, retirements, contracts ──
+/**
+ * Runs in ADVANCE_SEASON once the awards are done and the loans are back,
+ * before promotion/relegation and the new fixtures:
+ *   • a season that ended before January (short calendars) does the yearly
+ *     aging now, so nobody misses a birthday (aging.js — once per year);
+ *   • every player who announced his retirement retires (retirement.js);
+ *   • contracts run down a year.
+ * @param opts.makePlayer generator for AI clubs' replacements of retirees
+ */
+export function seasonEndPlayers(state, { makePlayer, rng = Math.random } = {}) {
+  let s = state;
+  const year = newYearOf(state.currentSeason);
+  if (lastAgedYear(state) < year) {
+    s = runYearlyAging(s, { year, at: { season: state.currentSeason + 1, week: 1 }, rng, rollRetirements });
+  } else if (state.lastAgedYear == null) {
+    s = { ...s, lastAgedYear: lastAgedYear(state) };
+  }
+  s = retireAtSeasonEnd(s, { rng, makePlayer });
+  return { ...s, teams: tickContracts(s.teams) };
 }

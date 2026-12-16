@@ -176,28 +176,24 @@ export function decideGrants(state, pay) {
   return { state: { ...s, grants: { ...(s.grants || gr), pending, history } }, decided };
 }
 
+/** Weeks a "usual week" averages over — the Finances screen and the Club Office both use it. */
+export const USUAL_WEEK_SPAN = 10;
+
 /**
- * "A usual week" from the ledger: average income and spending per category
- * over the last N weeks, building work aside (Local Hero's treasurer card).
+ * "A usual week" in the treasurer's shape (Club Office Money tab, mailbox,
+ * monthly note): the very same figures as the Finances screen's card — it is
+ * weeklyFlow over the same window — with income lines positive and costs
+ * negative.
+ * @returns {{ weeks, lines: [{key,label,icon,amount}], in, out, net, flow }}
+ *          `out` is negative; `flow` is the weeklyFlow it came from.
  */
-export function usualWeek(state, n = 8) {
-  const now = absWeek(state);
-  const recent = (state.finances || []).filter((f) => f.season != null && now - ((f.season || 1) * 60 + (f.week || 1)) < n && now - ((f.season || 1) * 60 + (f.week || 1)) >= 0);
-  const weeks = Math.max(1, Math.min(n, new Set(recent.map((f) => `${f.season}_${f.week}`)).size));
-  const groups = {
-    matchday: "Matchday", sponsor: "Sponsors", income: "Weekly income", events: "Events", grant: "Grants", transfer_out: "Player sales",
-    wage: "Wages", staff: "Staff", upkeep: "Running the ground", budgets: "Budgets", loan: "Loans", bonus: "Win bonuses", matchcost: "Matchday costs", facility: "Building", construction: "Building", transfer_in: "Signings",
-  };
-  const byGroup = {};
-  recent.forEach((f) => {
-    if (f.type === "construction" || f.type === "facility" || f.type === "loan" && f.amount > 0) return;
-    const g = groups[f.type] || "Other";
-    byGroup[g] = (byGroup[g] || 0) + f.amount;
-  });
-  const lines = Object.entries(byGroup).map(([label, amount]) => ({ label, amount: Math.round(amount / weeks) })).sort((a, b) => b.amount - a.amount);
-  const inn = lines.filter((l) => l.amount > 0).reduce((s, l) => s + l.amount, 0);
-  const out = lines.filter((l) => l.amount < 0).reduce((s, l) => s + l.amount, 0);
-  return { weeks, lines, in: inn, out, net: inn + out };
+export function usualWeek(state, n = USUAL_WEEK_SPAN) {
+  const flow = weeklyFlow(state, n);
+  const lines = [
+    ...flow.income.map((x) => ({ key: x.key, label: x.label, icon: x.icon, amount: x.amount })),
+    ...flow.out.map((x) => ({ key: x.key, label: x.label, icon: x.icon, amount: -x.amount })),
+  ];
+  return { weeks: Math.max(1, flow.weeks), lines, in: flow.in, out: -flow.outTotal, net: flow.net, flow };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

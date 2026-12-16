@@ -183,10 +183,152 @@ function seatColorFor(st, seg, band, nSeg, nBand, crowd, teamColors) {
     case "halves": return seg < nSeg / 2 ? a : b;
     case "checker": return (seg + band) % 2 ? b : a;
     case "gradient": return mix(a, b, band / Math.max(1, nBand - 1));
-    case "crest": return seg >= nSeg / 2 - 1 && seg <= nSeg / 2 && band >= 1 && band < nBand - 1 ? b : a;
+    // The crest itself is a decal laid over the seats (see drawStand)
+    case "crest": return a;
     default: return a;
   }
 }
+
+/** Does the club's name read along +u for someone on the pitch looking at the stand? */
+export const readsForward = (f) => f.u[0] * -f.v[1] + f.u[1] * f.v[0] > 0;
+
+/** Camera quarter-turn that shows each stand's seats (it sits on the far side). */
+export const PREVIEW_ROT = { north: 0, west: 0, south: 1, east: 3 };
+/** Map focus (world point + zoom) for looking at one stand. */
+export function standFocus(key) {
+  const [x0, y0, x1, y1] = standArea(key);
+  return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, zoom: 1.9 };
+}
+
+const tierSlant = (p) => Math.hypot(p.d1 - p.d0, p.z1 - p.z0);
+/** 0 (black) … 1 (white). */
+const lightness = (hex) => {
+  const h = String(hex || "#888888").replace("#", "").padEnd(6, "0");
+  return (0.299 * parseInt(h.slice(0, 2), 16) + 0.587 * parseInt(h.slice(2, 4), 16) + 0.114 * parseInt(h.slice(4, 6), 16)) / 255 || 0;
+};
+
+/**
+ * Where a stand's extras go: along the stand (0..L, in nSeg segments) and up
+ * each tier's rows (t 0 = front row, 1 = back row). Pure, for the renderer
+ * and the tests.
+ *   mid     segments round the halfway line (press box, TV gantry)
+ *   family  segments of the family block (left end, lower tier)
+ *   away    segments of the away section (right end, lower tier)
+ *   press   { tier, a0, a1, t0, t1 } glass box in the front rows
+ *   crest   square patch the club crest is laid over (seat pattern "crest")
+ *   name    patch the club's name is lettered across ("Name facing the pitch")
+ */
+export function standLayout(st0, prof, L, nSeg, clubName, cover = null) {
+  const st = normalizeStand(st0);
+  const ex = st.extras || {};
+  const segC = (s) => (L * (s + 0.5)) / nSeg;
+  const segs = Array.from({ length: nSeg }, (_, s) => s);
+  const off = (s) => Math.abs(segC(s) - L / 2);
+  let mid = segs.filter((s) => off(s) <= L * 0.1 + 1e-9);
+  if (!mid.length) {
+    const best = Math.min(...segs.map(off));
+    mid = segs.filter((s) => off(s) - best < 1e-9);
+  }
+  const out = { mid, family: [], away: [], press: null, crest: null, name: null };
+  if (!prof?.length) return out;
+  const type = getStandType(st.type).id;
+  if (ex.familySection) {
+    out.family = segs.filter((s) => segC(s) < L * 0.3);
+    if (!out.family.length) out.family = [0];
+  }
+  if (ex.awayEnd) {
+    out.away = segs.filter((s) => segC(s) > L * 0.66 && !out.family.includes(s));
+    if (!out.away.length) out.away = [nSeg - 1];
+  }
+  const taken = [];
+  const clash = (r) => taken.some((q) => q.tier === r.tier && r.a0 < q.a1 - 1e-6 && q.a0 < r.a1 - 1e-6 && r.t0 < q.t1 - 1e-6 && q.t0 < r.t1 - 1e-6);
+  if (ex.pressBox) {
+    out.press = { tier: 0, a0: (L * Math.min(...mid)) / nSeg, a1: (L * (Math.max(...mid) + 1)) / nSeg, t0: 0.02, t1: 0.4 };
+    taken.push(out.press);
+  }
+  // The name goes on the highest tier whose front rows the camera can see
+  // (a full roof or the tier above hides the rest), else the lower tier.
+  const hidden = (p, t) => {
+    const d = p.d0 + (p.d1 - p.d0) * t, z = p.z0 + (p.z1 - p.z0) * t;
+    // the fascia hangs ~1 below the roof line at its front edge
+    if (cover && d - (cover.zr - 1.0 - z) * 0.8 >= cover.front - 0.1) return true;
+    return prof.some((q) => q.t > p.t && d - (q.z0 - 0.55 - z) * 0.8 >= q.d0);
+  };
+  /** How far up a tier (0..1) the camera sees before the roof or the tier above hides it. */
+  const tVis = (p) => {
+    let v = 0;
+    for (let x = 0.02; x <= 1.0001; x += 0.02) {
+      if (hidden(p, x)) break;
+      v = x;
+    }
+    return v;
+  };
+  let nameTier = 0;
+  for (let i = prof.length - 1; i > 0; i--) {
+    if (tVis(prof[i]) >= 0.4) {
+      nameTier = i;
+      break;
+    }
+  }
+  if (st.pattern === "crest" && type === "seats") {
+    const sl = tierSlant(prof[0]);
+    const c0 = 0.05, c1 = Math.min(0.66, Math.max(0.3, tVis(prof[0])));
+    const H = Math.min(sl * (c1 - c0), L * 0.3);
+    const dt = H / Math.max(0.01, sl);
+    const tc = (c0 + c1) / 2;
+    const at = (c) => ({ tier: 0, a0: L * c - H / 2, a1: L * c + H / 2, t0: tc - dt / 2, t1: tc + dt / 2 });
+    // Sharing the lower tier with the name, the crest moves to one end
+    const order = ex.nameSign && clubName && nameTier === 0 ? [0.14, 0.86, 0.5] : [0.5, 0.2, 0.8];
+    out.crest = order.map(at).find((r) => !clash(r)) || at(order[0]);
+    taken.push(out.crest);
+  }
+  const text = ex.nameSign ? String(clubName || "").trim().toUpperCase() : "";
+  if (text) {
+    const ti = nameTier;
+    // Widest stretch of the tier left free between whatever is already there
+    const free = (t0, t1) => {
+      const obs = taken.filter((q) => q.tier === ti && q.t0 < t1 && t0 < q.t1).map((q) => [q.a0 - L * 0.03, q.a1 + L * 0.03]).sort((x, y) => x[0] - y[0]);
+      let best = null;
+      let from = L * 0.05;
+      const consider = (a, b) => {
+        if (b - a > (best ? best[1] - best[0] : 0)) best = [a, b];
+      };
+      obs.forEach(([a, b]) => {
+        consider(from, Math.min(a, L * 0.95));
+        from = Math.max(from, b);
+      });
+      consider(from, L * 0.95);
+      return best;
+    };
+    // Bands of rows to letter across, kept to the rows the camera can see
+    const tv = tVis(prof[ti]);
+    const bandsT = [[0.08, 0.5], [0.42, 0.72], [0.56, 0.94]].map(([t0, t1]) => [t0, Math.min(t1, tv)]).filter(([t0, t1]) => t1 - t0 >= 0.2);
+    for (const [t0, t1] of bandsT) {
+      const iv = free(t0, t1);
+      if (iv && iv[1] - iv[0] >= L * 0.25) {
+        out.name = { tier: ti, a0: iv[0], a1: iv[1], t0, t1, text };
+        break;
+      }
+    }
+    if (!out.name) out.name = { tier: ti, a0: L * 0.06, a1: L * 0.94, t0: 0.08, t1: Math.max(0.3, Math.min(0.5, tv)), text };
+  }
+  return out;
+}
+
+/** A box in a stand's frame: a along, d back from the front, z up. */
+function frameBox(sc, f, a0, a1, d0, d1, z0, z1, col, o = {}) {
+  const ex = { tag: o.tag, part: o.part, ...(o.extra || {}) };
+  const face = (pts, hint, fill) => sc.add(pts, fill, { n: faceNormal(pts, hint), ...ex });
+  const toward = [-f.v[0], -f.v[1], 0];
+  face([P(f, a0, d0, z0), P(f, a1, d0, z0), P(f, a1, d0, z1), P(f, a0, d0, z1)], toward, o.front || col);
+  face([P(f, a0, d1, z0), P(f, a1, d1, z0), P(f, a1, d1, z1), P(f, a0, d1, z1)], [f.v[0], f.v[1], 0], o.back || shade(col, 0.85));
+  face([P(f, a0, d0, z1), P(f, a1, d0, z1), P(f, a1, d1, z1), P(f, a0, d1, z1)], [0, 0, 1], o.top || shade(col, 1.12));
+  face([P(f, a0, d0, z0), P(f, a0, d1, z0), P(f, a0, d1, z1), P(f, a0, d0, z1)], [-f.u[0], -f.u[1], 0], o.side || shade(col, 0.92));
+  face([P(f, a1, d0, z0), P(f, a1, d1, z0), P(f, a1, d1, z1), P(f, a1, d0, z1)], [f.u[0], f.u[1], 0], o.side || shade(col, 0.92));
+}
+
+const FAMILY_SEATS = ["#F4C430", "#FFE08A"];
+const AWAY_TINT = "#DDE3EA";
 
 /** One stand (or corner fill) from its real data. */
 function drawStand(sc, st0, f, opts) {
@@ -203,19 +345,53 @@ function drawStand(sc, st0, f, opts) {
   const tag = opts.tag;
   const toward = [-f.v[0], -f.v[1], 0.8];
   const works = st.works && opts.showWorks;
+  const ex = st.extras || {};
+  const roof = getRoof(st.roof);
+  const roofed = roof.cover > 0 && type !== "rail";
+  const style = getRoofStyle(st.roofStyle);
+  const front = roof.cover >= 1 ? -0.4 : back * 0.48;
+  const zr = top + 1.5;
+  const lay = standLayout(st, prof, L, nSeg, opts.clubName || opts.name, roofed ? { front, zr } : null);
+  const dAt = (p, t) => p.d0 + (p.d1 - p.d0) * t;
+  const zAt = (p, t) => p.z0 + (p.z1 - p.z0) * t;
+  const S = (p, a, t, lift = 0) => P(f, a, dAt(p, t), zAt(p, t) + lift);
+  // Crest and name are decals over the seats. The seat cells under them and
+  // the decals share one painter depth (the decals' furthest corner), so the
+  // decals sit on their own seats and under anything standing in front.
+  const decals = lod >= 2 ? [] : [lay.crest && { ...lay.crest, kind: "crest" }, lay.name && { ...lay.name, kind: "text" }].filter(Boolean);
+  const groupPts = {};
+  decals.forEach((r) => {
+    const p = prof[r.tier];
+    groupPts[r.tier] = [...(groupPts[r.tier] || []), S(p, r.a0, r.t0), S(p, r.a1, r.t0), S(p, r.a1, r.t1), S(p, r.a0, r.t1)];
+  });
+  const cells = {}; // tier → band → seg → pts
+  const bands = {};
+  const sectionColor = (col, s, b) => {
+    if (lay.family.includes(s)) return FAMILY_SEATS[b % 2];
+    if (lay.away.includes(s)) return mix(col, AWAY_TINT, 0.6);
+    if (ex.safeStanding && type === "seats") return mix(col, "#11161D", 0.22);
+    return col;
+  };
 
   // Seat / terrace bands on each tier
   prof.forEach((p) => {
     const nBand = Math.min(p.rows, type === "rail" || lod >= 2 ? 1 : lod ? 3 : 6);
+    bands[p.t] = nBand;
+    cells[p.t] = [];
+    const grp = decals.filter((r) => r.tier === p.t);
     for (let b = 0; b < nBand; b++) {
       const t0 = b / nBand, t1 = (b + 1) / nBand;
       const d0 = p.d0 + (p.d1 - p.d0) * t0, d1 = p.d0 + (p.d1 - p.d0) * t1;
       const z0 = p.z0 + (p.z1 - p.z0) * t0, z1 = p.z0 + (p.z1 - p.z0) * t1;
+      cells[p.t][b] = [];
       for (let s = 0; s < nSeg; s++) {
         const a0 = (L * s) / nSeg, a1 = (L * (s + 1)) / nSeg;
         const pts = [P(f, a0, d0, z0), P(f, a1, d0, z0), P(f, a1, d1, z1), P(f, a0, d1, z1)];
-        const col = seatColorFor(st, s, b + p.t * 7, nSeg, nBand, opts.crowd, opts.teamColors);
-        sc.add(pts, works ? mix(col, "#C9B37E", 0.45) : col, { n: faceNormal(pts, toward), tag });
+        cells[p.t][b][s] = pts;
+        let col = seatColorFor(st, s, b + p.t * 7, nSeg, nBand, opts.crowd, opts.teamColors);
+        if (p.t === 0) col = sectionColor(col, s, b);
+        const inGroup = grp.some((r) => a0 < r.a1 - 1e-6 && r.a0 < a1 - 1e-6 && t0 < r.t1 - 1e-6 && r.t0 < t1 - 1e-6);
+        sc.add(pts, works ? mix(col, "#C9B37E", 0.45) : col, { n: faceNormal(pts, toward), tag, ...(inGroup ? { sortAt: groupPts[p.t], sortMin: true } : null) });
       }
       // Riser at the front of each band reads as rows from a distance
       if (b === 0 && p.t > 0 && lod < 2) {
@@ -251,18 +427,113 @@ function drawStand(sc, st0, f, opts) {
     sc.add(pts, shade(wall, 0.92), { n: a === 0 ? [-f.u[0], -f.u[1], 0] : [f.u[0], f.u[1], 0], tag });
   });
 
+  // ── Extras in the stand ──
+  const cellAt = (tier, t, a) => {
+    const nb = bands[tier] || 1;
+    const b = Math.max(0, Math.min(nb - 1, Math.floor(t * nb)));
+    const s = Math.max(0, Math.min(nSeg - 1, Math.floor((a / L) * nSeg)));
+    return cells[tier]?.[b]?.[s];
+  };
+  const p0 = prof[0];
+  // Safe standing: rail seats — a steel rail along every row of the lower tier
+  if (ex.safeStanding && type === "seats" && lod < 2) {
+    const nb = bands[0];
+    for (let b = 0; b < nb; b++) {
+      [0.3, 0.75].forEach((k) => {
+        const t = (b + k) / nb;
+        const d = dAt(p0, t), z = zAt(p0, t);
+        for (let s = 0; s < nSeg; s++) {
+          const a0 = (L * s) / nSeg + 0.04, a1 = (L * (s + 1)) / nSeg - 0.04;
+          const rp = [P(f, a0, d, z + 0.05), P(f, a1, d, z + 0.05), P(f, a1, d, z + 0.2), P(f, a0, d, z + 0.2)];
+          sc.add(rp, "#E4E9EF", { n: faceNormal(rp, toward), tag, part: "safeRail", sortAt: cells[0][b][s], bias: 0.002 });
+        }
+      });
+    }
+  }
+  // Away end: segregation netting where the away block starts
+  if (lay.away.length && lod < 2 && Math.min(...lay.away) > 0) {
+    const aN = (L * Math.min(...lay.away)) / nSeg;
+    const nb = bands[0];
+    for (let b = 0; b < nb; b++) {
+      const t0 = b / nb, t1 = (b + 1) / nb;
+      const np = [S(p0, aN, t0, 0.05), S(p0, aN, t1, 0.05), S(p0, aN, t1, 1.3), S(p0, aN, t0, 1.3)];
+      sc.add(np, "#F2F4F7", { n: [f.u[0], f.u[1], 0], two: true, opacity: 0.42, tag, part: "awayNet", sortAt: cells[0][b][Math.min(...lay.away)], bias: 0.004 });
+    }
+    // Steward line along the front of the away block
+    const sp = [P(f, aN, -0.08, 0.02), P(f, L, -0.08, 0.02), P(f, L, -0.08, 0.2), P(f, aN, -0.08, 0.2)];
+    sc.add(sp, "#F2C230", { n: faceNormal(sp, [-f.v[0], -f.v[1], 0]), tag, part: "awayNet" });
+  }
+  // Fan banners over the front wall (and the balconies), flags in the crowd
+  if (ex.banners && lod < 2) {
+    const pal = [...(opts.teamColors || []), st.seatColor2, st.seatColor, "#FFFFFF"].filter(Boolean);
+    const out = [-f.v[0], -f.v[1], 0];
+    const nB = Math.max(3, Math.round(L / 2.6));
+    const banner = (ac, w, d, zb, zt, i) => {
+      const c1 = pal[i % pal.length];
+      let c2 = pal[(i + 1) % pal.length];
+      if (c2 === c1) c2 = "#FFFFFF";
+      const bp = [P(f, ac - w / 2, d, zb), P(f, ac + w / 2, d, zb), P(f, ac + w / 2, d, zt), P(f, ac - w / 2, d, zt)];
+      sc.add(bp, c1, { n: faceNormal(bp, out), tag, part: "banner" });
+      const h = zt - zb;
+      const sp = [P(f, ac - w / 2, d - 0.01, zb + h * 0.38), P(f, ac + w / 2, d - 0.01, zb + h * 0.38), P(f, ac + w / 2, d - 0.01, zb + h * 0.62), P(f, ac - w / 2, d - 0.01, zb + h * 0.62)];
+      sc.add(sp, c2, { n: faceNormal(sp, out), tag, part: "banner", bias: 0.01 });
+    };
+    for (let i = 0; i < nB; i++) banner((L * (i + 0.5)) / nB, Math.min(1.6, (L / nB) * 0.72), -0.12, 0.02, 0.68, i);
+    prof.slice(1).forEach((p) => {
+      for (let i = 0; i < nB; i += 2) banner((L * (i + 0.5)) / nB, Math.min(1.6, (L / nB) * 0.72), p.d0 - 0.08, p.z0 - 0.75, p.z0 - 0.02, i + p.t);
+    });
+    // Flags on poles in the lower tier
+    const nF = Math.max(2, Math.round(L / 4.5));
+    for (let j = 0; j < nF; j++) {
+      const a = (L * (j + 0.5)) / nF + 0.3;
+      const t = j % 2 ? 0.62 : 0.4;
+      const d = dAt(p0, t), z = zAt(p0, t);
+      const cell = cellAt(0, t, a);
+      const pole = [P(f, a - 0.03, d, z), P(f, a + 0.03, d, z), P(f, a + 0.03, d, z + 1.35), P(f, a - 0.03, d, z + 1.35)];
+      sc.add(pole, "#CFD4DB", { n: faceNormal(pole, out), two: true, tag, part: "flag", sortAt: cell, bias: 0.003 });
+      const fl = [P(f, a + 0.03, d, z + 0.82), P(f, a + 0.85, d, z + 0.9), P(f, a + 0.85, d, z + 1.3), P(f, a + 0.03, d, z + 1.35)];
+      sc.add(fl, pal[j % pal.length], { n: faceNormal(fl, out), two: true, tag, part: "flag", sortAt: cell, bias: 0.004 });
+    }
+  }
+  // Press box: a glass-fronted box of desks in the front rows at halfway
+  if (lay.press && lod < 2) {
+    const r = lay.press;
+    const out = [-f.v[0], -f.v[1], 0];
+    lay.mid.forEach((s) => {
+      const a0 = Math.max(r.a0, (L * s) / nSeg) + 0.05, a1 = Math.min(r.a1, (L * (s + 1)) / nSeg) - 0.05;
+      const dA = dAt(p0, r.t0), dB = dAt(p0, r.t1), zA = zAt(p0, r.t0), zB = zAt(p0, r.t1);
+      const zt = zB + 0.6;
+      const o = { tag, part: "pressBox" };
+      const fr = [P(f, a0, dA, zA), P(f, a1, dA, zA), P(f, a1, dA, zt), P(f, a0, dA, zt)];
+      sc.add(fr, "#2B3240", { n: faceNormal(fr, out), ...o });
+      const gl = [P(f, a0 + 0.06, dA - 0.01, zA + 0.08), P(f, a1 - 0.06, dA - 0.01, zA + 0.08), P(f, a1 - 0.06, dA - 0.01, zt - 0.08), P(f, a0 + 0.06, dA - 0.01, zt - 0.08)];
+      sc.add(gl, "#BFE0FF", { n: faceNormal(gl, out), glow: true, window: true, bias: 0.01, ...o });
+      // Desks behind the glass, with the odd laptop lit up
+      const dk = [P(f, a0 + 0.06, dA - 0.02, zA + 0.08), P(f, a1 - 0.06, dA - 0.02, zA + 0.08), P(f, a1 - 0.06, dA - 0.02, zA + 0.26), P(f, a0 + 0.06, dA - 0.02, zA + 0.26)];
+      sc.add(dk, "#6B4A2B", { n: faceNormal(dk, out), bias: 0.02, ...o });
+      for (let i = 0; i < 3; i++) {
+        const la = a0 + 0.2 + ((a1 - a0 - 0.4) * (i + 0.5)) / 3;
+        const lp = [P(f, la - 0.09, dA - 0.03, zA + 0.26), P(f, la + 0.09, dA - 0.03, zA + 0.26), P(f, la + 0.09, dA - 0.03, zA + 0.4), P(f, la - 0.09, dA - 0.03, zA + 0.4)];
+        sc.add(lp, "#DDEBFA", { n: faceNormal(lp, out), glow: true, bias: 0.03, ...o });
+      }
+      const tp = [P(f, a0, dA, zt), P(f, a1, dA, zt), P(f, a1, dB, zt), P(f, a0, dB, zt)];
+      sc.add(tp, "#3B4456", { n: [0, 0, 1], ...o });
+      [[a0, -1], [a1, 1]].forEach(([a, sg]) => {
+        const sp = [P(f, a, dA, zA), P(f, a, dB, zB), P(f, a, dB, zt), P(f, a, dA, zt)];
+        sc.add(sp, "#242A35", { n: [f.u[0] * sg, f.u[1] * sg, 0], ...o });
+      });
+    });
+  }
+
   // Roof
-  const roof = getRoof(st.roof);
-  if (roof.cover > 0 && type !== "rail") {
-    const style = getRoofStyle(st.roofStyle);
-    const front = roof.cover >= 1 ? -0.4 : back * 0.48;
-    const zr = top + 1.5;
+  const liftOf = (s) => (roofed && style.id === "shell" ? (Math.abs((L * (s + 0.5)) / nSeg - L / 2) / (L / 2)) * 0.8 : 0);
+  if (roofed) {
     const arc = style.id === "barrel" ? 0.9 : style.id === "shell" ? 1.6 : 0;
     const steps = arc && lod < 2 ? 3 : 1;
     const rc = works ? mix(st.roofColor, "#999", 0.5) : st.roofColor;
     for (let s = 0; s < nSeg; s++) {
       const a0 = (L * s) / nSeg, a1 = (L * (s + 1)) / nSeg;
-      const shellLift = style.id === "shell" ? (Math.abs((a0 + a1) / 2 - L / 2) / (L / 2)) * 0.8 : 0;
+      const shellLift = liftOf(s);
       for (let k = 0; k < steps; k++) {
         const t0 = k / steps, t1 = (k + 1) / steps;
         const dA = back + 0.3 + (front - back - 0.3) * t0, dB = back + 0.3 + (front - back - 0.3) * t1;
@@ -290,11 +561,17 @@ function drawStand(sc, st0, f, opts) {
         sc.add(cp, "#C8CCD2", { n: faceNormal(cp, toward), tag });
       }
     } else if (style.id === "goalpost") {
-      const bp = [P(f, -0.3, front, zF - 0.4), P(f, L + 0.3, front, zF - 0.4), P(f, L + 0.3, front, zF + 0.5), P(f, -0.3, front, zF + 0.5)];
-      sc.add(bp, "#E8E8E8", { n: faceNormal(bp, toward), tag });
+      // One beam the whole length on a leg at each end. The beam is cut per
+      // roof segment: a single long face is painted at its middle's depth and
+      // the near half of the roof/fascia was drawn over it.
+      for (let s = 0; s < nSeg; s++) {
+        const a0 = s === 0 ? -0.3 : (L * s) / nSeg, a1 = s === nSeg - 1 ? L + 0.3 : (L * (s + 1)) / nSeg;
+        const bp = [P(f, a0, front - 0.05, zF - 0.4), P(f, a1, front - 0.05, zF - 0.4), P(f, a1, front - 0.05, zF + 0.5), P(f, a0, front - 0.05, zF + 0.5)];
+        sc.add(bp, "#E8E8E8", { n: faceNormal(bp, toward), tag, part: "goalBeam" });
+      }
       [-0.3, L + 0.3].forEach((a) => {
-        const lp = [P(f, a - 0.15, front, 0), P(f, a + 0.15, front, 0), P(f, a + 0.15, front, zF), P(f, a - 0.15, front, zF)];
-        sc.add(lp, "#E8E8E8", { n: faceNormal(lp, toward), tag });
+        const lp = [P(f, a - 0.15, front - 0.05, 0), P(f, a + 0.15, front - 0.05, 0), P(f, a + 0.15, front - 0.05, zF), P(f, a - 0.15, front - 0.05, zF)];
+        sc.add(lp, "#E8E8E8", { n: faceNormal(lp, toward), tag, part: "goalLeg" });
       });
     } else if (style.id === "pylons") {
       [0.6, L - 0.6].forEach((a) => {
@@ -307,8 +584,33 @@ function drawStand(sc, st0, f, opts) {
         });
       });
     } else if (style.id === "truss") {
-      const tp = [P(f, 0, back * 0.6, zr + 0.2), P(f, L, back * 0.6, zr + 0.2), P(f, L, back * 0.6, zr + 0.9), P(f, 0, back * 0.6, zr + 0.9)];
-      sc.add(tp, "#7D8594", { n: faceNormal(tp, toward), tag });
+      // Steel girders standing on the roof, front to back, one over every roof
+      // segment end to end: posts, diagonals and a top chord (a lattice that
+      // reads as upright lines across the stand). Each member is painted just
+      // after the roof segment it stands on.
+      const dBk = back + 0.3;
+      const dAtT = (t) => dBk + (front - dBk) * t;
+      const zRoof = (t) => zr - t * 0.5;
+      const zTop = (t) => zRoof(t) + 1.25 - 0.85 * t;
+      const posts = lod ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1];
+      const member = (a, tA, zA, tB, zB, anchor) => {
+        const dA = dAtT(tA), dB = dAtT(tB);
+        const len = Math.hypot(dB - dA, zB - zA) || 1;
+        const nd = (-(zB - zA) / len) * 0.05, nz = ((dB - dA) / len) * 0.05;
+        const mp = [P(f, a, dA + nd, zA + nz), P(f, a, dB + nd, zB + nz), P(f, a, dB - nd, zB - nz), P(f, a, dA - nd, zA - nz)];
+        sc.add(mp, "#5E6675", { n: [f.u[0], f.u[1], 0], two: true, tag, part: "girder", sortAt: anchor });
+      };
+      for (let s = 0; s < nSeg; s++) {
+        const a = (L * (s + 0.5)) / nSeg;
+        const anchor = [P(f, a, (dBk + front) / 2, zr + 0.4)];
+        posts.forEach((t) => member(a, t, zRoof(t), t, zTop(t), anchor));
+        for (let i = 0; i < posts.length - 1; i++) {
+          const tA = posts[i], tB = posts[i + 1];
+          if (i % 2) member(a, tA, zTop(tA), tB, zRoof(tB), anchor);
+          else member(a, tA, zRoof(tA), tB, zTop(tB), anchor);
+        }
+        member(a, 0, zTop(0), 1, zTop(1), anchor);
+      }
     }
     if (st.extras?.roofLights) {
       // A lamp strip set into the fascia, end to end, one piece per roof
@@ -334,8 +636,60 @@ function drawStand(sc, st0, f, opts) {
     const sp = [P(f, a, back - 0.3, zb), P(f, a + sw, back - 0.3, zb), P(f, a + sw, back - 0.3, zb + (big ? 2 : 1.1)), P(f, a, back - 0.3, zb + (big ? 2 : 1.1))];
     sc.add(sp, big ? "#13223A" : "#111", { n: faceNormal(sp, toward), tag, glow: true, screen: true });
   }
-  if (st.extras?.nameSign && opts.name) {
-    sc.labels.push({ at: P(f, L / 2, back - 0.2, top + 0.9), text: opts.name.toUpperCase(), color: "#FFFFFF" });
+  // TV gantry: a camera platform hung under the roof's front edge at halfway
+  // (on an open stand it sits on the back wall), cameras pointing at the pitch
+  if (ex.tvGantry && lod < 2) {
+    const out = [-f.v[0], -f.v[1], 0];
+    lay.mid.forEach((s) => {
+      const a0 = (L * s) / nSeg + 0.06, a1 = (L * (s + 1)) / nSeg - 0.06;
+      let dF, dB, zb, zt;
+      if (roofed) {
+        dF = front + 0.12;
+        dB = front + 0.95;
+        zt = zr - 0.97 + liftOf(s);
+        zb = zt - 0.75;
+      } else {
+        dF = back - 1.0;
+        dB = back - 0.15;
+        zb = wallTop + 0.05;
+        zt = zb + 0.8;
+      }
+      frameBox(sc, f, a0, a1, dF, dB, zb, zt, "#2B3240", { tag, part: "gantry", top: "#3B4456" });
+      const gl = [P(f, a0 + 0.08, dF - 0.01, zb + 0.4), P(f, a1 - 0.08, dF - 0.01, zb + 0.4), P(f, a1 - 0.08, dF - 0.01, zb + 0.62), P(f, a0 + 0.08, dF - 0.01, zb + 0.62)];
+      sc.add(gl, "#9CC8E8", { n: faceNormal(gl, out), glow: true, window: true, tag, part: "gantry", bias: 0.01 });
+      [0.28, 0.72].forEach((c) => {
+        const a = a0 + (a1 - a0) * c;
+        frameBox(sc, f, a - 0.13, a + 0.13, dF - 0.38, dF, zb + 0.06, zb + 0.32, "#111418", { tag, part: "camera" });
+        const lp = [P(f, a - 0.07, dF - 0.39, zb + 0.12), P(f, a + 0.07, dF - 0.39, zb + 0.12), P(f, a + 0.07, dF - 0.39, zb + 0.26), P(f, a - 0.07, dF - 0.39, zb + 0.26)];
+        sc.add(lp, "#4DA3FF", { n: faceNormal(lp, out), glow: true, tag, part: "camera", bias: 0.01 });
+      });
+    });
+  }
+
+  // Decals: the club crest in the seats, and the club's name lettered across them
+  if (decals.length) {
+    const fw = readsForward(f);
+    decals.forEach((r) => {
+      const p = prof[r.tier];
+      const aL = fw ? r.a0 : r.a1, aR = fw ? r.a1 : r.a0;
+      // Top-left of the art is the back row, left as seen from the pitch
+      const O = S(p, aL, r.t1, 0.02), X = S(p, aR, r.t1, 0.02), Y = S(p, aL, r.t0, 0.02);
+      const ux = sub(X, O), uy = sub(Y, O);
+      const W = r.a1 - r.a0, H = tierSlant(p) * (r.t1 - r.t0);
+      const w = 100, h = (100 * H) / Math.max(0.01, W);
+      const pts = [O, X, [X[0] + uy[0], X[1] + uy[1], X[2] + uy[2]], Y];
+      const seatsCol = st.seatColor || "#8E8E93";
+      let color = type === "seats" ? st.seatColor2 || "#FFFFFF" : "#FFFFFF";
+      if (lightness(color) - lightness(seatsCol) < 0.15 && lightness(seatsCol) - lightness(color) < 0.15) color = lightness(seatsCol) > 0.6 ? "#111111" : "#FFFFFF";
+      const decal = { kind: r.kind, o: O, ux, uy, w, h, color };
+      if (r.kind === "text") {
+        const n = Math.max(1, r.text.length);
+        decal.text = r.text;
+        decal.font = Math.max(4, Math.min(h * 0.78, w / (n * 0.66)));
+        decal.y = h / 2 + decal.font * 0.36;
+      }
+      sc.add(pts, color, { n: faceNormal(pts, toward), tag, part: r.kind === "text" ? "nameDecal" : "crestDecal", decal, sortAt: groupPts[r.tier], sortMin: true });
+    });
   }
 
   // Building work: scaffold + crane
@@ -548,18 +902,72 @@ function drawPitch(sc, o, lod = 0) {
     box(sc, Math.min(gx, x) - 0.02, my + 0.56, 0, 0.35, 0.06, 0.42, "#FFFFFF");
     box(sc, Math.min(gx, x) - 0.02, my - 0.62, 0.38, 0.35, 1.24, 0.05, "#FFFFFF");
   });
-  // Pitchside boards in sponsor colours
-  const boards = o.boardColors?.length ? o.boardColors : ["#FFFFFF", o.teamColor || "#C8102E"];
-  const nb = 8;
-  for (let i = 0; i < nb; i++) {
-    const a0 = PX0 + 0.8 + ((PX1 - PX0 - 1.6) * i) / nb, a1 = a0 + (PX1 - PX0 - 1.6) / nb - 0.15;
-    const c = boards[i % boards.length];
-    sc.add([[a0, PY0 - 0.35, 0], [a1, PY0 - 0.35, 0], [a1, PY0 - 0.35, 0.38], [a0, PY0 - 0.35, 0.38]], c, { n: [0, 1, 0], glow: !!o.ledBoards, board: true });
-    sc.add([[a0, PY1 + 0.35, 0], [a1, PY1 + 0.35, 0], [a1, PY1 + 0.35, 0.38], [a0, PY1 + 0.35, 0.38]], c, { n: [0, -1, 0], glow: !!o.ledBoards, board: true });
-  }
+  drawBoards(sc, o, mx);
   // Dugouts by the halfway line
   [mx - 2.4, mx + 1.2].forEach((x) => {
     box(sc, x, PY1 + 0.08, 0, 1.2, 0.45, 0.42, "#2B3240", { top: "#9CC8E8" });
+  });
+}
+
+/**
+ * The board run in front of each stand: "led" or "printed" when the stand has
+ * that extra, "basic" for the two spaces every ground has (a few boards on
+ * each touchline), or null (nothing in front of an end stand).
+ */
+export function boardStyles(stadium) {
+  const out = {};
+  STAND_KEYS.forEach((k) => {
+    const ex = stadium?.stands?.[k]?.extras || {};
+    out[k] = ex.ledBoards ? "led" : ex.boards ? "printed" : k === "north" || k === "south" ? "basic" : null;
+  });
+  return out;
+}
+
+const BOARD_RUNS = {
+  north: { lo: PX0 + 0.8, hi: PX1 - 0.8, pt: (a, z) => [a, PY0 - 0.35, z], n: [0, 1, 0] },
+  south: { lo: PX0 + 0.8, hi: PX1 - 0.8, pt: (a, z) => [a, PY1 + 0.35, z], n: [0, -1, 0] },
+  west: { lo: PY0 + 0.8, hi: PY1 - 0.8, pt: (a, z) => [PX0 - 0.55, a, z], n: [1, 0, 0] },
+  east: { lo: PY0 + 0.8, hi: PY1 - 0.8, pt: (a, z) => [PX1 + 0.55, a, z], n: [-1, 0, 0] },
+};
+
+/** Pitchside boards in sponsor colours, per side, in the style that side paid for. */
+function drawBoards(sc, o, mx) {
+  const cols = o.boardColors?.length ? o.boardColors : ["#FFFFFF", o.teamColor || "#C8102E"];
+  const styles = boardStyles(o.stadium);
+  STAND_KEYS.forEach((k) => {
+    const style = styles[k];
+    if (!style) return;
+    const run = BOARD_RUNS[k];
+    const span = run.hi - run.lo;
+    const back = [-run.n[0], -run.n[1], 0];
+    const off = (pt, e) => [pt[0] - run.n[0] * e, pt[1] - run.n[1] * e, pt[2]];
+    const quad = (a0, a1, z0, z1, e = 0) => [off(run.pt(a0, z0), e), off(run.pt(a1, z0), e), off(run.pt(a1, z1), e), off(run.pt(a0, z1), e)];
+    const meta = { board: true, part: `board-${style}`, side: k };
+    let list;
+    if (style === "basic") list = [0, 1, 2, 3].map((i) => [run.lo + (span * (2 * i + 0.5)) / 8, run.lo + (span * (2 * i + 1.5)) / 8]);
+    else {
+      const n = Math.max(4, Math.round(span / (style === "led" ? 1.1 : 1.4)));
+      const gap = style === "led" ? 0 : 0.1;
+      list = Array.from({ length: n }, (_, i) => [run.lo + (span * i) / n, run.lo + (span * (i + 1)) / n - gap]);
+    }
+    // The dugouts sit in front of the middle of the south touchline
+    if (k === "south") list = list.filter(([a0, a1]) => a1 < mx - 2.5 || a0 > mx + 2.5);
+    const h = style === "led" ? 0.45 : 0.38;
+    list.forEach(([a0, a1], i) => {
+      const c = cols[i % cols.length];
+      sc.add(quad(a0, a1, 0, h, 0.04), "#3A3F48", { n: back, ...meta, back: true });
+      if (style === "led") {
+        sc.add(quad(a0, a1, 0, h), mix(c, "#FFFFFF", 0.15), { n: run.n, glow: true, ...meta });
+        sc.add(quad(a0, a1, h * 0.55, h * 0.68, -0.01), mix(c, "#FFFFFF", 0.6), { n: run.n, glow: true, ...meta });
+        sc.add(quad(a0, a1, h, h + 0.06, 0.02), "#0D1117", { n: [0, 0, 1], ...meta });
+      } else {
+        sc.add(quad(a0, a1, 0, h), c, { n: run.n, ...meta });
+        // A white sponsor panel on each printed board (team colour on white boards)
+        const w = (a1 - a0) * 0.6;
+        const am = (a0 + a1) / 2;
+        sc.add(quad(am - w / 2, am + w / 2, h * 0.32, h * 0.68, -0.01), lightness(c) > 0.85 ? o.teamColor || "#C8102E" : "#FFFFFF", { n: run.n, ...meta });
+      }
+    });
   });
 }
 
@@ -831,7 +1239,10 @@ function drawPlotProxy(sc, p) {
 
 /**
  * Build the scene. `o` = { stadium, ground, teamColor, teamColors, boardColors,
- * pitchCondition, lux, crowd (0..1 or false), standNames, onlyStadium, lod }.
+ * pitchCondition, lux, crowd (0..1 or false), standNames, clubName, onlyStadium, lod }.
+ * Polygons may carry `decal` (crest / lettering laid over the seats, drawn by
+ * the map), `sortAt` + `sortMin` / `bias` (painter-depth overrides) and
+ * `part` (what they belong to, for tests).
  * lod: 0 = full detail, 1 = preview (fewer seat bands/segments, no road
  * dashes), 2 = proxy for rotation frames (a few hundred polygons).
  */
@@ -880,7 +1291,7 @@ export function buildScene(o) {
   STAND_KEYS.forEach((k) => {
     const st = stadium.stands?.[k];
     if (!st) return;
-    drawStand(sc, st, standFrame(k), { tag: { kind: "stand", id: k }, crowd: o.crowd, teamColors: o.teamColors, showWorks: true, name: o.standNames?.[k], lod });
+    drawStand(sc, st, standFrame(k), { tag: { kind: "stand", id: k }, crowd: o.crowd, teamColors: o.teamColors, showWorks: true, name: o.standNames?.[k], clubName: o.clubName, lod });
   });
   CORNER_KEYS.forEach((ck) => {
     if (!stadium.corners?.[ck]) return;
@@ -996,8 +1407,8 @@ export function paint(sc, { k, ox, oy, rot = 0, night = false }) {
       if (p.window) fill = "#FFD873";
     }
     const scr = pts.map((q) => project(q, k, ox, oy));
-    const depth = pts.reduce((s, q) => s + q[0] + q[1], 0) / pts.length + pts.reduce((s, q) => s + q[2], 0) / pts.length * 0.06;
-    const item = { d: scr.map((q) => `${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(" "), fill: f === 1 && fill === p.fill ? fill : shadeTo(fill, f, night), opacity: p.opacity, tag: p.tag, depth, idx, ground: p.ground };
+    const item = { d: scr.map((q) => `${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(" "), fill: f === 1 && fill === p.fill ? fill : shadeTo(fill, f, night), opacity: p.opacity, tag: p.tag, depth: polyDepth(p, pts, rot), idx, ground: p.ground, part: p.part };
+    if (p.decal) item.decal = paintDecal(p.decal, { k, ox, oy, rot, f, night });
     if (p.ground) ground.push(item);
     else out.push(item);
   });
@@ -1011,6 +1422,33 @@ export function paint(sc, { k, ox, oy, rot = 0, night = false }) {
     return { x, y, text: l.text, color: l.color };
   });
   return { ground, solids: out, lights, labels };
+}
+
+/**
+ * Painter depth of a polygon (already rotated points `pts`): the mean of
+ * x + y, nudged by height. `sortAt` swaps in other world points (e.g. the
+ * seat cell a rail stands on), `sortMin` takes their nearest-the-back corner
+ * instead of the mean (a decal and the seats under it), `bias` breaks ties.
+ */
+export function polyDepth(p, pts, rot = 0) {
+  const q = p.sortAt ? p.sortAt.map((w) => rotatePt(w, rot)) : pts;
+  const zs = q.reduce((s, w) => s + w[2], 0) / q.length;
+  const xy = p.sortMin ? Math.min(...q.map((w) => w[0] + w[1])) : q.reduce((s, w) => s + w[0] + w[1], 0) / q.length;
+  return xy + zs * 0.06 + (p.bias || 0);
+}
+
+/**
+ * A decal's art box (w × h local units, top-left = o, x along ux, y along uy)
+ * as an SVG matrix onto the screen. The projection is affine, so the box
+ * lands exactly on the parallelogram its seats cover.
+ */
+export function paintDecal(dc, { k, ox, oy, rot = 0, f = 1, night = false }) {
+  const pr = (w) => project(rotatePt(w, rot), k, ox, oy);
+  const o = pr(dc.o);
+  const x = pr([dc.o[0] + dc.ux[0], dc.o[1] + dc.ux[1], dc.o[2] + dc.ux[2]]);
+  const y = pr([dc.o[0] + dc.uy[0], dc.o[1] + dc.uy[1], dc.o[2] + dc.uy[2]]);
+  const m = [(x[0] - o[0]) / dc.w, (x[1] - o[1]) / dc.w, (y[0] - o[0]) / dc.h, (y[1] - o[1]) / dc.h, o[0], o[1]];
+  return { kind: dc.kind, text: dc.text, font: dc.font, y: dc.y, w: dc.w, h: dc.h, m, color: shadeTo(dc.color, f, night), dim: night ? 0.55 : 1 };
 }
 
 function shadeTo(hex, f, night) {

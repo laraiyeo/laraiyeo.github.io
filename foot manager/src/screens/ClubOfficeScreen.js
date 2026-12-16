@@ -20,6 +20,7 @@ import { STAFF_ROLES, halfStars, formatMoney, staffComparison, candidateHighligh
 import { staffDepartureImpact } from "../utils/dynamics";
 import { renewAnswer, raiseLabel } from "../utils/staffSystem";
 import { RenewPicker } from "../components/StaffRenew";
+import { StaffStars, StaffMemberDetail } from "../components/StaffDetail";
 import {
   STAFF_GROUPS,
   SUBSTATS,
@@ -95,33 +96,8 @@ const BUDGET_ROLE = Object.fromEntries(Object.entries(ROLE_BUDGET).filter(([, b]
 // Small building blocks
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Half-star display, or a range: solid gold up to `lo`, a lighter gold from
- *  `lo` up to `hi` (so 3½–4½ fills the 4th star half solid, half light), and an
- *  outline for the rest. Each star is three stacked layers clipped by width. */
-function Stars({ lo = 0, hi = lo, size = 14, color = C.gold }) {
-  const icons = [];
-  for (let i = 0; i < 5; i++) {
-    const solid = Math.max(0, Math.min(1, lo - i));
-    const maybe = Math.max(solid, Math.min(1, hi - i));
-    icons.push(
-      <View key={i} style={{ width: size, height: size, marginRight: 1 }}>
-        <Ionicons name="star" size={size} color={C.surfaceTertiary} style={{ position: "absolute", left: 0, top: 0 }} />
-        <Ionicons name="star-outline" size={size} color={C.textMuted} style={{ position: "absolute", left: 0, top: 0 }} />
-        {maybe > 0 && (
-          <View style={{ position: "absolute", left: 0, top: 0, width: size * maybe, height: size, overflow: "hidden" }}>
-            <Ionicons name="star" size={size} color={theme.alpha(color, 0.38)} />
-          </View>
-        )}
-        {solid > 0 && (
-          <View style={{ position: "absolute", left: 0, top: 0, width: size * solid, height: size, overflow: "hidden" }}>
-            <Ionicons name="star" size={size} color={color} />
-          </View>
-        )}
-      </View>,
-    );
-  }
-  return <View style={{ flexDirection: "row", alignItems: "center" }}>{icons}</View>;
-}
+// Half-star display (and ranges): components/StaffDetail.js, shared with the Staff screen
+const Stars = StaffStars;
 
 function Bar({ value = 0, color = C.accent, height = 6, style }) {
   const w = Math.max(0, Math.min(1, value));
@@ -350,6 +326,8 @@ function StaffCard({ role, m, state, dispatch, budget, onFind, onMarket }) {
   const def = STAFF_ROLES[role];
   const sentence = safe(() => staffSentence(state, role), "");
   const [renewing, setRenewing] = useState(false);
+  // Tap the card for their in-depth stats (as a candidate's card does on Hiring)
+  const [open, setOpen] = useState(false);
 
   if (!m) {
     return (
@@ -412,30 +390,36 @@ function StaffCard({ role, m, state, dispatch, budget, onFind, onMarket }) {
     );
 
   return (
-    <View style={styles.card} testID={`office-staff-${role}`}>
-      <View style={styles.row}>
-        <View style={[styles.roleIcon, { backgroundColor: theme.alpha(def.color, 0.15) }]}>
-          <Ionicons name={def.icon} size={18} color={def.color} />
+    <View style={[styles.card, open && { borderColor: theme.alpha(def.color, 0.5) }]} testID={`office-staff-${role}`}>
+      <TouchableOpacity activeOpacity={0.85} onPress={() => setOpen((v) => !v)} testID={`office-staff-open-${role}`}>
+        <View style={styles.row}>
+          <View style={[styles.roleIcon, { backgroundColor: theme.alpha(def.color, 0.15) }]}>
+            <Ionicons name={def.icon} size={18} color={def.color} />
+          </View>
+          <View style={{ flex: 1, marginLeft: 12 }}>
+            <Text style={[styles.roleName, { color: def.color }]}>{def.name}</Text>
+            <Text style={styles.memberName} numberOfLines={1}>
+              {m.name || "Unnamed"}
+            </Text>
+          </View>
+          <View style={{ alignItems: "flex-end" }}>
+            <Stars lo={stars} size={13} />
+            <Text style={styles.tiny}>{rangeText(stars, stars)}</Text>
+          </View>
         </View>
-        <View style={{ flex: 1, marginLeft: 12 }}>
-          <Text style={[styles.roleName, { color: def.color }]}>{def.name}</Text>
-          <Text style={styles.memberName} numberOfLines={1}>
-            {m.name || "Unnamed"}
-          </Text>
-        </View>
-        <View style={{ alignItems: "flex-end" }}>
-          <Stars lo={stars} size={13} />
-          <Text style={styles.tiny}>{rangeText(stars, stars)}</Text>
-        </View>
-      </View>
 
-      <View style={styles.pillRow}>
-        <Pill icon="cash-outline" label={m.wage ? `${formatMoney(m.wage)}/wk` : "Unpaid"} color={C.gold} />
-        <Pill icon="document-text-outline" label={m.contract ? `${plural(m.contract, "year")} left` : "Contract ending"} color={m.contract ? C.sky : C.amber} />
-        <Pill icon={mood === "Settled" ? "happy-outline" : mood === "Content" ? "remove-circle-outline" : "sad-outline"} label={mood} color={moodColor(morale)} />
-        {m.character ? <Pill icon="person-outline" label={m.character} color={C.violet} /> : null}
-        {keyHit ? <Pill icon="key-outline" label="Key staff" color={C.amber} /> : null}
-      </View>
+        <View style={[styles.pillRow, { alignItems: "center" }]}>
+          <Pill icon="cash-outline" label={m.wage ? `${formatMoney(m.wage)}/wk` : "Unpaid"} color={C.gold} />
+          <Pill icon="document-text-outline" label={m.contract ? `${plural(m.contract, "year")} left` : "Contract ending"} color={m.contract ? C.sky : C.amber} />
+          <Pill icon={mood === "Settled" ? "happy-outline" : mood === "Content" ? "remove-circle-outline" : "sad-outline"} label={mood} color={moodColor(morale)} />
+          {m.character ? <Pill icon="person-outline" label={m.character} color={C.violet} /> : null}
+          {keyHit ? <Pill icon="key-outline" label="Key staff" color={C.amber} /> : null}
+          <View style={{ flex: 1 }} />
+          <Ionicons name={open ? "chevron-up" : "chevron-down"} size={16} color={C.textTertiary} />
+        </View>
+      </TouchableOpacity>
+
+      {open ? <StaffMemberDetail member={m} role={role} state={state} testID={`office-staff-detail-${role}`} /> : null}
 
       {promise ? (
         <View style={[styles.promise, promise.broken && { borderColor: theme.alpha(C.error, 0.5), backgroundColor: theme.alpha(C.error, 0.08) }]}>

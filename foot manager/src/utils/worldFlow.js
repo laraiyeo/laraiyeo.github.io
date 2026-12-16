@@ -3,12 +3,10 @@
  */
 import { gameActions } from "./gameState";
 import { planRollover } from "./world";
-import { GOLDEN_BALL_LEAGUES } from "./awards";
+import { goldenBallLeagues, starsPerClub, awardStarsStale, AWARD_STARS_VERSION } from "./awards";
 import { fictionalizePlayerRow } from "./fictional";
 import { euroSquadsNeeded } from "./europeFlow";
 import { getAllTeams, getPlayersForTeams } from "./database";
-
-const STARS_PER_CLUB = 4;
 
 /**
  * Best players of every club in the Golden Ball leagues (other than the
@@ -17,10 +15,12 @@ const STARS_PER_CLUB = 4;
  */
 export async function ensureAwardStars(state, dispatch) {
   const world = state?.world;
-  if (!world || world.stars?.season === world.season) return world?.stars || null;
+  if (!world || !awardStarsStale(world)) return world?.stars || null;
   try {
-    const clubs = GOLDEN_BALL_LEAGUES.filter((k) => world.leagues?.[k] && k !== world.userLeague)
-      .flatMap((k) => world.leagues[k].teams)
+    const perClub = {};
+    const clubs = goldenBallLeagues(world)
+      .filter((k) => k !== world.userLeague)
+      .flatMap((k) => (world.leagues[k].teams || []).map((id) => ((perClub[id] = starsPerClub(k)), id)))
       .map((id) => world.teams[id])
       .filter((c) => c && c.dbId != null);
     const rows = clubs.length ? (await getPlayersForTeams(clubs.map((c) => c.dbId))) || [] : [];
@@ -29,7 +29,7 @@ export async function ensureAwardStars(state, dispatch) {
       const mine = rows
         .filter((p) => String(p.team_id) === String(c.dbId))
         .sort((a, b) => (b.overall || 0) - (a.overall || 0))
-        .slice(0, STARS_PER_CLUB)
+        .slice(0, perClub[c.id] || 4)
         .map((p) => (world.realNames === false ? fictionalizePlayerRow(p, { [String(c.dbId)]: c.name }) : p));
       if (mine.length)
         byTeam[c.id] = mine.map((p) => ({
@@ -41,7 +41,7 @@ export async function ensureAwardStars(state, dispatch) {
           face: world.realNames === false ? "" : p.player_face_url || "",
         }));
     }
-    const stars = { season: world.season, byTeam };
+    const stars = { season: world.season, v: AWARD_STARS_VERSION, byTeam };
     dispatch({ type: gameActions.SET_WORLD_STARS, payload: stars });
     return stars;
   } catch (e) {

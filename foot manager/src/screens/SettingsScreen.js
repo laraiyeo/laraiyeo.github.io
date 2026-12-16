@@ -13,6 +13,8 @@ import { useGame } from "../context/GameContext";
 import { startNextSeason } from "../utils/worldFlow";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
+import { HeaderBackButton } from "../components/BackButton";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MAIL_CATEGORIES, MAIL_MAX_AGE_WEEKS, getMailSettings, settingsActions } from "../utils/mailSettings";
 
 const TOAST_MODES = [
@@ -128,6 +130,7 @@ function MailSettings({ state, dispatch }) {
 }
 
 const SettingsScreen = ({ navigation }) => {
+  const insets = useSafeAreaInsets();
   const { state, dispatch, resetGame } = useGame();
   const [wiping, setWiping] = useState(false);
 
@@ -228,9 +231,12 @@ const SettingsScreen = ({ navigation }) => {
   return (
     <View style={styles.container}>
       {/* Header */}
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Settings</Text>
-        <Text style={styles.headerSubtitle}>Manage your game</Text>
+      <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
+        <HeaderBackButton navigation={navigation} testID="settings-back" />
+        <View style={styles.headerText}>
+          <Text style={styles.headerTitle} numberOfLines={1}>Settings</Text>
+          <Text style={styles.headerSubtitle} numberOfLines={1}>Manage your game</Text>
+        </View>
       </View>
 
       <ScrollView
@@ -366,13 +372,17 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.primary,
   },
   header: {
-    paddingTop: 60,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingTop: 12, // + the safe-area top inset, set inline
     paddingBottom: 20,
     paddingHorizontal: 20,
     backgroundColor: theme.colors.secondary,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: theme.colors.cardBorder,
   },
+  headerText: { flex: 1, minWidth: 0 },
   headerTitle: {
     fontSize: 28,
     fontWeight: "800",

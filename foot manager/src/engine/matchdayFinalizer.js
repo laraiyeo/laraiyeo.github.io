@@ -13,6 +13,7 @@
  */
 
 import { resolveShootout } from "../utils/cup";
+import { sortStandings } from "../utils/standings";
 import {
   simulateWeekMatches,
   processAIMatchStats,
@@ -21,6 +22,7 @@ import {
 } from "../utils/matchSimulation";
 import { updatePlayerBadges } from "../utils/badgeSystem";
 import { buildMatchReport, totwData, playerSnap } from "../utils/mailReport";
+import { goalMinuteText } from "./matchEvents";
 import { applyFixtureFitness } from "../utils/matchFitness";
 
 const INJURY_TYPES = [
@@ -34,13 +36,8 @@ const INJURY_TYPES = [
   "Back spasm",
 ];
 
-const sortTable = (league) =>
-  [...league].sort(
-    (a, b) =>
-      b.points - a.points ||
-      b.goalsFor - b.goalsAgainst - (a.goalsFor - a.goalsAgainst) ||
-      b.goalsFor - a.goalsFor,
-  );
+// One shared order with every table on screen (points, GD, GF, name, id).
+const sortTable = (league) => sortStandings(league);
 
 const ordinal = (n) => {
   const s = ["th", "st", "nd", "rd"];
@@ -233,7 +230,7 @@ export function finalizeMatchday(state, result, helpers) {
   const outcome = myGoals > theirGoals ? "Victory" : myGoals === theirGoals ? "Draw" : "Defeat";
   const scorers = result.events
     .filter((e) => e.type === "goal" && e.teamId === state.playerTeam)
-    .map((e) => `${e.player} ${e.minute}${e.added ? `+${e.added}` : ""}'`)
+    .map((e) => `${e.player} ${goalMinuteText(e)}`)
     .join(", ");
   const so = finalMatch.shootout;
   const mySo = so && (isHome ? so.home : so.away);

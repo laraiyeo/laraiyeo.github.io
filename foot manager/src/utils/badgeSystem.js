@@ -435,8 +435,9 @@ export const getStatBoosts = (player) => {
     physical: 0,
   };
 
-  Object.entries(badges).forEach(([badgeId, level]) => {
+  Object.entries(badges).forEach(([badgeId, raw]) => {
     const badge = BADGE_DEFINITIONS[badgeId];
+    const level = normalizeBadgeLevel(raw);
     if (badge && level) {
       const levelInfo = BADGE_LEVELS[level.toUpperCase()];
       if (levelInfo) {
@@ -582,11 +583,11 @@ export const awardBadge = (player, badgeId, level) => {
     player.badges = {};
   }
 
-  const currentLevel = player.badges[badgeId];
-  const levelHierarchy = ["bronze", "silver", "gold", "diamond"];
+  const currentLevel = normalizeBadgeLevel(player.badges[badgeId]);
+  const levelHierarchy = BADGE_TIERS;
   const newLevelIndex = levelHierarchy.indexOf(level.toLowerCase());
   const currentLevelIndex = currentLevel
-    ? levelHierarchy.indexOf(currentLevel.toLowerCase())
+    ? levelHierarchy.indexOf(currentLevel)
     : -1;
 
   // Only award if it's a higher level
@@ -607,37 +608,77 @@ export const updatePlayerBadges = (player) => {
   // over every season's stats on each matchday)
   const careerStats = getPlayerCareerStats(player);
 
-  Object.keys(BADGE_DEFINITIONS).forEach((badgeId) => {
-    const progress = calculateBadgeProgress(player, badgeId, careerStats);
-
-    if (progress) {
-      // Check levels in order: diamond, gold, silver, bronze
-      const levels = ["diamond", "gold", "silver", "bronze"];
-
-      for (const level of levels) {
-        if (progress[level].completed) {
-          const awarded = awardBadge(player, badgeId, level);
-          if (awarded) {
-            newBadges.push({
-              badgeId,
-              level,
-              badge: BADGE_DEFINITIONS[badgeId],
-            });
-          }
-          break; // Stop at the highest level achieved
-        }
-      }
+  for (const badgeId of BADGE_IDS) {
+    // Highest level whose requirements are all met (same test as
+    // calculateBadgeProgress, without building the progress report: this
+    // runs for every player of every team that played, each matchday)
+    const level = highestCompletedLevel(BADGE_DEFINITIONS[badgeId], careerStats);
+    if (level && awardBadge(player, badgeId, level)) {
+      newBadges.push({ badgeId, level, badge: BADGE_DEFINITIONS[badgeId] });
     }
-  });
+  }
 
   return newBadges;
 };
 
+const BADGE_IDS = Object.keys(BADGE_DEFINITIONS);
+const LEVELS_DESC = ["diamond", "gold", "silver", "bronze"];
+function highestCompletedLevel(badge, stats) {
+  for (const level of LEVELS_DESC) {
+    const req = badge.requirements[level];
+    let met = true;
+    for (const stat in req) {
+      if ((stats[stat] || 0) < req[stat]) {
+        met = false;
+        break;
+      }
+    }
+    if (met) return level;
+  }
+  return null;
+}
+
 const LEVEL_POWER = { bronze: 1, silver: 2, gold: 3, diamond: 4 };
+
+/** Badge tiers, lowest first. */
+export const BADGE_TIERS = ["bronze", "silver", "gold", "diamond"];
+
+/**
+ * A stored badge level as "bronze" | "silver" | "gold" | "diamond" (or null).
+ * Accepts any case ("Silver"), a tier number (1–4) or { level } — created
+ * players and old saves are not all spelled the same.
+ */
+export function normalizeBadgeLevel(v) {
+  if (v == null || v === false) return null;
+  if (typeof v === "object") return normalizeBadgeLevel(v.level ?? v.id ?? null);
+  if (typeof v === "number") return BADGE_TIERS[Math.round(v) - 1] || null;
+  const s = String(v).trim().toLowerCase();
+  if (BADGE_TIERS.includes(s)) return s;
+  const n = Number(s);
+  return Number.isFinite(n) && n > 0 ? BADGE_TIERS[Math.round(n) - 1] || null : null;
+}
+
+/**
+ * The tier whose objectives the badge detail shows: the first one ABOVE the
+ * badge's stored level (a created player can start at silver with no stats
+ * behind it — the next goal is then gold, not bronze). Tiers above it whose
+ * requirements are already met are skipped (they are awarded at the next
+ * matchday). null when there is nothing left — the badge is at max level.
+ * @param currentLevel the stored level (any spelling normalizeBadgeLevel takes)
+ * @param progress calculateBadgeProgress(...) for the badge (may be null)
+ */
+export function nextBadgeTier(currentLevel, progress) {
+  const cur = normalizeBadgeLevel(currentLevel);
+  const from = cur ? BADGE_TIERS.indexOf(cur) + 1 : 0;
+  for (let i = from; i < BADGE_TIERS.length; i++) {
+    if (!progress?.[BADGE_TIERS[i]]?.completed) return BADGE_TIERS[i];
+  }
+  return null;
+}
 
 /** Sum of badge levels (bronze=1 … diamond=4). */
 export const getBadgePower = (player) =>
-  Object.values(player?.badges || {}).reduce((sum, lvl) => sum + (LEVEL_POWER[lvl] || 0), 0);
+  Object.values(player?.badges || {}).reduce((sum, lvl) => sum + (LEVEL_POWER[normalizeBadgeLevel(lvl)] || 0), 0);
 
 /** Quality bonus a player's badges give in matches (max +2.5). */
 export const getBadgeMatchBonus = (player) => Math.min(2.5, getBadgePower(player) * 0.18);

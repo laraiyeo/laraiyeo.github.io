@@ -8,6 +8,7 @@ import {
   Alert,
   Modal,
   Pressable,
+  FlatList,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import Svg, {
@@ -19,15 +20,17 @@ import Svg, {
   Stop,
   Text as SvgText,
 } from "react-native-svg";
+import { LinearGradient as HeroGradient } from "expo-linear-gradient";
 import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
 import { theme } from "../styles/theme";
-import { PlayerFace } from "../components/UI";
+import { PlayerFace, TeamBadge } from "../components/UI";
+import { LineChart } from "../components/Charts";
+import { Section, StatTile, Meter, Sparkline, Stars, PillTabs, ChipRow, MiniBars, insightStyles as IS } from "../components/InsightBits";
+import { SortControl, useSort } from "../components/SortControl";
 import { budgetForecast } from "../utils/clubForecasts";
 import { BUDGETS, budgetIndex } from "../utils/budgets";
 import {
-  generateYouthName as generateYouthNameUtil,
-  generateAcademyPlayers as generateAcademyPlayersUtil,
   academyCapacity,
   intakeContext,
   intakeOutlook,
@@ -35,18 +38,47 @@ import {
   INTAKE_MODES,
   ACADEMY_LEAVE_AGE,
 } from "../utils/academy";
-import { getFacilityLevel } from "../utils/clubSystems";
+import {
+  potentialStars,
+  prospectTier,
+  devProgress,
+  academyPotentialRange,
+  proPotentialRange,
+  academyWidths,
+  youthEyeStars,
+  progressSeries,
+  positionMix,
+  ageMix,
+  facilityInfo,
+  nextIntake,
+  academyGraduates,
+  graduateTag,
+  headOfYouth,
+  sortProspects,
+  PROSPECT_SORTS,
+} from "../utils/academyInsights";
 
 const RT_CHART_H = 160;
 const RT_PAD = { top: 28, bottom: 28, left: 28, right: 10 };
 const RT_OVR_MIN = 20;
 const RT_OVR_MAX = 90;
-const GRACE_DAYS = 57;
-
-const LAUNCH_DATE = new Date("2025-05-15T00:00:00").getTime();
-function isReportReady() {
-  return Date.now() - LAUNCH_DATE >= GRACE_DAYS * 24 * 60 * 60 * 1000;
-}
+const C = theme.colors;
+const TABS = [
+  { key: "prospects", label: "Prospects", icon: "people" },
+  { key: "academy", label: "Academy", icon: "school" },
+  { key: "graduates", label: "Graduates", icon: "ribbon" },
+];
+const FILTER_CHIPS = [
+  { key: "ALL", label: "All" },
+  { key: "READY", label: "17+" },
+  { key: "GK", label: "GK" },
+  { key: "DEF", label: "DEF" },
+  { key: "MID", label: "MID" },
+  { key: "FWD", label: "FWD" },
+  { key: "LOCKED", label: "Locked" },
+];
+const SORT_CHIPS = Object.entries(PROSPECT_SORTS).map(([key, v]) => ({ key, label: v.label, dir: v.dir }));
+const TIER_COLOR = { wonderkid: "#8FE9FF", top: C.accent, good: C.sky, squad: C.amber, long: C.textTertiary };
 
 function RatingTracker({ player }) {
   const [chartW, setChartW] = useState(300);
@@ -378,28 +410,94 @@ function RatingTracker({ player }) {
   );
 }
 
-function generateYouthName() {
-  return generateYouthNameUtil();
-}
+/** One academy prospect in the list: potential stars, growth line, progress to potential. */
+const ProspectCard = React.memo(function ProspectCard({ p, season, hoy, onPress }) {
+  const posColor = theme.getPositionColor(p.position);
+  // Potential as the Head of Youth reads it (a band; utils/academyInsights.js)
+  const potR = academyPotentialRange(p, hoy);
+  const dev = devProgress(p, season, potR.mid);
+  const tier = prospectTier(p, hoy);
+  const series = progressSeries(p, 14).map((x) => x.value);
+  const leaving = (p.age || 0) + 1 >= ACADEMY_LEAVE_AGE;
+  const ready = (p.age || 0) >= 17;
+  const ovrColor = theme.getOverallColor(p.overall);
+  return (
+    <TouchableOpacity style={[styles.playerCard, { borderLeftColor: posColor }]} onPress={() => onPress(p)} activeOpacity={0.7} testID={`prospect-${p.id}`}>
+      <View style={styles.cardHeader}>
+        <PlayerFace name={p.name} faceUrl={p.playerFaceUrl} playerId={p.id} size={40} color={posColor + "22"} />
+        <View style={{ flex: 1 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Text style={[styles.cardName, { flexShrink: 1 }]} numberOfLines={1}>{p.name}</Text>
+            {p.locked && <Ionicons name="lock-closed" size={11} color="#FFD700" />}
+          </View>
+          <Text style={styles.cardMeta}>
+            {p.position} • Age {p.age}
+            {dev.seasons != null ? ` • ${dev.seasons ? `${dev.seasons} season${dev.seasons === 1 ? "" : "s"} in` : "new this season"}` : ""}
+          </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 3 }}>
+            <Stars value={potentialStars(p, hoy)} size={10} />
+            <Text style={[styles.tierText, { color: TIER_COLOR[tier.key] }]}>{tier.label}</Text>
+          </View>
+        </View>
+        <Sparkline values={series} width={54} height={26} color={dev.gain > 0 ? C.accent : C.textTertiary} />
+        <View style={{ alignItems: "center", minWidth: 38 }}>
+          <View style={[styles.ovrCircle, { borderColor: ovrColor }]}>
+            <Text style={[styles.ovrText, { color: ovrColor }]}>{p.overall}</Text>
+          </View>
+          {dev.gain > 0 && <Text style={styles.gainText}>+{dev.gain}</Text>}
+        </View>
+      </View>
+      <View style={styles.progressRow}>
+        <Text style={styles.progressLabel}>{dev.start}</Text>
+        <Meter value={dev.filled} ghost={1} color={ovrColor} height={5} />
+        <Text style={styles.progressLabel}>{potR.label} pot</Text>
+      </View>
+      {(ready || leaving) && (
+        <View style={{ flexDirection: "row", gap: 6, marginTop: 6 }}>
+          {ready && (
+            <View style={[IS.pill, { backgroundColor: C.accentSoft }]}>
+              <Text style={[IS.pillText, { color: C.accent }]}>Ready to promote</Text>
+            </View>
+          )}
+          {leaving && (
+            <View style={[IS.pill, { backgroundColor: C.roseSoft }]}>
+              <Text style={[IS.pillText, { color: C.rose }]}>Leaves at the next intake</Text>
+            </View>
+          )}
+        </View>
+      )}
+    </TouchableOpacity>
+  );
+});
 
-export function generateAcademyPlayers(count = 10) {
-  return generateAcademyPlayersUtil(count);
-}
-
-export default function AcademyScreen({ navigation }) {
+export default function AcademyScreen({ navigation, route }) {
   const { state, dispatch } = useGame();
   const playerTeam = state.teams.find((t) => t.id === state.playerTeam);
   const academyPlayers = playerTeam?.academyPlayers || [];
   const [selectedPlayer, setSelectedPlayer] = useState(null);
-  const [intakeOpen, setIntakeOpen] = useState(false);
-  // Capacity and next summer's intake (utils/academy.js)
-  const capacity = academyCapacity(getFacilityLevel(state.facilities, "youthAcademy"));
+  const [tab, setTab] = useState(TABS.some((t) => t.key === route?.params?.tab) ? route.params.tab : "prospects");
+  const [filter, setFilter] = useState("ALL");
+  const { key: sortKey, dir: sortDir, onSort } = useSort("potential", PROSPECT_SORTS.potential.dir, SORT_CHIPS);
+  // Capacity and next summer's intake (utils/academy.js, utils/academyInsights.js)
+  const facility = useMemo(() => facilityInfo(state, academyPlayers.length), [state.facilities, academyPlayers.length]);
+  const capacity = facility.capacity;
   const outlook = useMemo(
     () => intakeOutlook(intakeContext(state, playerTeam)),
     [state.facilities, state.budgets, state.staff?.youthCoach?.rating, playerTeam?.reputation],
   );
+  const intake = useMemo(() => nextIntake(state), [state.matches, state.currentWeek, state.currentSeason]);
+  const hoy = useMemo(() => headOfYouth(state), [state.staff?.youthCoach]);
+  const mix = useMemo(() => positionMix(academyPlayers), [academyPlayers]);
+  const agesMix = useMemo(() => ageMix(academyPlayers), [academyPlayers]);
+  // Head of Youth stars (0 = none): how wide the potential bands are
+  const hoyStars = youthEyeStars(state);
+  const listed = useMemo(() => sortProspects(academyPlayers, { sort: sortKey, filter, dir: sortDir, hoy: hoyStars }), [academyPlayers, sortKey, filter, sortDir, hoyStars]);
+  const graduates = useMemo(() => (tab === "graduates" ? academyGraduates(state) : null), [tab, state.teams, state.playerTeam]);
   const mode = intakeMode(state);
   const unlocked = academyPlayers.filter((p) => !p.locked);
+  // Places open at the next intake: after the 18-year-olds leave (and, on auto-release, the unlocked)
+  const nextFree = Math.max(0, capacity - academyPlayers.filter((p) => (p.age || 0) + 1 < ACADEMY_LEAVE_AGE && (mode !== "release" || p.locked)).length);
+  const openProspect = React.useCallback((p) => setSelectedPlayer(p), []);
 
   const setMode = (m) => dispatch({ type: gameActions.SET_ACADEMY_SETTINGS, payload: { intakeMode: m } });
 
@@ -470,6 +568,9 @@ export default function AcademyScreen({ navigation }) {
           const seniorPlayer = {
             ...player,
             isAcademy: false,
+            locked: false,
+            // Marks him as one of ours for the Graduates tab, wherever he plays later
+            academyGraduate: graduateTag(playerTeam, state.currentSeason, state.currentWeek, player.overall),
             teamId: state.playerTeam,
             teamName: playerTeam.name || playerTeam.displayName,
             teamColor: playerTeam.teamColor || "",
@@ -518,224 +619,335 @@ export default function AcademyScreen({ navigation }) {
 
   const getStars = (n) => "★".repeat(n) + "☆".repeat(5 - n);
 
-  return (
-    <View style={styles.container}>
-      <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.backBtn}
-          onPress={() => navigation.goBack()}
-        >
-          <Ionicons
-            name="chevron-back"
-            size={24}
-            color={theme.colors.textPrimary}
-          />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Youth Academy</Text>
-        <View style={{ width: 40 }} />
+  // ── Prospects tab ──
+  const leavingNames = agesMix.leaving.map((p) => p.name);
+  const prospectsHeader = (
+    <View style={{ gap: 10, marginBottom: 4 }}>
+      <View style={IS.grid}>
+        <StatTile value={`${academyPlayers.length}/${capacity}`} label="Players" />
+        <StatTile value={agesMix.eligible.length} label="Ready (17+)" color={agesMix.eligible.length ? C.accent : undefined} />
+        <StatTile value={academyPlayers.length - unlocked.length} label="Locked" color={academyPlayers.length - unlocked.length ? C.gold : undefined} />
+        <StatTile
+          value={academyPlayers.filter((p) => potentialStars(p, hoyStars) >= 3.5).length}
+          label="Top prospects"
+          sub="3½★+"
+          color={C.violet}
+        />
       </View>
+      {agesMix.leaving.length > 0 && (
+        <View style={styles.warnCard} testID="academy-leaving">
+          <Ionicons name="alert-circle" size={16} color={C.rose} />
+          <Text style={[IS.body, { flex: 1 }]}>
+            <Text style={IS.strong}>Promote or lose them: </Text>
+            {leavingNames.slice(0, 4).join(", ")}
+            {leavingNames.length > 4 ? ` and ${leavingNames.length - 4} more` : ""} turn {ACADEMY_LEAVE_AGE} before the next intake and will leave the academy.
+          </Text>
+        </View>
+      )}
+      <ChipRow items={FILTER_CHIPS} active={filter} onChange={setFilter} color={C.violet} label="SHOW" />
+      <SortControl options={SORT_CHIPS} sortKey={sortKey} dir={sortDir} onSort={onSort} color={C.sky} label="SORT" testID="academy-sort" />
+    </View>
+  );
 
-      <View style={styles.statsBar}>
-        <View style={styles.statItem}>
-          <Text style={styles.statValue}>{academyPlayers.length}/{capacity}</Text>
-          <Text style={styles.statLabel}>Players</Text>
-        </View>
-        <View style={styles.statItem}>
-          <Text style={styles.statValue}>
-            {academyPlayers.filter((p) => p.age >= 17).length}
-          </Text>
-          <Text style={styles.statLabel}>Eligible</Text>
-        </View>
-        <View style={styles.statItem}>
-          <Text style={styles.statValue}>
-            {academyPlayers.filter((p) => p.locked).length}
-          </Text>
-          <Text style={styles.statLabel}>Locked</Text>
-        </View>
-      </View>
-
-      <View style={styles.youthCard} testID="academy-youth-card">
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Ionicons name="school" size={16} color={theme.colors.violet} />
-          <Text style={styles.youthTitle}>
-            {state.staff?.youthCoach ? `Head of Youth: ${state.staff.youthCoach.name}` : "No Head of Youth"}
-          </Text>
-          <Text style={styles.youthBudget}>Budget: {BUDGETS.youth.presets[budgetIndex(state, "youth")].label}</Text>
-        </View>
-        <Text style={styles.youthText}>{budgetForecast(state, "youth")}</Text>
-        {academyPlayers.length > 0 && (() => {
-          const watch = [...academyPlayers].sort((a, b) => (b.academyPotential || 0) - (a.academyPotential || 0))[0];
-          return (
-            <Text style={styles.youthText}>
-              The one to watch: <Text style={{ color: theme.colors.textPrimary, fontWeight: "800" }}>{watch.name}</Text> ({watch.age}, {watch.position}) — could be {watch.academyPotential}+ by the time he's ready.
+  // ── Academy tab ──
+  const renderAcademy = () => (
+    <>
+      <HeroGradient colors={theme.gradients.hero} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero} testID="academy-facility-card">
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <View style={styles.heroIcon}>
+            <Ionicons name="school" size={22} color={C.violet} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.heroKicker}>YOUTH ACADEMY · LEVEL {facility.level}</Text>
+            <Text style={styles.heroTitle}>
+              {facility.count} of {facility.capacity} places filled
             </Text>
-          );
-        })()}
-        <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
+            <Text style={styles.heroSub}>
+              {nextFree ? `${nextFree} place${nextFree === 1 ? "" : "s"} free at the next intake` : "Full: new kids will be turned away"}
+              {facility.maxLevel ? " · top level" : ` · Lv ${facility.level + 1} holds ${academyCapacity(facility.level + 1)}`}
+            </Text>
+          </View>
+        </View>
+        <Meter value={facility.fill} color={facility.fill >= 1 ? C.rose : C.violet} height={7} style={{ flex: 0, marginTop: 12 }} />
+        {!facility.maxLevel && (
+          <TouchableOpacity style={styles.inlineBtn} onPress={() => navigation.navigate("Facilities")}>
+            <Ionicons name="construct" size={13} color={C.violet} />
+            <Text style={styles.inlineBtnText}>Upgrade the academy</Text>
+          </TouchableOpacity>
+        )}
+      </HeroGradient>
+
+      <Section icon="person" iconColor={C.violet} title="Head of Youth" right={`Budget: ${BUDGETS.youth.presets[budgetIndex(state, "youth")].label}`} testID="academy-youth-card">
+        {hoy ? (
+          <>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <View style={styles.staffAvatar}>
+                <Text style={styles.staffInitials}>{hoy.name.split(" ").map((x) => x[0]).join("").slice(0, 2)}</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.youthTitle}>{hoy.name}</Text>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2 }}>
+                  <Stars value={hoy.stars} size={11} />
+                  <Text style={IS.dim}>
+                    {hoy.age ? `${hoy.age}y · ` : ""}
+                    {hoy.contract != null ? `${hoy.contract} season${hoy.contract === 1 ? "" : "s"} left` : ""}
+                  </Text>
+                </View>
+              </View>
+            </View>
+            {(hoy.development != null || hoy.trials != null) && (
+              <View style={{ gap: 6, marginTop: 10 }}>
+                {[
+                  ["Development", hoy.development, "How fast the kids improve"],
+                  ["Trials", hoy.trials, "Picks the right ones at trial days"],
+                ]
+                  .filter(([, v]) => v != null)
+                  .map(([label, v, note]) => (
+                    <View key={label} style={styles.factorRow}>
+                      <Text style={styles.factorLabel}>{label}</Text>
+                      <Meter value={v / 5} color={C.violet} height={5} />
+                      <Text style={[styles.factorNote, { width: 40 }]}>{v}★</Text>
+                    </View>
+                  ))}
+              </View>
+            )}
+          </>
+        ) : (
+          <Text style={IS.body}>No Head of Youth. Intakes are smaller and the kids develop more slowly without one.</Text>
+        )}
+        <Text style={[styles.youthText, { marginTop: 8 }]}>{budgetForecast(state, "youth")}</Text>
+        {academyPlayers.length > 0 &&
+          (() => {
+            const watch = sortProspects(academyPlayers, { sort: "potential", hoy: hoyStars })[0];
+            return (
+              <Text style={styles.youthText}>
+                The one to watch: <Text style={{ color: C.textPrimary, fontWeight: "800" }}>{watch.name}</Text> ({watch.age}, {watch.position}) — could be{" "}
+                {academyPotentialRange(watch, hoyStars).label} by the time he's ready.
+              </Text>
+            );
+          })()}
+        <View style={{ flexDirection: "row", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
           <TouchableOpacity style={styles.youthBtn} onPress={() => navigation.navigate("Clubhouse", { tab: "Events" })} testID="academy-trial-day">
-            <Ionicons name="calendar" size={13} color={theme.colors.violet} />
+            <Ionicons name="calendar" size={13} color={C.violet} />
             <Text style={styles.youthBtnText}>Book a trial day</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.youthBtn} onPress={() => navigation.navigate("Office", { tab: state.staff?.youthCoach ? "Budgets" : "Hiring", role: "youthCoach" })}>
-            <Ionicons name={state.staff?.youthCoach ? "wallet" : "person-add"} size={13} color={theme.colors.violet} />
+          <TouchableOpacity
+            style={styles.youthBtn}
+            onPress={() => navigation.navigate("Office", { tab: state.staff?.youthCoach ? "Budgets" : "Hiring", role: "youthCoach" })}
+          >
+            <Ionicons name={state.staff?.youthCoach ? "wallet" : "person-add"} size={13} color={C.violet} />
             <Text style={styles.youthBtnText}>{state.staff?.youthCoach ? "Youth budget" : "Hire a Head of Youth"}</Text>
           </TouchableOpacity>
         </View>
-      </View>
+      </Section>
 
-      <View style={styles.intakeCard} testID="academy-intake-card">
-        <TouchableOpacity style={styles.intakeHead} onPress={() => setIntakeOpen((o) => !o)} activeOpacity={0.7} testID="academy-intake-toggle">
-          <Ionicons name="people" size={15} color={theme.colors.amber} />
-          <Text style={styles.intakeTitle}>
-            Next intake{" "}
-            <Text style={{ color: theme.colors.amber }}>
-              {outlook.min === outlook.max ? outlook.min : `${outlook.min}–${outlook.max}`}
-            </Text>
-            <Text style={styles.intakeDim}> of max {outlook.ceiling}</Text>
-          </Text>
-          <View style={[styles.modePill, mode === "release" && { backgroundColor: theme.alpha(theme.colors.rose || "#FF5C7A", 0.15) }]}>
-            <Text style={[styles.modePillText, mode === "release" && { color: theme.colors.rose || "#FF5C7A" }]}>{INTAKE_MODES[mode].label}</Text>
+      <Section icon="people" iconColor={C.amber} title="Next intake" right={`Season ${intake.nextSeason}`} testID="academy-intake-card">
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+          <View style={styles.countdown}>
+            <Text style={styles.countdownNum}>{intake.weeksLeft}</Text>
+            <Text style={styles.countdownLabel}>week{intake.weeksLeft === 1 ? "" : "s"}</Text>
           </View>
-          <Ionicons name={intakeOpen ? "chevron-up" : "chevron-down"} size={15} color={theme.colors.textTertiary} />
-        </TouchableOpacity>
-        {intakeOpen && (
-          <View style={{ gap: 8, marginTop: 8 }}>
-            <Text style={styles.youthText}>
-              New kids arrive every summer. How many depends on your academy level (up to {outlook.ceiling} at this level, 30 at Lv 10), the club's pull, the youth budget and the Head of Youth — with some luck either way. The academy holds {capacity}; anyone over that is turned away. Players leave at {ACADEMY_LEAVE_AGE}, so promote them at 17–18.
+          <View style={{ flex: 1 }}>
+            <Text style={styles.intakeTitle}>
+              Expect <Text style={{ color: C.amber }}>{outlook.min === outlook.max ? outlook.min : `${outlook.min}–${outlook.max}`}</Text>
+              <Text style={styles.intakeDim}> new kids (max {outlook.ceiling})</Text>
             </Text>
-            {outlook.factors.map((f) => (
-              <View key={f.key} style={styles.factorRow}>
-                <Text style={styles.factorLabel}>{f.label}</Text>
-                <View style={styles.factorTrack}>
-                  <View style={[styles.factorFill, { width: `${Math.round(Math.max(0.04, f.value) * 100)}%` }]} />
-                </View>
-                <Text style={styles.factorNote}>{f.note}</Text>
-              </View>
-            ))}
-            <Text style={[styles.factorLabel, { marginTop: 4 }]}>When the new intake arrives</Text>
-            <View style={{ flexDirection: "row", gap: 8 }}>
-              {Object.entries(INTAKE_MODES).map(([id, m]) => {
-                const on = mode === id;
-                return (
-                  <TouchableOpacity key={id} testID={`intake-mode-${id}`} style={[styles.modeBtn, on && styles.modeBtnOn]} onPress={() => setMode(id)}>
-                    <Ionicons name={m.icon} size={14} color={on ? theme.colors.amber : theme.colors.textSecondary} />
-                    <Text style={[styles.modeBtnText, on && { color: theme.colors.amber }]}>{m.label}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-            <Text style={styles.youthText}>{INTAKE_MODES[mode].desc}</Text>
-            {mode === "release" && (
-              <Text style={styles.youthText}>
-                Next summer: {unlocked.length} unlocked player{unlocked.length === 1 ? "" : "s"} will be released, {academyPlayers.length - unlocked.length} locked will stay.
-              </Text>
-            )}
-            {unlocked.length > 0 && (
-              <TouchableOpacity style={styles.releaseAllBtn} onPress={handleReleaseUnlocked} testID="academy-release-unlocked">
-                <Ionicons name="exit-outline" size={13} color="#FF3B30" />
-                <Text style={styles.releaseAllText}>Release all unlocked now ({unlocked.length})</Text>
-              </TouchableOpacity>
-            )}
+            <Text style={IS.dim}>
+              Arrives in the summer, after week {intake.seasonLength}. You're in week {Math.min(intake.week, intake.seasonLength)}.
+            </Text>
+            <Meter value={intake.progress} color={C.amber} height={5} style={{ flex: 0, marginTop: 6 }} />
           </View>
-        )}
-      </View>
-
-      {academyPlayers.length === 0 ? (
-        <View style={styles.emptyState}>
-          <Ionicons
-            name="school-outline"
-            size={48}
-            color={theme.colors.textTertiary}
-          />
-          <Text style={styles.emptyText}>No academy players yet</Text>
-          <Text style={styles.emptySubtext}>
-            New youth players will join at the start of each season.
-          </Text>
         </View>
-      ) : (
-        <ScrollView
+        <View style={{ gap: 7, marginTop: 12 }}>
+          {outlook.factors.map((f) => (
+            <View key={f.key} style={styles.factorRow}>
+              <Text style={styles.factorLabel}>{f.label}</Text>
+              <Meter value={Math.max(0.04, f.value)} color={C.amber} height={5} />
+              <Text style={styles.factorNote}>{f.note}</Text>
+            </View>
+          ))}
+        </View>
+        <Text style={[styles.youthText, { marginTop: 8 }]}>
+          How many arrive depends on your academy level (up to {outlook.ceiling} at this level, 30 at Lv 10), the club's pull, the youth budget and the
+          Head of Youth, with some luck either way. The academy holds {capacity}; anyone over that is turned away. Players leave at {ACADEMY_LEAVE_AGE}, so
+          promote them at 17–18.
+        </Text>
+      </Section>
+
+      <Section icon="settings" iconColor={C.amber} title="When the new intake arrives">
+        <View style={{ gap: 8 }}>
+          {Object.entries(INTAKE_MODES).map(([id, m]) => {
+            const on = mode === id;
+            return (
+              <TouchableOpacity key={id} testID={`intake-mode-${id}`} style={[styles.modeCard, on && styles.modeCardOn]} onPress={() => setMode(id)} activeOpacity={0.8}>
+                <Ionicons name={on ? "radio-button-on" : "radio-button-off"} size={18} color={on ? C.amber : C.textTertiary} />
+                <View style={{ flex: 1 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <Ionicons name={m.icon} size={14} color={on ? C.amber : C.textSecondary} />
+                    <Text style={[styles.modeBtnText, on && { color: C.amber }]}>{m.label}</Text>
+                  </View>
+                  <Text style={[styles.youthText, { marginTop: 3 }]}>{m.desc}</Text>
+                </View>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+        <Text style={[IS.body, { marginTop: 10 }]}>
+          {mode === "release"
+            ? `Next summer: ${unlocked.length} unlocked player${unlocked.length === 1 ? "" : "s"} will be released, ${academyPlayers.length - unlocked.length} locked will stay.`
+            : `Next summer: everyone stays${agesMix.leaving.length ? ` except the ${agesMix.leaving.length} who turn ${ACADEMY_LEAVE_AGE}` : ""}; new kids fill up to ${nextFree} free place${nextFree === 1 ? "" : "s"}.`}
+        </Text>
+        {unlocked.length > 0 && (
+          <TouchableOpacity style={styles.releaseAllBtn} onPress={handleReleaseUnlocked} testID="academy-release-unlocked">
+            <Ionicons name="exit-outline" size={13} color="#FF3B30" />
+            <Text style={styles.releaseAllText}>Release all unlocked now ({unlocked.length})</Text>
+          </TouchableOpacity>
+        )}
+      </Section>
+
+      {academyPlayers.length > 0 && (
+        <Section icon="grid" iconColor={C.sky} title="Shape of the academy">
+          <Text style={IS.subHead}>By position</Text>
+          <MiniBars
+            bars={mix.map((m) => ({
+              key: m.pos,
+              label: m.pos,
+              value: m.count,
+              note: `ideal ~${Math.round(m.ideal)}`,
+              color: m.short ? C.rose : theme.getPositionColor(m.pos),
+            }))}
+            height={54}
+          />
+          {mix.some((m) => m.short) && (
+            <Text style={[IS.dim, { marginTop: 4 }]}>
+              Light on {mix.filter((m) => m.short).map((m) => m.pos).join(", ")}. A trial day can bring in a specific kid.
+            </Text>
+          )}
+          <Text style={IS.subHead}>By age</Text>
+          <MiniBars
+            bars={agesMix.ages.map((a) => ({
+              key: String(a.age),
+              label: a.age === 13 ? "≤13" : String(a.age),
+              value: a.count,
+              color: a.age + 1 >= ACADEMY_LEAVE_AGE ? C.rose : a.age >= 17 ? C.accent : C.violet,
+            }))}
+            max={agesMix.max}
+            height={54}
+          />
+          <Text style={[IS.dim, { marginTop: 4 }]}>Green: old enough to promote. Red: leaves at the next intake.</Text>
+        </Section>
+      )}
+    </>
+  );
+
+  // ── Graduates tab ──
+  const renderGraduates = () => {
+    const list = graduates || [];
+    const atClub = list.filter((g) => g.atClub);
+    const apps = list.reduce((s, g) => s + g.apps, 0);
+    return (
+      <>
+        <Section icon="ribbon" iconColor={C.gold} title="Academy graduates" right={`${list.length} promoted`}>
+          <View style={IS.grid}>
+            <StatTile value={list.length} label="Graduates" />
+            <StatTile value={atClub.length} label="In your squad" color={atClub.length ? C.accent : undefined} />
+            <StatTile value={list.length - atClub.length} label="Elsewhere" />
+            <StatTile value={apps} label="Senior apps" />
+          </View>
+          {!list.length && (
+            <Text style={[IS.body, { marginTop: 8 }]}>
+              Nobody has come through yet. Promote a prospect once he's 17 and he'll be tracked here, wherever his career takes him.
+            </Text>
+          )}
+        </Section>
+        {list.map((g) => {
+          const p = g.player;
+          const posColor = theme.getPositionColor(p.position);
+          const grew = g.promotedOvr != null ? p.overall - g.promotedOvr : null;
+          return (
+            <TouchableOpacity
+              key={p.id}
+              style={[styles.playerCard, { borderLeftColor: posColor, marginTop: 0 }]}
+              onPress={() => navigation.navigate("PlayerDetail", { player: p, team: g.team })}
+              activeOpacity={0.7}
+            >
+              <View style={styles.cardHeader}>
+                <PlayerFace name={p.name} faceUrl={p.playerFaceUrl} playerId={p.id} size={40} color={posColor + "22"} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.cardName} numberOfLines={1}>{p.name}</Text>
+                  <Text style={styles.cardMeta} numberOfLines={1}>
+                    {p.position} • Age {p.age}
+                    {g.promotedSeason != null ? ` • promoted S${g.promotedSeason}` : ""}
+                    {g.promotedOvr != null ? ` at ${g.promotedOvr}` : ""}
+                  </Text>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 }}>
+                    <TeamBadge teamName={g.team.name} teamColor={g.team.teamColor} logoUrl={g.team.teamLogoUrl} size={16} />
+                    <Text style={[styles.cardMeta, { marginTop: 0, color: g.atClub ? C.accent : C.textSecondary }]} numberOfLines={1}>
+                      {g.atClub ? "In your squad" : p.loanedOut ? "Out on loan" : g.team.name}
+                    </Text>
+                    <Text style={[styles.cardMeta, { marginTop: 0 }]}>
+                      • {g.apps} app{g.apps === 1 ? "" : "s"}
+                      {g.goals ? ` • ${g.goals} goal${g.goals === 1 ? "" : "s"}` : ""}
+                    </Text>
+                  </View>
+                </View>
+                <View style={{ alignItems: "center", minWidth: 38 }}>
+                  <View style={[styles.ovrCircle, { borderColor: theme.getOverallColor(p.overall) }]}>
+                    <Text style={[styles.ovrText, { color: theme.getOverallColor(p.overall) }]}>{p.overall}</Text>
+                  </View>
+                  {grew ? <Text style={[styles.gainText, grew < 0 && { color: C.rose }]}>{grew > 0 ? `+${grew}` : grew}</Text> : null}
+                </View>
+              </View>
+            </TouchableOpacity>
+          );
+        })}
+      </>
+    );
+  };
+
+  return (
+    <View style={styles.container}>
+      <View style={styles.stickyTop}>
+        <View style={styles.header}>
+          <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
+            <Ionicons name="chevron-back" size={24} color={C.textPrimary} />
+          </TouchableOpacity>
+          <View style={{ alignItems: "center" }}>
+            <Text style={styles.headerTitle}>Youth Academy</Text>
+            <Text style={styles.headerSub}>
+              Lv {facility.level} · {academyPlayers.length}/{capacity} players · intake in {intake.weeksLeft} week{intake.weeksLeft === 1 ? "" : "s"}
+            </Text>
+          </View>
+          <View style={{ width: 40 }} />
+        </View>
+        <PillTabs tabs={TABS} active={tab} onChange={setTab} style={{ paddingTop: 0 }} />
+      </View>
+
+      {tab === "prospects" ? (
+        <FlatList
+          data={listed}
+          keyExtractor={(p) => String(p.id)}
+          renderItem={({ item }) => <ProspectCard p={item} season={state.currentSeason} hoy={hoyStars} onPress={openProspect} />}
+          ListHeaderComponent={prospectsHeader}
+          ListEmptyComponent={
+            <View style={styles.emptyState}>
+              <Ionicons name="school-outline" size={44} color={C.textTertiary} />
+              <Text style={styles.emptyText}>{academyPlayers.length ? "No one matches this filter" : "No academy players yet"}</Text>
+              <Text style={styles.emptySubtext}>
+                {academyPlayers.length
+                  ? "Try another filter."
+                  : `New youth players join every summer: the next intake is in ${intake.weeksLeft} week${intake.weeksLeft === 1 ? "" : "s"}.`}
+              </Text>
+            </View>
+          }
           contentContainerStyle={styles.playerList}
           showsVerticalScrollIndicator={false}
-        >
-          {[...academyPlayers]
-            .sort((a, b) => b.overall - a.overall)
-            .map((p) => {
-              const posColor = theme.getPositionColor(p.position);
-              return (
-                <TouchableOpacity
-                  key={p.id}
-                  style={[styles.playerCard, { borderLeftColor: posColor }]}
-                  onPress={() => setSelectedPlayer(p)}
-                  activeOpacity={0.7}
-                >
-                  <View style={styles.cardHeader}>
-                    <PlayerFace
-                      name={p.name}
-                      faceUrl={p.playerFaceUrl}
-                      playerId={p.id}
-                      size={40}
-                      color={posColor + "22"}
-                    />
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.cardName} numberOfLines={1}>
-                        {p.name}
-                      </Text>
-                      <Text style={styles.cardMeta}>
-                        {p.position} • Age {p.age} • {p.overall} OVR
-                      </Text>
-                    </View>
-                    <View style={{ alignItems: "center" }}>
-                      <View
-                        style={[
-                          styles.ovrCircle,
-                          { borderColor: theme.getRatingColor(p.overall / 10) },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.ovrText,
-                            { color: theme.getRatingColor(p.overall / 10) },
-                          ]}
-                        >
-                          {p.overall}
-                        </Text>
-                      </View>
-                      {p.overall - (p.academyStartStats?.overall ?? p.overall) >
-                        0 && (
-                        <Text
-                          style={{
-                            fontSize: 9,
-                            fontWeight: "800",
-                            color: "#34C759",
-                            marginTop: 2,
-                          }}
-                        >
-                          +
-                          {p.overall -
-                            (p.academyStartStats?.overall ?? p.overall)}
-                        </Text>
-                      )}
-                    </View>
-                  </View>
-                  <View style={styles.cardStats}>
-                    <Text style={styles.starLabel}>
-                      Talent {getStars(p.talent)}
-                    </Text>
-                    <Text style={styles.starLabel}>
-                      Work {getStars(p.workEthic)}
-                    </Text>
-                    <Text style={styles.starLabel}>
-                      Skills {getStars(p.skills)}
-                    </Text>
-                  </View>
-                  {p.locked && (
-                    <View style={styles.lockBadge}>
-                      <Ionicons name="lock-closed" size={12} color="#FFD700" />
-                    </View>
-                  )}
-                </TouchableOpacity>
-              );
-            })}
+          initialNumToRender={10}
+          windowSize={7}
+        />
+      ) : (
+        <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+          {tab === "academy" ? renderAcademy() : renderGraduates()}
         </ScrollView>
       )}
 
@@ -756,8 +968,14 @@ export default function AcademyScreen({ navigation }) {
           >
             {selectedPlayer &&
               (() => {
-                const p = selectedPlayer;
+                // Live copy, so a lock toggle or a week's growth shows straight away
+                const p = academyPlayers.find((x) => x.id === selectedPlayer.id) || selectedPlayer;
                 const posColor = theme.getPositionColor(p.position);
+                const potR = academyPotentialRange(p, hoyStars);
+                const proR = proPotentialRange(p, hoyStars);
+                const dev = devProgress(p, state.currentSeason, potR.mid);
+                const tier = prospectTier(p, hoyStars);
+                const career = (p.ovrHistory || []).length ? progressSeries(p, 16) : [];
                 const canPromote =
                   p.age >= 17 && playerTeam.players.length < 30;
                 return (
@@ -896,15 +1114,16 @@ export default function AcademyScreen({ navigation }) {
                               styles.devValue,
                               {
                                 color: theme.getRatingColor(
-                                  p.academyPotential / 10,
+                                  potR.mid / 10,
                                 ),
                               },
+                              !potR.exact && { fontSize: 15 },
                             ]}
                           >
-                            {p.academyPotential}
+                            {potR.label}
                           </Text>
                         </View>
-                        {p.proPotential && (
+                        {proR && (
                           <View style={styles.devItem}>
                             <Text style={styles.devLabel}>Pro Potential</Text>
                             <Text
@@ -912,12 +1131,13 @@ export default function AcademyScreen({ navigation }) {
                                 styles.devValue,
                                 {
                                   color: theme.getRatingColor(
-                                    p.proPotential / 10,
+                                    proR.mid / 10,
                                   ),
                                 },
+                                !proR.exact && { fontSize: 15 },
                               ]}
                             >
-                              {p.proPotential}
+                              {proR.label}
                             </Text>
                           </View>
                         )}
@@ -941,10 +1161,52 @@ export default function AcademyScreen({ navigation }) {
                         </View>
                       </View>
 
+                      <View style={styles.devSummary}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                          <Stars value={potentialStars(p, hoyStars)} size={13} />
+                          <Text style={[styles.tierText, { color: TIER_COLOR[tier.key], fontSize: 12 }]}>{tier.label}</Text>
+                        </View>
+                        <View style={styles.progressRow}>
+                          <Text style={styles.progressLabel}>{dev.start}</Text>
+                          <Meter value={dev.filled} ghost={1} color={theme.getOverallColor(dev.now)} height={6} />
+                          <Text style={styles.progressLabel}>{potR.label}</Text>
+                        </View>
+                        <Text style={styles.youthText}>
+                          {dev.gain > 0 ? `+${dev.gain} OVR since joining` : "No growth yet since joining"}
+                          {dev.seasons ? ` (${dev.seasons} season${dev.seasons === 1 ? "" : "s"} ago)` : ""} · {Math.round(dev.filled * 100)}% of the way to his
+                          likely academy potential
+                          {dev.remaining > 0 ? `, about ${Math.round(dev.remaining)} to go` : ""}
+                          {dev.recent > 0 ? ` · +${dev.recent} in recent weeks` : ""}.
+                          {(p.age || 0) + 1 >= ACADEMY_LEAVE_AGE ? ` He turns ${ACADEMY_LEAVE_AGE} before the next intake: promote him or he leaves.` : ""}
+                        </Text>
+                        <Text style={[IS.dim, { marginTop: 6 }]} testID="academy-potential-note">
+                          {hoyStars
+                            ? `Your Head of Youth (${hoyStars}★) reads potential to within ${academyWidths(hoyStars).potential} points and pro potential to within ${academyWidths(hoyStars).pro}. A better one narrows the bands.`
+                            : `No Head of Youth: potential is a rough guess (${academyWidths(0).potential}-point bands, pro potential ${academyWidths(0).pro}). Hire one to narrow them.`}
+                        </Text>
+                      </View>
+
+                      {career.length > 1 && (
+                        <>
+                          <Text style={styles.sectionTitle}>Academy career</Text>
+                          <View style={styles.careerChart}>
+                            <LineChart
+                              points={career}
+                              height={130}
+                              min={Math.min(95, Math.max(...career.map((x) => x.value)) + 5)}
+                              max={Math.max(20, Math.min(...career.map((x) => x.value)) - 5)}
+                              ticks={[30, 40, 50, 60, 70, 80, 90]}
+                              color={C.violet}
+                              valueFormat={(v) => `${Math.round(v)}`}
+                            />
+                          </View>
+                        </>
+                      )}
+
                       {/* Growth chart — interactive progression tracker */}
                       {(p.seasonProgress || []).length > 0 && (
                         <>
-                          <Text style={styles.sectionTitle}>Growth</Text>
+                          <Text style={styles.sectionTitle}>This season</Text>
                           <RatingTracker player={p} />
                         </>
                       )}
@@ -1032,17 +1294,31 @@ export default function AcademyScreen({ navigation }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.colors.primary },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingTop: 60,
-    paddingBottom: 12,
-    paddingHorizontal: 16,
-    backgroundColor: theme.colors.secondary,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: theme.colors.cardBorder,
-  },
+  stickyTop: { backgroundColor: C.secondary, paddingBottom: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.cardBorder },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: 60, paddingBottom: 8, paddingHorizontal: 16 },
+  headerSub: { fontSize: 10.5, color: C.textTertiary, marginTop: 1 },
+  body: { paddingHorizontal: 14, paddingTop: 12, paddingBottom: 40, gap: 10, width: "100%", maxWidth: 820, alignSelf: "center" },
+  hero: { borderRadius: 16, padding: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.alpha(C.violet, 0.35) },
+  heroIcon: { width: 42, height: 42, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: C.violetSoft },
+  heroKicker: { fontSize: 10, fontWeight: "800", letterSpacing: 1.1, color: C.textTertiary },
+  heroTitle: { fontSize: 17, fontWeight: "900", color: C.textPrimary, marginTop: 1 },
+  heroSub: { fontSize: 11, color: C.textSecondary, marginTop: 2 },
+  inlineBtn: { flexDirection: "row", alignItems: "center", gap: 5, alignSelf: "flex-start", marginTop: 10, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, backgroundColor: C.violetSoft },
+  inlineBtnText: { fontSize: 11, fontWeight: "800", color: C.violet },
+  staffAvatar: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: C.violetSoft },
+  staffInitials: { fontSize: 14, fontWeight: "900", color: C.violet },
+  countdown: { width: 62, height: 62, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: C.amberSoft },
+  countdownNum: { fontSize: 24, fontWeight: "900", color: C.amber },
+  countdownLabel: { fontSize: 9.5, fontWeight: "800", color: C.amber, marginTop: -2 },
+  modeCard: { flexDirection: "row", alignItems: "flex-start", gap: 10, padding: 10, borderRadius: 12, backgroundColor: C.surfaceSecondary, borderWidth: 1, borderColor: "transparent" },
+  modeCardOn: { borderColor: C.amber, backgroundColor: theme.alpha(C.amber, 0.1) },
+  warnCard: { flexDirection: "row", alignItems: "flex-start", gap: 8, padding: 10, borderRadius: 12, backgroundColor: C.roseSoft, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.alpha(C.rose, 0.4) },
+  tierText: { fontSize: 10, fontWeight: "800" },
+  gainText: { fontSize: 9, fontWeight: "800", color: "#34C759", marginTop: 2 },
+  progressRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 },
+  progressLabel: { fontSize: 9.5, fontWeight: "800", color: C.textTertiary, minWidth: 18, textAlign: "center" },
+  devSummary: { marginTop: 12, padding: 10, borderRadius: 12, backgroundColor: C.surface, gap: 2 },
+  careerChart: { borderRadius: 12, backgroundColor: C.surface, paddingTop: 4, overflow: "hidden" },
   backBtn: {
     width: 40,
     height: 40,

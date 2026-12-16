@@ -12,6 +12,7 @@
  */
 import { ALL_TIERS, TIER_BY_KEY, SWAP, countryTiers, fictionalLeagueName, fictionalLeagueShort } from "../data/worldLeagues";
 import { poolFor } from "../data/namePools";
+import { compareStandings } from "./standings";
 import { uniqueTeamName, fakeShortName, hashStr } from "./fictional";
 import { seeded, simulateScore, simulatePens, doubleRoundRobin } from "./sim";
 import { buildEurope, advanceEurope, buildNationsCups, advanceNationsCups, euroDestinations } from "./competitions";
@@ -244,8 +245,8 @@ export function simulateLeagueTo(league, teams, targetRound, season) {
 }
 
 // ── Tables ───────────────────────────────────────────────────────────────────
-const sortRows = (rows) =>
-  rows.sort((a, b) => b.pts - a.pts || b.gf - b.ga - (a.gf - a.ga) || b.gf - a.gf || String(a.name).localeCompare(String(b.name)));
+// The one table order (utils/standings.js), shared with the Home tab's mini table
+const sortRows = (rows) => rows.sort(compareStandings);
 
 /** The user's league table (from the real league) in world-row form. */
 export function userLeagueRows(state) {
@@ -366,8 +367,9 @@ export function buildWorld({ dbTeams, userTeams, userTier, realNames, season = 1
           away: x.teamAwayColor || "#FFFFFF",
           logo: x.teamLogoUrl || "",
           rating: squadRating(x),
-          dbId: /^\d+$/.test(String(x.id)) ? Number(x.id) : null,
-          generated: !/^\d+$/.test(String(x.id)),
+          // A custom club sits on the id of the club it replaced: never reload that club's database squad for it
+          dbId: !x.isCustom && /^\d+$/.test(String(x.id)) ? Number(x.id) : null,
+          generated: !!x.isCustom || !/^\d+$/.test(String(x.id)),
           nationality: t.nationality,
         };
       });

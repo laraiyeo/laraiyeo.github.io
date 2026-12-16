@@ -13,23 +13,17 @@ import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
 import LineChart from "../components/Charts";
-import { weeklyFlow } from "../utils/finance";
+import { weeklyFlow, USUAL_WEEK_SPAN } from "../utils/finance";
+import { shadeRamp, layoutSegments, flowScales } from "../utils/flowBar";
 
 const IN_GREEN = "#22C55E";
 const OUT_RED = "#F0526B";
-// Income segments, biggest first; `ink` is the label colour that reads on it
-const IN_SHADES = [
-  { bg: "#22C55E", ink: "#04210F" },
-  { bg: "#15803D", ink: "#F2FFF6" },
-  { bg: "#4ADE80", ink: "#04210F" },
-  { bg: "#0E6B34", ink: "#F2FFF6" },
-  { bg: "#86EFAC", ink: "#04210F" },
-  { bg: "#2F9E5B", ink: "#F2FFF6" },
-  { bg: "#BBF7D0", ink: "#04210F" },
-  { bg: "#14532D", ink: "#F2FFF6" },
-];
-// A segment gets its label inside the bar when it fills this share of it
-const INLINE_SHARE = 0.3;
+// Segments run lighter → darker in list order (biggest first)
+const IN_LIGHT = "#BBF7D0";
+const IN_DARK = "#14532D";
+const OUT_LIGHT = "#FECDD3";
+const OUT_DARK = "#881337";
+const SEG_FONT = 11;
 
 /** "$3,400,000" — to the nearest thousand, which is all an average is good for. */
 export const fullMoney = (v) => {
@@ -43,17 +37,67 @@ const compactMoney = (v) => {
   if (abs >= 1000) return `${sign}$${Math.round(abs / 1000)}K`;
   return `${sign}$${Math.round(abs)}`;
 };
+// A label goes inside its segment only whole: full figure, else the short one
+const segVariants = (s) => [`${fullMoney(s.amount)} ${s.label}`, `${compactMoney(s.amount)} ${s.label}`];
 
 /**
- * Money in and out in a usual week (the last 10 weeks' average, building,
- * upgrades, transfers and other one-offs left out): a stacked bar of the
- * income streams, then the costs on the same scale with what is left over —
- * or the shortfall — beside them. Tap a segment for its figure.
+ * One stacked bar: segments sized by amount (flex), each labelled inside when
+ * its whole label fits, otherwise listed under the bar (never an ellipsis).
  */
-function UsualWeekCard({ state }) {
-  const flow = useMemo(() => weeklyFlow(state, 10), [state.finances, state.weeklyReport]);
+function FlowBar({ segs, side, picked, onPick, fill, overlay }) {
+  return (
+    <View style={[styles.flowBar, { flex: fill }]}>
+      {segs.map((s, i) => (
+        <Pressable
+          key={s.key}
+          testID={`finances-${side}-${s.key}`}
+          onPress={() => onPick(`${side}:${s.key}`)}
+          style={[styles.flowSeg, { flex: s.amount, backgroundColor: s.shade.bg }, i > 0 && styles.flowSegGap, picked && picked !== `${side}:${s.key}` && { opacity: 0.4 }]}
+        >
+          {s.text ? (
+            <Text style={[styles.flowSegText, { color: s.shade.ink }]} numberOfLines={1} ellipsizeMode="clip">
+              {s.text}
+            </Text>
+          ) : null}
+        </Pressable>
+      ))}
+      {overlay}
+    </View>
+  );
+}
+
+/** Labels that did not fit inside their segment, listed under the bar. */
+function BelowLabels({ segs, side, picked, onPick }) {
+  const list = segs.filter((s) => s.below);
+  if (!list.length) return null;
+  return (
+    <View style={styles.flowBelow} testID={`finances-${side}-below`}>
+      {list.map((s) => (
+        <Pressable key={s.key} style={styles.flowBelowItem} onPress={() => onPick(`${side}:${s.key}`)}>
+          <View style={[styles.flowSwatch, { backgroundColor: s.shade.bg }]} />
+          <Text style={[styles.flowBelowText, picked === `${side}:${s.key}` && { color: theme.colors.textPrimary }]}>
+            {s.label} <Text style={styles.flowBullet}>•</Text> {compactMoney(s.amount)}
+          </Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+/**
+ * Money in and out in a usual week (the last USUAL_WEEK_SPAN weeks' average —
+ * the same weeklyFlow the Club Office's Money tab shows — building, upgrades,
+ * transfers and other one-offs left out): a stacked bar of the income
+ * streams (light → dark green) across the full width, then the costs (light →
+ * dark red) — shorter by what is left over, or full width when they outrun the
+ * income — with what is left over or short written above it, and the cost
+ * breakdown listed under the card. Tap a segment for its figure.
+ */
+function UsualWeekCard({ state, estWidth }) {
+  const flow = useMemo(() => weeklyFlow(state, USUAL_WEEK_SPAN), [state.finances, state.weeklyReport]);
   const [picked, setPicked] = useState(null);
-  const [showCosts, setShowCosts] = useState(false);
+  // The bars' real width (first frame: the screen-width estimate)
+  const [barW, setBarW] = useState(Math.max(0, estWidth || 0));
   if (!flow.weeks || (!flow.in && !flow.outTotal)) {
     return (
       <View style={styles.graphCard} testID="finances-usual-week">
@@ -65,12 +109,25 @@ function UsualWeekCard({ state }) {
       </View>
     );
   }
-  const scale = Math.max(flow.in, flow.outTotal, 1);
-  const leftOver = flow.in - flow.outTotal;
-  const shaded = flow.income.map((s, i) => ({ ...s, shade: IN_SHADES[i % IN_SHADES.length], inline: s.amount / scale >= INLINE_SHARE }));
-  const legend = shaded.filter((s) => !s.inline || picked === s.key);
+  // In always spans the full width; Out is on the In scale, or full width when it outruns In
+  const bars = flowScales(flow.in, flow.outTotal);
+  const leftOver = bars.leftOver;
+  const inShades = shadeRamp(flow.income.length, IN_LIGHT, IN_DARK, "#04210F", "#F2FFF6");
+  const outShades = shadeRamp(flow.out.length, OUT_LIGHT, OUT_DARK, "#2A0610", "#FFF1F3");
+  const lay = (list, shades, scale) =>
+    layoutSegments(
+      list.map((s, i) => ({ ...s, shade: shades[i] })),
+      { scale, barWidth: barW, variants: segVariants, fontSize: SEG_FONT },
+    );
+  const inSegs = lay(flow.income, inShades, bars.inScale);
+  const outSegs = lay(flow.out, outShades, bars.outScale);
   const pick = (key) => setPicked((p) => (p === key ? null : key));
-  const sel = shaded.find((s) => s.key === picked);
+  const [pickSide, pickKey] = String(picked || "").split(":");
+  const sel = picked ? (pickSide === "in" ? inSegs : outSegs).find((s) => s.key === pickKey) : null;
+  const onLayout = (e) => {
+    const w = Math.round(e.nativeEvent.layout.width);
+    if (w > 0 && Math.abs(w - barW) > 1) setBarW(w);
+  };
 
   return (
     <View style={styles.graphCard} testID="finances-usual-week">
@@ -82,99 +139,56 @@ function UsualWeekCard({ state }) {
         </Text>
       </View>
 
-      {/* In */}
-      <View style={styles.flowHead}>
-        <Text style={[styles.flowHeadText, { color: IN_GREEN }]}>In</Text>
-        <Text style={styles.flowBullet}>•</Text>
-        <Text style={[styles.flowHeadText, { color: IN_GREEN }]} testID="finances-usual-in">{fullMoney(flow.in)}</Text>
-      </View>
-      <View style={styles.flowBarRow}>
-        {flow.in > 0 && (
-          <View style={[styles.flowBar, { flex: flow.in }]}>
-            {shaded.map((s, i) => (
-              <Pressable
-                key={s.key}
-                testID={`finances-in-${s.key}`}
-                onPress={() => pick(s.key)}
-                style={[
-                  styles.flowSeg,
-                  { flex: s.amount, backgroundColor: s.shade.bg },
-                  i > 0 && styles.flowSegGap,
-                  picked && picked !== s.key && { opacity: 0.4 },
-                ]}
-              >
-                {s.inline && (
-                  <Text style={[styles.flowSegText, { color: s.shade.ink }]} numberOfLines={1}>
-                    {(s.amount / scale >= 0.55 ? fullMoney : compactMoney)(s.amount)} {s.label}
-                  </Text>
-                )}
-              </Pressable>
-            ))}
-          </View>
+      <View onLayout={onLayout}>
+        {/* In */}
+        <View style={styles.flowHead}>
+          <Text style={[styles.flowHeadText, { color: IN_GREEN }]}>In</Text>
+          <Text style={styles.flowBullet}>•</Text>
+          <Text style={[styles.flowHeadText, { color: IN_GREEN }]} testID="finances-usual-in">{fullMoney(flow.in)}</Text>
+        </View>
+        <View style={styles.flowBarRow}>
+          {flow.in > 0 && <FlowBar segs={inSegs} side="in" picked={picked} onPick={pick} fill={1} />}
+        </View>
+        <BelowLabels segs={inSegs} side="in" picked={picked} onPick={pick} />
+
+        {/* Out: on the In scale while it fits, else full width (the shortfall is written above it) */}
+        <View style={[styles.flowHead, { marginTop: 12 }]}>
+          <Text style={[styles.flowHeadText, { color: OUT_RED }]}>Out</Text>
+          <Text style={styles.flowBullet}>•</Text>
+          <Text style={[styles.flowHeadText, { color: OUT_RED }]} testID="finances-usual-out">{fullMoney(flow.outTotal)}</Text>
+        </View>
+        {/* What is left over (or short) sits above the right end of the bar and may run over the red */}
+        {leftOver !== 0 && (
+          <Text style={[styles.flowLeftText, { color: leftOver > 0 ? IN_GREEN : OUT_RED }]} testID="finances-usual-left" numberOfLines={1}>
+            {leftOver > 0 ? `${fullMoney(leftOver)} • left over` : `${fullMoney(-leftOver)} • short`}
+          </Text>
         )}
-        {flow.outTotal > flow.in && <View style={{ flex: flow.outTotal - flow.in }} />}
+        <View style={styles.flowBarRow}>
+          {flow.outTotal > 0 && (
+            <FlowBar
+              segs={outSegs}
+              side="out"
+              picked={picked}
+              onPick={pick}
+              fill={flow.outTotal}
+            />
+          )}
+          {leftOver > 0 && <View style={[styles.flowLeft, { flex: leftOver }, flow.outTotal > 0 && styles.flowSegGapWide]} />}
+        </View>
       </View>
+
       {sel && (
         <Text style={styles.flowPicked}>
-          {sel.label} brings in {fullMoney(sel.amount)} a week · {Math.round((sel.amount / Math.max(1, flow.in)) * 100)}% of income
+          {pickSide === "in"
+            ? `${sel.label} brings in ${fullMoney(sel.amount)} a week · ${Math.round((sel.amount / Math.max(1, flow.in)) * 100)}% of income`
+            : `${sel.label} costs ${fullMoney(sel.amount)} a week · ${Math.round((sel.amount / Math.max(1, flow.outTotal)) * 100)}% of spending`}
         </Text>
       )}
-      {legend.length > 0 && (
-        <View style={styles.flowLegend}>
-          {legend.map((s) => (
-            <Pressable key={s.key} style={styles.flowLegendRow} onPress={() => pick(s.key)}>
-              <View style={[styles.flowSwatch, { backgroundColor: s.shade.bg }]} />
-              <Ionicons name={s.icon} size={13} color={s.shade.bg} />
-              <Text style={[styles.flowLegendText, picked === s.key && { color: theme.colors.textPrimary }]} numberOfLines={1}>
-                {s.label} <Text style={styles.flowBullet}>•</Text> {fullMoney(s.amount)}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-      )}
-
-      {/* Out, on the same scale */}
-      <View style={[styles.flowHead, { marginTop: 12 }]}>
-        <Text style={[styles.flowHeadText, { color: OUT_RED }]}>Out</Text>
-        <Text style={styles.flowBullet}>•</Text>
-        <Text style={[styles.flowHeadText, { color: OUT_RED }]} testID="finances-usual-out">{fullMoney(flow.outTotal)}</Text>
-        <TouchableOpacity style={styles.flowMore} onPress={() => setShowCosts((v) => !v)} testID="finances-usual-costs">
-          <Text style={styles.flowMoreText}>{showCosts ? "Hide costs" : "Costs"}</Text>
-          <Ionicons name={showCosts ? "chevron-up" : "chevron-down"} size={12} color={theme.colors.textTertiary} />
-        </TouchableOpacity>
-      </View>
-      <Pressable style={styles.flowBarRow} onPress={() => setShowCosts((v) => !v)}>
-        {leftOver >= 0 ? (
-          <>
-            {flow.outTotal > 0 && <View style={[styles.flowBar, { flex: flow.outTotal, backgroundColor: OUT_RED }]} />}
-            {leftOver > 0 && (
-              <View style={[styles.flowLeft, { flex: leftOver }, flow.outTotal > 0 && styles.flowSegGapWide]}>
-                <Text style={[styles.flowSegText, { color: IN_GREEN }]} numberOfLines={1}>
-                  {(leftOver / scale >= 0.42 ? fullMoney : compactMoney)(leftOver)} • left over
-                </Text>
-              </View>
-            )}
-          </>
-        ) : (
-          <>
-            {flow.in > 0 && <View style={[styles.flowBar, { flex: flow.in, backgroundColor: OUT_RED }]} />}
-            <View style={[styles.flowBar, styles.flowShort, { flex: -leftOver }, flow.in > 0 && styles.flowSegGapWide]}>
-              <Text style={[styles.flowSegText, { color: "#FFE4E8" }]} numberOfLines={1}>
-                {(-leftOver / scale >= 0.42 ? fullMoney : compactMoney)(-leftOver)} • short
-              </Text>
-            </View>
-          </>
-        )}
-      </Pressable>
-      {leftOver < 0 && (
-        <Text style={[styles.flowPicked, { color: OUT_RED }]}>
-          A usual week costs {fullMoney(-leftOver)} more than comes in.
-        </Text>
-      )}
-      {showCosts && (
-        <View style={styles.flowLegend}>
-          {flow.out.map((s) => (
+      {outSegs.length > 0 && (
+        <View style={styles.flowLegend} testID="finances-usual-costs">
+          {outSegs.map((s) => (
             <View key={s.key} style={styles.flowLegendRow}>
+              <View style={[styles.flowSwatch, { backgroundColor: s.shade.bg }]} />
               <Ionicons name={s.icon} size={13} color={OUT_RED} />
               <Text style={styles.flowLegendText} numberOfLines={1}>
                 {s.label} <Text style={styles.flowBullet}>•</Text> {fullMoney(s.amount)}
@@ -399,7 +413,7 @@ const FinancesScreen = ({ navigation }) => {
               </View>
             )}
             {/* Money in and out in a usual week */}
-            {playerTeam && <UsualWeekCard state={state} />}
+            {playerTeam && <UsualWeekCard state={state} estWidth={graphW} />}
           </>
         }
       />
@@ -471,22 +485,22 @@ const styles = StyleSheet.create({
   flowSegText: { fontSize: 11, fontWeight: "900" },
   flowLeft: {
     minWidth: 4,
-    justifyContent: "center",
-    paddingHorizontal: 8,
     borderRadius: 8,
     borderWidth: 1.5,
     borderStyle: "dashed",
     borderColor: IN_GREEN,
   },
-  flowShort: { minWidth: 4, justifyContent: "center", paddingHorizontal: 8, backgroundColor: "#8E1B30" },
+  // "left over" / "short": above the out bar, right-aligned to its end, free to run over the red
+  flowLeftText: { fontSize: 11, fontWeight: "900", textAlign: "right", marginBottom: 3 },
+  flowBelow: { flexDirection: "row", flexWrap: "wrap", columnGap: 12, rowGap: 4, marginTop: 6 },
+  flowBelowItem: { flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 1 },
+  flowBelowText: { fontSize: 11, fontWeight: "700", color: theme.colors.textSecondary },
   flowPicked: { fontSize: 11, fontWeight: "700", color: theme.colors.textSecondary, marginTop: 6 },
-  flowLegend: { marginTop: 6, gap: 4 },
+  flowLegend: { marginTop: 10, gap: 4 },
   flowLegendRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 2 },
   flowSwatch: { width: 8, height: 8, borderRadius: 2 },
   flowLegendText: { flex: 1, fontSize: 12, fontWeight: "700", color: theme.colors.textSecondary },
   flowLegendPct: { fontSize: 11, fontWeight: "800", color: theme.colors.textTertiary },
-  flowMore: { marginLeft: "auto", flexDirection: "row", alignItems: "center", gap: 3, paddingVertical: 2, paddingLeft: 8 },
-  flowMoreText: { fontSize: 11, fontWeight: "800", color: theme.colors.textTertiary },
   budgetRow: {
     flexDirection: "row",
     alignItems: "center",

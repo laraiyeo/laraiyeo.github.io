@@ -66,7 +66,7 @@ export const FACILITY_DEFS = {
     maxLevel: 10,
     baseCost: 1_500_000,
     costGrowth: 1.45,
-    effect: (level) => `+${level * 5}% scout accuracy`,
+    effect: (level) => (level >= 9 ? "Scout reads 2 OVR tighter" : level >= 5 ? "Scout reads 1 OVR tighter" : "Wider transfer reach"),
   },
   commercialDept: {
     name: "Commercial Dept",

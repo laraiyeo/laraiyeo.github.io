@@ -5,25 +5,42 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import UTCard from "./UTCard";
 import Walkout from "./Walkout";
-import { cardRating, quickSellValue, isWalkoutCard, revealOrder, RARITY_STYLE, styleKey, CLUB_LIMIT } from "./utCore";
+import { cardRating, quickSellValue, isWalkoutCard, revealOrder, RARITY_STYLE, styleKey, CLUB_LIMIT, cardBackLabel } from "./utCore";
 
 const useNative = Platform.OS !== "web";
 // UTCard "lg" proportions
 const CARD_RATIO = 216 / 156;
 
-/** The face-down side of a card, in the pack's colours. */
+/**
+ * The face-down side of a card, in the pack's colours. "ULTIMATE" / "TEAM"
+ * sit on two lines sized from the card width (cardBackLabel), so even the
+ * 38px backs in the strip never break a word; tiny backs show "UT".
+ */
 function CardBack({ width, height, colors }) {
   const radius = width * 0.12;
+  const label = cardBackLabel(width);
   return (
     <LinearGradient colors={colors || ["#FFE27A", "#8C6510"]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.back, { width, height, borderRadius: radius }]}>
       {[-0.3, 0, 0.3, 0.6].map((x) => (
         <View key={x} style={[styles.backStripe, { left: width * x, height: height * 1.6, width: width * 0.12 }]} />
       ))}
-      <View style={[styles.backInner, { borderRadius: radius * 0.75 }]}>
+      <View style={[styles.backInner, { borderRadius: radius * 0.75, gap: Math.max(2, Math.min(8, width * 0.04)) }]}>
         <View style={[styles.backEmblem, { width: width * 0.42, height: width * 0.42, borderRadius: width * 0.21 }]}>
           <Ionicons name="football" size={width * 0.22} color="rgba(255,255,255,0.95)" />
         </View>
-        <Text style={[styles.backText, { fontSize: Math.max(9, width * 0.07) }]}>ULTIMATE TEAM</Text>
+        <View style={{ alignItems: "center", alignSelf: "stretch" }} testID="card-back-label">
+          {label.lines.map((line) => (
+            <Text
+              key={line}
+              style={[styles.backText, { fontSize: label.fontSize, lineHeight: Math.ceil(label.fontSize * 1.15), letterSpacing: label.letterSpacing }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.5}
+            >
+              {line}
+            </Text>
+          ))}
+        </View>
       </View>
     </LinearGradient>
   );
@@ -395,9 +412,9 @@ const styles = StyleSheet.create({
   face: { position: "absolute", top: 0, left: 0, backfaceVisibility: "hidden" },
   back: { overflow: "hidden", alignItems: "center", justifyContent: "center", borderWidth: 2, borderColor: "rgba(255,255,255,0.55)" },
   backStripe: { position: "absolute", top: "-30%", backgroundColor: "rgba(255,255,255,0.08)", transform: [{ rotate: "25deg" }] },
-  backInner: { position: "absolute", top: "7%", left: "7%", right: "7%", bottom: "7%", alignItems: "center", justifyContent: "center", gap: 8, borderWidth: 1.5, borderColor: "rgba(255,255,255,0.35)" },
+  backInner: { position: "absolute", top: "7%", left: "7%", right: "7%", bottom: "7%", alignItems: "center", justifyContent: "center", borderWidth: 1.5, borderColor: "rgba(255,255,255,0.35)" },
   backEmblem: { alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.25)", borderWidth: 2, borderColor: "rgba(255,255,255,0.6)" },
-  backText: { fontWeight: "900", letterSpacing: 2, color: "rgba(255,255,255,0.9)" },
+  backText: { fontWeight: "900", color: "rgba(255,255,255,0.9)", textAlign: "center", includeFontPadding: false },
   revealInfo: { alignItems: "center", minHeight: 96, justifyContent: "flex-start" },
   rarity: { fontSize: 11, fontWeight: "900", letterSpacing: 2 },
   revealName: { fontSize: 20, fontWeight: "900", color: "#FFFFFF", marginTop: 4 },

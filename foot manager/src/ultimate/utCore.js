@@ -52,6 +52,68 @@ export const styleKey = (c) => {
   return `${tier}${c.rare ? "_rare" : ""}`;
 };
 
+// ── Text fitting (no measuring API on web/native before layout) ─────────────
+/**
+ * Rough advance width of `text` in ems for a heavy (800–900) uppercase sans
+ * face, plus `spacingEm` letter spacing after every glyph (iOS and web both
+ * add it after the last one too). Errs wide so the estimate never wraps.
+ */
+export function textWidthEm(text, spacingEm = 0) {
+  let w = 0;
+  for (const ch of String(text || "")) {
+    if (ch === " ") w += 0.3;
+    else if (/[MW]/.test(ch)) w += 0.98;
+    else if (/[IÍÌ1.,'|!:]/.test(ch)) w += 0.36;
+    else if (/[J]/.test(ch)) w += 0.6;
+    else if (/[0-9]/.test(ch)) w += 0.68;
+    else if (/[a-z]/.test(ch)) w += 0.64;
+    else w += 0.78;
+    w += spacingEm;
+  }
+  return w;
+}
+
+/** Largest font size (≤ max, ≥ min) at which `text` fits on one line in `width` px. */
+export function fitFontSize(text, width, { max = 40, min = 6, spacingEm = 0 } = {}) {
+  const em = textWidthEm(text, spacingEm);
+  if (!em || !(width > 0)) return max;
+  return Math.max(min, Math.min(max, Math.floor((width / em) * 10) / 10));
+}
+
+/**
+ * Club crest initials for the walkout: first letter of each significant word,
+ * never more than `max` (default 3) characters — "Manchester City" → "MC",
+ * "Real Sociedad de Fútbol" → "RSF", "Borussia Mönchengladbach Club FC" → "BMC".
+ */
+export function clubInitials(name, max = 3) {
+  const words = String(name || "")
+    .split(/[\s\-–/]+/)
+    .filter((w) => w.length > 2 || /^[A-Z]/.test(w));
+  const letters = words.map((w) => (w.match(/[\p{L}\p{N}]/u) || [""])[0]).join("");
+  return letters.slice(0, Math.max(1, max)).toUpperCase() || "FC";
+}
+
+/**
+ * Font size for text on one line inside a circle of `diameter`: the line's
+ * height eats into the chord, so it gets ~80% of the diameter at most.
+ */
+export const crestFontSize = (text, diameter, max = 34) => fitFontSize(text, diameter * 0.78, { max, min: 10, spacingEm: 0.03 });
+
+/**
+ * "ULTIMATE TEAM" on a card back of `width` px: stacked on two lines so no
+ * word is ever broken, sized to the inner frame (86% of the card inside its
+ * border, minus the frame border). Backs too small for that to be legible show "UT" instead.
+ */
+export function cardBackLabel(width) {
+  // 2px outer border, frame inset 7% each side, 1.5px frame border
+  const inner = Math.max(0, (width - 4) * 0.86 - 3);
+  const spacingEm = 0.12;
+  const size = Math.min(width * 0.075, fitFontSize("ULTIMATE", inner * 0.92, { max: 40, min: 0, spacingEm }));
+  if (size >= 6) return { lines: ["ULTIMATE", "TEAM"], fontSize: size, letterSpacing: +(size * spacingEm).toFixed(2) };
+  const small = Math.min(width * 0.2, fitFontSize("UT", inner * 0.9, { max: 40, min: 0, spacingEm }));
+  return { lines: ["UT"], fontSize: small, letterSpacing: +(small * spacingEm).toFixed(2) };
+}
+
 /** Build a card from a database player row. */
 export function makeCard(row, opts = {}) {
   if (!row) return null;
@@ -235,7 +297,40 @@ export function combineProblem(state, uids) {
   const squad = new Set([...(state?.squad?.xi || []), ...(state?.squad?.bench || [])].filter(Boolean));
   if (ids.some((u) => !state?.cards?.[u])) return "Only cards in your club can be combined.";
   if (ids.some((u) => squad.has(u))) return "Players in your starting XI or bench can't be combined.";
+  if (ids.some((u) => state.cards[u]?.myPlayer || u === state?.myPlayer?.uid)) return "My Player can't be combined.";
   return null;
+}
+/** Can this club card go into a combine? (in the club, not in the XI/bench, not My Player) */
+export function combineEligible(state, uid) {
+  const c = state?.cards?.[uid];
+  if (!c || c.myPlayer || uid === state?.myPlayer?.uid) return false;
+  const squad = [...(state?.squad?.xi || []), ...(state?.squad?.bench || [])];
+  return !squad.includes(uid);
+}
+/**
+ * Auto-select for Combine: keeps the eligible picks already made and fills
+ * the rest with the lowest-rated eligible cards (ties: plain before rare
+ * before special, then fewer training levels, then uid so it's stable).
+ * When the picks are already full it starts over with the 3 lowest.
+ * `among` (optional uids, e.g. the cards the current filter shows) is tried
+ * first; the rest of the club fills any gap. Returns up to COMBINE_COUNT uids.
+ */
+export function autoCombinePick(state, picked = [], among = null) {
+  const keepIn = (picked || []).filter((u, i, a) => a.indexOf(u) === i && combineEligible(state, u));
+  const keep = keepIn.length >= COMBINE_COUNT ? [] : keepIn;
+  const rank = (c) => (c.special ? 2 : c.rare ? 1 : 0);
+  const order = (list) =>
+    list
+      .filter((c) => c && !keep.includes(c.uid) && combineEligible(state, c.uid))
+      .sort((a, b) => cardRating(a) - cardRating(b) || rank(a) - rank(b) || (a.level || 0) - (b.level || 0) || String(a.uid).localeCompare(String(b.uid)));
+  const all = Object.values(state?.cards || {});
+  const first = among ? order(among.map((u) => state?.cards?.[u])) : [];
+  const out = [...keep];
+  for (const c of [...first, ...order(all)]) {
+    if (out.length >= COMBINE_COUNT) break;
+    if (!out.includes(c.uid)) out.push(c.uid);
+  }
+  return out;
 }
 export function combineResult(pool, cards, seed = Date.now()) {
   const list = (cards || []).filter(Boolean);

@@ -39,7 +39,7 @@ function DayCell({ date, entries, isNext, onPress, cellH }) {
     >
       <View style={styles.cellTop}>
         <Text style={[styles.dayNum, e && { color: theme.colors.textPrimary, fontWeight: "900" }]}>{date.getDate()}</Text>
-        {cup ? <Ionicons name="trophy" size={8} color={theme.colors.amber} /> : null}
+        {cup ? <Ionicons name={e.match.isFriendly ? "football-outline" : "trophy"} size={8} color={e.match.isFriendly ? theme.colors.sky : theme.colors.amber} /> : null}
       </View>
       {e ? (
         e.result ? (
@@ -165,6 +165,12 @@ export default function FixtureCalendar({ visible, onClose, state, onOpenMatch, 
                   <Ionicons name="trophy" size={10} color={theme.colors.amber} />
                   <Text style={styles.dim}>Cup / Europe</Text>
                 </View>
+                {cal.entries.some((x) => x.match.isFriendly) ? (
+                  <View style={styles.legendItem}>
+                    <Ionicons name="football-outline" size={10} color={theme.colors.sky} />
+                    <Text style={styles.dim}>Friendly</Text>
+                  </View>
+                ) : null}
               </View>
 
               {monthEntries.length > 0 && (
@@ -178,8 +184,8 @@ export default function FixtureCalendar({ visible, onClose, state, onOpenMatch, 
                       <TeamBadge teamName={e.opp?.name} teamColor={e.opp?.teamColor} logoUrl={e.opp?.teamLogoUrl} size={26} />
                       <View style={{ flex: 1 }}>
                         <Text style={styles.listOpp} numberOfLines={1}>{e.home ? "vs" : "@"} {e.opp?.name || "TBD"}</Text>
-                        <Text style={[styles.dim, e.match.isCup && { color: theme.colors.amber }]} numberOfLines={1}>
-                          {e.match.isCup ? `${e.tag}${e.match.round ? ` · ${e.match.round}` : ""}` : `${e.tag} · Week ${e.match.week}`}
+                        <Text style={[styles.dim, e.match.isCup && { color: e.match.isFriendly ? theme.colors.sky : theme.colors.amber }]} numberOfLines={1}>
+                          {e.match.isFriendly ? `Friendly · Week ${e.match.week}` : e.match.isCup ? `${e.tag}${e.match.round ? ` · ${e.match.round}` : ""}` : `${e.tag} · Week ${e.match.week}`}
                         </Text>
                       </View>
                       {e.result ? (

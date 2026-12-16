@@ -85,12 +85,17 @@ ok(U.clubCount(t) === 75, "slot refilled");
 const stuck = reducer(t, { type: "UNLIST_CARD", uid: tradeable.uid });
 ok(stuck === t, "can't take a card off the list into a full club");
 // Expired listing returns to a full club → it waits unassigned
-let e = { ...t, transferList: [{ ...t.transferList[0], price: 10 ** 9, listedAt: -100 }] };
+// Even an absurd price keeps a 5% sale chance, seeded by the card's (random) uid:
+// pin a uid that the buyer check doesn't sell so this stays deterministic.
+const expiring = (uid) => ({ ...t.transferList[0], card: { ...t.transferList[0].card, uid }, price: 10 ** 9, listedAt: -100 });
+let xuid = tradeable.uid;
+for (let i = 0; !U.processTransferList([expiring(xuid)], t.stats.matches + 1).expired.length; i++) xuid = `expire${i}`;
+let e = { ...t, transferList: [expiring(xuid)] };
 e = reducer(e, { type: "MATCH_RESULT", gf: 1, ga: 0, reward: 0, opponent: "X" });
 ok(e.transferList.length === 0, "listing expired");
-ok(U.clubCount(e) === 75 && U.unassignedCards(e).some((c) => c.uid === tradeable.uid), "expired card waits unassigned instead of breaking the cap");
+ok(U.clubCount(e) === 75 && U.unassignedCards(e).some((c) => c.uid === xuid), "expired card waits unassigned instead of breaking the cap");
 // Listing straight from the pile
-const fromPile = reducer(e, { type: "LIST_CARD", uid: tradeable.uid, price: 4000 });
+const fromPile = reducer(e, { type: "LIST_CARD", uid: xuid, price: 4000 });
 ok(fromPile.transferList.length === 1 && U.unassignedCards(fromPile).length === 0, "an unassigned card can be listed");
 
 console.log("== old saves over the limit still load");

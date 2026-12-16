@@ -30,7 +30,7 @@ import {
 } from "../utils/matchSimulation";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
-import { getSeasonLength, getContinueAction, pendingReplies } from "../utils/weekFlow";
+import { getSeasonLength, getContinueAction, pendingReplies, fixtureDay } from "../utils/weekFlow";
 import FixtureCalendar from "../components/FixtureCalendar";
 
 import { teamById } from "../utils/teamLookup";
@@ -41,6 +41,7 @@ const debugLog = () => {};
 
 /** Short badge for a cup-style fixture: UCL / UEL / UECL, PLAY-OFF, or CUP. */
 const compTag = (m) => {
+  if (m.isFriendly) return "FRIENDLY";
   if (m.isEuro) return /conference/i.test(m.competition || "") ? "UECL" : /europa/i.test(m.competition || "") ? "UEL" : "UCL";
   if (m.isPlayoff) return "PLAY-OFF";
   return "CUP";
@@ -444,7 +445,7 @@ function MatchGridCard({
 
       {match.isCup && (
         <View testID="fixture-cup-tag" style={{ position: "absolute", top: 6, right: 6, zIndex: 2, flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 5, paddingVertical: 2, borderRadius: 6, backgroundColor: "rgba(255,176,32,0.18)" }}>
-          <Ionicons name="trophy" size={9} color="#FFB020" />
+          <Ionicons name={match.isFriendly ? "football-outline" : "trophy"} size={9} color="#FFB020" />
           <Text style={{ fontSize: 8, fontWeight: "900", color: "#FFB020" }}>{match.shootout ? `PENS ${match.shootout.home}-${match.shootout.away}` : compTag(match)}</Text>
         </View>
       )}
@@ -714,8 +715,11 @@ const MatchScreen = ({ navigation }) => {
   }, [state.matches, selectedWeek]);
 
   // A week can hold a league game and a cup tie: the unplayed one comes first
+  // (in calendar order: Saturday's league game, a friendly, then the midweek tie)
   const playerMatch =
-    weekMatches.find((m) => !m.played && (m.homeTeam === state.playerTeam || m.awayTeam === state.playerTeam)) ||
+    weekMatches
+      .filter((m) => !m.played && (m.homeTeam === state.playerTeam || m.awayTeam === state.playerTeam))
+      .sort((a, b) => fixtureDay(a) - fixtureDay(b))[0] ||
     weekMatches.find((m) => m.homeTeam === state.playerTeam || m.awayTeam === state.playerTeam);
 
   // Reset auto-sim flag when player finishes their match

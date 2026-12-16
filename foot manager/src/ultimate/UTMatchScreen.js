@@ -377,7 +377,7 @@ export default function UTMatchScreen({ navigation }) {
                 {myGoals.map((g, i) => (
                   <Text key={i} style={styles.scorer} numberOfLines={2}>
                     ⚽ {g.player} {minuteLabel(g)}
-                    {g.how === "penalty" ? " (pen)" : ""}
+                    {g.how === "penalty" ? " (P.)" : ""}
                     {g.assist ? <Text style={styles.assist}>{`\n   assist ${g.assist}`}</Text> : null}
                   </Text>
                 ))}
@@ -386,7 +386,7 @@ export default function UTMatchScreen({ navigation }) {
                 {theirGoals.map((g, i) => (
                   <Text key={i} style={[styles.scorer, { textAlign: "right" }]} numberOfLines={2}>
                     {minuteLabel(g)} {g.player}
-                    {g.how === "penalty" ? " (pen)" : ""} ⚽
+                    {g.how === "penalty" ? " (P.)" : ""} ⚽
                     {g.assist ? <Text style={styles.assist}>{`\n${g.assist} assist   `}</Text> : null}
                   </Text>
                 ))}

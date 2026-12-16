@@ -25,11 +25,14 @@ import {
   PITCH_OPTIONS,
 } from "./clubSystems";
 import { runAcademyIntake, intakeContext, intakeMode, ACADEMY_LEAVE_AGE } from "./academy";
+import { pushOvrHistory } from "./academyInsights";
 import { finalizeMatchday, simulateRestOfWeek } from "../engine/matchdayFinalizer";
 import { applyWeeklyTraining, defaultTraining } from "./training";
 import { weeklyRestDays } from "./fitness";
 import { generateSeasonObjectives } from "./objectives";
-import { closeSeason } from "./seasonClose";
+import { closeSeason, seasonEndPlayers } from "./seasonClose";
+import { applyNewYear } from "./aging";
+import { withoutFreeAgent } from "./retirement";
 import { defaultTicketing } from "./ticketing";
 import { progressCup } from "./cup";
 import { progressPlayoffs, seasonQualificationText } from "./playoffs";
@@ -40,12 +43,17 @@ import { clubActions, isClubAction, clubReducer, clubHooks, pay } from "./clubRe
 import { buildWorld, advanceWorld, planRollover, applyRollover, generatedSquadRows, squadRating, tierDestinations, findTierForTeams } from "./world";
 import { fictionalizeTeamRow, fictionalizeTeamRows, fictionalizePlayerRow, hashStr } from "./fictional";
 import { getSeasonLength, pendingReplies } from "./weekFlow";
+import { scheduleFriendly, cancelFriendly, finalizeFriendly, isFriendlyResult, settleFriendlies } from "./friendlies";
+import { syncCareerResults, snapshotSeason, ensureCareerResults } from "./headToHead";
 import { isLoanAction, loanReducer, endLoans, loansOutWeek } from "./loans";
+import { isScoutAction, scoutReducer, scoutWeek } from "./scoutMissions";
 import { withMailSettings } from "./mailSettings";
 import { academyIntakeData, trainingData, seasonReviewData, playerSnap, teamSnap } from "./mailReport";
 import { doubleRoundRobin, seeded, seededShuffle } from "./sim";
 import { addCompStats, matchIndex, matchOpponent, withWorldHistory } from "./careerStats";
 import { updatePlayerBadges } from "./badgeSystem";
+import { isBuiltSquadPlayer, prepareSquadForTeam, applySquadToWorld } from "./customSquad";
+import { applyClubLook } from "./kits";
 
 // Only these stat types are read back from a player's per-match game log.
 // High-volume types (every pass, dribble, sprint…) are still counted in the
@@ -621,6 +629,7 @@ export const gameActions = {
   ACCEPT_LOAN_OFFER: "ACCEPT_LOAN_OFFER",
   UPDATE_ACADEMY: "UPDATE_ACADEMY",
   SET_ACADEMY_SETTINGS: "SET_ACADEMY_SETTINGS",
+  UPDATE_CLUB_LOOK: "UPDATE_CLUB_LOOK",
   // ── Club systems ──
   UPGRADE_FACILITY: "UPGRADE_FACILITY",
   UPGRADE_STAND: "UPGRADE_STAND",
@@ -648,6 +657,9 @@ export const gameActions = {
   SET_WORLD_STARS: "SET_WORLD_STARS",
   SET_EURO_SQUADS: "SET_EURO_SQUADS",
   UT_CAREER_REWARD: "UT_CAREER_REWARD",
+  // Friendlies the manager books (friendlies.js)
+  SCHEDULE_FRIENDLY: "SCHEDULE_FRIENDLY",
+  CANCEL_FRIENDLY: "CANCEL_FRIENDLY",
   ...clubActions,
 };
 
@@ -761,8 +773,9 @@ const coreReducer = (state, action) => {
       // colours and logo even if the caller's dbTeams rows were incomplete.
       if (customTeamOverride?.teamId != null) {
         const overrideId = String(customTeamOverride.teamId);
+        // Squad-builder players arrive in game shape; older callers send DB rows
         const overridePlayers = (customTeamOverride.players || []).map((p) =>
-          convertDbPlayerToGamePlayer(p),
+          isBuiltSquadPlayer(p) ? p : convertDbPlayerToGamePlayer(p),
         );
         const idx = realTeams.findIndex((t) => t.id === overrideId);
         if (idx >= 0 && overridePlayers.length > 0) {
@@ -779,7 +792,17 @@ const coreReducer = (state, action) => {
             players: overridePlayers,
             isCustom: true,
             customIcon: customTeamOverride.team.customIcon || null,
+            // Designed badge & kits (utils/crest.js, utils/kits.js)
+            teamAwayColor: customTeamOverride.team.team_away_color || base.teamAwayColor,
+            crest: customTeamOverride.team.crest || null,
+            kits: customTeamOverride.team.kits || null,
           };
+          // customSquad.js: the club's id/history on every player, the starting
+          // cash, and the picks taken off the clubs they came from
+          realTeams[idx].players = prepareSquadForTeam(overridePlayers, realTeams[idx]);
+          const startCash = Number(customTeamOverride.team.starting_budget ?? customTeamOverride.startingBudget);
+          if (Number.isFinite(startCash) && startCash >= 0) realTeams[idx].budget = startCash;
+          realTeams.splice(0, realTeams.length, ...applySquadToWorld(realTeams, overridePlayers, { customTeamId: overrideId, makePlayer: generateRandomPlayer }));
         }
       }
 
@@ -904,6 +927,8 @@ const coreReducer = (state, action) => {
     case gameActions.ADVANCE_WEEK: {
       // Must-reply mail blocks the week, whichever button tried to advance it
       if (pendingReplies(state).length > 0) return state;
+      // A friendly left unplayed is played out quickly, never sim'd as a competitive game
+      state = settleFriendlies(state);
       // Bye weeks (odd-sized leagues): settle the round before moving on
       if (
         !action._roundSettled &&
@@ -1184,14 +1209,19 @@ const coreReducer = (state, action) => {
         const rolled = gameReducer(closeSeason(state), { ...action, _closed: true });
         return { ...rolled, seasonObjectives: generateSeasonObjectives(rolled) };
       }
-      // Age players first, then generate new season. Per-match game logs of
-      // the finished season are dropped (aggregates are kept) so saves stay small.
-      const agedTeams = agePlayers(state.teams).map((t) => ({
+      // Retirements, contracts, and the yearly aging if this season ended
+      // before January (seasonClose.js seasonEndPlayers; players otherwise age
+      // in the first week of January, aging.js), then generate the new season.
+      // Per-match game logs of the finished season are dropped (aggregates
+      // are kept) so saves stay small.
+      const rolledPlayers = seasonEndPlayers(state, { makePlayer: generateRandomPlayer });
+      const agedTeams = rolledPlayers.teams.map((t) => ({
         ...t,
         // Season charts (academy progress, league position, club funds) are
         // per-season views, so their histories start fresh each year.
-        // Academy kids get a year older too (they used to stay 13-16 forever)
-        academyPlayers: (t.academyPlayers || []).map((p) => ({ ...p, age: (p.age || 15) + 1, seasonProgress: [] })),
+        // Academy kids age with everyone else in January (aging.js)
+        // ovrHistory: a capped season-end OVR snapshot for the Academy screen's growth line
+        academyPlayers: (t.academyPlayers || []).map((p) => ({ ...p, seasonProgress: [], ovrHistory: pushOvrHistory(p.ovrHistory, state.currentSeason, p.overall) })),
         players: t.players.map((p) => {
           // Pre-season: everyone reports back rested
           const rested = { ...p, fitness: 100, fatigue: 0 };
@@ -1213,7 +1243,8 @@ const coreReducer = (state, action) => {
           const world = applyRollover(plan, ratings);
           const nextIds = new Set(plan.lists[plan.newUserLeague]);
           const kept = agedTeams.filter((t) => nextIds.has(String(t.id)));
-          const takenIds = new Set(kept.flatMap((t) => t.players.map((p) => String(p.id))));
+          // (retired players don't come back with a promoted club's database squad)
+          const takenIds = new Set([...kept.flatMap((t) => t.players.map((p) => String(p.id))), ...(rolledPlayers.retiredIds || [])]);
           const incomingRows = (action.payload?.incomingPlayers || []).filter((p) => !takenIds.has(String(p.player_id)));
           const meta = world.meta[plan.newUserLeague] || {};
           const added = plan.incoming.map((id) => buildIncomingTeam(world.teams[id], incomingRows, state.realNames !== false, meta));
@@ -1282,7 +1313,7 @@ const coreReducer = (state, action) => {
       };
 
       // Generate academy players for the user's team
-      let newMailbox = [...(state.mailbox || [])];
+      let newMailbox = [...(rolledPlayers.mailbox || [])]; // incl. retirement mail
       if (rollover) {
         const nm = (id) => rollover.world.teams[id]?.name || id;
         const { plan, meta } = rollover;
@@ -1425,6 +1456,11 @@ const coreReducer = (state, action) => {
         finances: [...seasonFinance, ...(state.finances || [])].slice(0, 400),
         seasonHistory: [...(state.seasonHistory || []), seasonRecord].slice(-20),
         pendingEvent: null,
+        // Yearly aging bookkeeping and the retirees' regens (aging.js, retirement.js)
+        lastAgedYear: rolledPlayers.lastAgedYear,
+        agedAt: rolledPlayers.agedAt,
+        freeAgents: rolledPlayers.freeAgents || [],
+        retiredIds: rolledPlayers.retiredIds || [],
         ...(rollover
           ? {
               world: rollover.world,
@@ -1575,7 +1611,7 @@ const coreReducer = (state, action) => {
         return team;
       });
       return {
-        ...state,
+        ...withoutFreeAgent(state, buyPlayer.id), // a signed regen leaves the free-agent pool (retirement.js)
         teams: buyUpdatedTeams,
         transferHistory: [
           ...(state.transferHistory || []),
@@ -2178,7 +2214,9 @@ const coreReducer = (state, action) => {
       const { playerId: suspendedPlayerId, games, cardType } = action.payload;
       return {
         ...state,
-        teams: state.teams.map((team) => ({
+        // Only the booked player's club is rebuilt (this runs once per yellow
+        // card on every matchday; other clubs keep their objects)
+        teams: state.teams.map((team) => !team.players.some((p) => p.id === suspendedPlayerId) ? team : ({
           ...team,
           players: team.players.map((player) => {
             if (player.id === suspendedPlayerId) {
@@ -2214,7 +2252,8 @@ const coreReducer = (state, action) => {
     case gameActions.REDUCE_SUSPENSIONS:
       return {
         ...state,
-        teams: state.teams.map((team) => ({
+        // Clubs without a suspended player keep their objects
+        teams: state.teams.map((team) => !team.players.some((p) => p.suspended > 0) ? team : ({
           ...team,
           players: team.players.map((player) => {
             if (player.suspended > 0) {
@@ -2283,7 +2322,7 @@ const coreReducer = (state, action) => {
         // (dedupe: older saves could list a signed player at both clubs)
         teams: require("./aiTransfers").dedupeSquads(compactTeamsStats(action.payload.teams), action.payload.playerTeam),
         realNames: action.payload.realNames !== false,
-        world: action.payload.world || null,
+        world: fixCustomWorldEntry(action.payload.world || null, action.payload.teams),
         initialized: true,
         seasonObjectives:
           action.payload.seasonObjectives?.season === action.payload.currentSeason
@@ -2544,6 +2583,10 @@ const coreReducer = (state, action) => {
     // Academy intake policy (academy.js): { intakeMode: "keep" | "release" }
     case gameActions.SET_ACADEMY_SETTINGS:
       return { ...state, academySettings: { ...(state.academySettings || {}), ...(action.payload || {}) } };
+
+    // Club Look (kits.js): badge / kits free; name or colours cost a fee, once a season
+    case gameActions.UPDATE_CLUB_LOOK:
+      return applyClubLook(state, action.payload || {}, pay);
 
     // ── Club systems ──────────────────────────────────────────────────────
 
@@ -2923,7 +2966,22 @@ const coreReducer = (state, action) => {
         training: { ...(state.training || defaultTraining()), ...action.payload },
       };
 
+    // Friendlies (friendlies.js): booked with a fee, guest squads synced like cup opponents
+    case gameActions.SCHEDULE_FRIENDLY: {
+      const booked = scheduleFriendly(state, action.payload || {});
+      return booked === state ? state : progressEurope(booked, { buildTeam: buildIncomingTeam });
+    }
+    case gameActions.CANCEL_FRIENDLY: {
+      const cancelled = cancelFriendly(state, action.payload?.matchId);
+      return cancelled === state ? state : progressEurope(cancelled, { buildTeam: buildIncomingTeam });
+    }
+
     case gameActions.FINALIZE_MATCHDAY:
+      // A friendly never touches the table, season stats, board or discipline
+      if (isFriendlyResult(state, action.payload))
+        return finalizeFriendly(state, action.payload, {
+          injuryDurationMult: Math.max(0.5, 1 - (getFacilityLevel(state.facilities, "medicalCentre") - 1) * 0.04 - (state.staff?.physio?.rating || 0) * 0.003),
+        });
       return finalizeMatchday(state, action.payload, {
         gameReducer,
         gameActions,
@@ -2967,10 +3025,24 @@ export const generateSeasonFixtures = (teams, seedKey = null) => {
 };
 
 /** Last five league results for the user's club as -1 (all lost) … 1 (all won). */
+// Saves from before custom clubs got their own world entry: drop the replaced club's database id
+function fixCustomWorldEntry(world, teams) {
+  if (!world || !world.teams || typeof world.teams !== "object") return world;
+  const ids = (teams || []).filter((t) => t?.isCustom).map((t) => String(t.id));
+  let next = null;
+  for (const id of ids) {
+    const e = world.teams[id];
+    if (!e || (e.dbId == null && e.generated)) continue;
+    next = next || { ...world.teams };
+    next[id] = { ...e, dbId: null, generated: true };
+  }
+  return next ? { ...world, teams: next } : world;
+}
+
 export function recentForm(state) {
   const me = state.playerTeam;
   const last = (state.matches || [])
-    .filter((m) => m.played && (m.homeTeam === me || m.awayTeam === me))
+    .filter((m) => m.played && !m.isFriendly && (m.homeTeam === me || m.awayTeam === me))
     .sort((a, b) => b.week - a.week)
     .slice(0, 5);
   if (!last.length) return 0;
@@ -3416,6 +3488,8 @@ export const gameReducer = (state, action) => withMailSettings(state, action, ga
 const gameReducerCore = (state, action) => {
   // Ground builder, stands, sponsors, fans and staff live in clubReducer.js
   if (isClubAction(action.type)) return clubReducer(state, action);
+  // Scouting trips (scoutMissions.js, Scout screen)
+  if (isScoutAction(action.type)) return scoutReducer(state, action);
   // Loans in (loans.js); season-long loans end after the awards, before the rollover
   // (the borrowed player is the live one from his parent club, history intact)
   if (isLoanAction(action.type))
@@ -3423,7 +3497,20 @@ const gameReducerCore = (state, action) => {
       ? { ...action, payload: { ...action.payload, player: liveSigning(state, action.payload.player, { terms: false }) } }
       : action);
   if (action.type === gameActions.ADVANCE_SEASON && action._closed && state?.playerTeam) state = endLoans(state, { seasonEnd: true });
+  // Career results archive (headToHead.js): the season's results and final
+  // table/player lines are kept before the fixtures are replaced or the
+  // manager moves on
+  if (state?.playerTeam && ((action.type === gameActions.ADVANCE_SEASON && !action._closed) || action.type === gameActions.TAKE_JOB)) {
+    try {
+      state = syncCareerResults(state);
+      if (action.type === gameActions.ADVANCE_SEASON) state = snapshotSeason(state);
+    } catch (e) {
+      console.warn("Career results archive failed:", e);
+    }
+  }
   const next = clubHooks(state, coreReducer(state, action), action);
+  // Old saves: rebuild the archive from what survives (once), then keep it current
+  if (action.type === gameActions.LOAD_GAME) return ensureCareerResults(next);
   if (!HOOKED_ACTIONS.has(action.type) || next === state || !next?.playerTeam) return next;
   let s = next;
   if (action.type !== gameActions.FINALIZE_MATCHDAY) {
@@ -3457,11 +3544,26 @@ const gameReducerCore = (state, action) => {
     s = endLoans(s); // half-season loans (in and out) that are over
     s = loansOutWeek(s); // loan-list offers by mail, listings that run out
     try {
+      s = applyNewYear(s, state); // first week of January: everyone a year older (aging.js)
+    } catch (e) {
+      console.warn("Yearly aging failed:", e);
+    }
+    try {
+      s = scoutWeek(s); // scouting trip: a week closer, or the report is in
+    } catch (e) {
+      console.warn("Scouting update failed:", e);
+    }
+    try {
       s = weeklyDynamics(s);
     } catch (e) {
       console.warn("Dynamics update failed:", e);
     }
   }
   if (action.type !== gameActions.INITIALIZE_GAME_WITH_DATA) s = checkJobSecurity(s);
+  try {
+    s = syncCareerResults(s);
+  } catch (e) {
+    console.warn("Career results sync failed:", e);
+  }
   return s;
 };

@@ -15,7 +15,7 @@ import {
   fitLevel,
   FIT_COLOR,
   autoPickXI,
-  bestFormationXI,
+  autoPickFormation,
   pickBench,
 } from "../utils/formations";
 import { MENTALITIES, SLIDERS, TOGGLES, SET_PIECES, teamTactics, tacticalComplexity } from "../utils/tactics";
@@ -34,6 +34,7 @@ import {
   MAX_RULES,
 } from "../utils/matchPlan";
 import { getMatchLineup } from "../engine/liveMatchEngine";
+import { overallToday, effectiveRating } from "../utils/effectiveOverall";
 
 const TABS = ["Lineup", "Instructions", "Conditions", "Set Pieces"];
 const BENCH_SIZE = 9;
@@ -199,21 +200,27 @@ export default function TacticsBoardScreen({ navigation }) {
     setXi(placed.map((e) => e.player?.id || null));
   };
 
-  // Try every shape and keep the strongest XI. Familiarity is weighed at half
+  // Try every shape and keep the strongest XI at today's condition: players
+  // are ranked by their effective rating (fitness-adjusted, effectiveOverall.js)
+  // and anyone under 75% is rested when a comparable fresher option exists
+  // (formations.js autoPickXI). Familiarity is weighed at half
   // its match-engine effect (it grows back with every match, the XI edge
   // stays), so an unplayed shape needs a real edge to win. The bench is
   // always filled (back-up keeper first).
+  // The familiarity edge depends only on the club's record, never on the
+  // shape currently selected (that used to hand the selected — initially
+  // 4-4-2 — shape a free bonus, so the first Auto pick always kept it).
   const autoPick = () => {
     const fam = team.tacticFamiliarity || {};
-    const best = bestFormationXI(players, {
-      bonus: (f) => 0.5 * Math.max(-3, Math.min(2, ((fam[f] ?? (f === formation ? 60 : 45)) - 60) / 20)),
-    });
+    const best = autoPickFormation(players, fam);
     const f = best?.formation || formation;
     const placed = best?.xi || autoPickXI(players, f);
     const ids = placed.map((e) => e.player?.id || null);
     const nb = pickBench(players, ids, BENCH_SIZE).map((p) => p.id);
-    const xiRating = Math.round(placed.reduce((s, e) => s + (e.player ? positionRating(e.player, e.slot.role) : 0), 0) / 11);
-    setAutoNote(f === formation ? `${f} is still the best fit for this squad (XI ${xiRating}).` : `Switched to ${f} — the strongest XI this squad can field (XI ${xiRating}).${fam[f] == null ? " A new shape takes a few matches to learn." : ""}`);
+    const xiRating = Math.round(placed.reduce((s, e) => s + (e.player ? effectiveRating(positionRating(e.player, e.slot.role), e.player.fitness) : 0), 0) / 11);
+    const rested = players.filter((p) => !ids.includes(p.id) && !p.injured && !p.suspended && !p.loanedOut && (p.fitness ?? 100) < 75 && (p.overall || 0) >= xiRating);
+    const restNote = rested.length ? ` Rested: ${rested.slice(0, 3).map((p) => `${lastName(p.name)} (${p.fitness}%)`).join(", ")}${rested.length > 3 ? ` +${rested.length - 3}` : ""}.` : "";
+    setAutoNote((f === formation ? `${f} is still the best fit for this squad (XI ${xiRating}).` : `Switched to ${f} — the strongest XI this squad can field (XI ${xiRating}).${fam[f] == null ? " A new shape takes a few matches to learn." : ""}`) + restNote);
     setFormation(f);
     setXi(ids);
     setBench(nb);
@@ -413,7 +420,16 @@ export default function TacticsBoardScreen({ navigation }) {
           <>
             <View style={styles.chipTop}>
               <Text style={[styles.chipPos, { color: theme.getPositionColor(p.position) }]}>{p.position}</Text>
-              <Text style={[styles.chipOvr, { color: theme.getOverallColor(p.overall) }]}>{p.overall}</Text>
+              {(() => {
+                // Today's level: the fitness-adjusted overall, with the drop when tired
+                const t = overallToday(p);
+                return (
+                  <Text style={[styles.chipOvr, { color: theme.getOverallColor(t.eff) }]}>
+                    {t.eff}
+                    {t.drop > 0 ? <Text style={styles.chipDrop}>{"\u2193"}{t.drop}</Text> : null}
+                  </Text>
+                );
+              })()}
             </View>
             <PlayerFace name={p.name} faceUrl={p.playerFaceUrl} playerId={p.id} size={26} />
             <Text style={styles.chipName} numberOfLines={1}>{lastName(p.name)}</Text>
@@ -531,6 +547,7 @@ export default function TacticsBoardScreen({ navigation }) {
                   <Text style={styles.selName}>{selPlayer.name}</Text>
                   <Text style={styles.selMeta}>
                     {selPlayer.originalPositions || selPlayer.position} · OVR {selPlayer.overall}
+                    {overallToday(selPlayer).drop > 0 ? ` (${overallToday(selPlayer).eff} at ${selPlayer.fitness}% fitness)` : ""}
                     {selected.zone === "xi" ? ` · ${slots[selected.index].role} ${positionRating(selPlayer, slots[selected.index].role)}` : ""} · tap another player to swap
                   </Text>
                 </View>
@@ -883,6 +900,7 @@ const styles = StyleSheet.create({
   chipTop: { flexDirection: "row", width: "100%", justifyContent: "space-between", paddingHorizontal: 5 },
   chipPos: { fontSize: 8, fontWeight: "900" },
   chipOvr: { fontSize: 10, fontWeight: "900" },
+  chipDrop: { fontSize: 7.5, fontWeight: "800", color: "#F0526B" },
   chipName: { fontSize: 9.5, fontWeight: "700", color: theme.colors.textPrimary, maxWidth: "92%" },
   fitTrack: { width: "70%", height: 3, borderRadius: 2, backgroundColor: theme.colors.surfaceTertiary, overflow: "hidden" },
   fitFill: { height: "100%" },

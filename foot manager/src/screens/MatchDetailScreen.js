@@ -45,9 +45,12 @@ import { PlayerFace, TeamBadge } from "../components/UI";
 import MatchPitchView from "../components/MatchPitchView";
 import { updatePlayerBadges } from "../utils/badgeSystem";
 import { getMatchLineup } from "../engine/liveMatchEngine";
+import { goalMinuteText, penaltyTag, isPenaltyGoal } from "../engine/matchEvents";
+import { buildMomentum } from "../engine/momentum";
 import { getFormationSlots } from "../utils/formations";
 
 import { teamById } from "../utils/teamLookup";
+import { resolveMatchKits } from "../utils/kits";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const TABS = ["Main", "Commentary", "Stats"];
@@ -1007,7 +1010,19 @@ const PlayerTile = React.memo(function PlayerTile({
  * manager chose on the tactics board / pre-match screen.
  * @returns {{ formation, entries: [{ slot, player }], bench: Player[] }|null}
  */
+// Cached per (team, match) object: re-rendering the report (switching tabs,
+// opening a player) no longer re-runs the line-up picker for both sides
+const reportLineups = new WeakMap();
+const NO_MATCH = {};
 function getReportLineup(match, team) {
+  if (!team || typeof team !== "object") return null;
+  let byMatch = reportLineups.get(team);
+  if (!byMatch) reportLineups.set(team, (byMatch = new WeakMap()));
+  const key = match && typeof match === "object" ? match : NO_MATCH;
+  if (!byMatch.has(key)) byMatch.set(key, computeReportLineup(match, team));
+  return byMatch.get(key);
+}
+function computeReportLineup(match, team) {
   if (!team) return null;
   const byId = new Map((team.players || []).map((p) => [p.id, p]));
   const lu = match?.lineups?.[team.id];
@@ -1114,115 +1129,102 @@ function PitchDisplay({
 }
 
 // ─── Momentum Chart ───────────────────────────────────────────────────────────
-function MomentumChart({ events, homeId, awayId }) {
+// Built from the match's own events (engine/momentum.js): shots by quality,
+// corners, penalties, goals and — for live matches — who had the ball each
+// minute, smoothed into spells. Home pressure rises above the axis, away
+// pressure falls below it; goals are marked on the side that scored.
+function MomentumChart({ events, homeId, awayId, possession, homeColor, awayColor, homeName, awayName }) {
   const CHART_W = SCREEN_WIDTH - 48;
-  const CHART_H = 120;
-  const buckets = 18;
-  const homeMom = new Array(buckets).fill(0);
-  const awayMom = new Array(buckets).fill(0);
-
-  events.forEach((ev) => {
-    const bucket = Math.min(Math.floor((ev.minute || 0) / 5), buckets - 1);
-    const weight =
-      ev.type === "goal" ? 3 : ev.type === "shot_on_target" ? 2 : 1;
-    if (ev.team === homeId) homeMom[bucket] += weight;
-    else if (ev.team === awayId) awayMom[bucket] += weight;
-  });
-
-  const maxVal = Math.max(1, ...homeMom, ...awayMom);
-  const padX = 20,
-    padY = 10;
-  const stepX = (CHART_W - padX * 2) / (buckets - 1);
-  const halfH = (CHART_H - padY * 2) / 2;
-
-  const homePath = homeMom
-    .map((v, i) => {
-      const x = padX + i * stepX;
-      const y = padY + halfH - (v / maxVal) * halfH;
-      return `${i === 0 ? "M" : "L"} ${x} ${y}`;
-    })
-    .join(" ");
-
-  const awayPath = awayMom
-    .map((v, i) => {
-      const x = padX + i * stepX;
-      const y = padY + halfH + (v / maxVal) * halfH;
-      return `${i === 0 ? "M" : "L"} ${x} ${y}`;
-    })
-    .join(" ");
-
-  const homeFill = `${homePath} L ${padX + (buckets - 1) * stepX} ${padY + halfH} L ${padX} ${padY + halfH} Z`;
+  const CHART_H = 132;
+  const padX = 6;
+  const padTop = 14;
+  const padBottom = 14;
+  const halfH = (CHART_H - padTop - padBottom) / 2;
+  const midY = padTop + halfH;
+  const mom = useMemo(
+    () => buildMomentum(events, { homeId, awayId, possession }),
+    [events, homeId, awayId, possession],
+  );
+  const n = mom.values.length;
+  const hc = homeColor || theme.colors.accent;
+  let ac = awayColor || "#f85149";
+  if (String(ac).toLowerCase() === String(hc).toLowerCase()) ac = "#f85149";
+  const x = (i) => padX + (n > 1 ? (i / (n - 1)) * (CHART_W - padX * 2) : 0);
+  const area = (pick) => {
+    let d = `M ${x(0).toFixed(1)} ${midY.toFixed(1)}`;
+    mom.values.forEach((v, i) => {
+      d += ` L ${x(i).toFixed(1)} ${(midY - pick(v) * halfH).toFixed(1)}`;
+    });
+    d += ` L ${x(n - 1).toFixed(1)} ${midY.toFixed(1)} Z`;
+    return d;
+  };
+  const homeArea = area((v) => Math.max(0, v));
+  const awayArea = area((v) => Math.min(0, v));
+  const slotX = (minute) => {
+    const idx = mom.slots.findIndex((s) => s.minute === minute && !s.added);
+    return x(idx < 0 ? 0 : idx);
+  };
+  const ticks = [
+    { label: "0'", x: x(0), anchor: "start" },
+    { label: "15'", x: slotX(15) },
+    { label: "30'", x: slotX(30) },
+    { label: "HT", x: x(mom.halfIndex - 0.5) },
+    { label: "60'", x: slotX(60) },
+    { label: "75'", x: slotX(75) },
+    { label: "90'", x: slotX(90) },
+  ];
+  const htX = x(mom.halfIndex - 0.5);
 
   return (
-    <View style={{ alignItems: "center" }}>
-      <Svg width={CHART_W} height={CHART_H}>
+    <View style={{ alignItems: "center" }} testID="momentum-chart">
+      <Svg width={CHART_W} height={CHART_H + 12}>
         <Defs>
-          <LinearGradient id="momHome" x1="0%" y1="0%" x2="0%" y2="100%">
-            <Stop
-              offset="0%"
-              stopColor={theme.colors.accent}
-              stopOpacity="0.4"
-            />
-            <Stop
-              offset="100%"
-              stopColor={theme.colors.accent}
-              stopOpacity="0.02"
-            />
+          <LinearGradient id="momHomeFill" x1="0%" y1="0%" x2="0%" y2="100%">
+            <Stop offset="0%" stopColor={hc} stopOpacity="0.85" />
+            <Stop offset="100%" stopColor={hc} stopOpacity="0.25" />
+          </LinearGradient>
+          <LinearGradient id="momAwayFill" x1="0%" y1="0%" x2="0%" y2="100%">
+            <Stop offset="0%" stopColor={ac} stopOpacity="0.25" />
+            <Stop offset="100%" stopColor={ac} stopOpacity="0.85" />
           </LinearGradient>
         </Defs>
-        <Line
-          x1={padX}
-          y1={padY + halfH}
-          x2={CHART_W - padX}
-          y2={padY + halfH}
-          stroke={theme.colors.cardBorder}
-          strokeWidth="1"
-          strokeDasharray="4,4"
-        />
-        {[0, 15, 30, 45, 60, 75, 90].map((m, i) => {
-          const x = padX + (m / 90) * (buckets - 1) * stepX;
+        <Line x1={htX} y1={padTop - 6} x2={htX} y2={CHART_H - padBottom + 6} stroke={theme.colors.cardBorder} strokeWidth="1" strokeDasharray="3,3" />
+        <Path d={homeArea} fill="url(#momHomeFill)" stroke={hc} strokeWidth="1.2" />
+        <Path d={awayArea} fill="url(#momAwayFill)" stroke={ac} strokeWidth="1.2" />
+        <Line x1={padX} y1={midY} x2={CHART_W - padX} y2={midY} stroke={theme.colors.textTertiary} strokeWidth="1" opacity={0.6} />
+        {mom.goals.map((g, i) => {
+          const gx = x(g.index);
+          const home = g.side === "home";
+          const gy = home ? padTop - 7 : CHART_H - padBottom + 7;
           return (
-            <SvgText
-              key={i}
-              x={x}
-              y={CHART_H - 2}
-              fontSize="9"
-              fill={theme.colors.textTertiary}
-              textAnchor="middle"
-            >
-              {m}'
-            </SvgText>
+            <React.Fragment key={`mg${i}`}>
+              <Line x1={gx} y1={home ? gy + 4 : midY} x2={gx} y2={home ? midY : gy - 4} stroke={home ? hc : ac} strokeWidth="1" strokeDasharray="2,2" opacity={0.8} />
+              <Circle cx={gx} cy={gy} r={4.5} fill={home ? hc : ac} stroke="#FFFFFF" strokeWidth="1.2" />
+              {g.penalty ? (
+                <SvgText x={gx} y={gy + 2.6} fontSize="6.5" fontWeight="bold" fill="#FFFFFF" textAnchor="middle">P</SvgText>
+              ) : null}
+            </React.Fragment>
           );
         })}
-        <Path d={homeFill} fill="url(#momHome)" />
-        <Path
-          d={homePath}
-          fill="none"
-          stroke={theme.colors.accent}
-          strokeWidth="2"
-        />
-        <Path d={awayPath} fill="none" stroke="#f85149" strokeWidth="2" />
+        {ticks.map((t, i) => (
+          <SvgText key={`mt${i}`} x={t.x} y={CHART_H + 10} fontSize="9" fill={theme.colors.textTertiary} textAnchor={t.anchor || (i === ticks.length - 1 ? "end" : "middle")}>
+            {t.label}
+          </SvgText>
+        ))}
       </Svg>
-      <View
-        style={{
-          flexDirection: "row",
-          justifyContent: "space-between",
-          width: CHART_W,
-          paddingHorizontal: 10,
-        }}
-      >
-        <Text
-          style={{
-            fontSize: 11,
-            fontWeight: "600",
-            color: theme.colors.accent,
-          }}
-        >
-          Home
-        </Text>
-        <Text style={{ fontSize: 11, fontWeight: "600", color: "#f85149" }}>
-          Away
-        </Text>
+      <View style={{ flexDirection: "row", justifyContent: "space-between", width: CHART_W, paddingHorizontal: 4, marginTop: 2 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 }}>
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: hc }} />
+          <Text style={{ fontSize: 11, fontWeight: "600", color: theme.colors.textSecondary }} numberOfLines={1}>
+            {homeName || "Home"}
+          </Text>
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 }}>
+          <Text style={{ fontSize: 11, fontWeight: "600", color: theme.colors.textSecondary }} numberOfLines={1}>
+            {awayName || "Away"}
+          </Text>
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: ac }} />
+        </View>
       </View>
     </View>
   );
@@ -1972,7 +1974,7 @@ function EventsSection({
                     { color: theme.colors.textPrimary },
                   ]}
                 >
-                  {ev.minute}{ev.added ? `+${ev.added}` : ""}'
+                  {goalMinuteText(ev)}
                 </Text>
                 <View style={{ gap: 2 }}>
                   <View
@@ -2087,7 +2089,7 @@ function EventsSection({
                     { color: theme.colors.textPrimary },
                   ]}
                 >
-                  {ev.minute}{ev.added ? `+${ev.added}` : ""}'
+                  {goalMinuteText(ev)}
                 </Text>
               </View>
             </View>
@@ -2138,7 +2140,7 @@ function EventsSection({
                   { color: theme.colors.textPrimary },
                 ]}
               >
-                {ev.minute}{ev.added ? `+${ev.added}` : ""}'
+                {goalMinuteText(ev)}
               </Text>
               <View
                 style={{
@@ -2229,7 +2231,7 @@ function EventsSection({
                   { color: theme.colors.textPrimary },
                 ]}
               >
-                {ev.minute}{ev.added ? `+${ev.added}` : ""}'
+                {goalMinuteText(ev)}
               </Text>
             </View>
           </View>
@@ -2696,6 +2698,9 @@ function CommentarySection({
         return "INTERCEPTION";
       case "tactic_change":
         return "TACTICAL CHANGE";
+      case "penalty":
+      case "penalty_missed":
+        return "PENALTY";
       default:
         return "UPDATE";
     }
@@ -2709,7 +2714,12 @@ function CommentarySection({
         : awayTeam?.name || "Away";
       switch (ev.type) {
         case "goal":
+          if (isPenaltyGoal(ev)) return `${ev.player || "Unknown"} scores from the penalty spot for ${teamName}!`;
           return `${ev.player || "Unknown"} scores for ${teamName}!${ev.assist ? ` Assisted by ${ev.assist}.` : ""}`;
+        case "penalty":
+          return `Penalty to ${teamName}! ${ev.player || "The taker"} steps up.`;
+        case "penalty_missed":
+          return ev.saved ? `Penalty saved! ${ev.player || "The taker"} is denied from the spot.` : `${ev.player || "The taker"} misses the penalty!`;
         case "yellow_card":
           return `Yellow card shown to ${ev.player || "Unknown"} of ${teamName}.`;
         case "red_card":
@@ -2775,7 +2785,7 @@ function CommentarySection({
       return {
         id: `${ev.type}-${ev.minute}-${idx}`,
         minute,
-        extra_minute: ev.extra_minute || 0,
+        extra_minute: ev.extra_minute || ev.added || 0,
         half,
         type,
         comment,
@@ -2811,6 +2821,7 @@ function CommentarySection({
       "BLOCKED SHOT",
       "INTERCEPTION",
       "TACTICAL CHANGE",
+      "PENALTY",
     ];
     for (const t of preferredOrder) {
       if (found.has(t)) all.push(t);
@@ -2947,6 +2958,9 @@ function CommentarySection({
                     >
                       {entry.minute}'
                     </Text>
+                    {entry.type === "GOAL" && penaltyTag(entry.event) ? (
+                      <Text style={[cmStyles.halfText, { color: theme.colors.textSecondary }]}>(P.)</Text>
+                    ) : null}
                     {hasExtra ? (
                       <Text
                         style={[
@@ -2954,7 +2968,7 @@ function CommentarySection({
                           { color: theme.colors.textSecondary },
                         ]}
                       >
-                        +{entry.extraMinute}'
+                        +{entry.extra_minute}'
                       </Text>
                     ) : null}
                     <Text
@@ -5135,6 +5149,8 @@ const MatchDetailScreen = ({ route, navigation }) => {
     homeFallback: theme.colors.accent,
     awayFallback: "#f85149",
   });
+  // Club kits for the sim pitch (utils/kits.js): clash-free, keepers stand out
+  const matchKits = resolveMatchKits(homeTeam, awayTeam);
 
   const displayHomeScore = simMode ? simHomeScore : match.homeScore;
   const displayAwayScore = simMode ? simAwayScore : match.awayScore;
@@ -5169,7 +5185,7 @@ const MatchDetailScreen = ({ route, navigation }) => {
     const grouped = {};
     goals.forEach((ev) => {
       const name = ev.player?.split(" ").pop() || "Unknown";
-      const minute = ev.minute + (ev.isPenalty ? " (P.)" : "");
+      const minute = goalMinuteText(ev);
       if (!grouped[name]) grouped[name] = [];
       grouped[name].push(minute);
     });
@@ -5367,7 +5383,7 @@ const MatchDetailScreen = ({ route, navigation }) => {
                 ]}
                 numberOfLines={2}
               >
-                {s.name} {s.minutes}'
+                {s.name} {s.minutes}
               </Text>
             ))}
           </View>
@@ -5387,7 +5403,7 @@ const MatchDetailScreen = ({ route, navigation }) => {
                   { color: theme.colors.textSecondary },
                 ]}
               >
-                {s.name} {s.minutes}'
+                {s.name} {s.minutes}
               </Text>
             ))}
           </View>
@@ -5661,6 +5677,11 @@ const MatchDetailScreen = ({ route, navigation }) => {
                 events={sortedEvents}
                 homeId={match.homeTeam}
                 awayId={match.awayTeam}
+                possession={simMode ? null : match.momentum}
+                homeColor={homeColor}
+                awayColor={awayColor}
+                homeName={homeTeam?.shortName || homeTeam?.name}
+                awayName={awayTeam?.shortName || awayTeam?.name}
               />
             </View>
           </View>
@@ -5903,6 +5924,8 @@ const MatchDetailScreen = ({ route, navigation }) => {
               awayFormation={awayTeam?.formation || "4-4-2"}
               homeColor={homeColor}
               awayColor={awayColor}
+              homeKit={matchKits.home}
+              awayKit={matchKits.away}
               homeScore={simHomeScore}
               awayScore={simAwayScore}
               minute={simTime}

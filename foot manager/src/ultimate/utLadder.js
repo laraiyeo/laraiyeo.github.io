@@ -151,6 +151,36 @@ export function ladderWinChance(mine, theirs, n = 300) {
   return w / n;
 }
 
+// ── Memoised lookups for the Ladder view ─────────────────────────────────────
+// The Modes tab remounts the Ladder on every visit. The preview opponent (a
+// few scans of the ~18k-row pool) and the win chance (160 sims) only change
+// when the rung / trio change, so they are cached here instead of being
+// recomputed on every mount.
+const oppMemo = new WeakMap();
+const chanceMemo = new Map();
+const MEMO_MAX = 64;
+const remember = (map, key, make) => {
+  if (map.has(key)) return map.get(key);
+  if (map.size >= MEMO_MAX) map.delete(map.keys().next().value);
+  const v = make();
+  map.set(key, v);
+  return v;
+};
+
+/** makeLadderOpponent, cached per pool / rating / seed (same object back each time). */
+export function ladderOpponentCached(pool, rating, seed) {
+  if (!pool) return null;
+  let m = oppMemo.get(pool);
+  if (!m) oppMemo.set(pool, (m = new Map()));
+  return remember(m, `${rating}|${seed >>> 0}`, () => makeLadderOpponent(pool, rating, seed));
+}
+
+/** ladderWinChance, cached by both trios (uid, rating, position) and the sample size. */
+export function ladderWinChanceCached(mine, theirs, n = 300) {
+  const sig = (list) => (list || []).map((c) => `${c?.uid}:${cardRating(c)}:${c?.pos}`).join(",");
+  return remember(chanceMemo, `${sig(mine)}|${sig(theirs)}|${n}`, () => ladderWinChance(mine, theirs, n));
+}
+
 /** Best defender + midfielder + forward (falls back to the best remaining cards). */
 export function autoTrio(cards) {
   const list = Object.values(cards || {})

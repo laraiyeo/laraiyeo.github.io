@@ -7,17 +7,34 @@ import { theme } from "../styles/theme";
 import { PlayerFace } from "../components/UI";
 import PitchPlayerTile, { PitchField, PitchRow } from "../components/PitchPlayerTile";
 import { formatMoney } from "../utils/clubSystems";
+import { useSort, SortArrow } from "../components/SortControl";
+import { sortBy, sortA11yLabel } from "../utils/sorting";
 import { getFormationSlots, fitLevel, FIT_COLOR, bestFormationXI, playerForm, formSelectionScore } from "../utils/formations";
+import { overallToday } from "../utils/effectiveOverall";
+import { showYearBadge, yearBadge } from "../utils/aging";
 
 const FILTERS = ["ALL", "GK", "DEF", "MID", "FWD"];
+// Column sorts: tap a column for its natural order, tap again to reverse.
 const SORTS = [
-  { id: "overall", label: "OVR" },
-  { id: "potential", label: "POT" },
-  { id: "age", label: "Age" },
-  { id: "fitness", label: "Fit" },
-  { id: "form", label: "Form" },
-  { id: "value", label: "Value" },
+  { id: "overall", key: "overall", label: "OVR", dir: "desc" }, // today's level (true OVR when he's below it)
+  { id: "potential", key: "potential", label: "POT", dir: "desc" },
+  { id: "age", key: "age", label: "Age", dir: "asc" },
+  { id: "fitness", key: "fitness", label: "Fit", dir: "desc" },
+  { id: "form", key: "form", label: "Form", dir: "desc" },
+  { id: "value", key: "value", label: "Value", dir: "desc" },
 ];
+const SORT_SPECS = [...SORTS, { key: "position", dir: "asc" }];
+const byOvr = (a, b) => (b.p.overall || 0) - (a.p.overall || 0);
+/** Row accessors for sortBy (rows are { p, form, apps, goals }). Ties: best OVR first. */
+export const SQUAD_ROW_SORTS = {
+  overall: { get: (r) => overallToday(r.p).eff + (r.p.overall || 0) / 1000, dir: "desc" },
+  potential: { get: (r) => r.p.potential || r.p.overall, dir: "desc", then: byOvr },
+  age: { get: (r) => r.p.age, dir: "asc", then: byOvr },
+  fitness: { get: (r) => r.p.fitness ?? 100, dir: "desc", then: byOvr },
+  form: { get: (r) => r.form, dir: "desc", then: byOvr },
+  value: { get: (r) => r.p.value || 0, dir: "desc", then: byOvr },
+  position: { get: (r) => POS_ORDER[r.p.position] ?? 2, dir: "asc", then: byOvr },
+};
 const POS_ORDER = { GK: 0, DEF: 1, MID: 2, FWD: 3 };
 const lastName = (n) => String(n || "").trim().split(" ").pop();
 
@@ -185,7 +202,7 @@ export default function SquadScreen({ navigation }) {
   const { width } = useWindowDimensions();
   const team = state.teams.find((t) => t.id === state.playerTeam);
   const [filter, setFilter] = useState("ALL");
-  const [sort, setSort] = useState("position");
+  const { key: sort, dir: sortDir, onSort } = useSort("position", "asc", SORT_SPECS);
   const [view, setView] = useState("list");
 
   const rows = useMemo(() => {
@@ -197,17 +214,10 @@ export default function SquadScreen({ navigation }) {
       return { p, form, apps: st?.appearances || 0, goals: st?.goals || 0 };
     });
     const filtered = filter === "ALL" ? list : list.filter((r) => r.p.position === filter);
-    const key = {
-      overall: (r) => -r.p.overall,
-      potential: (r) => -(r.p.potential || r.p.overall),
-      age: (r) => r.p.age,
-      fitness: (r) => -(r.p.fitness ?? 100),
-      form: (r) => -(r.form ?? 0),
-      value: (r) => -(r.p.value || 0),
-      position: (r) => (POS_ORDER[r.p.position] ?? 2) * 1000 - r.p.overall,
-    }[sort];
-    return [...filtered].sort((a, b) => key(a) - key(b));
-  }, [team, filter, sort, state.currentSeason]);
+    return sortBy(filtered, sort, sortDir, SQUAD_ROW_SORTS);
+  }, [team, filter, sort, sortDir, state.currentSeason]);
+  // First week of January: each player's birthday change (aging.js)
+  const yearWeek = !!team && team.players.some((p) => showYearBadge(state, p));
 
   if (!team) return <View style={styles.container} />;
 
@@ -275,12 +285,27 @@ export default function SquadScreen({ navigation }) {
       ) : (
         <>
       <View style={styles.colHead}>
-        <TouchableOpacity style={{ flex: 1 }} onPress={() => setSort("position")}>
+        <TouchableOpacity
+          style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 3 }}
+          onPress={() => onSort("position")}
+          testID="squad-sort-position"
+          accessibilityRole="button"
+          accessibilityLabel={sortA11yLabel("position", "position", sort === "position", sortDir)}
+        >
           <Text style={[styles.colText, sort === "position" && styles.colActive]}>PLAYER</Text>
+          {sort === "position" ? <SortArrow dir={sortDir} size={9} /> : null}
         </TouchableOpacity>
         {SORTS.map((s) => (
-          <TouchableOpacity key={s.id} style={styles.colCell} onPress={() => setSort(s.id)}>
+          <TouchableOpacity
+            key={s.id}
+            style={styles.colCell}
+            onPress={() => onSort(s.id)}
+            testID={`squad-sort-${s.id}`}
+            accessibilityRole="button"
+            accessibilityLabel={sortA11yLabel(s.label, s.id, sort === s.id, sortDir)}
+          >
             <Text style={[styles.colText, sort === s.id && styles.colActive]}>{s.label}</Text>
+            {sort === s.id ? <SortArrow dir={sortDir} size={9} /> : null}
           </TouchableOpacity>
         ))}
       </View>
@@ -294,23 +319,39 @@ export default function SquadScreen({ navigation }) {
           const p = r.p;
           const fit = p.fitness ?? 100;
           const pot = p.potential || p.overall;
+          const today = overallToday(p);
+          const yb = yearWeek && showYearBadge(state, p) ? yearBadge(p) : null;
           return (
             <TouchableOpacity testID={`squad-row-${p.id}`} style={styles.row} activeOpacity={0.75} onPress={() => navigation.navigate("PlayerDetail", { player: p, team })}>
               <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <View style={[styles.posBar, { backgroundColor: theme.getPositionColor(p.position) }]} />
                 <PlayerFace name={p.name} faceUrl={p.playerFaceUrl} playerId={p.id} size={30} />
                 <View style={{ flex: 1 }}>
+                  {yb && (
+                    <View testID={`squad-year-${p.id}`} style={styles.yearBadge}>
+                      <Text style={styles.yearAge}>{yb.age}</Text>
+                      <Text style={[styles.yearOvr, { color: yb.tone === "up" ? "#22C55E" : yb.tone === "down" ? "#F0526B" : theme.colors.textTertiary }]}>{yb.ovr}</Text>
+                    </View>
+                  )}
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
                     <Text style={styles.name} numberOfLines={1}>{p.name}</Text>
                     {p.injured > 0 && <Ionicons name="medkit" size={11} color={theme.colors.rose} />}
                     {p.suspended > 0 && <View style={styles.redMini} />}
                     {p.loanedOut && <Ionicons name="airplane" size={11} color={theme.colors.sky} />}
                     {p.id === team.captain && <Text style={styles.cap}>C</Text>}
+                    {p.retiring && <Text style={styles.retTag}>RET</Text>}
                   </View>
                   <Text style={styles.meta} numberOfLines={1}>{p.position} · {p.nationality || "—"} · {r.apps} apps{r.goals ? ` · ${r.goals}⚽` : ""}</Text>
                 </View>
               </View>
-              <Text style={[styles.cell, { color: theme.getOverallColor(p.overall), fontWeight: "900" }]}>{p.overall}</Text>
+              {today.drop > 0 ? (
+                <View style={styles.colCell} testID={`squad-ovr-${p.id}`}>
+                  <Text style={[styles.ovrToday, { color: theme.getOverallColor(today.eff) }]}>{today.eff}</Text>
+                  <Text style={styles.ovrBase}>{today.base}{"\u2193"}{today.drop}</Text>
+                </View>
+              ) : (
+                <Text style={[styles.cell, { color: theme.getOverallColor(p.overall), fontWeight: "900" }]}>{p.overall}</Text>
+              )}
               <Text style={[styles.cell, { color: pot > p.overall ? theme.colors.accent : theme.colors.textSecondary }]}>{pot}</Text>
               <Text style={styles.cell}>{p.age}</Text>
               <View style={styles.colCell}>
@@ -354,6 +395,12 @@ const styles = StyleSheet.create({
   name: { fontSize: 13, fontWeight: "700", color: theme.colors.textPrimary, flexShrink: 1 },
   meta: { fontSize: 10, color: theme.colors.textTertiary, marginTop: 1 },
   cap: { fontSize: 9, fontWeight: "900", color: "#04120C", backgroundColor: theme.colors.gold, paddingHorizontal: 3, borderRadius: 3, overflow: "hidden" },
+  retTag: { fontSize: 8, fontWeight: "900", color: theme.colors.textTertiary, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.textTertiary, paddingHorizontal: 2, borderRadius: 3, overflow: "hidden" },
+  yearBadge: { position: "absolute", top: -7, right: 0, zIndex: 2, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 5, paddingVertical: 1, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
+  yearAge: { fontSize: 8.5, fontWeight: "900", color: theme.colors.accent },
+  yearOvr: { fontSize: 8.5, fontWeight: "900" },
+  ovrToday: { fontSize: 12, fontWeight: "900", textAlign: "center" },
+  ovrBase: { fontSize: 7.5, fontWeight: "700", color: "#F0526B", textAlign: "center" },
   redMini: { width: 7, height: 9, borderRadius: 1, backgroundColor: "#E63946" },
   cell: { width: 34, textAlign: "center", fontSize: 12, fontWeight: "700", color: theme.colors.textSecondary },
   fitTrack: { width: 26, height: 4, borderRadius: 2, backgroundColor: theme.colors.surfaceTertiary, overflow: "hidden" },

@@ -205,6 +205,110 @@ export function LineChart({
   );
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Crowd and takings by ticket price (Clubhouse → Prices)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** A round step giving about `target` intervals across `span`. */
+export function niceStep(span, target = 4) {
+  const raw = Math.max(1e-9, span / Math.max(1, target));
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const f = raw / mag;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * mag;
+}
+
+/** "32K", "1.2M" — short numbers for axis labels. */
+export const compactNumber = (v) => {
+  const a = Math.abs(v || 0);
+  const s = v < 0 ? "−" : "";
+  if (a >= 1e6) return `${s}${(a / 1e6).toFixed(a >= 1e7 ? 0 : 1).replace(/\.0$/, "")}M`;
+  if (a >= 1e3) return `${s}${(a / 1e3).toFixed(a >= 1e4 ? 0 : 1).replace(/\.0$/, "")}K`;
+  return `${s}${Math.round(a)}`;
+};
+
+/**
+ * Layout for the ticket-price chart: two panels on one price axis — the crowd
+ * as bars against the ground's capacity (top) and net takings as a line with
+ * its own money axis (bottom) — plus markers for the manager's price, the
+ * going rate and the best price, and the "fans furious" zone.
+ *
+ * @param sweep  ClubhouseScreen.priceSweep() result: { rows: [{price, crowd,
+ *               fill, takings, fanMood}], best, auto, furiousFrom, lo, hi, capacity }
+ */
+export function priceSweepGeometry(sweep, { width, price, panelH = 84 }) {
+  const P = { l: 40, r: 14, t: 26, gap: 30, b: 32 };
+  const left = P.l;
+  const right = Math.max(left + 100, (width || 0) - P.r);
+  const w = right - left;
+  const rows = sweep?.rows || [];
+  const lo = sweep?.lo ?? 0;
+  const hi = Math.max(lo + 1, sweep?.hi ?? lo + 1);
+  const span = hi - lo;
+  const x = (p) => left + ((Math.max(lo, Math.min(hi, p)) - lo) / span) * w;
+  const f = (v) => Math.round(v * 10) / 10;
+
+  // Crowd panel (bars against the capacity)
+  const crowd = { top: P.t, bottom: P.t + panelH };
+  const cap = Math.max(1, sweep?.capacity || 0, ...rows.map((r) => r.crowd || 0));
+  const yC = (v) => crowd.bottom - Math.max(0, Math.min(1, (v || 0) / cap)) * panelH;
+  const xs = rows.map((r) => x(r.price));
+  let minGap = w;
+  for (let i = 1; i < xs.length; i++) if (xs[i] - xs[i - 1] > 0) minGap = Math.min(minGap, xs[i] - xs[i - 1]);
+  const bw = Math.max(3, Math.min(16, minGap * 0.62));
+  const bars = rows.map((r, i) => {
+    const y = yC(r.crowd);
+    return { price: r.price, x: f(Math.max(left, Math.min(right - bw, xs[i] - bw / 2))), w: f(bw), y: f(y), h: f(crowd.bottom - y), furious: r.fanMood === "Furious", soldOut: (r.fill || 0) >= 0.999 };
+  });
+  const crowdTicks = [0, 0.5, 1].map((t) => ({ value: Math.round(cap * t), y: f(yC(cap * t)) }));
+
+  // Takings panel (line + area on its own money axis)
+  const money = { top: crowd.bottom + P.gap, bottom: crowd.bottom + P.gap + panelH };
+  const takings = rows.map((r) => r.takings || 0);
+  const rawMax = Math.max(1, ...takings, sweep?.best?.takings || 0);
+  const minT = Math.min(0, ...takings);
+  const step = niceStep(rawMax - minT, 2);
+  const maxT = Math.ceil(rawMax / step) * step;
+  const yM = (v) => money.bottom - ((v - minT) / Math.max(1, maxT - minT)) * panelH;
+  const pts = rows.map((r, i) => ({ x: f(xs[i]), y: f(yM(r.takings || 0)) }));
+  const lineD = pts.map((p, i) => `${i ? "L" : "M"} ${p.x} ${p.y}`).join(" ");
+  const base = f(yM(Math.max(minT, 0)));
+  const areaD = pts.length ? `${lineD} L ${pts[pts.length - 1].x} ${base} L ${pts[0].x} ${base} Z` : "";
+  const moneyTicks = [];
+  for (let v = minT < 0 ? Math.floor(minT / step) * step : 0; v <= maxT + 1e-6; v += step) moneyTicks.push({ value: v, y: f(yM(v)) });
+
+  // Price axis: round ticks, the going rate's tick replacing any too close to it
+  const pStep = niceStep(span, Math.max(2, Math.min(6, Math.floor(w / 60))));
+  const xTicks = [];
+  for (let v = Math.ceil(lo / pStep) * pStep; v <= hi + 1e-6; v += pStep) xTicks.push({ value: Math.round(v * 100) / 100, x: f(x(v)) });
+  const autoX = f(x(sweep?.auto ?? lo));
+  const ticks = xTicks.filter((t) => Math.abs(t.x - autoX) >= 26);
+  ticks.push({ value: sweep?.auto ?? lo, x: autoX, auto: true });
+  ticks.sort((a, b) => a.x - b.x);
+
+  const furiousPrice = sweep?.furiousFrom != null ? Math.min(sweep.furiousFrom, (sweep.auto || 0) * 1.3) : null;
+  return {
+    width: right + P.r,
+    height: money.bottom + P.b,
+    left,
+    right,
+    crowd,
+    money,
+    capacity: cap,
+    capY: f(yC(cap)),
+    bars,
+    crowdTicks,
+    moneyTicks,
+    lineD,
+    areaD,
+    ticks,
+    you: { price, x: f(x(price)) },
+    auto: { price: sweep?.auto, x: autoX },
+    best: sweep?.best ? { price: sweep.best.price, x: f(x(sweep.best.price)), y: f(yM(sweep.best.takings || 0)), takings: sweep.best.takings } : null,
+    furious: furiousPrice != null && furiousPrice < hi ? { price: furiousPrice, x: f(x(furiousPrice)) } : null,
+    xOf: x,
+  };
+}
+
 const styles = StyleSheet.create({
   // Stretch to the parent's width so onLayout reports the real space available.
   wrap: { alignSelf: "stretch", overflow: "hidden" },

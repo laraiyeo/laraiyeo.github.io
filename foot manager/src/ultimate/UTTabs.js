@@ -43,6 +43,8 @@ import {
   combineTarget,
   combineProblem,
   combineResult,
+  combineEligible,
+  autoCombinePick,
 } from "./utCore";
 
 const fmt = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K` : `${n}`);
@@ -266,8 +268,14 @@ export function ClubTab() {
   const combineCards = (combine || []).map((u) => ut.cards[u]).filter(Boolean);
 
   const toggleCombine = (uid) => {
-    if (inSquad.has(uid) || ut.cards[uid]?.myPlayer) return;
+    if (!combineEligible(ut, uid)) return;
     setCombine((prev) => (prev.includes(uid) ? prev.filter((u) => u !== uid) : prev.length >= COMBINE_COUNT ? prev : [...prev, uid]));
+  };
+  // Fill the free slots with the lowest-rated eligible cards (the ones on show first)
+  const autoCombine = () => {
+    const picks = autoCombinePick(ut, combine || [], filter === "ALL" ? null : list.map((c) => c.uid));
+    if (picks.length < COMBINE_COUNT) return Alert.alert("Combine", `You need ${COMBINE_COUNT} players outside your XI and bench to combine.`);
+    setCombine(picks);
   };
   const doCombine = () => {
     const problem = combineProblem(ut, combine);
@@ -413,7 +421,7 @@ export function ClubTab() {
         <View style={styles.listPanel} testID="ut-combine-panel">
           <Text style={styles.listTitle}>Combine {COMBINE_COUNT} players into 1</Text>
           <Text style={styles.dimTight}>
-            Tap {COMBINE_COUNT} players below (not in your XI or bench). They're exchanged for one random player rated about their average — 2 club slots freed. Use Merge for duplicates of the same player.
+            Tap {COMBINE_COUNT} players below (not in your XI or bench), or auto-select the lowest rated. They're exchanged for one random player rated about their average — 2 club slots freed. Use Merge for duplicates of the same player.
           </Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 8 }}>
             {[...Array(COMBINE_COUNT)].map((_, i) =>
@@ -432,15 +440,21 @@ export function ClubTab() {
               <Text style={styles.combineOut}>{combineCards.length ? `~${combineTarget(combineCards)}` : "?"}</Text>
             </View>
           </View>
-          <TouchableOpacity
-            testID="ut-combine-confirm"
-            disabled={combineCards.length !== COMBINE_COUNT}
-            style={[styles.primarySmall, { marginLeft: 0, marginTop: 8, justifyContent: "center" }, combineCards.length !== COMBINE_COUNT && { opacity: 0.4 }]}
-            onPress={doCombine}
-          >
-            <Ionicons name="layers" size={13} color="#04120C" />
-            <Text style={styles.primarySmallText}>Combine ({combineCards.length}/{COMBINE_COUNT})</Text>
-          </TouchableOpacity>
+          <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
+            <TouchableOpacity testID="ut-combine-auto" style={[styles.action, { flex: 1, justifyContent: "center" }]} onPress={autoCombine}>
+              <Ionicons name="flash" size={13} color={theme.colors.accent} />
+              <Text style={styles.actionText}>{combineCards.length >= COMBINE_COUNT ? "Pick lowest 3" : combineCards.length ? "Fill with lowest" : "Auto-select lowest"}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              testID="ut-combine-confirm"
+              disabled={combineCards.length !== COMBINE_COUNT}
+              style={[styles.primarySmall, { flex: 1, marginLeft: 0, justifyContent: "center" }, combineCards.length !== COMBINE_COUNT && { opacity: 0.4 }]}
+              onPress={doCombine}
+            >
+              <Ionicons name="layers" size={13} color="#04120C" />
+              <Text style={styles.primarySmallText}>Combine ({combineCards.length}/{COMBINE_COUNT})</Text>
+            </TouchableOpacity>
+          </View>
         </View>
       )}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingBottom: 8 }}>
@@ -564,7 +578,7 @@ export function ClubTab() {
                 size="sm"
                 width={grid.cardW}
                 selected={combine ? combine.includes(c.uid) : sel === c.uid}
-                dim={!!combine && inSquad.has(c.uid)}
+                dim={!!combine && !combineEligible(ut, c.uid)}
               />
               {inSquad.has(c.uid) && <Text style={styles.inSquad}>IN SQUAD</Text>}
             </TouchableOpacity>

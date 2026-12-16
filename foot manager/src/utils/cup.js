@@ -350,7 +350,7 @@ export function progressCup(state) {
     const created = createCup(s, s.currentWeek);
     if (!created) return s;
     const { cup, matches } = created;
-    s = { ...s, cup, matches: [...s.matches.filter((m) => !(m.isCup && m.season === s.currentSeason)), ...matches] };
+    s = { ...s, cup, matches: [...s.matches.filter((m) => m.isFriendly || !(m.isCup && m.season === s.currentSeason)), ...matches] };
     const r0 = cup.rounds[0];
     const mine = matches.find((m) => m.homeTeam === s.playerTeam || m.awayTeam === s.playerTeam);
     const opp = mine && findTeam(s, (mine.homeTeam === s.playerTeam ? mine.awayTeam : mine.homeTeam));

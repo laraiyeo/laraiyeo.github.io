@@ -1,9 +1,14 @@
 /**
  * marketFilters.js — the transfer market's range filters (OVR, price, age).
  *
- * The market only ever shows scouted bands, so the filters work on the same
- * numbers sortMarket orders by: the band midpoints (or the exact figure once
- * scouting is elite). They never leak a true rating or value.
+ * The market only ever shows scouted bands, so the OVR and price filters
+ * work on the bands the cards show: a player stays in the list when any part
+ * of his band falls inside your range (overlap). The true figure always lies
+ * inside the band, so a player who really fits is never filtered out, and the
+ * list still never leaks a true rating or value. (Midpoints would hide a
+ * player whose band is 70–82 from an "80+" search even though he may be 82.)
+ * Players known exactly have a one-point band, so for them it's the plain
+ * figure. Sorting uses the band midpoints (scouting.js#sortMarket).
  *
  * A range is [min, max]; null on either side means "no limit".
  * In Loan mode the price filter is the loan fee the card shows, kept apart
@@ -32,6 +37,7 @@ export function activeRangeCount(ranges, mode = "buy") {
   return ["ovr", "age", priceKey(mode)].filter((k) => !isOpenRange(r[k])).length;
 }
 
+/** Midpoints of what the cards show (sorting, slider bounds). */
 export const shownOvr = (p, state) => ratingRange(p, state).mid;
 export function shownPrice(p, state) {
   const r = valuationRange(p, state);
@@ -43,17 +49,39 @@ export function shownLoanFee(p, state) {
 }
 
 const inRange = (v, r) => (r[0] == null || v >= r[0]) && (r[1] == null || v <= r[1]);
+/** Does the band [lo, hi] reach into the range r? */
+export const bandOverlaps = (lo, hi, r) => (r[0] == null || hi >= r[0]) && (r[1] == null || lo <= r[1]);
 
-/** Keep the players whose scouted OVR / price / age sit inside the ranges. Order is kept. */
+/** The bands the cards show: { lo, hi } for OVR, transfer price and loan fee. */
+export function shownOvrBand(p, state) {
+  const r = ratingRange(p, state);
+  return { lo: r.lo, hi: r.hi };
+}
+export function shownPriceBand(p, state) {
+  const r = valuationRange(p, state);
+  return r.exact ? { lo: p?.value || 0, hi: p?.value || 0 } : { lo: r.lo, hi: r.hi };
+}
+export function shownLoanFeeBand(p, state) {
+  const t = marketLoanTerms(p, state);
+  return t.exact ? { lo: t.fee, hi: t.fee } : { lo: t.lo, hi: t.hi };
+}
+
+/** Keep the players whose scouted OVR / price band reaches into the ranges, and whose age is inside. Order is kept. */
 export function filterMarketByRanges(players, ranges, state, mode = "buy") {
   const r = { ...EMPTY_RANGES, ...(ranges || {}) };
   const pk = priceKey(mode);
   const checks = [];
-  if (!isOpenRange(r.ovr)) checks.push((p) => inRange(shownOvr(p, state), r.ovr));
+  if (!isOpenRange(r.ovr)) checks.push((p) => {
+    const b = shownOvrBand(p, state);
+    return bandOverlaps(b.lo, b.hi, r.ovr);
+  });
   if (!isOpenRange(r.age)) checks.push((p) => inRange(Number(p.age) || 0, r.age));
   if (!isOpenRange(r[pk])) {
-    const price = pk === "loanFee" ? shownLoanFee : shownPrice;
-    checks.push((p) => inRange(price(p, state), r[pk]));
+    const band = pk === "loanFee" ? shownLoanFeeBand : shownPriceBand;
+    checks.push((p) => {
+      const b = band(p, state);
+      return bandOverlaps(b.lo, b.hi, r[pk]);
+    });
   }
   if (!checks.length) return players;
   return (players || []).filter((p) => checks.every((c) => c(p)));

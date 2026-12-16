@@ -16,6 +16,7 @@ import LineChart from "../components/Charts";
 
 import { teamById } from "../utils/teamLookup";
 import { competitionStanding, competitionTag } from "../utils/matchContext";
+import { sortStandings } from "../utils/standings";
 const ord = (n) => {
   const s = ["th", "st", "nd", "rd"];
   const v = n % 100;
@@ -34,7 +35,8 @@ function SeasonProgressCard({ state, team, navigation, width }) {
     }));
     const byWeek = {};
     (state.matches || []).forEach((m) => {
-      if (!m.played) return;
+      // League games only: cup, European and play-off results never touch the table
+      if (!m.played || m.isCup || m.isEuro || m.isPlayoff) return;
       (byWeek[m.week] = byWeek[m.week] || []).push(m);
     });
     const out = [];
@@ -50,7 +52,7 @@ function SeasonProgressCard({ state, team, navigation, width }) {
         else if (m.homeScore === m.awayScore) { table[h].drawn++; table[a].drawn++; table[h].points++; table[a].points++; }
         else { table[a].won++; table[a].points += 3; table[h].lost++; }
       });
-      const sorted = [...table].sort((x, y) => y.points - x.points || (y.goalsFor - y.goalsAgainst) - (x.goalsFor - x.goalsAgainst) || y.goalsFor - x.goalsFor);
+      const sorted = sortStandings(table);
       const pos = sorted.findIndex((e) => e.teamId === state.playerTeam) + 1;
       if (pos > 0) out.push({ label: `W${wk}`, value: pos });
     });
@@ -170,8 +172,10 @@ export default function PortalScreen({ navigation }) {
     if (!team) return null;
     const next = getNextFixture(state);
     const objective = getBoardObjective(state);
-    const pos = state.league.findIndex((e) => e.teamId === team.id) + 1;
-    const entry = state.league.find((e) => e.teamId === team.id);
+    // The one table order (utils/standings.js), exactly as the Standings screen sorts it
+    const table = sortStandings(state.league);
+    const pos = table.findIndex((e) => e.teamId === team.id) + 1;
+    const entry = table.find((e) => e.teamId === team.id);
     const played = state.matches
       .filter((m) => m.played && (m.homeTeam === team.id || m.awayTeam === team.id))
       .sort((a, b) => b.week - a.week);
@@ -199,7 +203,8 @@ export default function PortalScreen({ navigation }) {
     const unread = (state.mailbox || []).filter((m) => !m.read).slice(0, 3);
     const window = (() => {
       const i = Math.max(0, pos - 3);
-      return state.league.slice(Math.min(i, Math.max(0, state.league.length - 5)), Math.min(i, Math.max(0, state.league.length - 5)) + 5);
+      const start = Math.min(i, Math.max(0, table.length - 5));
+      return table.slice(start, start + 5).map((e) => ({ ...e, pos: table.indexOf(e) + 1 }));
     })();
     return { next, objective, objectives, pos, entry, form, injured, suspended, avgFit, avgMorale, scorers, unread, window, last: played[0] };
   }, [state, team]);
@@ -288,7 +293,7 @@ export default function PortalScreen({ navigation }) {
                   {standMe.secondary ? <Text style={styles.dim} numberOfLines={1}>{standMe.secondary}</Text> : null}
                 </View>
                 <View style={styles.stripMid}>
-                  <Text style={styles.stripComp} numberOfLines={1}>{!next.isCup ? "TABLE" : next.isEuro ? competitionTag(next, state) : next.isPlayoff ? "PLAY-OFFS" : "CUP RUN"}</Text>
+                  <Text style={styles.stripComp} numberOfLines={1}>{!next.isCup ? "TABLE" : next.isFriendly ? "FRIENDLIES" : next.isEuro ? competitionTag(next, state) : next.isPlayoff ? "PLAY-OFFS" : "CUP RUN"}</Text>
                 </View>
                 <View style={{ flex: 1, alignItems: "flex-end" }}>
                   <Text style={[styles.stripLabel, { textAlign: "right" }]} numberOfLines={1}>{opp.shortName || opp.name}</Text>
@@ -356,7 +361,7 @@ export default function PortalScreen({ navigation }) {
             </TouchableOpacity>
           </View>
           {window.map((e) => {
-            const p = state.league.findIndex((x) => x.teamId === e.teamId) + 1;
+            const p = e.pos;
             const t = state.teams.find((x) => x.id === e.teamId);
             const mine = e.teamId === team.id;
             return (
@@ -390,7 +395,7 @@ export default function PortalScreen({ navigation }) {
         {(() => {
           const cup = cupOverview(state);
           if (!cup) return null;
-          const nextTie = state.matches.find((m) => m.isCup && !m.played && (m.homeTeam === team.id || m.awayTeam === team.id));
+          const nextTie = state.matches.find((m) => m.isCup && !m.isFriendly && !m.played && (m.homeTeam === team.id || m.awayTeam === team.id));
           const nextOpp = nextTie && teamById(state, (nextTie.homeTeam === team.id ? nextTie.awayTeam : nextTie.homeTeam));
           const live = cup.rounds.find((r) => r.drawn && !r.done);
           const text = cup.winner

@@ -25,6 +25,20 @@ import { theme } from "../styles/theme";
 import { getAllTeams, getPlayersForTeams } from "../utils/database";
 import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
+import { useSort, SortArrow } from "../components/SortControl";
+import { sortBy as sortList, sortA11yLabel } from "../utils/sorting";
+
+// League list sorts: tap for the natural order, tap again to reverse
+const LEAGUE_SORTS = [
+  { key: "level", label: "Division", dir: "asc" },
+  { key: "name", label: "Name", dir: "asc" },
+  { key: "teams", label: "Teams", dir: "desc" },
+];
+const LEAGUE_SORT_BY = {
+  level: { get: (l) => l.league_level, then: (a, b) => String(a.league_name).localeCompare(String(b.league_name)) },
+  name: { get: (l) => l.league_name },
+  teams: { get: (l) => l.team_count, then: (a, b) => (a.league_level ?? 0) - (b.league_level ?? 0) },
+};
 import { WORLD_COUNTRIES, countryTiers } from "../data/worldLeagues";
 import { resolveTierRows, tierDestinations, generatedSquadRows } from "../utils/world";
 import { isRealDataCode, fictionalizeTeamRows, fictionalizePlayerRow } from "../utils/fictional";
@@ -377,7 +391,7 @@ export default function LeagueSelectScreen({ navigation, route }) {
   const [selectedLeague, setSelectedLeague] = useState(null);
   const [selectedTeam, setSelectedTeam] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [sortBy, setSortBy] = useState("level"); // level, name, teams
+  const { key: sortBy, dir: sortDir, onSort: setSortBy } = useSort("level", "asc", LEAGUE_SORTS); // level, name, teams
   const [code, setCode] = useState("");
   const realNames = isRealDataCode(code);
 
@@ -668,22 +682,22 @@ export default function LeagueSelectScreen({ navigation, route }) {
       {step === 1 && (
         <>
           <View style={styles.sortRow}>
-            {[
-              { key: "level", label: "Division" },
-              { key: "name", label: "A-Z" },
-              { key: "teams", label: "Teams" },
-            ].map((s) => (
-              <TouchableOpacity key={s.key} style={[styles.sortChip, sortBy === s.key && styles.sortChipActive]} onPress={() => setSortBy(s.key)}>
+            {LEAGUE_SORTS.map((s) => (
+              <TouchableOpacity
+                key={s.key}
+                testID={`league-sort-${s.key}`}
+                style={[styles.sortChip, sortBy === s.key && styles.sortChipActive, { flexDirection: "row", alignItems: "center", gap: 4 }]}
+                onPress={() => setSortBy(s.key)}
+                accessibilityRole="button"
+                accessibilityLabel={sortA11yLabel(s.label, s.key, sortBy === s.key, sortDir)}
+              >
                 <Text style={[styles.sortChipText, sortBy === s.key && styles.sortChipTextActive]}>{s.label}</Text>
+                {sortBy === s.key ? <SortArrow dir={sortDir} size={12} /> : null}
               </TouchableOpacity>
             ))}
           </View>
           <FlatList
-            data={[...leagues].sort((a, b) => {
-              if (sortBy === "name") return a.league_name.localeCompare(b.league_name);
-              if (sortBy === "teams") return b.team_count - a.team_count;
-              return a.league_level - b.league_level;
-            })}
+            data={sortList(leagues, sortBy, sortDir, LEAGUE_SORT_BY)}
             keyExtractor={(item) => String(item.league_id)}
             renderItem={({ item }) => (
               <LeagueCard league={item} isSelected={selectedLeague?.league_id === item.league_id} onPress={() => handleSelectLeague(item)} />

@@ -31,6 +31,7 @@ import Svg, {
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { PlayerFace, TeamBadge } from "../components/UI";
+import { HeaderBackButton } from "../components/BackButton";
 import {
   BADGE_DEFINITIONS,
   BADGE_LEVELS,
@@ -38,6 +39,8 @@ import {
   getStatBoosts,
   calculateBadgeProgress,
   getPlayerCareerStats,
+  normalizeBadgeLevel,
+  nextBadgeTier,
 } from "../utils/badgeSystem";
 import { AWARD_DEFS } from "../utils/awards";
 import {
@@ -53,6 +56,11 @@ import {
 } from "../utils/careerStats";
 import { moraleLabel } from "../utils/dynamics";
 import { teamById } from "../utils/teamLookup";
+import { ratingRange, valuationRange, scoutedValue, moneyBandLabel } from "../utils/scouting";
+import { overallToday } from "../utils/effectiveOverall";
+
+// Attribute row code → the player field the scouting band is seeded from
+const ATTR_KEY = { PAC: "pace", SHO: "shooting", PAS: "passing", DEF: "defending", DRI: "dribbling", PHY: "physical" };
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const TABS = ["Main", "Game Log", "Career"];
@@ -119,14 +127,12 @@ function resolveMatchColors({
   };
 }
 
-/** Return the next uncompleted level, or null if all done */
-function getNextLevel(progress) {
-  const order = ["bronze", "silver", "gold", "diamond"];
-  for (const tier of order) {
-    if (!progress?.[tier]?.completed) return tier;
-  }
-  return null;
-}
+/**
+ * The tier to show objectives for: the first one above the badge's stored
+ * level (not the first one the career stats have not met — a created player
+ * can hold silver with no stats), or null at max level.
+ */
+const getNextLevel = (level, progress) => nextBadgeTier(level, progress);
 
 // ─── Ratings Tracker (top5 style) ────────────────────────────────────────────
 
@@ -1236,15 +1242,24 @@ const PlayerScreen = ({ route, navigation }) => {
     () => state.teams.find((t) => t.id === player?.teamId) || routeTeam || null,
     [state.teams, player?.teamId, routeTeam?.id],
   );
+  // OVR as the scouts see it: exact for your own players, a band for everyone
+  // else (tighter for players a scouting trip reported on: utils/scouting.js)
+  const ovrShown = ratingRange(player, state);
+  // Value and attributes through the same scouting bands (exact for our players)
+  const valueShown = valuationRange(player, state);
 
   const careerStats = useMemo(() => getPlayerCareerStats(player), [player]);
   const boosts = useMemo(() => getStatBoosts(player), [player]);
   // Keepers are shown with their goalkeeping attributes (DIV/HAN/KIC/REF/SPD/POS)
   const isKeeper = player.position === "GK";
-  const attrRows = useMemo(
-    () => (isKeeper ? goalkeeperAttributes(player, boosts) : outfieldAttributes(player, boosts)),
-    [player, boosts, isKeeper],
-  );
+  const attrRows = useMemo(() => {
+    const rows = isKeeper ? goalkeeperAttributes(player, boosts) : outfieldAttributes(player, boosts);
+    // Seeds match the Transfers screen's attribute bands (pace, shooting, …)
+    return rows.map((a) => {
+      const r = scoutedValue(player, state, a.v, ATTR_KEY[a.k] || a.k.toLowerCase());
+      return r.exact ? { ...a, label: String(a.v) } : { ...a, v: Math.round(r.mid), label: r.label, range: r };
+    });
+  }, [player, boosts, isKeeper, state.playerTeam, state.staff?.scout, state.facilities?.scoutingNetwork, state.scoutKnowledge, state.transferHistory]);
   const badges = useMemo(() => getPlayerBadges(player), [player]);
   const seasonStats = player.statistics?.[state.currentSeason];
 
@@ -1387,9 +1402,13 @@ const PlayerScreen = ({ route, navigation }) => {
 
   const renderHeader = () => (
     <View
-      style={styles.header}
+      style={[styles.header, { paddingTop: insets.top + 8 }]}
       onLayout={(e) => setHeaderHeight(e.nativeEvent.layout.height)}
     >
+      {/* Back sits in the header's own top row, clear of the portrait */}
+      <View style={styles.headerTopRow}>
+        <HeaderBackButton navigation={navigation} testID="player-back" />
+      </View>
       <View
         style={{
           flexDirection: "row",
@@ -1459,7 +1478,8 @@ const PlayerScreen = ({ route, navigation }) => {
                 color: theme.colors.textSecondary,
               }}
             >
-              OVR {player.overall}
+              OVR {ovrShown.label}
+              {overallToday(player).drop > 0 ? ` (${overallToday(player).eff} today)` : ""}
             </Text>
           </View>
           <Text
@@ -1470,6 +1490,8 @@ const PlayerScreen = ({ route, navigation }) => {
             }}
           >
             {team?.name || ""}
+            {player.retiring ? " · Retiring at the end of the season" : ""}
+            {player.formerOf ? ` · Back from retirement (peak ${player.formerOf.peak})` : ""}
           </Text>
         </View>
       </View>
@@ -1485,12 +1507,12 @@ const PlayerScreen = ({ route, navigation }) => {
       >
         {[
           {
-            v: player.overall,
+            v: ovrShown.label,
             l: "OVR",
-            c: theme.getRatingColor(player.overall / 10),
+            c: theme.getRatingColor(ovrShown.mid / 10),
           },
           {
-            v: `$${(player.value / 1000000).toFixed(1)}M`,
+            v: moneyBandLabel(valueShown, player.value),
             l: "Value",
             c: theme.colors.success,
           },
@@ -1510,10 +1532,14 @@ const PlayerScreen = ({ route, navigation }) => {
             c: moraleLabel(player.morale ?? 75).color,
           },
         ].map((s, i) => (
-          <View key={i} style={{ alignItems: "center" }}>
+          <View key={i} style={{ alignItems: "center", flexShrink: 1 }}>
             <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.7}
               style={{
-                fontSize: 16,
+                // Scouted bands ("$9.8M–14.1M", "78–90") are longer than one figure
+                fontSize: String(s.v).length > 7 ? 13 : 16,
                 fontWeight: "800",
                 color: s.c,
               }}
@@ -1639,14 +1665,15 @@ const PlayerScreen = ({ route, navigation }) => {
                 </Text>
 
                 <Text
+                  numberOfLines={1}
                   style={{
-                    fontSize: 16,
+                    fontSize: a.range ? 13 : 16,
                     fontWeight: "800",
                     color: theme.colors.textPrimary,
-                    width: 30,
+                    minWidth: 30,
                   }}
                 >
-                  {a.v}
+                  {a.label}
                 </Text>
 
                 {a.b > 0 && (
@@ -1841,11 +1868,11 @@ const PlayerScreen = ({ route, navigation }) => {
       <SectionBubble title="Badges">
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           {Object.entries(BADGE_DEFINITIONS).map(([id, badge]) => {
-            const level = badges[id];
+            const level = normalizeBadgeLevel(badges[id]);
             const levelInfo = level ? BADGE_LEVELS[level.toUpperCase()] : null;
             const progress = calculateBadgeProgress(player, id);
-            // Find the next uncompleted level to show progress
-            const nextTier = getNextLevel(progress);
+            // The next level above the one held (not the first the stats miss)
+            const nextTier = getNextLevel(level, progress);
             const nextTierInfo = nextTier
               ? BADGE_LEVELS[nextTier.toUpperCase()]
               : null;
@@ -2257,7 +2284,7 @@ const PlayerScreen = ({ route, navigation }) => {
         <SectionBubble title="Honours">
           {honourGroups.length === 0 ? (
             <Text style={{ padding: 14, fontSize: 12, color: theme.colors.textTertiary }}>
-              No individual awards yet. End-of-season awards rank the league's top five in each category.
+              No individual awards yet. End-of-season awards honour the top three in each category.
             </Text>
           ) : (
             <View testID="player-honours">
@@ -2682,6 +2709,7 @@ const PlayerScreen = ({ route, navigation }) => {
                 { paddingTop: insets.top + 10 },
               ]}
             >
+              <HeaderBackButton navigation={navigation} testID="player-sticky-back" size={32} />
               {/* Generated portrait only — real photos are never shown */}
               <PlayerFace
                 name={player?.name}
@@ -2702,7 +2730,7 @@ const PlayerScreen = ({ route, navigation }) => {
                 <Text
                   style={{ fontSize: 11, color: theme.colors.textTertiary }}
                 >
-                  {player.position} • OVR {player.overall} • {team?.name || ""}
+                  {player.position} • OVR {ovrShown.label} • {team?.name || ""}
                 </Text>
               </View>
             </View>
@@ -2737,10 +2765,11 @@ const PlayerScreen = ({ route, navigation }) => {
             {selectedBadge &&
               (() => {
                 const { badge, level, levelInfo, progress } = selectedBadge;
-                const nextTier = getNextLevel(progress);
+                const nextTier = getNextLevel(level, progress);
 
-                if (!nextTier && levelInfo) {
-                  // All tiers completed — show current level
+                if (!nextTier) {
+                  // Nothing above the held level — max level
+                  const maxInfo = levelInfo || BADGE_LEVELS.DIAMOND;
                   return (
                     <>
                       <View
@@ -2766,7 +2795,7 @@ const PlayerScreen = ({ route, navigation }) => {
                           style={[
                             badgeStyles.levelPill,
                             {
-                              backgroundColor: levelInfo.color + "33",
+                              backgroundColor: maxInfo.color + "33",
                             },
                           ]}
                         >
@@ -2774,10 +2803,10 @@ const PlayerScreen = ({ route, navigation }) => {
                             style={{
                               fontSize: 11,
                               fontWeight: "800",
-                              color: levelInfo.color,
+                              color: maxInfo.color,
                             }}
                           >
-                            {levelInfo.name}
+                            {maxInfo.name}
                           </Text>
                         </View>
                       </View>
@@ -2800,7 +2829,7 @@ const PlayerScreen = ({ route, navigation }) => {
                         ]}
                       >
                         Stat boost: {prettifyStatLabel(badge.statBoost)} (+
-                        {levelInfo.boost})
+                        {maxInfo.boost})
                       </Text>
                       <View
                         style={{
@@ -2816,7 +2845,7 @@ const PlayerScreen = ({ route, navigation }) => {
                             color: theme.colors.textPrimary,
                           }}
                         >
-                          ✅ All tiers complete!
+                          Max level
                         </Text>
                       </View>
                       <TouchableOpacity
@@ -3057,8 +3086,13 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: "700",
   },
+  headerTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 34,
+  },
   header: {
-    paddingTop: 50,
+    paddingTop: 8, // + the safe-area top inset, set inline
     paddingBottom: 16,
     paddingHorizontal: 16,
     backgroundColor: theme.colors.secondary,

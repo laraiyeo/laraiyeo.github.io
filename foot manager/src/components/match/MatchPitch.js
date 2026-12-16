@@ -25,12 +25,8 @@ import Svg, {
   Line,
   G,
 } from "react-native-svg";
-import {
-  PITCH_L,
-  PITCH_W,
-  buildSlotTable,
-  shapeTarget,
-} from "../../engine/choreographer";
+import { PITCH_L, PITCH_W } from "../../engine/choreographer";
+import { resetPitch, startScript, stepPlayback, idleStep, PLAYBACK_PACE } from "../../engine/playback";
 import { buildStadiumScene, legacyLookModel } from "./stadiumModel";
 
 // ── Projection ───────────────────────────────────────────────────────────────
@@ -136,8 +132,52 @@ const TopLayer = memo(function TopLayer({ cw, ch, look }) {
   );
 });
 
-function Token({ id, number, sx, sy, size, shirt, label, down, highlight }) {
-  const numColor = readableOn(shirt);
+/**
+ * A kit's second-colour pattern (utils/kits.js) inside a shirt-shaped View
+ * that clips (overflow hidden). Small sprites get the broad strokes only.
+ */
+function KitPattern({ kit, w, h }) {
+  if (!kit || !kit.pattern || kit.pattern === "plain") return null;
+  const c = kit.secondary;
+  const bar = (k, st) => <View key={k} style={[{ position: "absolute", backgroundColor: c }, st]} />;
+  const diag = (k, deg) => bar(k, { left: -w * 0.3, top: h * 0.38, width: w * 1.6, height: h * 0.26, transform: [{ rotate: `${deg}deg` }] });
+  switch (kit.pattern) {
+    case "stripes":
+      return [1, 3, 5].map((i) => bar(i, { left: (i * w) / 7, top: 0, width: w / 7, height: h }));
+    case "thinStripes":
+      return [1, 2, 3, 4, 5].map((i) => bar(i, { left: (i * w) / 6 - 0.5, top: 0, width: 1, height: h }));
+    case "centreStripe":
+      return bar(0, { left: w * 0.38, top: 0, width: w * 0.24, height: h });
+    case "hoops":
+      return [1, 3, 5].map((i) => bar(i, { left: 0, top: (i * h) / 7, width: w, height: h / 7 }));
+    case "thinHoops":
+      return [1, 2, 3, 4].map((i) => bar(i, { left: 0, top: (i * h) / 5 - 0.5, width: w, height: 1 }));
+    case "band":
+    case "chevron":
+      return bar(0, { left: 0, top: h * 0.36, width: w, height: h * 0.28 });
+    case "halves":
+      return bar(0, { left: w / 2, top: 0, width: w / 2, height: h });
+    case "split":
+      return bar(0, { left: 0, top: h / 2, width: w, height: h / 2 });
+    case "quarters":
+    case "checks":
+      return [bar(0, { left: w / 2, top: 0, width: w / 2, height: h / 2 }), bar(1, { left: 0, top: h / 2, width: w / 2, height: h / 2 })];
+    case "cross":
+      return [bar(0, { left: w * 0.41, top: 0, width: w * 0.18, height: h }), bar(1, { left: 0, top: h * 0.38, width: w, height: h * 0.18 })];
+    case "sash":
+    case "diagonal":
+      return diag(0, 45);
+    case "saltire":
+      return [diag(0, 45), diag(1, -45)];
+    case "chief":
+      return bar(0, { left: 0, top: 0, width: w, height: h * 0.3 });
+    default:
+      return null;
+  }
+}
+
+function Token({ id, number, sx, sy, size, shirt, label, down, highlight, kit }) {
+  const numColor = kit ? kit.number.color : readableOn(shirt);
   return (
     <View testID={`sprite-${id}`} pointerEvents="none" style={{ position: "absolute", left: sx - size / 2, top: sy - size / 2, width: size, alignItems: "center" }}>
       <View
@@ -151,8 +191,10 @@ function Token({ id, number, sx, sy, size, shirt, label, down, highlight }) {
           alignItems: "center",
           justifyContent: "center",
           opacity: down ? 0.55 : 1,
+          overflow: "hidden",
         }}
       >
+        <KitPattern kit={kit} w={size} h={size} />
         <Text style={{ fontSize: Math.max(6, size * 0.48), fontWeight: "900", color: numColor, includeFontPadding: false }}>{number}</Text>
       </View>
       {label ? (
@@ -375,7 +417,7 @@ function readableOn(hex) {
   return r * 0.299 + g * 0.587 + b * 0.114 > 150 ? "#0B1220" : "#FFFFFF";
 }
 
-function Sprite({ id, number, sx, sy, s, unit, shirt, down, label }) {
+function Sprite({ id, number, sx, sy, s, unit, shirt, down, label, kit }) {
   const h = 13 * unit * s;
   const w = 7 * unit * s;
   const head = 3 * unit * s;
@@ -388,7 +430,8 @@ function Sprite({ id, number, sx, sy, s, unit, shirt, down, label }) {
       </View>
     );
   }
-  const numColor = readableOn(shirt);
+  const numColor = kit ? kit.number.color : readableOn(shirt);
+  const leg = { width: w * 0.34, height: h * 0.36, backgroundColor: kit ? kit.shorts.color : "#151515", borderBottomLeftRadius: 2, borderBottomRightRadius: 2, overflow: "hidden", justifyContent: "flex-end" };
   return (
     <View testID={`sprite-${id}`} pointerEvents="none" style={{ position: "absolute", left: sx - w, top: sy - h - head * 1.7, width: w * 2, alignItems: "center" }}>
       {label ? (
@@ -400,13 +443,14 @@ function Sprite({ id, number, sx, sy, s, unit, shirt, down, label }) {
       ) : null}
       <View style={{ width: head * 2, height: head * 2, borderRadius: head, backgroundColor: skin, marginBottom: -head * 0.25, zIndex: 2 }} />
       <View style={{ width: w, height: h * 0.6, backgroundColor: shirt, borderTopLeftRadius: w * 0.4, borderTopRightRadius: w * 0.4, borderBottomLeftRadius: 1.5, borderBottomRightRadius: 1.5, borderWidth: 0.6, borderColor: "rgba(0,0,0,0.5)", alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
+        <KitPattern kit={kit} w={w} h={h * 0.6} />
         {h > 15 ? (
           <Text style={{ fontSize: Math.max(5, h * 0.28), fontWeight: "900", color: numColor, includeFontPadding: false }}>{number}</Text>
         ) : null}
       </View>
       <View style={{ flexDirection: "row", gap: w * 0.14 }}>
-        <View style={{ width: w * 0.34, height: h * 0.36, backgroundColor: "#151515", borderBottomLeftRadius: 2, borderBottomRightRadius: 2 }} />
-        <View style={{ width: w * 0.34, height: h * 0.36, backgroundColor: "#151515", borderBottomLeftRadius: 2, borderBottomRightRadius: 2 }} />
+        <View style={leg}>{kit ? <View style={{ height: "48%", backgroundColor: kit.socks.color }} /> : null}</View>
+        <View style={leg}>{kit ? <View style={{ height: "48%", backgroundColor: kit.socks.color }} /> : null}</View>
       </View>
     </View>
   );
@@ -431,9 +475,13 @@ function gkShirt(teamColor) {
  *   getPositions(), getBall()
  *
  * ctx = { dirs, onPitch: {home, away}, formations: {home, away}, roster: {id: player} }
+ *
+ * homeKit / awayKit (optional) = { outfield, keeper } kit specs from
+ * utils/kits.js resolveMatchKits: players wear them (shirt pattern, shorts,
+ * socks, number colour). Without them (Ultimate Team) homeColor/awayColor.
  */
 const MatchPitch = forwardRef(function MatchPitch(
-  { width, height, look, homeColor, awayColor, paused, speed = 1, camera = "wide", onGoalShown },
+  { width, height, look, homeColor, awayColor, homeKit = null, awayKit = null, paused, speed = 1, camera = "wide", onGoalShown },
   ref,
 ) {
   const top = camera === "top";
@@ -469,52 +517,18 @@ const MatchPitch = forwardRef(function MatchPitch(
   speedRef.current = speed;
   onGoalRef.current = onGoalShown;
 
-  const rebuildSlots = useCallback((ctx) => {
-    slotsRef.current = {
-      home: buildSlotTable(ctx.onPitch.home, ctx.formations.home),
-      away: buildSlotTable(ctx.onPitch.away, ctx.formations.away),
-    };
-  }, []);
-
-  const targetFor = useCallback((pid, side, frame, anchor, plan) => {
-    if (plan && plan.over[pid]) return plan.over[pid];
-    if (frame.over && frame.over[pid]) return frame.over[pid];
-    const ctx = ctxRef.current;
-    const slot = slotsRef.current[side]?.[pid];
-    if (!slot || !ctx) return posRef.current[pid] || { x: PITCH_L / 2, y: PITCH_W / 2 };
-    return shapeTarget(
-      slot,
-      ctx.dirs[side],
-      anchor || frame.ball,
-      frame.poss === side,
-      frame.mode === "kickoff" ? "kickoff" : "play",
-    );
-  }, []);
-
-  const placeAll = useCallback(
-    (frame) => {
-      const ctx = ctxRef.current;
-      if (!ctx) return;
-      for (const side of ["home", "away"]) {
-        for (const p of ctx.onPitch[side]) {
-          const t = targetFor(p.id, side, frame);
-          posRef.current[p.id] = { x: t.x, y: t.y, down: false };
-        }
-      }
-    },
-    [targetFor],
+  // All motion lives in engine/playback.js (headless-testable); this component
+  // owns the state boxes and renders them.
+  const S = useMemo(
+    () => ({ posRef, ballRef, refPos, ctxRef, slotsRef, playRef, ovRef, hiddenRef, ghostRef, holderRef, anchorRef, onGoalRef, logRef: { current: null }, clockRef: { current: 0 }, idleRef: { current: true } }),
+    [],
   );
 
   useImperativeHandle(
     ref,
     () => ({
       reset(ctx) {
-        ctxRef.current = ctx;
-        rebuildSlots(ctx);
-        ballRef.current = { x: PITCH_L / 2, y: PITCH_W / 2, z: 0 };
-        holderRef.current = null;
-        anchorRef.current = { x: PITCH_L / 2, y: PITCH_W / 2 };
-        placeAll({ ball: ballRef.current, mode: "kickoff", poss: "home", over: {} });
+        resetPitch(S, ctx);
         setTick((t) => t + 1);
       },
       getPositions() {
@@ -527,258 +541,23 @@ const MatchPitch = forwardRef(function MatchPitch(
         return !!playRef.current;
       },
       play(script, ctx) {
-        return new Promise((resolve) => {
-          ctxRef.current = ctx;
-          rebuildSlots(ctx);
-          ghostRef.current = script.ghosts || [];
-          hiddenRef.current = new Set();
-          for (const side of ["home", "away"]) {
-            for (const p of ctx.onPitch[side]) {
-              if (!posRef.current[p.id])
-                posRef.current[p.id] = { x: PITCH_L / 2 + 1.5, y: PITCH_W + 2, down: false };
-            }
-          }
-          const ends = [];
-          let acc = 0;
-          for (const f of script.frames) {
-            acc += Math.max(10, f.d);
-            ends.push(acc);
-          }
-          if (!script.frames.length) {
-            resolve();
-            return;
-          }
-          playRef.current = { script, ends, total: acc, t: 0, idx: -1, segBall: { ...ballRef.current }, resolve };
-        });
+        return new Promise((resolve) => startScript(S, script, ctx, resolve));
       },
     }),
-    [placeAll, rebuildSlots],
+    [S],
   );
-
-  /**
-   * Decide who actually plays the ball in a frame: the scripted receiver, or
-   * the nearest team-mate to where the ball is going; a short carry is a
-   * dribble (ball glued to the carrier's feet); one opponent presses.
-   */
-  const planFrame = useCallback((f) => {
-    const ctx = ctxRef.current;
-    const plan = { over: {}, dribbler: null, nextHolder: null };
-    if (!ctx || !f.ball) return plan;
-    const b0 = ballRef.current;
-    const b1 = f.ball;
-    const travel = Math.hypot(b1.x - b0.x, b1.y - b0.y);
-    const live = !f.mode || f.mode === "play";
-    const inPitch = b1.x > 0.5 && b1.x < PITCH_L - 0.5 && b1.y > 0.5 && b1.y < PITCH_W - 0.5;
-    const pos = (id) => posRef.current[id] || { x: PITCH_L / 2, y: PITCH_W / 2 };
-    const near = (a, b, d) => Math.hypot(a.x - b.x, a.y - b.y) < d;
-    if (f.poss && live && inPitch) {
-      const mates = ctx.onPitch[f.poss] || [];
-      const scripted = mates.find((p) => f.over?.[p.id] && near(f.over[p.id], b1, 4));
-      const holder = holderRef.current && mates.find((p) => p.id === holderRef.current);
-      if (scripted) {
-        plan.nextHolder = scripted.id;
-        if (holder && holder.id === scripted.id && travel < 9 && !(f.arc > 1)) plan.dribbler = holder.id;
-      } else if (travel > 0.5) {
-        if (holder && travel < 9 && !(f.arc > 1) && near(pos(holder.id), b0, 4)) {
-          plan.over[holder.id] = { x: b1.x, y: b1.y };
-          plan.dribbler = holder.id;
-          plan.nextHolder = holder.id;
-        } else {
-          const dir = ctx.dirs[f.poss];
-          const ownGoalX = dir > 0 ? 0 : PITCH_L;
-          let best = null;
-          let bd = 1e9;
-          for (const p of mates) {
-            if (p.position === "GK" && Math.abs(b1.x - ownGoalX) > 18) continue;
-            const q = pos(p.id);
-            const d = Math.hypot(q.x - b1.x, q.y - b1.y);
-            if (d < bd) {
-              bd = d;
-              best = p;
-            }
-          }
-          if (best) {
-            plan.over[best.id] = { x: b1.x, y: b1.y };
-            plan.nextHolder = best.id;
-          }
-        }
-      } else if (holder) {
-        plan.nextHolder = holder.id;
-      }
-      // One defender steps out to press the ball
-      const opp = ctx.onPitch[f.poss === "home" ? "away" : "home"] || [];
-      const odir = ctx.dirs[f.poss === "home" ? "away" : "home"];
-      let presser = null;
-      let pd = 1e9;
-      for (const p of opp) {
-        if (p.position === "GK" || f.over?.[p.id]) continue;
-        const q = pos(p.id);
-        const d = Math.hypot(q.x - b1.x, q.y - b1.y);
-        if (d < pd) {
-          pd = d;
-          presser = p;
-        }
-      }
-      if (presser && pd < 22) {
-        plan.over[presser.id] = { x: Math.max(1, Math.min(PITCH_L - 1, b1.x - odir * 1.8)), y: b1.y + (b1.y > PITCH_W / 2 ? -0.8 : 0.8) };
-        plan.presser = presser.id;
-      }
-    } else {
-      plan.nextHolder = f.carrier || null;
-    }
-    return plan;
-  }, []);
 
   useEffect(() => {
     let raf = null;
     const loop = (ts) => {
       const rawDt = lastTs.current ? Math.min(0.05, (ts - lastTs.current) / 1000) : 0.016;
       lastTs.current = ts;
-      const pl = playRef.current;
       const ov = ovRef.current;
-      if (pl && !pausedRef.current) {
-        const dt = rawDt * speedRef.current;
-        pl.t += dt * 1000;
-        // Kick-offs only restart once every player is back in position
-        const curF = pl.idx >= 0 ? pl.script.frames[pl.idx] : null;
-        if (curF && curF.mode === "kickoff" && !curF.snap && pl.t >= pl.ends[pl.idx] - 1) {
-          const ctxK = ctxRef.current;
-          let ready = true;
-          if (ctxK) {
-            for (const side of ["home", "away"]) {
-              for (const p of ctxK.onPitch[side]) {
-                const q = posRef.current[p.id];
-                const t = targetFor(p.id, side, curF, null, pl.plan);
-                if (!q || Math.hypot(q.x - t.x, q.y - t.y) > 1.6) {
-                  ready = false;
-                  break;
-                }
-              }
-              if (!ready) break;
-            }
-          }
-          pl.waited = (pl.waited || 0) + dt * 1000;
-          if (!ready && pl.waited < 9000) pl.t = pl.ends[pl.idx] - 1;
-        }
-        let idx = pl.ends.findIndex((e) => pl.t < e);
-        if (idx < 0) idx = pl.ends.length - 1;
-        while (pl.idx < idx) {
-          if (pl.plan) holderRef.current = pl.plan.nextHolder;
-          pl.idx++;
-          pl.waited = 0;
-          const f = pl.script.frames[pl.idx];
-          pl.segBall = { ...ballRef.current };
-          // The referee places the ball on the spot; it never rolls back on its own
-          const prevF = pl.idx > 0 ? pl.script.frames[pl.idx - 1] : null;
-          if ((f.mode === "kickoff" || (f.mode === "set" && (!prevF || prevF.mode !== "set"))) && f.ball) {
-            pl.segBall = { ...f.ball };
-            ballRef.current = { ...f.ball };
-          }
-          if (f.snap) {
-            placeAll(f);
-            anchorRef.current = { x: f.ball.x, y: f.ball.y };
-          }
-          if (f.spawn)
-            Object.entries(f.spawn).forEach(([pid, p]) => {
-              posRef.current[pid] = { x: p.x, y: p.y, down: false };
-            });
-          if (f.hide) f.hide.forEach((id) => hiddenRef.current.add(id));
-          if (f.mode && f.mode !== "play") holderRef.current = f.carrier || null;
-          pl.plan = planFrame(f);
-          ov.banner = f.banner || null;
-          ov.caption = f.caption || null;
-          ov.card = f.card || null;
-          ov.sub = f.sub || null;
-          ov.medic = f.medic || null;
-          ov.flag = f.flag || null;
-          ov.carrier = f.carrier || pl.plan.nextHolder || null;
-          if (f.flash) ov.flash = 1;
-          if (f.goalFor && onGoalRef.current) onGoalRef.current(f.goalFor);
-        }
-        const f = pl.script.frames[idx];
-        const plan = pl.plan || { over: {} };
-        const start = idx === 0 ? 0 : pl.ends[idx - 1];
-        const segDur = Math.max(10, f.d);
-        const u = Math.max(0, Math.min(1, (pl.t - start) / segDur));
-        const e = easeInOut(u);
-        const b0 = pl.segBall;
-        const b1 = f.ball;
-        const remaining = Math.max(0.06, ((1 - u) * segDur) / 1000);
-        const ctx = ctxRef.current;
-        // Shape follows a lagged ball so the block shifts smoothly instead
-        // of every player sprinting at each pass
-        const an = anchorRef.current;
-        const k = Math.min(1, dt * (f.mode === "kickoff" ? 6 : 1.3));
-        anchorRef.current = { x: an.x + (ballRef.current.x - an.x) * k, y: an.y + (ballRef.current.y - an.y) * k };
-        if (ctx) {
-          const all = [
-            ...ctx.onPitch.home.map((p) => [p.id, "home"]),
-            ...ctx.onPitch.away.map((p) => [p.id, "away"]),
-            ...ghostRef.current.map((g) => [g.id, g.side]),
-          ];
-          for (const [pid, side] of all) {
-            const cur = posRef.current[pid] || { x: PITCH_L / 2, y: PITCH_W + 2 };
-            const tg = targetFor(pid, side, f, anchorRef.current, plan);
-            const isOver = !!(plan.over[pid] || (f.over && f.over[pid]));
-            const seed = (pid.charCodeAt(0) || 1) + pid.length * 7;
-            const jx = isOver ? 0 : Math.sin(pl.t / 1400 + seed) * 0.35;
-            const jy = isOver ? 0 : Math.cos(pl.t / 1700 + seed * 1.3) * 0.35;
-            const dx = tg.x + jx - cur.x;
-            const dy = tg.y + jy - cur.y;
-            const dist = Math.hypot(dx, dy);
-            let v;
-            if (isOver) v = Math.min(pid === plan.presser ? 7.5 : 16, Math.max(2.5, dist / remaining));
-            else if (f.mode === "kickoff") v = Math.min(10, Math.max(5, dist / Math.max(0.4, remaining)));
-            else if (f.mode === "walkoff") v = 3.2;
-            else if (f.mode === "celebrate") v = 8;
-            else v = dist > 12 ? 6.8 : dist > 5 ? 4.6 : dist > 1.2 ? 2.6 : 0;
-            const step = Math.min(dist, v * dt);
-            posRef.current[pid] = {
-              x: dist > 0.001 ? cur.x + (dx / dist) * step : cur.x,
-              y: dist > 0.001 ? cur.y + (dy / dist) * step : cur.y,
-              down: !!(f.over?.[pid]?.down && dist < 3),
-            };
-          }
-        }
-        // Ball: glued to a dribbling player's feet, otherwise in flight
-        const dribbler = plan.dribbler && posRef.current[plan.dribbler];
-        if (dribbler) {
-          const hx = b1.x - dribbler.x;
-          const hy = b1.y - dribbler.y;
-          const hd = Math.hypot(hx, hy) || 1;
-          const lead = Math.min(0.9, hd);
-          ballRef.current = { x: dribbler.x + (hx / hd) * lead, y: dribbler.y + (hy / hd) * lead, z: 0 };
-        } else {
-          ballRef.current = {
-            x: b0.x + (b1.x - b0.x) * e,
-            y: b0.y + (b1.y - b0.y) * e,
-            z: Math.max(0, (b0.z || 0) + ((b1.z || 0) - (b0.z || 0)) * u + (f.arc || 0) * 4 * u * (1 - u)),
-          };
-        }
-        if (ctx) {
-          const rTarget = f.ref || {
-            x: Math.max(4, Math.min(PITCH_L - 4, ballRef.current.x - 7)),
-            y: Math.max(4, Math.min(PITCH_W - 4, ballRef.current.y + (ballRef.current.y < 34 ? 9 : -9))),
-          };
-          const rdx = rTarget.x - refPos.current.x;
-          const rdy = rTarget.y - refPos.current.y;
-          const rd = Math.hypot(rdx, rdy);
-          const rs = Math.min(rd, (f.ref ? 9 : 5) * dt);
-          if (rd > 0.01)
-            refPos.current = { x: refPos.current.x + (rdx / rd) * rs, y: refPos.current.y + (rdy / rd) * rs };
-        }
-        if (pl.t >= pl.total) {
-          playRef.current = null;
-          ghostRef.current = [];
-          ov.banner = null;
-          ov.caption = null;
-          ov.card = null;
-          ov.sub = null;
-          ov.medic = null;
-          ov.flag = null;
-          ov.carrier = null;
-          pl.resolve();
-        }
+      if (!pausedRef.current) {
+        // Between scripts the players keep moving off the ball (never a frozen pitch)
+        const pitchMs = rawDt * speedRef.current * PLAYBACK_PACE * 1000;
+        if (playRef.current) stepPlayback(S, pitchMs);
+        else idleStep(S, pitchMs);
       }
       if (ov.flash > 0) ov.flash = Math.max(0, ov.flash - rawDt * 1.6);
 
@@ -811,7 +590,7 @@ const MatchPitch = forwardRef(function MatchPitch(
       if (raf) cancelAnimationFrame(raf);
       lastTs.current = 0;
     };
-  }, [P, zoom, width, height, cw, ch, placeAll, targetFor, planFrame]);
+  }, [P, zoom, width, height, cw, ch, S]);
 
   useEffect(() => {
     camRef.current.init = false;
@@ -859,7 +638,10 @@ const MatchPitch = forwardRef(function MatchPitch(
   sprites.forEach((s, i) => {
     if (i === ballIdx && !top) pushBall();
     const teamColor = s.side === "home" ? homeColor : awayColor;
-    const shirt = s.p.position === "GK" ? gkShirt(teamColor) : teamColor;
+    // Club kits (utils/kits.js resolveMatchKits) when given; else plain colours
+    const sideKit = s.side === "home" ? homeKit : awayKit;
+    const kit = sideKit ? (s.p.position === "GK" ? sideKit.keeper : sideKit.outfield) || null : null;
+    const shirt = kit ? kit.primary : s.p.position === "GK" ? gkShirt(teamColor) : teamColor;
     if (top) {
       nodes.push(
         <Token
@@ -870,6 +652,7 @@ const MatchPitch = forwardRef(function MatchPitch(
           sy={s.pr.y}
           size={tokenSize}
           shirt={shirt}
+          kit={kit}
           down={s.pos.down}
           highlight={ov.carrier === s.p.id}
           label={ov.carrier === s.p.id ? lastName(s.p.name) : null}
@@ -888,6 +671,7 @@ const MatchPitch = forwardRef(function MatchPitch(
         s={s.pr.s}
         unit={unit}
         shirt={shirt}
+        kit={kit}
         down={s.pos.down}
         label={ov.carrier === s.p.id ? lastName(s.p.name) : null}
       />,

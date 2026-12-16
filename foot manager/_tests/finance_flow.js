@@ -86,19 +86,23 @@ const near = (a, b, tol = 1) => Math.abs(a - b) <= tol;
   ok(all === players, "no ranges → same list back");
   const ovr = (p) => SC.ratingRange(p, state).mid;
   const byOvr = MF.filterMarketByRanges(players, { ...MF.EMPTY_RANGES, ovr: [72, null] }, state, "buy");
-  ok(byOvr.every((p) => ovr(p) >= 72) && byOvr.length === players.filter((p) => ovr(p) >= 72).length, "OVR min filters on the scouted midpoint");
+  // Bands that reach into the range stay (overlap): the true OVR is always inside the band
+  const ovrHi = (p) => SC.ratingRange(p, state).hi;
+  ok(byOvr.every((p) => ovrHi(p) >= 72) && byOvr.length === players.filter((p) => ovrHi(p) >= 72).length, "OVR min keeps every band reaching 72");
+  ok(players.filter((p) => p.overall >= 72).every((p) => byOvr.includes(p)), "no player whose true OVR fits is filtered out");
   const young = MF.filterMarketByRanges(players, { ...MF.EMPTY_RANGES, age: [null, 23] }, state, "buy");
   ok(young.map((p) => p.id).join() === "p1,p2", "age max 23");
   const price = (p) => MF.shownPrice(p, state);
   const cheap = MF.filterMarketByRanges(players, { ...MF.EMPTY_RANGES, price: [null, 10_000_000] }, state, "buy");
-  ok(cheap.length && cheap.every((p) => price(p) <= 10_000_000) && !cheap.some((p) => p.id === "p4"), "price max on the scouted value");
+  ok(cheap.length && cheap.every((p) => MF.shownPriceBand(p, state).lo <= 10_000_000) && !cheap.some((p) => p.id === "p4"), "price max on the scouted value band");
+  ok(players.filter((p) => p.value <= 10_000_000).every((p) => cheap.includes(p)), "no player truly under the max is filtered out");
   const combo = MF.filterMarketByRanges(players, { ...MF.EMPTY_RANGES, age: [24, 34], price: [2_000_000, null] }, state, "buy");
-  ok(combo.every((p) => p.age >= 24 && p.age <= 34 && price(p) >= 2_000_000), "ranges combine");
+  ok(combo.every((p) => p.age >= 24 && p.age <= 34 && MF.shownPriceBand(p, state).hi >= 2_000_000), "ranges combine");
   // Loan mode uses the loan fee, and ignores the buy price range
   const fee = (p) => MF.shownLoanFee(p, state);
   const loanR = { ...MF.EMPTY_RANGES, price: [null, 1], loanFee: [null, fee(players[2]) + 1] };
   const loan = MF.filterMarketByRanges(players, loanR, state, "loan");
-  ok(loan.length && loan.every((p) => fee(p) <= fee(players[2]) + 1), "loan mode filters on the loan fee, not the transfer price");
+  ok(loan.length && loan.every((p) => MF.shownLoanFeeBand(p, state).lo <= fee(players[2]) + 1), "loan mode filters on the loan fee, not the transfer price");
   ok(MF.activeRangeCount(loanR, "loan") === 1 && MF.activeRangeCount(loanR, "buy") === 1, "active count per mode");
   // Slider mapping round-trips
   const steps = MF.intSteps(MF.OVR_BOUNDS);

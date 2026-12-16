@@ -89,7 +89,6 @@ export function staffSentence(state, role) {
   const m = state.staff?.[role];
   const st = effStars(m);
   const first = m?.name?.split(" ")[0];
-  const ge = groundEffects(state.ground);
   switch (role) {
     case "headCoach": {
       const { rank, n } = strengthRank(state);
@@ -97,8 +96,8 @@ export function staffSentence(state, role) {
       return `${st >= 4 ? "Gets more out of them than most" : st >= 2 ? "Gets about what most would" : "Gets less out of them than most"}: +${(m.rating * 0.03).toFixed(1)} match strength. The side's the ${ord(rank)} strongest of ${n}.`;
     }
     case "scout": {
-      const acc = getScoutAccuracy(state);
-      const spread = Math.max(0, Math.round((1 - acc) * 10));
+      // Half the OVR band the market shows for an unscouted player (utils/scouting.js)
+      const spread = Math.ceil(require("./scouting").baseRatingWidth(state) / 2);
       if (!m) return `No scout: players are heard of by word of mouth and read rough (ratings ±${spread}).`;
       return `Reads players to within about ±${spread} of the truth and finds the market's bargains.`;
     }
@@ -121,7 +120,7 @@ export function staffSentence(state, role) {
     case "youthCoach":
       return m ? `${budgetForecast(state, "youth")} Intakes arrive with +${st} potential.` : budgetForecast(state, "youth");
     case "stadiumManager":
-      return m ? `Queues and stewarding: food stalls serve ${(ge.servingCapacity + st * 1500).toLocaleString()}, matchday takings +${st * 2}%, and ${st} more helpers on event days.` : "Nobody running matchdays: longer queues and ordinary takings.";
+      return m ? `Queues and stewarding: food stalls serve ${(groundEffects(state.ground).servingCapacity + st * 1500).toLocaleString()}, matchday takings +${st * 2}%, and ${st} more helpers on event days.` : "Nobody running matchdays: longer queues and ordinary takings.";
     case "physio":
       return m ? `Injured players heal about ${st * 8}% faster.` : "No physio: injuries run their full course.";
     case "fitnessCoach":

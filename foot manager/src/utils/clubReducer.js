@@ -650,7 +650,8 @@ export function answerMail(s, id, answer) {
 const processed = (s, matchId) => (s.fans?.attendance || []).some((a) => a.matchId === matchId);
 
 export function processHomeMatch(s, match) {
-  if (!match?.played || match.homeTeam !== s.playerTeam || processed(s, match.id)) return s;
+  // Friendlies take their own (small) gate in friendlies.js
+  if (!match?.played || match.isFriendly || match.homeTeam !== s.playerTeam || processed(s, match.id)) return s;
   const opp = s.teams.find((t) => t.id === match.awayTeam);
   const att = computeAttendance(s, match);
   const sponsorPays = homeSponsorPayments(s, att.attendance);

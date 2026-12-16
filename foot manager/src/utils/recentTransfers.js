@@ -15,9 +15,10 @@ export const RECENT_FILTERS = [
   { key: "league", label: "League" },
 ];
 
+// dir: natural direction (newest first, biggest fee first); tap again to reverse
 export const RECENT_SORTS = [
-  { key: "date", label: "Latest" },
-  { key: "fee", label: "Fee" },
+  { key: "date", label: "Date", dir: "desc" },
+  { key: "fee", label: "Fee", dir: "desc" },
 ];
 
 const norm = (s) =>
@@ -69,7 +70,7 @@ export function moveKind(entry, playerTeam) {
  * @returns {Array<{ key, entry, kind, loan, loanReturn, playerId, playerName, position, age, overall,
  *   nationality, fee, from, to, season, week, live, now, wage, contractYears, expiry, loanTerms }>}
  */
-export function recentTransferRows(state, { filter = "all", query = "", sort = "date" } = {}) {
+export function recentTransferRows(state, { filter = "all", query = "", sort = "date", dir = "desc" } = {}) {
   const hist = Array.isArray(state?.transferHistory) ? state.transferHistory : [];
   const q = norm(query).trim();
   const rows = [];
@@ -129,11 +130,10 @@ export function recentTransferRows(state, { filter = "all", query = "", sort = "
     });
   });
   const when = (r) => (r.season || 0) * 1000 + (r.week || 0);
-  rows.sort((a, b) =>
-    sort === "fee"
-      ? b.fee - a.fee || when(b) - when(a) || b.timestamp - a.timestamp || b.index - a.index
-      : when(b) - when(a) || b.timestamp - a.timestamp || b.index - a.index,
-  );
+  const newest = (a, b) => when(b) - when(a) || b.timestamp - a.timestamp || b.index - a.index;
+  const s = dir === "asc" ? -1 : 1;
+  // Fee: ties stay newest first whichever way; Date: ascending = oldest first
+  rows.sort((a, b) => (sort === "fee" ? s * (b.fee - a.fee) || newest(a, b) : s * newest(a, b)));
   return rows;
 }
 

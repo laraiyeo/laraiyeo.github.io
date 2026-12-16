@@ -110,11 +110,13 @@ const ok = (c, msg) => {
   console.log("== Golden Ball pool");
   const aw = A.computeSeasonAwards({ ...s, world: half });
   const gb = aw.goldenBall;
-  ok(gb.length === 5, "five Golden Ball contenders mid-season");
+  ok(gb.length === 3, "three Golden Ball contenders (the podium) mid-season");
   ok(gb.some((e) => e.league && !["Premier League", "English First Division"].includes(e.league)), `pool spans other leagues: ${gb.map((e) => `${e.name} (${e.league})`).join(", ")}`);
   let s2 = await worldCareer("ENG2", "");
   const gb2 = A.computeSeasonAwards({ ...s2, world: W.advanceWorld(s2.world, 30, 46) }).goldenBall;
-  ok(gb2.length && gb2.every((e) => ["Premier League", "La Liga", "Serie A", "Bundesliga", "Ligue 1", "English First Division", "Spanish First Division", "Italian First Division", "German First Division", "French First Division"].includes(e.league)), "Championship save: Golden Ball only from the big five top flights");
+  // Every European league (all divisions) is in the pool now, the manager's Championship included
+  const euroNames = new Set(A.GOLDEN_BALL_LEAGUES.flatMap((k) => [s2.world.meta?.[k]?.name, req("src/data/worldLeagues.js").TIER_BY_KEY[k]?.name]).filter(Boolean));
+  ok(gb2.length === 3 && gb2.every((e) => euroNames.has(e.league)), `Championship save: Golden Ball podium from European leagues (${gb2.map((e) => e.league).join(", ")})`);
   const partial = { ...s, world: { ...half, leagues: { ENG1: half.leagues.ENG1, ESP1: half.leagues.ESP1 } } };
   ok(A.computeSeasonAwards(partial).goldenBall.length > 0, "save missing some leagues still produces a Golden Ball list");
   ok(A.computeSeasonAwards({ ...s, world: null }).goldenBall !== undefined, "no world: falls back to the manager's league");

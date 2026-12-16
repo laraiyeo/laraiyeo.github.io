@@ -199,7 +199,10 @@ export function userGroundModel(look, stadium, { fill = 0.85, awayFill = 0.6, ho
       bigScreen: !!st.extras?.bigScreen,
       scoreboard: !!st.extras?.scoreboard,
       roofLights: !!st.extras?.roofLights,
-      safeStanding: !!st.extras?.safeStanding,
+      safeStanding: !!st.extras?.safeStanding && (st.type || "seats") === "seats",
+      family: !!st.extras?.familySection,
+      gantry: !!st.extras?.tvGantry,
+      press: !!st.extras?.pressBox,
     };
   });
   const away = awayEnd || (stands.east ? "east" : stands.west ? "west" : null);
@@ -436,9 +439,18 @@ export function buildStadiumScene(P, model, { cw, ch, homeColor = "#00B36E", awa
       else if (pat === "checker") us(isCorner ? 3 : 8).forEach(([a, b], i) => [0, 1, 2].forEach((j) => (i + j) % 2 && band(j / 3, (j + 1) / 3, a, b, seat2)));
       else if (pat === "hoops") for (let r = 1; r < vr; r += 2) band(r / vr, (r + 1) / vr, uMin, uMax, seat2);
       else if (pat === "gradient") for (let r = 0; r < vr; r++) band(r / vr, (r + 1) / vr, uMin, uMax, mix(seat, seat2, r / Math.max(1, vr - 1)));
-      else if (pat === "crest" && !isCorner) {
+      if (ti === 0 && st.family && !isCorner) band(0, 1, uMin, uMin + (uMax - uMin) * 0.22, "#F4C430");
+      if (pat === "crest" && !isCorner) {
+        // A shield in the seats: the club's colours in a badge outline, top at the back rows
         const m = (uMin + uMax) / 2;
-        poly(out, [proj(surf(m, t.d0 + (t.d1 - t.d0) * 0.1, t.z0 + (t.z1 - t.z0) * 0.1)), proj(surf(m + 0.07, (t.d0 + t.d1) / 2, (t.z0 + t.z1) / 2)), proj(surf(m, t.d0 + (t.d1 - t.d0) * 0.9, t.z0 + (t.z1 - t.z0) * 0.9)), proj(surf(m - 0.07, (t.d0 + t.d1) / 2, (t.z0 + t.z1) / 2))], seat2);
+        const shield = [[-1, 0], [1, 0], [1, 0.55], [0.7, 0.84], [0, 1], [-0.7, 0.84], [-1, 0.55]];
+        const at = (x, y, sx) => {
+          const v = 0.9 - y * 0.8;
+          return proj(surf(m + x * sx, t.d0 + (t.d1 - t.d0) * v, t.z0 + (t.z1 - t.z0) * v));
+        };
+        poly(out, shield.map(([x, y]) => at(x, y, 0.06)), seat2, { stroke: shade(seat2, -0.4), sw: 0.6 });
+        poly(out, shield.map(([x, y]) => at(x * 0.72, 0.12 + y * 0.76, 0.06)), homeColor);
+        poly(out, [[-0.72, 0.35], [0.72, 0.35], [0.72, 0.5], [-0.72, 0.5]].map(([x, y]) => at(x, y, 0.06)), seat2, { op: 0.9 });
       }
 
       // Crowd: one dashed stroke per visual row per colour layer
@@ -477,6 +489,22 @@ export function buildStadiumScene(P, model, { cw, ch, homeColor = "#00B36E", awa
         if (pr.type === "terrace" && r % 3 === 2) line(out, sample(d + (t.d1 - t.d0) / vr / 2, z - 0.1, uMin, uMax, K), "#AEB4BD", 0.6, { op: 0.6 });
       }
       if (pr.type === "rail") line(out, sample(0.15, 1.1, uMin, uMax, K), "#C9D2E3", 1, { op: 0.9 });
+      // Safe standing: a steel rail in front of every row of the lower tier
+      if (ti === 0 && st.safeStanding && !isCorner) {
+        for (let r = 0; r < vr; r++) {
+          const v = (r + 0.2) / vr;
+          line(out, sample(t.d0 + (t.d1 - t.d0) * v, t.z0 + (t.z1 - t.z0) * v + 0.55 * k, uMin, uMax, K), "#DCE3EC", 0.7, { op: 0.85 });
+        }
+      }
+      // Press box: glass box of desks in the front rows at halfway
+      if (ti === 0 && st.press && !isCorner) {
+        const c = (uMin + uMax) / 2;
+        const dA = t.d0 + (t.d1 - t.d0) * 0.05, zA = t.z0 + (t.z1 - t.z0) * 0.05;
+        const zB = t.z0 + (t.z1 - t.z0) * 0.4 + 1.2 * k;
+        poly(out, quad(c - 0.06, c + 0.06, dA, zA, dA, zB), "#2B3240");
+        poly(out, quad(c - 0.055, c + 0.055, dA, zA + 0.35 * k, dA, zB - 0.25 * k), "#BFE0FF", { op: 0.9 });
+        line(out, sample(dA, zA + 0.5 * k, c - 0.055, c + 0.055, 1), "#6B4A2B", 1.2);
+      }
       // Banners on the front wall
       for (let bI = 0; bI < (ti === 0 ? st.banners || 0 : 0); bI++) {
         const u = uMin + (uMax - uMin) * (0.08 + R() * 0.84);
@@ -569,6 +597,17 @@ export function buildStadiumScene(P, model, { cw, ch, homeColor = "#00B36E", awa
           out.push({ t: "line", x1: a.x, y1: a.y, x2: b.x, y2: b.y, stroke: shade(roofC, 0.2), sw: 2.4 });
         });
       }
+    }
+    // TV gantry: a camera box hung under the roof's front edge at halfway
+    if (st.gantry && !isCorner) {
+      const c = (uMin + uMax) / 2;
+      const d = rg ? rg.dFront + 0.6 : pr.dBack;
+      const zt = rg ? rg.zBack + (pr.dBack - rg.dFront) * liftF + rg.band - 0.4 : pr.zTop + 3;
+      poly(out, quad(c - 0.05, c + 0.05, d, zt - 1.6 * Math.max(0.7, k), d, zt), "#2B3240", { stroke: "#9CC8E8", sw: 0.6 });
+      [-0.025, 0.025].forEach((du) => {
+        const q = proj(surf(c + du, d - 0.3, zt - 1.2 * Math.max(0.7, k)));
+        out.push({ t: "circle", cx: q.x, cy: q.y, r: 1.3, fill: "#4DA3FF" });
+      });
     }
     // Big screen / scoreboard above the back of the stand
     if ((st.bigScreen || st.scoreboard) && !isCorner) {

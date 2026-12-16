@@ -108,10 +108,11 @@ function LeaguesSection({ state, initialKey, teamOf }) {
         <View style={styles.divRow}>
           {countryKeys.map((k) => (
             <TouchableOpacity key={k} testID={`world-div-${k}`} style={[styles.divChip, k === key && styles.chipOn]} onPress={() => setKey(k)}>
-              <Text style={[styles.chipText, k === key && styles.chipTextOn]} numberOfLines={1}>
+              {/* The name shrinks (with an ellipsis) so the "your league" star always stays inside the button */}
+              <Text style={[styles.chipText, styles.chipTextFit, k === key && styles.chipTextOn]} numberOfLines={1}>
                 {tierName(world, k)}
               </Text>
-              {k === world.userLeague && <Ionicons name="star" size={10} color={theme.colors.gold} />}
+              {k === world.userLeague && <Ionicons name="star" size={10} color={theme.colors.gold} style={styles.chipStar} />}
             </TouchableOpacity>
           ))}
         </View>
@@ -340,10 +341,10 @@ function EuropeSection({ state, teamOf }) {
       {EURO_COMPS.map((c) => (
         <TouchableOpacity key={c.key} testID={`euro-${c.key}`} style={[styles.compChip, key === c.key && { borderColor: c.color, backgroundColor: c.color + "22" }]} onPress={() => setKey(c.key)}>
           <View style={[styles.dot, { backgroundColor: c.color }]} />
-          <Text style={[styles.chipText, key === c.key && { color: theme.colors.textPrimary }]} numberOfLines={1}>
+          <Text style={[styles.chipText, styles.chipTextFit, key === c.key && { color: theme.colors.textPrimary }]} numberOfLines={1}>
             {euroCompName(c, realNames)}
           </Text>
-          {mineKey === c.key && <Ionicons name="star" size={10} color={theme.colors.gold} />}
+          {mineKey === c.key && <Ionicons name="star" size={10} color={theme.colors.gold} style={styles.chipStar} />}
         </TouchableOpacity>
       ))}
     </View>
@@ -549,7 +550,7 @@ function CupsSection({ state, teamOf }) {
   const current = mine ? cup?.rounds?.find((r) => r.drawn && !r.done)?.name : cup?.rounds?.find((r) => !r.done)?.name;
   const winners = (world.history || []).filter((h) => h.cups?.[country]).slice(0, 6);
   const entrants = mine ? cup?.entrants || cup?.alive?.length : cup?.entrants;
-  const statsMatches = mine && cup ? (state.matches || []).filter((m) => m.isCup && !m.isEuro && m.season === cup.season) : [];
+  const statsMatches = mine && cup ? (state.matches || []).filter((m) => m.isCup && !m.isEuro && !m.isFriendly && m.season === cup.season) : [];
   return (
     <>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
@@ -616,9 +617,12 @@ const styles = StyleSheet.create({
   chipText: { fontSize: 11, fontWeight: "800", color: theme.colors.textSecondary },
   chipTextOn: { color: theme.colors.accent },
   divRow: { flexDirection: "row", gap: 6, marginBottom: 8 },
-  divChip: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingVertical: 7, paddingHorizontal: 6, borderRadius: 10, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.cardBorder },
+  // minWidth 0 + overflow hidden: a long division name can never push the chip (or its star) past its share of the row
+  chipTextFit: { flexShrink: 1, minWidth: 0 },
+  chipStar: { flexShrink: 0 },
+  divChip: { flex: 1, minWidth: 0, overflow: "hidden", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingVertical: 7, paddingHorizontal: 6, borderRadius: 10, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.cardBorder },
   compRow: { flexDirection: "row", gap: 6, marginVertical: 8 },
-  compChip: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingVertical: 8, paddingHorizontal: 6, borderRadius: 10, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.cardBorder },
+  compChip: { flex: 1, minWidth: 0, overflow: "hidden", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingVertical: 8, paddingHorizontal: 6, borderRadius: 10, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.cardBorder },
   headCard: { marginBottom: 8, marginTop: 2 },
   title: { fontSize: 17, fontWeight: "900", color: theme.colors.textPrimary },
   dim: { fontSize: 11, color: theme.colors.textTertiary, marginTop: 2, lineHeight: 16 },

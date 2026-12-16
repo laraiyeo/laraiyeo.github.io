@@ -22,7 +22,7 @@ import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
 import { theme } from "../styles/theme";
 import { formatMoney } from "../utils/clubSystems";
-import LineChart from "../components/Charts";
+import LineChart, { priceSweepGeometry, compactNumber } from "../components/Charts";
 import {
   SEGMENTS,
   PROMOTIONS,
@@ -269,47 +269,111 @@ function Stepper({ value, onChange, small, big, min, max, testID, format = fmtPr
   );
 }
 
-/** Two normalised lines (crowd %, net takings) against ticket price. */
+/**
+ * Crowd and takings by ticket price: one price axis, two panels. Top — the
+ * crowd as bars against the ground's capacity; bottom — net takings as a line
+ * on its own money axis. A gold line marks the manager's price, a dotted one
+ * the going rate, a dot the best price; the red zone is where fans turn
+ * furious. Layout maths: components/Charts.priceSweepGeometry.
+ */
 function SweepChart({ sweep, price, width }) {
-  const H = 150;
-  const P = { l: 10, r: 10, t: 14, b: 24 };
-  const w = Math.max(120, width - P.l - P.r);
-  const h = H - P.t - P.b;
-  const span = Math.max(1, sweep.hi - sweep.lo);
-  const x = (p) => P.l + ((Math.max(sweep.lo, Math.min(sweep.hi, p)) - sweep.lo) / span) * w;
-  const maxT = Math.max(1, ...sweep.rows.map((r) => r.takings));
-  const minT = Math.min(0, ...sweep.rows.map((r) => r.takings));
-  const yFill = (f) => P.t + (1 - Math.max(0, Math.min(1, f))) * h;
-  const yT = (v) => P.t + (1 - (v - minT) / Math.max(1, maxT - minT)) * h;
-  const path = (fn) => sweep.rows.map((r, i) => `${i ? "L" : "M"} ${x(r.price).toFixed(1)} ${fn(r).toFixed(1)}`).join(" ");
-  const ticks = [sweep.lo, sweep.auto, sweep.hi];
+  const [boxW, setBoxW] = useState(width);
+  const g = useMemo(() => priceSweepGeometry(sweep, { width: boxW, price }), [sweep, boxW, price]);
+  const onLayout = (e) => {
+    const w = Math.round(e.nativeEvent.layout.width);
+    if (w > 0 && Math.abs(w - boxW) > 1) setBoxW(w);
+  };
+  const anchor = (x) => (x > g.right - 34 ? "end" : x < g.left + 34 ? "start" : "middle");
+  // Centred labels kept inside the plot (and clear of the panel titles on the left)
+  const textW = (t) => t.length * 5.4;
+  const place = (x, t, minLeft) => Math.max(minLeft + textW(t) / 2, Math.min(g.right - textW(t) / 2, x));
+  const youTxt = `Your price ${fmtPrice(price)}`;
+  const youX = place(g.you.x, youTxt, g.left + 46);
+  const bestSame = g.best && Math.abs(g.best.price - price) < 0.5;
+  const bestTxt = g.best ? (bestSame ? "best — that’s you" : `best ${fmtPrice(g.best.price)}`) : "";
+  const bestBelow = g.best && g.best.y - 8 < g.money.top + 10;
+  const bestX = g.best ? place(g.best.x, bestTxt, bestBelow ? g.left : g.left + 4) : 0;
   return (
-    <Svg width={width} height={H}>
-      {[0, 0.5, 1].map((g) => (
-        <Line key={g} x1={P.l} x2={P.l + w} y1={P.t + g * h} y2={P.t + g * h} stroke={C.cardBorder} strokeWidth="0.5" strokeDasharray="4,4" />
-      ))}
-      {sweep.furiousFrom != null && (
-        <>
-          <Rect x={x(sweep.auto * 1.3)} y={P.t} width={Math.max(0, P.l + w - x(sweep.auto * 1.3))} height={h} fill={RED} fillOpacity="0.08" />
-          <SvgText x={P.l + w - 4} y={P.t + h - 4} fontSize="9" fill={RED} textAnchor="end">
-            fans furious
-          </SvgText>
-        </>
-      )}
-      <Line x1={x(sweep.auto)} x2={x(sweep.auto)} y1={P.t} y2={P.t + h} stroke={C.textTertiary} strokeWidth="0.75" strokeDasharray="2,3" />
-      <Path d={path((r) => yFill(r.fill))} stroke={C.sky} strokeWidth="2" fill="none" />
-      <Path d={path((r) => yT(r.takings))} stroke={C.accent} strokeWidth="2" fill="none" />
-      <Circle cx={x(sweep.best.price)} cy={yT(sweep.best.takings)} r="4" fill={C.accent} />
-      <Line x1={x(price)} x2={x(price)} y1={P.t - 6} y2={P.t + h} stroke={C.gold} strokeWidth="1.5" />
-      <SvgText x={x(price)} y={P.t - 8} fontSize="9" fontWeight="bold" fill={C.gold} textAnchor={x(price) > width - 40 ? "end" : x(price) < 40 ? "start" : "middle"}>
-        {`you ${fmtPrice(price)}`}
-      </SvgText>
-      {ticks.map((t, i) => (
-        <SvgText key={`${t}_${i}`} x={x(t)} y={H - 6} fontSize="9" fill={C.textTertiary} textAnchor={i === 0 ? "start" : i === 2 ? "end" : "middle"}>
-          {i === 1 ? `going rate ${fmtPrice(t)}` : fmtPrice(t)}
+    <View style={{ alignSelf: "stretch" }} onLayout={onLayout} testID="clubhouse-sweep-chart">
+      <Svg width={g.width} height={g.height}>
+        {/* Fans-furious zone, across both panels */}
+        {g.furious && (
+          <>
+            <Rect x={g.furious.x} y={g.crowd.top} width={Math.max(0, g.right - g.furious.x)} height={g.money.bottom - g.crowd.top} fill={RED} fillOpacity="0.09" />
+            <SvgText x={g.right - 3} y={g.money.bottom - 4} fontSize="9" fontWeight="bold" fill={RED} textAnchor="end">
+              fans furious
+            </SvgText>
+          </>
+        )}
+
+        {/* ── Crowd panel ── */}
+        <SvgText x={g.left} y={g.crowd.top - 8} fontSize="10" fontWeight="bold" fill={C.sky}>
+          CROWD
         </SvgText>
-      ))}
-    </Svg>
+        {g.crowdTicks.map((t) => (
+          <React.Fragment key={`c${t.value}`}>
+            <Line x1={g.left} x2={g.right} y1={t.y} y2={t.y} stroke={C.cardBorder} strokeWidth="0.5" strokeDasharray={t.value ? "3,4" : undefined} />
+            <SvgText x={g.left - 5} y={t.y + 3} fontSize="9" fill={C.textTertiary} textAnchor="end">
+              {compactNumber(t.value)}
+            </SvgText>
+            {t.value === g.capacity && (
+              <SvgText x={g.left - 5} y={t.y + 13} fontSize="8.5" fontWeight="bold" fill={C.textSecondary} textAnchor="end">
+                full
+              </SvgText>
+            )}
+          </React.Fragment>
+        ))}
+        {/* The ground's capacity: a full house */}
+        <Line x1={g.left} x2={g.right} y1={g.capY} y2={g.capY} stroke={C.textSecondary} strokeWidth="1" strokeDasharray="5,3" />
+        {g.bars.map((b) => (
+          <Rect key={`b${b.price}`} x={b.x} y={b.y} width={b.w} height={Math.max(0, b.h)} rx="1.5" fill={b.furious ? RED : C.sky} fillOpacity={b.furious ? 0.55 : 0.85} />
+        ))}
+
+        {/* ── Takings panel ── */}
+        <SvgText x={g.left} y={g.money.top - 8} fontSize="10" fontWeight="bold" fill={C.accent}>
+          NET TAKINGS
+        </SvgText>
+        {g.moneyTicks.map((t) => (
+          <React.Fragment key={`m${t.value}`}>
+            <Line x1={g.left} x2={g.right} y1={t.y} y2={t.y} stroke={C.cardBorder} strokeWidth="0.5" strokeDasharray={t.value ? "3,4" : undefined} />
+            <SvgText x={g.left - 5} y={t.y + 3} fontSize="9" fill={C.textTertiary} textAnchor="end">
+              {`$${compactNumber(t.value)}`}
+            </SvgText>
+          </React.Fragment>
+        ))}
+        <Path d={g.areaD} fill={C.accent} fillOpacity="0.12" />
+        <Path d={g.lineD} stroke={C.accent} strokeWidth="2" fill="none" />
+
+        {/* Going rate (dotted) and your price (gold), through both panels */}
+        <Line x1={g.auto.x} x2={g.auto.x} y1={g.crowd.top} y2={g.money.bottom} stroke={C.textTertiary} strokeWidth="1" strokeDasharray="2,3" />
+        <Line x1={g.you.x} x2={g.you.x} y1={g.crowd.top - 4} y2={g.money.bottom} stroke={C.gold} strokeWidth="1.5" />
+        <SvgText x={youX} y={g.crowd.top - 8} fontSize="9.5" fontWeight="bold" fill={C.gold} textAnchor="middle">
+          {youTxt}
+        </SvgText>
+        {g.best && (
+          <>
+            <Circle cx={g.best.x} cy={g.best.y} r="4.5" fill={C.accent} stroke={C.cardBackground} strokeWidth="1.5" />
+            <SvgText x={bestX} y={bestBelow ? g.best.y + 15 : g.best.y - 8} fontSize="9.5" fontWeight="bold" fill={C.accent} textAnchor="middle">
+              {bestTxt}
+            </SvgText>
+          </>
+        )}
+
+        {/* Price axis */}
+        <Line x1={g.left} x2={g.right} y1={g.money.bottom} y2={g.money.bottom} stroke={C.textTertiary} strokeWidth="0.75" />
+        {g.ticks.map((t) => (
+          <React.Fragment key={`x${t.value}${t.auto ? "a" : ""}`}>
+            <Line x1={t.x} x2={t.x} y1={g.money.bottom} y2={g.money.bottom + 4} stroke={C.textTertiary} strokeWidth="0.75" />
+            <SvgText x={t.x} y={g.money.bottom + 14} fontSize="9" fontWeight={t.auto ? "bold" : "normal"} fill={t.auto ? C.textSecondary : C.textTertiary} textAnchor={anchor(t.x)}>
+              {fmtPrice(t.value)}
+            </SvgText>
+          </React.Fragment>
+        ))}
+        <SvgText x={(g.left + g.right) / 2} y={g.height - 4} fontSize="9" fill={C.textTertiary} textAnchor="middle">
+          Ticket price (bold = going rate)
+        </SvgText>
+      </Svg>
+    </View>
   );
 }
 
@@ -965,23 +1029,53 @@ function PricesTab({ state, dispatch, width }) {
         <>
           <Section>Crowd and takings by ticket price</Section>
           <Card testID="clubhouse-sweep">
+            <Text style={styles.sweepCaption}>Dearer tickets mean a smaller crowd (top) but more from each fan. Net takings (bottom) show where that trade-off pays best.</Text>
             <SweepChart sweep={sweep} price={proj.price} width={width - 26} />
             <View style={styles.legend}>
               <View style={styles.legendItem}>
-                <View style={[styles.dot, { backgroundColor: C.sky }]} />
-                <Text style={styles.legendText}>Crowd (% full)</Text>
+                <View style={[styles.legendBar, { backgroundColor: C.sky }]} />
+                <Text style={styles.legendText}>Crowd</Text>
               </View>
               <View style={styles.legendItem}>
-                <View style={[styles.dot, { backgroundColor: C.accent }]} />
+                <View style={[styles.legendLine, { backgroundColor: C.accent }]} />
                 <Text style={styles.legendText}>Net takings</Text>
               </View>
               <View style={styles.legendItem}>
-                <View style={[styles.dot, { backgroundColor: C.gold }]} />
+                <View style={[styles.legendLine, { width: 2, height: 10, backgroundColor: C.gold }]} />
                 <Text style={styles.legendText}>Your price</Text>
               </View>
+              <View style={styles.legendItem}>
+                <View style={[styles.dot, { backgroundColor: C.accent }]} />
+                <Text style={styles.legendText}>Best price</Text>
+              </View>
+              <View style={styles.legendItem}>
+                <View style={[styles.legendDash, { borderColor: C.textTertiary, borderStyle: "dotted" }]} />
+                <Text style={styles.legendText}>Going rate</Text>
+              </View>
+              <View style={styles.legendItem}>
+                <View style={[styles.legendDash, { borderColor: C.textSecondary }]} />
+                <Text style={styles.legendText}>Full house</Text>
+              </View>
+              {sweep.furiousFrom != null && (
+                <View style={styles.legendItem}>
+                  <View style={[styles.legendBar, { backgroundColor: RED, opacity: 0.55 }]} />
+                  <Text style={styles.legendText}>Fans furious</Text>
+                </View>
+              )}
             </View>
-            <Note icon="analytics">{`Most money before the fans turn furious: ${fmtPrice(sweep.best.price)} — ${fmtNum(sweep.best.crowd)} fans, ${formatMoney(sweep.best.takings)} net, fans ${sweep.best.fanMood.toLowerCase()}.`}</Note>
-            <Note icon="warning" color={C.gold}>Higher prices take a little more on the day, but furious fans lose mood every week and the crowds shrink.</Note>
+            <View style={styles.sweepRead} testID="clubhouse-sweep-readout">
+              <View style={styles.sweepReadCol}>
+                <Text style={[styles.kicker, { color: C.gold }]}>AT YOUR {fmtPrice(proj.price)}</Text>
+                <Text style={styles.sweepReadVal}>{fmtNum(proj.attendance)} fans · {pct(proj.fill)}</Text>
+                <Text style={[styles.sweepReadVal, { color: C.accent }]}>{formatMoney(net)} net</Text>
+              </View>
+              <View style={styles.sweepReadCol}>
+                <Text style={[styles.kicker, { color: C.accent }]}>BEST {fmtPrice(sweep.best.price)}</Text>
+                <Text style={styles.sweepReadVal}>{fmtNum(sweep.best.crowd)} fans · {pct(sweep.best.fill)}</Text>
+                <Text style={[styles.sweepReadVal, { color: C.accent }]}>{formatMoney(sweep.best.takings)} net</Text>
+              </View>
+            </View>
+            <Note icon="warning" color={C.gold}>{`"Best" is the most money before the fans turn furious${sweep.furiousFrom != null ? ` (from about ${fmtPrice(Math.round(sweep.auto * 1.3))})` : ""}. Past that you take a little more on the day, but furious fans lose mood every week and the crowds shrink.`}</Note>
             {sweep.best.price !== proj.price && (
               <View style={[styles.chipRow, { marginTop: 8 }]}>
                 <LinkBtn icon="flash" text={`Charge ${fmtPrice(sweep.best.price)}`} onPress={() => set({ mode: "manual", price: sweep.best.price })} testID="clubhouse-ticket-best" />
@@ -1465,6 +1559,13 @@ const styles = StyleSheet.create({
   legendItem: { flexDirection: "row", alignItems: "center", gap: 4 },
   legendText: { fontSize: 10.5, color: C.textSecondary },
   dot: { width: 8, height: 8, borderRadius: 4 },
+  legendBar: { width: 7, height: 10, borderRadius: 1.5 },
+  legendLine: { width: 14, height: 2.5, borderRadius: 1.5 },
+  legendDash: { width: 14, height: 0, borderTopWidth: 1.5, borderStyle: "dashed" },
+  sweepCaption: { fontSize: 11.5, lineHeight: 16, color: C.textSecondary, marginBottom: 6 },
+  sweepRead: { flexDirection: "row", gap: 10, marginTop: 10 },
+  sweepReadCol: { flex: 1, padding: 8, borderRadius: 10, backgroundColor: C.surfaceSecondary, gap: 2 },
+  sweepReadVal: { fontSize: 12, fontWeight: "800", color: C.textPrimary },
   subHead: { fontSize: 11, fontWeight: "800", letterSpacing: 0.6, textTransform: "uppercase" },
   reasonRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 6 },
   reasonLabel: { fontSize: 12, color: C.textPrimary },

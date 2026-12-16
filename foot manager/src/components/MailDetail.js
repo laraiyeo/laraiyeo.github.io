@@ -20,6 +20,7 @@ import { loanListing, loanActions, loanedOut, MAX_LOANS_OUT } from "../utils/loa
 import { mentionsForMail } from "../utils/mailReport";
 import { acceptChance, hireFee, WANTS, SUBSTATS, expiredKey, raiseLabel } from "../utils/staffSystem";
 import { StaffBubble, HalfStars, RenewPicker } from "./StaffRenew";
+import { academyPotentialRange, youthEyeStars } from "../utils/academyInsights";
 
 const C = theme.colors;
 const ORD = (n) => `${n}${["th", "st", "nd", "rd"][(n % 100 > 10 && n % 100 < 14) || n % 10 > 3 ? 0 : n % 10]}`;
@@ -134,7 +135,8 @@ function AcademyIntake({ d, state, nav }) {
       <Section title="PROSPECTS TO WATCH" icon="eye-outline" tone={C.amber} testID="mail-ctx-academy">
         {(d.prospects || []).map((p, i) => {
           const l = live(p.id);
-          const pot = l?.academyPotential ?? l?.potential ?? p.potential;
+          // Potential as the Head of Youth reads it (a range, never the true figure)
+          const pot = academyPotentialRange({ ...p, ...(l || {}), academyPotential: l?.academyPotential ?? l?.potential ?? p.potential }, youthEyeStars(state)).label;
           const promoted = l && (me?.players || []).some((x) => x.id === l.id);
           return (
             <View key={p.id ?? i} style={s.prospect}>
@@ -181,8 +183,9 @@ function AcademyIntake({ d, state, nav }) {
   );
 }
 
-function Prospect({ d }) {
+function Prospect({ d, state }) {
   const p = d.player || {};
+  const potLabel = p.potential == null ? "?" : academyPotentialRange({ ...p, academyPotential: p.potential }, youthEyeStars(state)).label;
   return (
     <Section title="TRIALIST" icon="school-outline" tone={C.amber}>
       <View style={s.prospect}>
@@ -200,7 +203,7 @@ function Prospect({ d }) {
         </View>
         <View style={{ alignItems: "center", gap: 4 }}>
           <Ovr v={p.overall} />
-          <Text style={s.potText}>POT {p.potential}</Text>
+          <Text style={s.potText}>POT {potLabel}</Text>
         </View>
       </View>
     </Section>
@@ -682,7 +685,7 @@ function LoanListingClosed({ d, state, nav }) {
           <Text style={s.offerStatus}>{String(o.status || "").toUpperCase()}</Text>
         </View>
       ))}
-      <LinkBtn label="List him again" onPress={() => nav("TeamManagement")} />
+      <LinkBtn label="List him again" onPress={() => nav("TeamManagement", { tab: "market" })} />
     </Section>
   );
 }

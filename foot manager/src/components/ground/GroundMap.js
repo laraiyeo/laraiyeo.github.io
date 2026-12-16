@@ -24,10 +24,12 @@
 import React, { useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { View, Animated, PanResponder, TouchableOpacity, StyleSheet, Platform, Text as RNText, ActivityIndicator } from "react-native";
 import { NavigationContext } from "@react-navigation/native";
-import Svg, { Polygon, Path, Circle, Defs, RadialGradient, Stop, G, Text as SvgText } from "react-native-svg";
+import Svg, { Polygon, Path, Circle, Defs, RadialGradient, Stop, G, Text as SvgText, Image as SvgImage } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
 import { buildScene, buildProxyScene, paint, viewBounds, pickAt, tileOutline, areaOutline, standArea, plotCentre, rotatePt, project, viewDirection, northAngle } from "./scene";
 import { STAND_DEFS } from "../../utils/groundBuilder";
+import GeneratedCrest from "../GeneratedCrest";
+import { getCachedFaceUriSync } from "../../utils/imageCache";
 
 const K = 6;
 const ROTATE_MS = 420;
@@ -56,6 +58,7 @@ export function sceneKey(inp) {
   return [
     idOf(inp.stadium), idOf(inp.ground), inp.teamColor || "", (inp.teamColors || []).join(","), (inp.boardColors || []).join(","),
     inp.ledBoards ? 1 : 0, inp.pitchCondition ?? "", inp.lux ?? "", inp.crowd || 0, inp.standNames ? JSON.stringify(inp.standNames) : "", inp.onlyStadium ? 1 : 0, inp.lod || 0,
+    inp.clubName || "", inp.crest ? JSON.stringify(inp.crest) : "",
   ].join("|");
 }
 
@@ -98,14 +101,41 @@ function groundRuns(list) {
   return runs;
 }
 
+/**
+ * The club crest as art in a 100 × 100 box, as the club's badge shows
+ * elsewhere: a designed badge (crest.crest, a crest spec) first, then the
+ * club's logo, else its generated crest.
+ */
+function CrestArt({ crest }) {
+  const { logoUrl, name, color, ...rest } = crest || {};
+  const key = `team_${String(name || "").replace(/\s+/g, "_")}`;
+  const uri = !rest.crest && logoUrl ? getCachedFaceUriSync(logoUrl, key) || logoUrl : null;
+  if (uri) return <SvgImage href={uri} x={0} y={0} width={100} height={100} preserveAspectRatio="xMidYMid meet" />;
+  return <GeneratedCrest {...rest} name={name || "Club"} color={color} size={100} />;
+}
+
+/** A decal (crest or lettering) mapped onto the seats it covers. */
+function Decal({ dc, crest }) {
+  const m = dc.m.map((v) => +v.toFixed(4)).join(",");
+  return (
+    <G transform={`matrix(${m})`} opacity={dc.dim}>
+      {dc.kind === "crest" ? (
+        <CrestArt crest={crest} />
+      ) : (
+        <SvgText x={dc.w / 2} y={dc.y} fontSize={dc.font} fontWeight="900" fill={dc.color} textAnchor="middle">{dc.text}</SvgText>
+      )}
+    </G>
+  );
+}
+
 const ELEMENTS = new WeakMap(); // painted → React elements (immutable, safe to share)
-function paintedElements(painted) {
+function paintedElements(painted, crest) {
   let el = ELEMENTS.get(painted);
   if (el) return el;
   el = (
     <G>
       {groundRuns(painted.ground).map((r, i) => <Path key={`g${i}`} d={r.d.join(" ")} fill={r.fill} fillOpacity={r.op} />)}
-      {painted.solids.map((p, i) => <Polygon key={`s${i}`} points={p.d} fill={p.fill} fillOpacity={p.opacity ?? 1} stroke="rgba(0,0,0,0.14)" strokeWidth={0.4} />)}
+      {painted.solids.map((p, i) => (p.decal ? <Decal key={`s${i}`} dc={p.decal} crest={crest} /> : <Polygon key={`s${i}`} points={p.d} fill={p.fill} fillOpacity={p.opacity ?? 1} stroke="rgba(0,0,0,0.14)" strokeWidth={0.4} />))}
     </G>
   );
   ELEMENTS.set(painted, el);
@@ -117,7 +147,7 @@ const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 function MapInner({
   stadium, ground, teamColor, teamColors, boardColors, ledBoards, pitchCondition, lux, crowd = false, night = false, rot = 0,
   selected, plan = false, onPick, height = 360, width, interactive = true, onlyStadium = false, standNames, initialZoom = 1.5, controls = true, focus, testID, onGesture,
-  lod, compass, defer,
+  lod, compass, defer, crest, clubName,
 }) {
   // A known width lets the map draw on the first frame (onLayout can be late or missing inside some parents)
   const [box, setBox] = useState({ w: width || 0, h: height });
@@ -125,6 +155,12 @@ function MapInner({
     if (width && width !== box.w) setBox({ w: width, h: height });
   }, [width, height]);
   const v = useMemo(() => viewBounds(K, onlyStadium), [onlyStadium]);
+  // Crest art for the seat decals: what was passed, else a crest from the club's name and colour
+  const crestKey = crest ? JSON.stringify(crest) : "";
+  const crestIn = useMemo(
+    () => (crest ? { ...crest, color: crest.color || teamColor } : { name: clubName || "Club", color: teamColor }),
+    [crestKey, clubName, teamColor],
+  );
   const detail = lod ?? (interactive ? 0 : 1);
   const showCompass = compass ?? (interactive && controls && !onlyStadium);
 
@@ -167,15 +203,15 @@ function MapInner({
   const view = useMemo(() => ({ k: K, ox: v.ox, oy: v.oy, rot: shownRot }), [v, shownRot]);
 
   const inputs = useMemo(
-    () => ({ stadium, ground: onlyStadium ? null : ground, teamColor, teamColors, boardColors, ledBoards, pitchCondition: pitchCondition == null ? undefined : Math.round(pitchCondition), lux, crowd, standNames, onlyStadium, lod: detail }),
-    [stadium, ground, teamColor, teamColors, boardColors, ledBoards, pitchCondition, lux, crowd, standNames, onlyStadium, detail],
+    () => ({ stadium, ground: onlyStadium ? null : ground, teamColor, teamColors, boardColors, ledBoards, pitchCondition: pitchCondition == null ? undefined : Math.round(pitchCondition), lux, crowd, standNames, onlyStadium, lod: detail, clubName, crest: crestIn }),
+    [stadium, ground, teamColor, teamColors, boardColors, ledBoards, pitchCondition, lux, crowd, standNames, onlyStadium, detail, clubName, crestIn],
   );
   // Scene changes render as a deferred update: the old map stays up (and the
   // screen stays responsive) while the new one is built.
   const dInputs = useDeferredValue(inputs);
   const entry = useMemo(() => (ready ? sceneEntry(dInputs) : null), [ready, dInputs]);
   const painted = useMemo(() => (entry ? paintedFor(entry, view, night) : null), [entry, view, night]);
-  const solids = useMemo(() => (painted ? paintedElements(painted) : null), [painted]);
+  const solids = useMemo(() => (painted ? paintedElements(painted, entry?.inp?.crest) : null), [painted, entry]);
 
   useEffect(() => {
     const st = anim.current;
@@ -310,7 +346,8 @@ function MapInner({
   };
   useEffect(() => {
     if (!box.w) return;
-    centreOn(45, 45, fit * initialZoom, false);
+    if (focus) centreOn(focus.x, focus.y, fit * (focus.zoom || 2.4), false);
+    else centreOn(45, 45, fit * initialZoom, false);
   }, [box.w, box.h]);
   useEffect(() => {
     if (!box.w || !focus) return;

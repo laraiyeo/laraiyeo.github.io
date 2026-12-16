@@ -133,7 +133,7 @@ export function weeklyDynamics(state) {
     const a = home ? m.awayScore : m.homeScore;
     const won = f > a || (f === a && m.shootout && (home ? m.shootout.home > m.shootout.away : m.shootout.away > m.shootout.home));
     const lost = f < a || (f === a && m.shootout && !won);
-    const big = m.isCup ? 1.3 : 1;
+    const big = m.isFriendly ? 0.35 : m.isCup ? 1.3 : 1; // a friendly barely moves the mood
     resultDelta += (won ? 2 + Math.min(3, f - a) * 0.4 : lost ? -3.5 - Math.min(3, a - f) * 0.6 : 0) * big;
     fanMood += won ? 0.06 : lost ? -0.06 : 0;
   }

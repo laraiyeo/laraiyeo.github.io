@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert, Modal, Animated } from "react-native";
+import { View, Text, StyleSheet, TouchableOpacity, FlatList, Alert, Modal, Animated } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { theme } from "../styles/theme";
@@ -16,15 +16,21 @@ import {
   ladderReward,
   ladderOpponentRating,
   ladderOpponentSeed,
-  makeLadderOpponent,
+  ladderOpponentCached,
   simulate3v3,
-  ladderWinChance,
+  ladderWinChanceCached,
   trioStrength,
   autoTrio,
 } from "./utLadder";
 
 const fmt = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K` : `${n}`);
 const WIN = "#22C55E";
+// Club strip: UTCard "xs" is 52 wide; 6px gap. Only the cards on screen (plus a
+// small window) are mounted — each carries an SVG face, and a full 75-card
+// club used to be built in one go every time the Modes tab opened.
+const STRIP_ITEM = 52 + 6;
+const stripLayout = (_, index) => ({ length: STRIP_ITEM, offset: STRIP_ITEM * index, index });
+const stripKey = (c) => c.uid;
 const LOSS = "#F0526B";
 
 /** Ten-minute 3v3 played out on a clock: goals pop in as the minutes tick. */
@@ -122,10 +128,10 @@ export default function LadderView() {
   const rung = Math.min(LADDER_TOP, st.nextRung);
   const oppRating = ladderOpponentRating(ut.division, rung);
   const oppSeed = ladderOpponentSeed(st);
-  const opp = useMemo(() => (pool ? makeLadderOpponent(pool, oppRating, oppSeed) : null), [pool, oppRating, oppSeed]);
+  const opp = useMemo(() => ladderOpponentCached(pool, oppRating, oppSeed), [pool, oppRating, oppSeed]);
   const trioKey = picked.join("|");
   const chance = useMemo(
-    () => (trioCards.length === 3 && opp ? ladderWinChance(trioCards, opp.cards, 160) : null),
+    () => (trioCards.length === 3 && opp ? ladderWinChanceCached(trioCards, opp.cards, 160) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [trioKey, opp, ut.cards],
   );
@@ -239,13 +245,24 @@ export default function LadderView() {
           </View>
         </View>
         <Text style={styles.dim}>Tap a card below to add it, tap a picked card to drop it. A defender + midfielder + forward earns a balance bonus.</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingTop: 8 }}>
-          {clubList.map((c) => (
-            <TouchableOpacity key={c.uid} onPress={() => toggle(c.uid)} testID="ladder-club-card">
+        <FlatList
+          horizontal
+          data={clubList}
+          keyExtractor={stripKey}
+          extraData={trioKey}
+          getItemLayout={stripLayout}
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          windowSize={3}
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ paddingTop: 8 }}
+          testID="ladder-club-strip"
+          renderItem={({ item: c }) => (
+            <TouchableOpacity style={{ width: STRIP_ITEM }} onPress={() => toggle(c.uid)} testID="ladder-club-card">
               <UTCard card={c} size="xs" selected={picked.includes(c.uid)} />
             </TouchableOpacity>
-          ))}
-        </ScrollView>
+          )}
+        />
       </View>
 
       {opp && st.canPlay && (

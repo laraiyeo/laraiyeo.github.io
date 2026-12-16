@@ -28,6 +28,8 @@ import {
   injuryRiskMult,
 } from "../utils/fitness";
 import { runMatchPlan, sanitizeRules } from "../utils/matchPlan";
+import { penaltyTaker, penaltyConversion } from "./matchEvents";
+import { minutePressure } from "./momentum";
 
 // ── RNG ──────────────────────────────────────────────────────────────────────
 export function makeRng(seed) {
@@ -157,6 +159,12 @@ const defW = (p) =>
   ((p.defending || 50) * 0.5 + (p.physical || 50) * 0.3) *
   posMul(p, { DEF: 3, MID: 1.5, FWD: 0.4, GK: 0.02 });
 
+// Corners: crossers and curlers — wide men and midfielders, rarely a centre-back
+const cornerW = (p) =>
+  ((p.detailedAttrs?.attacking_crossing || p.passing || 50) * 0.6 +
+    (p.detailedAttrs?.skill_curve || p.passing || 50) * 0.4) *
+  posMul(p, { MID: 1, FWD: 0.96, DEF: 0.86, GK: 0 });
+
 const pickLine = (rng, lines) => lines[Math.floor(rng() * lines.length)];
 
 // ── Engine state ─────────────────────────────────────────────────────────────
@@ -268,7 +276,7 @@ export function sideQuality(m, side) {
   let total = 0;
   for (const p of s.onPitch) {
     const fit = s.fitness[p.id] ?? 100;
-    const fatigue = fatiguePenalty(fit);
+    const fatigue = fatiguePenalty(fit, p.overall || 60);
     // Morale: a happy dressing room plays above itself, an unhappy one below
     const moraleEffect = clamp(((p.morale ?? 75) - 75) * 0.045, -2, 1.2);
     total += (p.overall || 60) - fatigue + getBadgeMatchBonus(p) + moraleEffect;
@@ -678,6 +686,7 @@ export function stepMinute(m) {
 
   const r = computeRates(m);
   const eff = { home: r.eh, away: r.ea };
+  const eventsBefore = m.events.length;
   const possSide = rng() < r.possHome ? "home" : "away";
   m.possession[possSide]++;
 
@@ -686,7 +695,8 @@ export function stepMinute(m) {
   const table = [];
   for (const side of ["home", "away"]) {
     table.push([side, "goal", xg[side] / 92]);
-    table.push([side, "penalty", (0.1 + poss[side] * 0.2) / 92]);
+    // ~0.3 penalties a match between the two sides (fouls in the box)
+    table.push([side, "penalty", (0.075 + poss[side] * 0.15) / 92]);
     table.push([side, "shot", (1.3 + xg[side] * 4.8) / 92]);
     const os = other(side);
     table.push([side, "corner", ((1.8 + poss[side] * 5) * eff[side].corner) / 92]);
@@ -719,9 +729,14 @@ export function stepMinute(m) {
   // The manager's "if 1 down after 60'…" rules react to this minute's events
   runMatchPlan(m, { say, setFormation: changeFormation });
 
-  const target = (poss.home - 0.5) * 140;
-  m.momentum = clamp(m.momentum * 0.82 + target * 0.18, -100, 100);
-  m.momentumHistory.push({ minute: m.minute, value: Math.round(m.momentum) });
+  // Momentum: the danger each side actually created this minute (shots,
+  // corners, goals… — see momentum.js) plus who had the ball, decaying over
+  // a few minutes. The report's chart is built from the same events.
+  const pressure =
+    minutePressure(m.events.slice(eventsBefore), m.home.teamId, m.away.teamId) + (possSide === "home" ? 0.07 : -0.07);
+  m.momentumRaw = (m.momentumRaw || 0) * 0.78 + pressure;
+  m.momentum = clamp(Math.round(Math.tanh(m.momentumRaw / 0.9) * 100), -100, 100);
+  m.momentumHistory.push({ ...stamp(m), poss: possSide === "home" ? "h" : "a", value: m.momentum });
 
   if (m.period === "1H" && m.minute >= firstHalfEnd) {
     m.period = "HT";
@@ -795,11 +810,10 @@ function scoreGoal(m, side, scorer, assister, how) {
     assist: assister?.name,
     assistId: assister?.id,
     how,
+    ...(how === "penalty" ? { penalty: true } : {}),
   });
   if (assister)
     pushEvent(m, side, "key_pass", { player: assister.name, playerId: assister.id });
-  m.momentum =
-    side === "home" ? Math.min(100, m.momentum + 45) : Math.max(-100, m.momentum - 45);
 }
 
 function resolveGoalChance(m, side, route) {
@@ -809,7 +823,7 @@ function resolveGoalChance(m, side, route) {
   const idx = idxOf(side);
   const cornerSide = rng() < 0.5 ? "top" : "bottom";
   if (route === "corner") {
-    const taker = preferredTaker(m, side, "cornerTaker", (p) => p.passing || 50);
+    const taker = preferredTaker(m, side, "cornerTaker", cornerW);
     const scorer = weighted(
       rng,
       outfield(m, side).filter((p) => p.id !== taker?.id),
@@ -950,7 +964,12 @@ function resolveShot(m, side) {
     players: { shooter: shooter.id, assister: assister?.id, gk: gk?.id },
     scorerName: shooter.name,
   });
-  if (outcome === "parried") resolveCorner(m, side, true);
+  if (outcome === "parried") {
+    // The live view parries it behind on the side the corner is then taken from
+    const shot = m.moments[m.moments.length - 1];
+    resolveCorner(m, side, true);
+    shot.cornerSide = m.moments[m.moments.length - 1].cornerSide;
+  }
 }
 
 function resolveCorner(m, side, fromSave) {
@@ -959,7 +978,7 @@ function resolveCorner(m, side, fromSave) {
   const idx = idxOf(side);
   m.stats.corners[idx]++;
   pushEvent(m, side, "corner", {});
-  const taker = preferredTaker(m, side, "cornerTaker", (p) => p.passing || 50);
+  const taker = preferredTaker(m, side, "cornerTaker", cornerW);
   const target = weighted(
     rng,
     outfield(m, side).filter((p) => p.id !== taker?.id),
@@ -998,6 +1017,7 @@ function resolveCorner(m, side, fromSave) {
     side,
     outcome,
     cornerSide,
+    fromSave, // parried behind: taken from the side the ball went out
     players: { taker: taker?.id, target: target?.id, gk: gk?.id, defender: defender?.id },
     scorerName: target?.name,
   });
@@ -1035,8 +1055,11 @@ function resolveFoul(m, victimSide) {
     );
   else if (card === "red")
     say(m, `STRAIGHT RED! ${fouler.name} is off after a reckless challenge on ${victim.name}!`, "red", foulSide);
-  else if (rng() < 0.35)
+  let told = !!card;
+  if (!card && rng() < 0.35) {
     say(m, `Free kick to ${m[victimSide].name} after ${fouler.name} brings down ${victim.name}.`, "info", victimSide);
+    told = true;
+  }
 
   pushMoment(m, {
     kind: "foul",
@@ -1046,12 +1069,13 @@ function resolveFoul(m, victimSide) {
     players: { fouler: fouler.id, victim: victim.id },
     foulerName: fouler.name,
     foulSide,
+    told, // the commentary mentions it, so the live view shows the foul even when it is not a highlight
   });
 
-  if (loc.x > 72 && Math.abs(loc.y - 34) < 22) resolveFreeKick(m, victimSide, loc);
+  if (loc.x > 72 && Math.abs(loc.y - 34) < 22) resolveFreeKick(m, victimSide, loc, { victim: victim.id, fouler: fouler.id });
 }
 
-function resolveFreeKick(m, side, loc) {
+function resolveFreeKick(m, side, loc, foul = {}) {
   const rng = m.rng;
   const opp = other(side);
   const idx = idxOf(side);
@@ -1092,7 +1116,8 @@ function resolveFreeKick(m, side, loc) {
     side,
     outcome,
     loc,
-    players: { taker: taker?.id, gk: gk?.id },
+    // The foul that won it, so the live view can show it when it was not shown itself
+    players: { taker: taker?.id, gk: gk?.id, victim: foul.victim, fouler: foul.fouler },
     scorerName: taker?.name,
   });
 }
@@ -1104,12 +1129,8 @@ function resolvePenalty(m, side) {
   if (!outfield(m, opp).length || !outfield(m, side).length) return;
   const fouler = weighted(rng, outfield(m, opp), defW);
   const victim = weighted(rng, outfield(m, side), scorerW);
-  const taker = preferredTaker(
-    m,
-    side,
-    "penaltyTaker",
-    (p) => (p.shooting || 50) + (p.detailedAttrs?.mentality_penalties || 50),
-  );
+  // The designated taker if he is on the pitch, else the best from the spot
+  const taker = penaltyTaker(outfield(m, side), m[side].penaltyTaker);
   const gk = gkOf(m, opp);
   m.stats.fouls[idxOf(opp)]++;
   pushEvent(m, opp, "foul", { player: fouler.name, playerId: fouler.id });
@@ -1120,23 +1141,26 @@ function resolvePenalty(m, side) {
   say(m, `PENALTY! ${fouler.name} brings down ${victim.name} in the box!`, "penalty", side);
   const r = rng();
   let outcome;
+  const conv = penaltyConversion(taker, gk);
   m.stats.xg[idx] += 0.76;
-  if (r < 0.77) {
+  if (r < conv) {
     outcome = "goal";
     scoreGoal(m, side, taker, null, "penalty");
     say(m, `GOAL! ${taker?.name} sends ${gk?.name} the wrong way from the spot!`, "goal", side);
-  } else if (r < 0.92) {
+  } else if (r < conv + (1 - conv) * 0.62) {
     outcome = "saved";
     m.stats.shots[idx]++;
     m.stats.shotsOnTarget[idx]++;
     m.stats.saves[idxOf(opp)]++;
-    pushEvent(m, side, "shot_on_target", { player: taker?.name, playerId: taker?.id });
+    pushEvent(m, side, "shot_on_target", { player: taker?.name, playerId: taker?.id, penalty: true });
+    pushEvent(m, side, "penalty_missed", { player: taker?.name, playerId: taker?.id, saved: true });
     if (gk) pushEvent(m, opp, "save", { player: gk.name, playerId: gk.id, penaltySave: true });
     say(m, `SAVED! ${gk?.name} guesses right and denies ${taker?.name}!`, "chance", side);
   } else {
     outcome = "wide";
     m.stats.shots[idx]++;
-    pushEvent(m, side, "shot_off_target", { player: taker?.name, playerId: taker?.id });
+    pushEvent(m, side, "shot_off_target", { player: taker?.name, playerId: taker?.id, penalty: true });
+    pushEvent(m, side, "penalty_missed", { player: taker?.name, playerId: taker?.id });
     say(m, `MISSED! ${taker?.name} blazes the penalty over the bar!`, "chance", side);
   }
   pushMoment(m, {

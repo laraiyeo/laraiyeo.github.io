@@ -36,6 +36,7 @@ const BALL_SIZE = 7;
  *   homePlayers / awayPlayers – starting XI arrays
  *   homeFormation / awayFormation
  *   homeColor / awayColor
+ *   homeKit / awayKit – optional { outfield, keeper } kits (utils/kits.js resolveMatchKits)
  *   homeScore / awayScore
  *   minute
  *   paused
@@ -48,6 +49,8 @@ export default function MatchPitchView({
   awayFormation = "4-4-2",
   homeColor = "#00E08A",
   awayColor = "#FF5C7A",
+  homeKit = null,
+  awayKit = null,
   homeScore = 0,
   awayScore = 0,
   minute = 0,
@@ -104,8 +107,11 @@ export default function MatchPitchView({
       const s = stateRef.current;
       const now = ts;
 
-      // Switch possession every ~1.4-2.6s
-      if (now > nextSwitchRef.current) {
+      // Switch possession every ~1.4-2.6s — but the ball is only played on
+      // once the man it went to has actually got to it
+      const holder = s.players.find((p) => p.id === s.targetPlayerId);
+      const onBall = !holder || Math.hypot(holder.x - s.ball.x, holder.y - s.ball.y) < 2.5;
+      if (now > nextSwitchRef.current && onBall) {
         const rng = rngRef.current;
         const flip = rng() < 0.42;
         const side = flip ? (s.possession === "home" ? "away" : "home") : s.possession;
@@ -115,14 +121,15 @@ export default function MatchPitchView({
         nextSwitchRef.current = now + 1400 + rng() * 1200;
       }
 
-      // Ball drifts toward the target player
+      // The ball travels to the target at pass speed (pitch units/s) while he
+      // runs onto it (stepPositions drives him at the ball)
       const target = s.players.find((p) => p.id === s.targetPlayerId);
       if (target) {
-        const k = Math.min(1, dt * 6);
-        s.ball = {
-          x: s.ball.x + (target.x - s.ball.x) * k,
-          y: s.ball.y + (target.y - s.ball.y) * k,
-        };
+        const dx = target.x - s.ball.x;
+        const dy = target.y - s.ball.y;
+        const d = Math.hypot(dx, dy);
+        const step = Math.min(d, 38 * dt);
+        if (d > 0.01) s.ball = { x: s.ball.x + (dx / d) * step, y: s.ball.y + (dy / d) * step };
       }
 
       const next = stepPositions(s, dt);
@@ -155,7 +162,7 @@ export default function MatchPitchView({
       {/* Scoreboard */}
       <View style={styles.scoreboard}>
         <View style={styles.scoreSide}>
-          <View style={[styles.colorDot, { backgroundColor: homeColor }]} />
+          <View style={[styles.colorDot, { backgroundColor: homeKit?.outfield?.primary || homeColor }]} />
           <Text style={styles.scoreTeam} numberOfLines={1}>
             {homePlayers[0]?.teamName || "HOME"}
           </Text>
@@ -170,7 +177,7 @@ export default function MatchPitchView({
           <Text style={[styles.scoreTeam, { textAlign: "right" }]} numberOfLines={1}>
             {awayPlayers[0]?.teamName || "AWAY"}
           </Text>
-          <View style={[styles.colorDot, { backgroundColor: awayColor }]} />
+          <View style={[styles.colorDot, { backgroundColor: awayKit?.outfield?.primary || awayColor }]} />
         </View>
       </View>
 
@@ -214,7 +221,9 @@ export default function MatchPitchView({
         {frame.players.map((p) => {
           const pos = toPx(p.x, p.y);
           const isHome = p.side === "home";
-          const color = isHome ? homeColor : awayColor;
+          const sideKit = isHome ? homeKit : awayKit;
+          const kit = sideKit ? (p.position === "GK" ? sideKit.keeper : sideKit.outfield) : null;
+          const color = kit ? kit.primary : isHome ? homeColor : awayColor;
           return (
             <View
               key={p.id}
@@ -223,11 +232,11 @@ export default function MatchPitchView({
                 pos,
                 {
                   backgroundColor: color,
-                  borderColor: "rgba(0,0,0,0.45)",
+                  borderColor: kit ? kit.secondary : "rgba(0,0,0,0.45)",
                 },
               ]}
             >
-              <Text style={styles.playerNumber}>{p.number}</Text>
+              <Text style={[styles.playerNumber, kit && { color: kit.number.color }]}>{p.number}</Text>
             </View>
           );
         })}

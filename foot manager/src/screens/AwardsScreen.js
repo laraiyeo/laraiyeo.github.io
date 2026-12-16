@@ -5,22 +5,24 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { PlayerFace, TeamBadge } from "../components/UI";
-import { AWARD_DEFS, AWARD_ORDER, GOLDEN_BALL_RULES, computeSeasonAwards, defaultAwardsSeason } from "../utils/awards";
+import { AWARD_DEFS, AWARD_ORDER, AWARD_PLACES, GOLDEN_BALL_RULES, awardStarsStale, computeSeasonAwards, defaultAwardsSeason } from "../utils/awards";
 import { ensureAwardStars } from "../utils/worldFlow";
 
-const MEDAL = ["#FFD23F", "#C9D2E3", "#D08A4A", theme.colors.textTertiary, theme.colors.textTertiary];
+// Gold, silver, bronze: only the podium is awarded
+const MEDAL = ["#FFD23F", "#C9D2E3", "#D08A4A"];
 
 export default function AwardsScreen({ navigation }) {
   const { state, dispatch } = useGame();
   const insets = useSafeAreaInsets();
   const history = state.awardsHistory || [];
-  // The Golden Ball race includes the stars of Europe's big five leagues
+  // The Golden Ball race includes the stars of every European league
   const starsSeason = state.world?.stars?.season;
+  const starsVersion = state.world?.stars?.v || 1;
   const worldSeason = state.world?.season;
   useEffect(() => {
-    if (state.world && starsSeason !== worldSeason) ensureAwardStars(state, dispatch);
+    if (awardStarsStale(state.world)) ensureAwardStars(state, dispatch);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [starsSeason, worldSeason, !!state.world]);
+  }, [starsSeason, starsVersion, worldSeason, !!state.world]);
   // Newest first: the live race, then finished seasons from the latest back
   const pastSeasons = useMemo(
     () => [...history].filter((h) => h && h.season != null).sort((a, b) => Number(b.season) - Number(a.season)),
@@ -66,13 +68,14 @@ export default function AwardsScreen({ navigation }) {
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 14, paddingBottom: 40 + insets.bottom }}>
         <Text style={styles.dim}>
           {sel === "live"
-            ? "Live standings — awards are decided when you end the season. Clubs earn prize money for every player finishing 1st–5th."
+            ? "Live standings — awards are decided when you end the season. Only the top three of each award are honoured; clubs earn prize money for every player finishing 1st–3rd."
             : `${record?.leagueName || ""} awards. Winners gained value and potential.`}
           {" "}The Golden Ball judges each club spell on its own; the other awards count a player's whole season in the league (shown at his current club).
         </Text>
         {AWARD_ORDER.map((k) => {
           const def = AWARD_DEFS[k];
-          const list = record?.awards?.[k] || [];
+          // The podium only (seasons from older saves stored five places)
+          const list = (record?.awards?.[k] || []).slice(0, AWARD_PLACES);
           const gb = k === "goldenBall";
           return (
             <View key={k} style={styles.card} testID={`award-${k}`}>
@@ -84,7 +87,7 @@ export default function AwardsScreen({ navigation }) {
                   <Text style={styles.awardName}>{def.name}</Text>
                   <Text style={styles.dim}>
                     {gb
-                      ? `${isWorld ? "Best player in Europe's big five leagues" : def.short} · per club`
+                      ? `${isWorld ? "Best player in Europe's leagues" : def.short} · per club`
                       : `${def.short} · whole season in the league`}
                   </Text>
                 </View>
@@ -191,7 +194,7 @@ function GoldenBallInfo({ visible, onClose, isWorld }) {
               <InfoLine
                 icon="globe"
                 title="Who is in the pool"
-                text={`The top flights of England, Spain, Italy, Germany and France. Your players are only in it while your club plays in one of them. Stars of the other four leagues get season figures from their quality and their club's results (points per game) in that league's table, and need ${pctMin}% of their club's games.`}
+                text={`Every European league in the game, every division: England, Spain, Germany, France, Italy, the Netherlands, Portugal, Belgium, Turkey and Scotland. Your players are only in it while your club plays in one of them. Stars of the other leagues get season figures from their quality and their club's results (points per game) in that league's table, and need ${pctMin}% of their club's games.`}
               />
             ) : (
               <InfoLine icon="globe" title="Who is in the pool" text="Every player in your league with enough games." />
@@ -206,7 +209,7 @@ function GoldenBallInfo({ visible, onClose, isWorld }) {
             <Text style={styles.p}>Golden Boot, Playmaker, Golden Glove, Defender and Young Player of the Season are league awards: everything a player does in your league this season counts, even across a move to another club in the same league, and he is listed at his current club. Matches played in another league before joining never count towards them.</Text>
 
             <Text style={styles.subHead}>Rewards</Text>
-            <Text style={styles.p}>The winner gains +1 overall, +2 potential and 10% in value, and becomes a star. Every club with a player in the top five earns prize money (1st gets the most, down to 5th).</Text>
+            <Text style={styles.p}>The winner gains +1 overall, +2 potential and 10% in value, and becomes a star. Only the top three of each award are honoured, and every club with a player on the podium earns prize money (1st gets the most, then 2nd and 3rd).</Text>
           </ScrollView>
         </Pressable>
       </Pressable>

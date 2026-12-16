@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from "react";
+import React, { memo, useMemo, useRef } from "react";
 import { View, Text, StyleSheet, Animated, PanResponder, Easing, Platform } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { PlayerFace } from "../components/UI";
@@ -19,8 +19,10 @@ const NAT_ABBR = (n) => (n || "").slice(0, 3).toUpperCase();
 /**
  * FUT-style player card. `width` scales every dimension of the chosen size
  * proportionally; "pitch" is a short variant for the squad field view.
+ * Memoised: club grids, the ladder strip and pack summaries render dozens of
+ * these (each with a generated SVG face) and their parents re-render often.
  */
-export default function UTCard({ card, size = "sm", width, chem, dim, selected, testID }) {
+function UTCard({ card, size = "sm", width, chem, dim, selected, testID }) {
   if (!card) return null;
   const base = SIZES[size] || SIZES.sm;
   const k = width ? width / base.w : 1;
@@ -160,22 +162,10 @@ export function TiltCard({ card, width = 180, onDragChange, testID }) {
   const sheetH = height * 2;
   return (
     <View style={[styles.tiltWrap, { width: width + 40, height: height + 40 }]} testID={testID} {...responder.panHandlers}>
-      {/* shadow drifts opposite to the tilt */}
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          styles.tiltShadow,
-          {
-            width: width * 0.86,
-            height: height * 0.9,
-            borderRadius: radius,
-            transform: [
-              { translateX: pan.x.interpolate({ inputRange: [-lim, lim], outputRange: [10, -10], ...clamp }) },
-              { translateY: pan.y.interpolate({ inputRange: [-lim, lim], outputRange: [18, 4], ...clamp }) },
-            ],
-          },
-        ]}
-      />
+      {/* No drop-shadow layer behind the card: a dark box that moves opposite to
+          the tilt peeks out past the foreshortened / translated card face (plus
+          its blurred box-shadow on web and iOS) and read as a dark overlay
+          sweeping in while dragging. Only light is drawn on top of the card. */}
       {/* Card + light share this one transformed box (perspective first), so the
           glare inherits exactly the same 3D rotation as the card face. */}
       <Animated.View
@@ -226,6 +216,8 @@ export function TiltCard({ card, width = 180, onDragChange, testID }) {
   );
 }
 
+export default memo(UTCard);
+
 /** UTCard "lg" height / width. */
 export const TILT_RATIO = 216 / 156;
 /** Max glare slide as a share of the card size (must stay < 0.5 so the 2× sheet covers the card). */
@@ -234,7 +226,6 @@ export const GLARE_TRAVEL = 0.42;
 const styles = StyleSheet.create({
   // Web: no text selection while dragging, and the browser must not pan the page under the finger
   tiltWrap: { alignItems: "center", justifyContent: "center", ...(Platform.OS === "web" ? { userSelect: "none", touchAction: "none", cursor: "grab" } : null) },
-  tiltShadow: { position: "absolute", backgroundColor: "rgba(0,0,0,0.45)", shadowColor: "#000", shadowOpacity: 0.6, shadowRadius: 16, shadowOffset: { width: 0, height: 8 } },
   card: { flex: 1, padding: 5, overflow: "hidden", borderWidth: 1, borderColor: "rgba(255,255,255,0.35)" },
   shine: { position: "absolute", top: -10, left: -30, width: "60%", height: "140%", backgroundColor: "rgba(255,255,255,0.14)", transform: [{ rotate: "20deg" }] },
   selected: { transform: [{ scale: 1.04 }], shadowColor: "#00E08A", shadowOpacity: 0.9, shadowRadius: 8, elevation: 8 },
