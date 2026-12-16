@@ -252,6 +252,19 @@ export function legacyLookModel(look = {}) {
   };
 }
 
+/**
+ * Where the seat-pattern crest goes along a stand (u from uMin to uMax). The
+ * press box sits at halfway (±0.06 of the stand), so with one the crest is
+ * drawn on both sides of it, mirrored about the box; otherwise once, centred.
+ * Shields are ±0.06 wide.
+ */
+export function crestCentres(press, uMin = 0, uMax = 1) {
+  const m = (uMin + uMax) / 2;
+  if (!press) return [m];
+  const off = (uMax - uMin) * (0.06 + 0.03 + 0.06);
+  return [m - off, m + off];
+}
+
 // ── Scene ────────────────────────────────────────────────────────────────────
 const F = 3; // touchline → front of the stands (m)
 const FAR_LIFT = 0.6; // how far the far roof's leading edge is raised (1 ≈ seen from below)
@@ -294,6 +307,8 @@ function roofGeom(st, pr, k) {
   const band = (1.4 + (full ? 2.2 : 1.1)) * (st.roofStyle === "shell" ? 1.35 : 1) * Math.max(0.6, k);
   return { dFront, zBack, band, full };
 }
+// Shared with the stands camera (components/stands), so both views build the same stands
+export { profile as standProfile, roofGeom as standRoof, deckZ as standDeckZ, F as STAND_GAP };
 
 /** Surface mapping (u along the stand, d back from the front, z up) → world [x, y, z]. */
 function surfFor(side, span) {
@@ -441,16 +456,18 @@ export function buildStadiumScene(P, model, { cw, ch, homeColor = "#00B36E", awa
       else if (pat === "gradient") for (let r = 0; r < vr; r++) band(r / vr, (r + 1) / vr, uMin, uMax, mix(seat, seat2, r / Math.max(1, vr - 1)));
       if (ti === 0 && st.family && !isCorner) band(0, 1, uMin, uMin + (uMax - uMin) * 0.22, "#F4C430");
       if (pat === "crest" && !isCorner) {
-        // A shield in the seats: the club's colours in a badge outline, top at the back rows
-        const m = (uMin + uMax) / 2;
+        // A shield in the seats: the club's colours in a badge outline, top at the back rows.
+        // A press box at halfway gets one either side of it, mirrored (crestCentres).
         const shield = [[-1, 0], [1, 0], [1, 0.55], [0.7, 0.84], [0, 1], [-0.7, 0.84], [-1, 0.55]];
-        const at = (x, y, sx) => {
-          const v = 0.9 - y * 0.8;
-          return proj(surf(m + x * sx, t.d0 + (t.d1 - t.d0) * v, t.z0 + (t.z1 - t.z0) * v));
-        };
-        poly(out, shield.map(([x, y]) => at(x, y, 0.06)), seat2, { stroke: shade(seat2, -0.4), sw: 0.6 });
-        poly(out, shield.map(([x, y]) => at(x * 0.72, 0.12 + y * 0.76, 0.06)), homeColor);
-        poly(out, [[-0.72, 0.35], [0.72, 0.35], [0.72, 0.5], [-0.72, 0.5]].map(([x, y]) => at(x, y, 0.06)), seat2, { op: 0.9 });
+        crestCentres(!!st.press, uMin, uMax).forEach((m) => {
+          const at = (x, y, sx) => {
+            const v = 0.9 - y * 0.8;
+            return proj(surf(m + x * sx, t.d0 + (t.d1 - t.d0) * v, t.z0 + (t.z1 - t.z0) * v));
+          };
+          poly(out, shield.map(([x, y]) => at(x, y, 0.06)), seat2, { stroke: shade(seat2, -0.4), sw: 0.6 });
+          poly(out, shield.map(([x, y]) => at(x * 0.72, 0.12 + y * 0.76, 0.06)), homeColor);
+          poly(out, [[-0.72, 0.35], [0.72, 0.35], [0.72, 0.5], [-0.72, 0.5]].map(([x, y]) => at(x, y, 0.06)), seat2, { op: 0.9 });
+        });
       }
 
       // Crowd: one dashed stroke per visual row per colour layer

@@ -6,6 +6,7 @@
 import { staffStars } from "./clubSystems";
 import { budgetIndex } from "./budgets";
 import { groundEffects } from "./groundBuilder";
+import { staffMember } from "./staffRelativity";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -14,7 +15,7 @@ export const initialFollowers = (fans) => Math.round(followerAnchor(fans) * 0.9)
 
 /** Weekly growth rate for a media budget preset (index). */
 export function followerRate(state, mediaIdx = budgetIndex(state, "media")) {
-  const m = state.staff?.mediaOfficer;
+  const m = staffMember(state, "mediaOfficer");
   const stars = m ? staffStars(m.rating) : 0;
   const reach = m?.sub?.reach ?? stars;
   const centre = groundEffects(state.ground).mediaCentre || 0;

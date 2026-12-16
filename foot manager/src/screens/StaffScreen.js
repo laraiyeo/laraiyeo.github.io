@@ -20,6 +20,7 @@ import {
 import { renewAnswer, raiseLabel } from "../utils/staffSystem";
 import { RenewPicker } from "../components/StaffRenew";
 import { StaffMemberDetail } from "../components/StaffDetail";
+import { staffLeagueName } from "../utils/staffRelativity";
 
 const TABS = ["My Staff", "Market"];
 
@@ -233,6 +234,10 @@ export default function StaffScreen({ navigation }) {
           </View>
         </LinearGradient>
 
+        <Text style={styles.leagueNote} testID="staff-league-note">
+          Ratings and stars are relative to the {staffLeagueName(state)}: the same person rates lower in a stronger league.
+        </Text>
+
         {tab === "My Staff" &&
           Object.keys(STAFF_ROLES).map((role) =>
             renderStaffCard(role, staff[role]),
@@ -314,6 +319,7 @@ export default function StaffScreen({ navigation }) {
 }
 
 const styles = StyleSheet.create({
+  leagueNote: { fontSize: 11, color: theme.colors.textTertiary, marginBottom: 10, lineHeight: 15 },
   container: { flex: 1, backgroundColor: theme.colors.primary },
   header: {
     flexDirection: "row",

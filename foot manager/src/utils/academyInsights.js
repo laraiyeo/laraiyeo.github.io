@@ -19,6 +19,7 @@ import { getFacilityLevel, halfStars } from "./clubSystems";
 import { getSeasonLength } from "./weekFlow";
 import { sortBy } from "./sorting";
 import { bandAround } from "./scouting";
+import { staffMember } from "./staffRelativity";
 
 const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -70,7 +71,7 @@ const interp = (table, x) => {
 
 /** The Head of Youth's stars (½–5), 0 when the job is empty. */
 export function youthEyeStars(state) {
-  const m = state?.staff?.youthCoach;
+  const m = staffMember(state, "youthCoach");
   if (!m || !m.rating) return 0;
   return clamp(halfStars(m.rating), 0.5, 5);
 }
@@ -287,7 +288,7 @@ export function academyGraduates(state, clubId = state?.playerTeam) {
 
 /** Card data for the Head of Youth, or null when the job is empty. */
 export function headOfYouth(state) {
-  const m = state?.staff?.youthCoach;
+  const m = staffMember(state, "youthCoach");
   if (!m) return null;
   return {
     name: m.name || "Head of Youth",

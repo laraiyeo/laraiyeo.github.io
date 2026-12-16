@@ -39,7 +39,7 @@ import { progressPlayoffs, seasonQualificationText } from "./playoffs";
 import { progressEurope, applyEuroSquads } from "./europeFlow";
 import { checkJobSecurity, appealBoard, takeJob } from "./jobSecurity";
 import { weeklyDynamics, playerTalk, applyPressConference, fanSentiment } from "./dynamics";
-import { clubActions, isClubAction, clubReducer, clubHooks, pay } from "./clubReducer";
+import { clubActions, isClubAction, clubReducer, clubHooks, pay, relativityHooks } from "./clubReducer";
 import { buildWorld, advanceWorld, planRollover, applyRollover, generatedSquadRows, squadRating, tierDestinations, findTierForTeams } from "./world";
 import { fictionalizeTeamRow, fictionalizeTeamRows, fictionalizePlayerRow, hashStr } from "./fictional";
 import { getSeasonLength, pendingReplies } from "./weekFlow";
@@ -48,11 +48,12 @@ import { syncCareerResults, snapshotSeason, ensureCareerResults } from "./headTo
 import { isLoanAction, loanReducer, endLoans, loansOutWeek } from "./loans";
 import { isScoutAction, scoutReducer, scoutWeek } from "./scoutMissions";
 import { withMailSettings } from "./mailSettings";
+import { staffRating } from "./staffRelativity";
 import { academyIntakeData, trainingData, seasonReviewData, playerSnap, teamSnap } from "./mailReport";
 import { doubleRoundRobin, seeded, seededShuffle } from "./sim";
 import { addCompStats, matchIndex, matchOpponent, withWorldHistory } from "./careerStats";
 import { updatePlayerBadges } from "./badgeSystem";
-import { isBuiltSquadPlayer, prepareSquadForTeam, applySquadToWorld } from "./customSquad";
+import { isBuiltSquadPlayer, prepareSquadForTeam, applySquadToWorld, newClubReputation } from "./customSquad";
 import { applyClubLook } from "./kits";
 
 // Only these stat types are read back from a player's per-match game log.
@@ -796,6 +797,8 @@ const coreReducer = (state, action) => {
             teamAwayColor: customTeamOverride.team.team_away_color || base.teamAwayColor,
             crest: customTeamOverride.team.crest || null,
             kits: customTeamOverride.team.kits || null,
+            // A new club starts at the bottom of the league's standing (fans, ground, board follow)
+            reputation: newClubReputation(realTeams.filter((_, j) => j !== idx).map((t) => t.reputation)),
           };
           // customSquad.js: the club's id/history on every player, the starting
           // cash, and the picks taken off the clubs they came from
@@ -1138,8 +1141,8 @@ const coreReducer = (state, action) => {
           playerTeamId: state.playerTeam,
           training: state.training,
           facilityLevel: getFacilityLevel(state.facilities, "trainingGround"),
-          coachRating: state.staff?.headCoach?.rating || 0,
-          fitnessCoachRating: state.staff?.fitnessCoach?.rating || 0,
+          coachRating: staffRating(state, "headCoach"),
+          fitnessCoachRating: staffRating(state, "fitnessCoach"),
           medicalLevel: getFacilityLevel(state.facilities, "medicalCentre"),
           // Days of rest left this week after each club's fixtures (fitness.js)
           restDays: weeklyRestDays(state.matches, state.currentWeek, teamsWithBudget.map((t) => t.id)),
@@ -2980,7 +2983,7 @@ const coreReducer = (state, action) => {
       // A friendly never touches the table, season stats, board or discipline
       if (isFriendlyResult(state, action.payload))
         return finalizeFriendly(state, action.payload, {
-          injuryDurationMult: Math.max(0.5, 1 - (getFacilityLevel(state.facilities, "medicalCentre") - 1) * 0.04 - (state.staff?.physio?.rating || 0) * 0.003),
+          injuryDurationMult: Math.max(0.5, 1 - (getFacilityLevel(state.facilities, "medicalCentre") - 1) * 0.04 - staffRating(state, "physio") * 0.003),
         });
       return finalizeMatchday(state, action.payload, {
         gameReducer,
@@ -2990,7 +2993,7 @@ const coreReducer = (state, action) => {
           0.5,
           1 -
             (getFacilityLevel(state.facilities, "medicalCentre") - 1) * 0.04 -
-            (state.staff?.physio?.rating || 0) * 0.003,
+            staffRating(state, "physio") * 0.003,
         ),
       });
 
@@ -3483,7 +3486,9 @@ const HOOKED_ACTIONS = new Set([
 
 // Mail settings (mailSettings.js): the settings action, and muted mail categories
 // dropped as they are created
-export const gameReducer = (state, action) => withMailSettings(state, action, gameReducerCore);
+// Staff ratings follow the club's league, old sponsor offers are re-priced
+// (staffRelativity.js, sponsors.js) — after every action
+export const gameReducer = (state, action) => relativityHooks(withMailSettings(state, action, gameReducerCore));
 
 const gameReducerCore = (state, action) => {
   // Ground builder, stands, sponsors, fans and staff live in clubReducer.js

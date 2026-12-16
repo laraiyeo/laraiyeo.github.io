@@ -17,7 +17,7 @@
  * already has; saves a database read and keeps unlicensed names), realNames
  * (inferred from dbTeams when not given), initialPlayers (to come back to a
  * squad already built), initialTab ("market" | "create" | "squad"),
- * replacing ({ name, level }: the club the new side takes the place of).
+ * replacing ({ name, ovr, level }: the club the new side takes the place of; ovr = the OVR the team list shows).
  */
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useState, memo } from "react";
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, FlatList, ActivityIndicator, Alert, ScrollView } from "react-native";
@@ -364,7 +364,7 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
             </TouchableOpacity>
           ) : null}
         </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chipRow} testID="sb-pos-chips">
           {["ALL", ...POSITIONS].map((p) => (
             <TouchableOpacity key={p} onPress={() => setPos(p)} style={[styles.chip, pos === p && styles.chipOn]}>
               <Text style={[styles.chipText, pos === p && styles.chipTextOn]}>{p === "ALL" ? "All" : p}</Text>
@@ -495,7 +495,7 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
       )}
       {replacing?.name ? (
         <Text style={styles.carryNote}>
-          Your club takes the place of {replacing.name}, the league's lowest-rated side
+          Your club takes the place of {replacing.name}{replacing.ovr ? ` (OVR ${replacing.ovr})` : ""}, the league's lowest-rated side
           {replacing.level ? ` (squad level ${Math.round(replacing.level)}; the league's usual is ${leagueLevel ? Math.round(leagueLevel) : "—"})` : ""}.
         </Text>
       ) : null}
@@ -586,7 +586,7 @@ const styles = StyleSheet.create({
   segBtnOn: { backgroundColor: theme.colors.accent },
   segText: { fontSize: 12, fontWeight: "800", color: theme.colors.textSecondary },
   segTextOn: { color: theme.colors.primary },
-  filters: { paddingHorizontal: 14, paddingTop: 10, gap: 8 },
+  filters: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 6, gap: 8 },
   scopeRow: { flexDirection: "row", gap: 6 },
   scopeBtn: { flex: 1, alignItems: "center", paddingVertical: 7, borderRadius: 8, borderWidth: 1, borderColor: theme.colors.cardBorder, backgroundColor: theme.colors.surface },
   scopeBtnOn: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accent + "1F" },
@@ -605,7 +605,9 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.cardBorder,
   },
   searchInput: { flex: 1, fontSize: 14, color: theme.colors.textPrimary, padding: 0 },
-  chipRow: { gap: 6, alignItems: "center" },
+  // the position chips: never squeezed by the list below, room under the chips
+  chipScroll: { flexGrow: 0, flexShrink: 0 },
+  chipRow: { gap: 6, alignItems: "center", paddingTop: 2, paddingBottom: 6, paddingRight: 4 },
   chip: { paddingHorizontal: 12, paddingVertical: 5, borderRadius: 14, backgroundColor: theme.colors.surface, borderWidth: 1, borderColor: theme.colors.cardBorder },
   chipOn: { backgroundColor: theme.colors.accent + "22", borderColor: theme.colors.accent },
   chipText: { fontSize: 11, fontWeight: "700", color: theme.colors.textTertiary },

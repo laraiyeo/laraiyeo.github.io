@@ -15,6 +15,7 @@ import { treasurerSentence } from "./finance";
 import { getSeasonLength } from "./grading";
 import { groundEffects } from "./groundBuilder";
 import { moneyScale } from "./clubScale";
+import { staffMember, staffRating } from "./staffRelativity";
 
 const fmt = (n) => {
   const a = Math.abs(n);
@@ -50,7 +51,7 @@ export function budgetForecast(state, key, idx = budgetIndex(state, key)) {
       return `${slots.length - free} of ${slots.length} spaces sold, bringing in about ${fmt(sponsorSummary(state).weeklyEquivalent)} a week. A new offer every ${every} weeks or so. ${auto}`;
     }
     case "community": {
-      const w = staffStars(state.staff?.welfareOfficer?.rating || 0);
+      const w = staffStars(staffRating(state, "welfareOfficer"));
       const per = COMMUNITY_MOOD[idx] + w * 0.04;
       if (per <= 0) return "Not much without a budget: the town hears about the club only on matchdays.";
       return `Families about +${(per * 20).toFixed(0)} happier over twenty weeks, core fans a little too — and grant panels notice community work.`;
@@ -63,7 +64,7 @@ export function budgetForecast(state, key, idx = budgetIndex(state, key)) {
       return `Can put on ${n} of the ${total} events: anything up to ${fmt(cap)}.`;
     }
     case "youth": {
-      const yc = staffStars(state.staff?.youthCoach?.rating || 0);
+      const yc = staffStars(staffRating(state, "youthCoach"));
       if (!idx && !yc) return "Volunteers keep the kids ticking over, and the trials are guesswork.";
       return `Academy players develop about ${Math.round((YOUTH_SPEED[idx] + yc * 0.04) * 100)}% faster than with volunteers alone.`;
     }
@@ -86,7 +87,7 @@ const ord = (p) => `${p}${p % 10 === 1 && p % 100 !== 11 ? "st" : p % 10 === 2 &
 
 /** One concrete sentence about what this member of staff is doing for the club. */
 export function staffSentence(state, role) {
-  const m = state.staff?.[role];
+  const m = staffMember(state, role);
   const st = effStars(m);
   const first = m?.name?.split(" ")[0];
   switch (role) {

@@ -31,7 +31,20 @@ import {
   estimateOdds,
   getMatchLineup,
 } from "../engine/liveMatchEngine";
-import { scriptForMoment, attackDir } from "../engine/choreographer";
+import {
+  scriptForMoment,
+  attackDir,
+  keyModeAction,
+  fastForwardMs,
+  ballZoneFor,
+  nextHighlightMode,
+  HIGHLIGHT_LABEL,
+  PITCH_L,
+} from "../engine/choreographer";
+import FastForwardView from "../components/match/FastForwardView";
+import { PitchStandsToggle, useStandsView } from "../components/stands/StandsView";
+import { standDisplayName } from "../utils/sponsors";
+import { cachedHighlightMode, loadHighlightMode, saveHighlightMode } from "../utils/matchPrefs";
 import {
   getFacilityLevel,
   getStadiumCapacity,
@@ -48,6 +61,7 @@ import { winBonusBoost } from "../utils/budgets";
 import { pitchInjuryMult } from "../utils/pitch";
 import { MENTALITIES as TAC_MENTALITIES, SLIDERS, TOGGLES, teamTactics } from "../utils/tactics";
 import { FIT_COLOR, fitLevel } from "../utils/formations";
+import { effectiveOverall } from "../utils/effectiveOverall";
 import { pressDue, buildPressConference } from "../utils/dynamics";
 import { preMatchTalkEffect } from "../utils/matchSimulation";
 
@@ -107,6 +121,22 @@ function formOf(matches, teamId) {
       return mine > theirs ? "W" : mine === theirs ? "D" : "L";
     })
     .reverse();
+}
+
+/**
+ * A rating at today's fitness, with "↓n" for what tiredness costs (as on the
+ * tactics board): 85 fresh, 84↓1 tired. `fitness` defaults to p.fitness.
+ */
+function RatingToday({ p, fitness }) {
+  const base = p?.overall || 0;
+  const eff = effectiveOverall(p, fitness ?? p?.fitness);
+  const drop = Math.max(0, base - eff);
+  return (
+    <Text style={[styles.ovr, drop > 0 && { width: 40 }, { color: theme.getOverallColor(eff) }]} testID={drop > 0 ? "rating-today-drop" : undefined}>
+      {eff}
+      {drop > 0 ? <Text style={styles.ovrDrop}>{"↓"}{drop}</Text> : null}
+    </Text>
+  );
 }
 
 const FORM_COLOR = { W: "#22C55E", D: "#F5B942", L: "#F0526B" };
@@ -243,8 +273,16 @@ export default function MatchDayScreen({ route, navigation }) {
   const preTalkBoost = useRef(preTalk?.boost || 0);
   const [paused, setPaused] = useState(false);
   const [speed, setSpeed] = useState(1);
-  const [highlights, setHighlights] = useState("extended");
+  // Highlight mode: "full" or "key" (choreographer HIGHLIGHT_MODES), remembered on the device (utils/matchPrefs)
+  const [highlights, setHighlights] = useState(cachedHighlightMode);
+  // Key mode, between key moments: the clock fast-forwards and the pitch is
+  // hidden (its render loop stopped) behind FastForwardView. Any other match
+  // view (e.g. the stands camera) should hide while this is true as well.
+  const [fastForwarding, setFastForwarding] = useState(false);
+  const [ffInfo, setFfInfo] = useState(null); // { zone, comment } for FastForwardView, updated ~3×/s
   const [camera, setCamera] = useState("wide");
+  // Pitch / Stands: watch from a seat in the ground (remembered for the session)
+  const [standsView, setStandsView] = useStandsView();
   const [display, setDisplay] = useState({ minute: 0, period: "PRE", home: 0, away: 0, commentary: 0, v: 0 });
   const [halfTime, setHalfTime] = useState(false);
   const [selectedOut, setSelectedOut] = useState(null);
@@ -255,7 +293,8 @@ export default function MatchDayScreen({ route, navigation }) {
   const loopRunning = useRef(false);
   const mounted = useRef(true);
   const pausedRef = useRef(false);
-  const highlightsRef = useRef("extended");
+  const highlightsRef = useRef(highlights);
+  const ffRef = useRef(false);
   const speedRef = useRef(1);
   const halfTimeRef = useRef(false);
   const finishedRef = useRef(false);
@@ -270,6 +309,20 @@ export default function MatchDayScreen({ route, navigation }) {
     return () => {
       mounted.current = false;
     };
+  }, []);
+
+  // The highlight mode last picked (an old saved "extended" / "ext" reads as Full)
+  useEffect(() => {
+    loadHighlightMode().then((m) => {
+      if (mounted.current) setHighlights(m);
+    });
+  }, []);
+  const toggleHighlights = useCallback(() => {
+    setHighlights((h) => {
+      const next = nextHighlightMode(h);
+      saveHighlightMode(next);
+      return next;
+    });
   }, []);
 
   // No autosave work while the match is being played: compressing a big save
@@ -329,6 +382,12 @@ export default function MatchDayScreen({ route, navigation }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isUserHome, state.stadium, homeTeam?.id, homeTeam?.reputation, awayTeam?.id, capacity, match?.id]);
+
+  const standNames = useMemo(
+    () => (isUserHome ? Object.fromEntries(["north", "east", "south", "west"].map((k) => [k, standDisplayName(state, k, null)]).filter(([, v]) => v)) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isUserHome, state.sponsors],
+  );
 
   const createEngine = useCallback(() => {
     const coach = state.staff?.headCoach?.rating || 0;
@@ -400,6 +459,24 @@ export default function MatchDayScreen({ route, navigation }) {
     const eng = engineRef.current;
     let momentIdx = eng.moments.length;
     const queue = [];
+    const stepEngine = () => {
+      stepMinute(eng);
+      const cEnd = eng.commentary.length;
+      while (momentIdx < eng.moments.length) {
+        const mo = eng.moments[momentIdx++];
+        mo.commentaryEnd = cEnd;
+        mo.momentum = eng.momentum;
+        queue.push(mo);
+      }
+    };
+    const leaveFastForward = (mo) => {
+      if (!ffRef.current) return;
+      ffRef.current = false;
+      // The pitch comes back with the teams in shape around the ball, for the lead-in
+      const z = ballZoneFor(mo);
+      pitchRef.current?.resume?.(makeCtx(eng, mo.period), z ? { side: z.side, ax: Math.min(z.ax, 60) } : {});
+      setFastForwarding(false);
+    };
     while (mounted.current && !finishedRef.current) {
       if (pausedRef.current || halfTimeRef.current) {
         await sleep(120);
@@ -417,26 +494,53 @@ export default function MatchDayScreen({ route, navigation }) {
           setHalfTime(true);
           continue;
         }
-        stepMinute(eng);
-        const cEnd = eng.commentary.length;
-        while (momentIdx < eng.moments.length) {
-          const mo = eng.moments[momentIdx++];
-          mo.commentaryEnd = cEnd;
-          mo.momentum = eng.momentum;
-          queue.push(mo);
-        }
+        stepEngine();
+        continue;
+      }
+      const keyMode = highlightsRef.current === "key";
+      // Key mode looks one moment ahead, so the pitch is back for a lead-in
+      // before a key moment (never past a half: half time still waits for the
+      // queue to empty)
+      if (keyMode && queue.length < 2 && (eng.period === "1H" || eng.period === "2H")) {
+        stepEngine();
         continue;
       }
       const mo = queue.shift();
+      if (keyMode && keyModeAction(mo, queue[0] || null) === "ff") {
+        // Fast-forward: no pitch, one light update per moment (~3 a second)
+        if (!ffRef.current) {
+          ffRef.current = true;
+          setFastForwarding(true);
+        }
+        const z = ballZoneFor(mo);
+        const dir = z ? attackDir(z.side, mo.period) : 1;
+        const cEnd = mo.commentaryEnd || eng.commentary.length;
+        const last = eng.commentary[cEnd - 1];
+        setFfInfo({
+          zone: z ? { side: z.side, x: (dir > 0 ? z.ax : PITCH_L - z.ax) / PITCH_L } : null,
+          comment: last && last.kind !== "whistle" ? last.text : null,
+        });
+        setDisplay((d) => ({
+          ...d,
+          minute: mo.minute,
+          period: mo.period === "HT" ? "HT" : mo.period === "FT" ? "FT" : mo.period,
+          commentary: Math.max(d.commentary, cEnd),
+          momentum: mo.momentum ?? eng.momentum,
+        }));
+        await sleep(fastForwardMs(mo));
+        continue;
+      }
+      leaveFastForward(mo);
       setDisplay((d) => ({
         ...d,
         minute: mo.minute,
         period: mo.period === "HT" ? "HT" : mo.period === "FT" ? "FT" : mo.period,
       }));
-      // Every minute is played on the pitch: in full when the highlight level
-      // shows it, else briefly as the possession it was (choreographer
-      // buildFlowScript). The commentary and the momentum bar catch up when
-      // the pitch has shown it, never while the players stand still.
+      // Full mode plays every minute on the pitch in full; Key mode plays its
+      // key moments in full and the lead-in before each briefly, as the
+      // possession it was (choreographer buildFlowScript). The commentary and
+      // the momentum bar catch up when the pitch has shown it, never while
+      // the players stand still.
       // (the next moment lets a corner / free-kick taker start walking over early)
       const ctx = { ...makeCtx(eng, mo.period), next: queue[0] || null };
       const script = scriptForMoment(mo, highlightsRef.current, ctx);
@@ -459,6 +563,8 @@ export default function MatchDayScreen({ route, navigation }) {
     }
     engineRef.current = createEngine();
     finishedRef.current = false;
+    ffRef.current = false;
+    setFastForwarding(false);
     setDisplay({ minute: 0, period: "1H", home: 0, away: 0, commentary: 0, v: 0 });
     setStage("live");
     setTimeout(() => {
@@ -734,7 +840,7 @@ export default function MatchDayScreen({ route, navigation }) {
                 <View style={styles.fitTrack}>
                   <View style={[styles.fitFill, { width: `${p.fitness ?? 100}%`, backgroundColor: (p.fitness ?? 100) > 75 ? "#22C55E" : (p.fitness ?? 100) > 55 ? "#F5B942" : "#F0526B" }]} />
                 </View>
-                <Text style={[styles.ovr, { color: theme.getOverallColor(p.overall) }]}>{p.overall}</Text>
+                <RatingToday p={p} />
               </View>
             ))}
           </View>
@@ -971,9 +1077,35 @@ export default function MatchDayScreen({ route, navigation }) {
           awayKit={kits.awayKit}
           paused={paused || halfTime}
           speed={speed}
-          camera={camera}
+          camera={standsView ? "stands" : camera}
+          standNames={standNames}
           onGoalShown={onGoalShown}
+          active={!fastForwarding}
         />
+        {/* Pitch / Stands switch — hidden with the pitch while fast-forwarding */}
+        {!fastForwarding && (
+          <PitchStandsToggle value={standsView} onChange={setStandsView} style={{ position: "absolute", bottom: 8, right: Math.max(0, (winW - width) / 2) + 8 }} />
+        )}
+        {/* Key mode between key moments: a simplified view stands in for the pitch (kept mounted, render loop stopped) */}
+        {fastForwarding && (
+          <View style={{ position: "absolute", top: 0, left: Math.max(0, (winW - width) / 2) }}>
+            <FastForwardView
+              width={width}
+              height={pitchH}
+              clock={clock}
+              homeName={homeTeam.shortName || homeTeam.name}
+              awayName={awayTeam.shortName || awayTeam.name}
+              homeColor={kits.home}
+              awayColor={kits.away}
+              homeScore={display.home}
+              awayScore={display.away}
+              zone={ffInfo?.zone || null}
+              possHome={poss}
+              comment={ffInfo?.comment || null}
+              paused={paused}
+            />
+          </View>
+        )}
       </View>
 
       <View style={styles.momentumWrap}>
@@ -997,12 +1129,13 @@ export default function MatchDayScreen({ route, navigation }) {
         </View>
         <TouchableOpacity
           testID="mode-btn"
-          style={[styles.pillBtn, highlights !== "extended" && styles.pillBtnActive]}
-          onPress={() => setHighlights((h) => (h === "key" ? "extended" : h === "extended" ? "full" : "key"))}
+          style={[styles.pillBtn, highlights === "key" && styles.pillBtnActive]}
+          onPress={toggleHighlights}
+          accessibilityLabel={highlights === "key" ? "Key moments only: tap to watch the full match" : "Full match: tap for key moments only"}
         >
-          <Ionicons name="film" size={12} color={highlights !== "extended" ? theme.colors.accent : theme.colors.textSecondary} />
-          <Text style={[styles.pillText, highlights !== "extended" && { color: theme.colors.accent }]}>
-            {highlights === "key" ? "Key" : highlights === "extended" ? "Ext" : "Full"}
+          <Ionicons name={highlights === "key" ? "flash" : "film"} size={12} color={highlights === "key" ? theme.colors.accent : theme.colors.textSecondary} />
+          <Text style={[styles.pillText, highlights === "key" && { color: theme.colors.accent }]}>
+            {HIGHLIGHT_LABEL[highlights] || "Full"}
           </Text>
         </TouchableOpacity>
         <TouchableOpacity
@@ -1112,7 +1245,7 @@ export default function MatchDayScreen({ route, navigation }) {
                 <TouchableOpacity key={p.id} testID={`bench-${p.id}`} style={[styles.lineupRow, !selectedOut && { opacity: 0.55 }]} onPress={() => doSub(p.id)} disabled={!selectedOut}>
                   <Text style={[styles.posTag, { color: theme.getPositionColor(p.position) }]}>{p.position}</Text>
                   <Text style={styles.lineupName} numberOfLines={1}>{p.name}</Text>
-                  <Text style={[styles.ovr, { color: theme.getOverallColor(p.overall) }]}>{p.overall}</Text>
+                  <RatingToday p={p} fitness={mySide.fitness[p.id]} />
                   {selectedOut ? <Ionicons name="swap-vertical" size={16} color={theme.colors.accent} /> : null}
                 </TouchableOpacity>
               ))}
@@ -1281,6 +1414,7 @@ const styles = StyleSheet.create({
   fitFill: { height: "100%", borderRadius: 2 },
   fitText: { width: 32, fontSize: 10, fontWeight: "700", color: theme.colors.textSecondary, textAlign: "right" },
   ovr: { width: 26, fontSize: 13, fontWeight: "900", textAlign: "right" },
+  ovrDrop: { fontSize: 9, fontWeight: "900", color: theme.colors.rose },
   yellowMini: { width: 7, height: 10, borderRadius: 1, backgroundColor: "#FFD23F" },
   preFooter: { position: "absolute", left: 0, right: 0, bottom: 0, flexDirection: "row", gap: 10, paddingHorizontal: 14, paddingTop: 12, backgroundColor: theme.colors.secondary, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.cardBorder },
   primaryBtn: { flex: 1.4, flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", paddingVertical: 14, borderRadius: 12, backgroundColor: theme.colors.accent },

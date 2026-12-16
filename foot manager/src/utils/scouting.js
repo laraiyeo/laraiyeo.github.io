@@ -27,6 +27,7 @@
 import { halfStars } from "./staffSystem";
 import { hashStr } from "./fictional";
 import { loanAsk } from "./loans";
+import { staffMember } from "./staffRelativity";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -42,7 +43,7 @@ export const MIN_FEE_PCT = 0.03;
  * reads a star worse.
  */
 export function scoutEye(state) {
-  const m = state?.staff?.scout;
+  const m = staffMember(state, "scout");
   if (!m || !m.rating) return 0;
   const stars = halfStars(m.rating);
   const dip = (m.morale ?? 65) < 45 ? 1 : 0;

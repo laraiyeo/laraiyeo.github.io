@@ -1,4 +1,5 @@
 import { matchdayProjection } from "./ticketing";
+import { staffRating } from "./staffRelativity";
 /**
  * clubSystems.js
  *
@@ -475,7 +476,7 @@ export const getStaffRating = (staff, role) => staff?.[role]?.rating ?? 0;
  * Chief Scout skill plus the Scouting Office on the ground.
  */
 export function getScoutAccuracy(state) {
-  const rating = state?.staff?.scout?.rating || 0;
+  const rating = staffRating(state, "scout");
   const level = state?.facilities?.scoutingNetwork?.level ?? 1;
   const fromScout = rating ? 0.12 + (rating - 40) / 59 * 0.43 : 0;
   return Math.max(0.1, Math.min(0.98, 0.2 + fromScout + Math.max(0, level) * 0.035));

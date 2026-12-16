@@ -50,8 +50,7 @@ import {
   clubDisplay,
   honoursBySeason,
   lineRating,
-  goalkeeperAttributes,
-  outfieldAttributes,
+  faceAttributes,
   COMP_KIND_LABEL,
 } from "../utils/careerStats";
 import { moraleLabel } from "../utils/dynamics";
@@ -60,7 +59,6 @@ import { ratingRange, valuationRange, scoutedValue, moneyBandLabel } from "../ut
 import { overallToday } from "../utils/effectiveOverall";
 
 // Attribute row code → the player field the scouting band is seeded from
-const ATTR_KEY = { PAC: "pace", SHO: "shooting", PAS: "passing", DEF: "defending", DRI: "dribbling", PHY: "physical" };
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const TABS = ["Main", "Game Log", "Career"];
@@ -1253,10 +1251,11 @@ const PlayerScreen = ({ route, navigation }) => {
   // Keepers are shown with their goalkeeping attributes (DIV/HAN/KIC/REF/SPD/POS)
   const isKeeper = player.position === "GK";
   const attrRows = useMemo(() => {
-    const rows = isKeeper ? goalkeeperAttributes(player, boosts) : outfieldAttributes(player, boosts);
+    // faceAttributes: the same rows (and band seeds) the Transfers market shows
+    const rows = faceAttributes(player, boosts);
     // Seeds match the Transfers screen's attribute bands (pace, shooting, …)
     return rows.map((a) => {
-      const r = scoutedValue(player, state, a.v, ATTR_KEY[a.k] || a.k.toLowerCase());
+      const r = scoutedValue(player, state, a.v, a.key);
       return r.exact ? { ...a, label: String(a.v) } : { ...a, v: Math.round(r.mid), label: r.label, range: r };
     });
   }, [player, boosts, isKeeper, state.playerTeam, state.staff?.scout, state.facilities?.scoutingNetwork, state.scoutKnowledge, state.transferHistory]);

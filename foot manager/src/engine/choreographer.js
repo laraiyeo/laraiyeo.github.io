@@ -903,30 +903,125 @@ export function isImportant(moment) {
 
 const DANGER = new Set(["goal", "saved", "parried", "post"]);
 
+// ── Highlight modes ──────────────────────────────────────────────────────────
 /**
- * Highlight levels: "key" — goals, big chances, penalties, cards, injuries,
- * subs and the whistles; "extended" — every attack and set piece too;
- * "full" — the whole match including build-up play and restarts.
+ * The live match has two modes:
+ *   "full" — the whole match: every minute played on the pitch, in full;
+ *   "key"  — only the key moments (see isKeyMoment) play on the pitch; the
+ *            minutes between them fast-forward (FAST_FORWARD_X) behind a
+ *            simplified view, dropping back to the chosen speed for a short
+ *            lead-in before each one (keyModeAction).
+ * The old third level ("extended", shown as "Ext") looked the same as Full
+ * once every minute was played on the pitch; it (and anything unknown) now
+ * reads as Full.
  */
-export function shouldShowMoment(moment, level) {
-  if (level === "full") return true;
-  if (level === "extended") return isImportant(moment);
+export const HIGHLIGHT_MODES = ["full", "key"];
+export const DEFAULT_HIGHLIGHT_MODE = "full";
+export const HIGHLIGHT_LABEL = { full: "Full", key: "Key" };
+
+export function normalizeHighlightMode(mode) {
+  const v = typeof mode === "string" ? mode.trim().toLowerCase() : "";
+  if (v === "key" || v === "keys" || v === "key moments") return "key";
+  return DEFAULT_HIGHLIGHT_MODE; // "full", the old "extended" / "ext", junk
+}
+
+export function nextHighlightMode(mode) {
+  return normalizeHighlightMode(mode) === "key" ? "full" : "key";
+}
+
+/**
+ * A key moment: a goal, a save, the woodwork, a penalty or a red card. These
+ * always play on the pitch; everything else is fast-forwarded in Key mode.
+ */
+export function isKeyMoment(moment) {
+  if (!moment) return false;
   switch (moment.kind) {
-    case "kickoff":
-    case "halftime":
-    case "fulltime":
     case "penalty":
-    case "injury":
-    case "substitution":
       return true;
     case "attack":
     case "corner":
     case "free_kick":
       return DANGER.has(moment.outcome);
     case "foul":
-      return !!moment.card;
+      return moment.card === "red" || moment.card === "second_yellow";
     default:
       return false;
+  }
+}
+
+/** The whistles: always shown, so the pitch is set up for each half and the breaks are seen. */
+const WHISTLES = new Set(["kickoff", "halftime", "fulltime"]);
+
+/** Should this moment play in full at this highlight mode? */
+export function shouldShowMoment(moment, level) {
+  if (!moment) return false;
+  if (normalizeHighlightMode(level) === "full") return true;
+  return WHISTLES.has(moment.kind) || isKeyMoment(moment);
+}
+
+/**
+ * Key mode, moment by moment: "show" (played on the pitch in full), "lead"
+ * (the moment just before one that is shown — played briefly at the chosen
+ * speed so the build-up is visible as the pitch comes back) or "ff"
+ * (fast-forwarded behind the simplified view). `next` is the moment queued
+ * after this one (null if not known yet).
+ */
+export function keyModeAction(moment, next) {
+  if (shouldShowMoment(moment, "key")) return "show";
+  if (next && shouldShowMoment(next, "key")) return "lead";
+  return "ff";
+}
+
+/** keyModeAction over a whole list of moments (tests, previews). */
+export function keyModePlan(moments) {
+  return moments.map((m, i) => keyModeAction(m, moments[i + 1] || null));
+}
+
+/** Fast-forward runs this many times quicker than Full at 1x. */
+export const FAST_FORWARD_X = 16;
+/**
+ * Wall time of a typical moment in Full mode at 1x (pitch time incl. set-up,
+ * ÷ PLAYBACK_PACE): a fast-forwarded moment takes 1/FAST_FORWARD_X of it, so
+ * the simplified view's clock ticks about three minutes a second.
+ */
+export const FULL_MOMENT_MS = 5200;
+export function fastForwardMs(moment) {
+  // A stoppage (a foul the highlights skip) or a sub takes a beat less
+  const w = moment && (moment.kind === "foul" || moment.kind === "substitution" || moment.kind === "injury") ? 0.6 : 1;
+  return Math.round((FULL_MOMENT_MS * w) / FAST_FORWARD_X);
+}
+
+/**
+ * Where the ball is for a fast-forwarded moment, for the simplified view:
+ * { side, ax } — the side on the ball and how far up the pitch it is, in
+ * metres from that side's own goal (0…105). Null for a dead ball.
+ */
+export function ballZoneFor(moment) {
+  if (!moment || !moment.side) return null;
+  const side = moment.side;
+  switch (moment.kind) {
+    case "attack":
+    case "penalty":
+    case "corner":
+      return { side, ax: 90 };
+    case "free_kick":
+      return { side, ax: clamp(moment.loc?.x ?? 75, 20, 95) };
+    case "offside":
+      return { side, ax: 80 };
+    case "goal_kick":
+      return { side, ax: 12 };
+    case "throw_in":
+      return { side, ax: clamp(moment.loc?.x ?? 52, 10, 95) };
+    case "buildup":
+      return { side, ax: clamp(30 + (moment.depth ?? 0.5) * 55, 25, 85) };
+    case "turnover":
+      return { side: other(side), ax: 45 };
+    case "foul":
+      return { side, ax: clamp(moment.loc?.x ?? 55, 10, 95) };
+    case "kickoff":
+      return { side, ax: CX };
+    default:
+      return { side, ax: CX };
   }
 }
 

@@ -11,13 +11,16 @@ import {
   FORMATION_LIST,
   FORMATION_STYLE,
   getFormationSlots,
-  positionRating,
+  roleRatingToday,
+  lineupRating,
   fitLevel,
   FIT_COLOR,
   autoPickXI,
   autoPickFormation,
   pickBench,
 } from "../utils/formations";
+import { pitchSlotLayout } from "../utils/pitchLayout";
+import { fitnessColor } from "../utils/fitness";
 import { MENTALITIES, SLIDERS, TOGGLES, SET_PIECES, teamTactics, tacticalComplexity } from "../utils/tactics";
 import {
   allPresets,
@@ -34,26 +37,21 @@ import {
   MAX_RULES,
 } from "../utils/matchPlan";
 import { getMatchLineup } from "../engine/liveMatchEngine";
-import { overallToday, effectiveRating } from "../utils/effectiveOverall";
+import { overallToday } from "../utils/effectiveOverall";
 
 const TABS = ["Lineup", "Instructions", "Conditions", "Set Pieces"];
 const BENCH_SIZE = 9;
 const LONG_PRESS_MS = 230;
 const lastName = (n) => String(n || "").trim().split(" ").pop();
+/** "84" or "84\u21931" — a rating today with its fitness drop (roleRatingToday / overallToday). */
+const fmtToday = (t) => `${t.eff}${t.drop > 0 ? `\u2193${t.drop}` : ""}`;
 
 /** Shared layout so rendering and hit-testing use the same rectangles. */
 function computeLayout(W, slots, benchCount, reserveCount) {
-  const pitchH = Math.round(W * 1.08);
-  const tokenW = Math.min(70, W / 5.4);
-  const tokenH = tokenW + 18;
-  const pitch = slots.map((s) => {
-    const cx = W * 0.08 + (s.x / 100) * W * 0.84;
-    // Slot depths run from the keeper (~6) to the striker line (~82): stretch
-    // them over the whole pitch instead of leaving the top third empty.
-    const depth = Math.max(0, Math.min(1, (s.y - 6) / 76));
-    const cy = pitchH * (0.87 - depth * 0.76);
-    return { x: cx - tokenW / 2, y: cy - tokenW / 2, w: tokenW, h: tokenH };
-  });
+  // Taller pitch, one row per line of the formation, never closer than a
+  // marker's height/width (utils/pitchLayout.js) — the keeper and a back four
+  // or five used to overlap.
+  const { pitchH, tokenW, tokenH, circleD, rects: pitch } = pitchSlotLayout(W, slots);
   const cols = 5;
   const gap = 6;
   const chipW = (W - gap * (cols - 1)) / cols;
@@ -71,7 +69,7 @@ function computeLayout(W, slots, benchCount, reserveCount) {
   const resTop = benchTop + benchRows * (chipH + gap) + 30;
   const reserves = grid(resTop, reserveCount);
   const height = resTop + Math.ceil(Math.max(1, reserveCount) / cols) * (chipH + gap) + 10;
-  return { pitchH, pitch, bench, reserves, benchTop, resTop, height, tokenW, chipW, chipH };
+  return { pitchH, pitch, bench, reserves, benchTop, resTop, height, tokenW, tokenH, circleD, chipW, chipH };
 }
 
 export default function TacticsBoardScreen({ navigation }) {
@@ -217,7 +215,7 @@ export default function TacticsBoardScreen({ navigation }) {
     const placed = best?.xi || autoPickXI(players, f);
     const ids = placed.map((e) => e.player?.id || null);
     const nb = pickBench(players, ids, BENCH_SIZE).map((p) => p.id);
-    const xiRating = Math.round(placed.reduce((s, e) => s + (e.player ? effectiveRating(positionRating(e.player, e.slot.role), e.player.fitness) : 0), 0) / 11);
+    const xiRating = lineupRating(placed, { condition: true });
     const rested = players.filter((p) => !ids.includes(p.id) && !p.injured && !p.suspended && !p.loanedOut && (p.fitness ?? 100) < 75 && (p.overall || 0) >= xiRating);
     const restNote = rested.length ? ` Rested: ${rested.slice(0, 3).map((p) => `${lastName(p.name)} (${p.fitness}%)`).join(", ")}${rested.length > 3 ? ` +${rested.length - 3}` : ""}.` : "";
     setAutoNote((f === formation ? `${f} is still the best fit for this squad (XI ${xiRating}).` : `Switched to ${f} — the strongest XI this squad can field (XI ${xiRating}).${fam[f] == null ? " A new shape takes a few matches to learn." : ""}`) + restNote);
@@ -371,7 +369,11 @@ export default function TacticsBoardScreen({ navigation }) {
   if (!team) return <View style={styles.container} />;
 
   const xiPlayers = xi.map((id, i) => ({ p: byId[id], slot: slots[i] }));
-  const rating = Math.round(xiPlayers.reduce((s, e) => s + (e.p ? positionRating(e.p, e.slot.role) : 0), 0) / 11);
+  // XI rating at today's condition — the same role ratings and fitness curve
+  // as the markers below and the match engine (sideQuality)
+  const xiEntries = xiPlayers.map((e) => ({ slot: e.slot, player: e.p }));
+  const rating = lineupRating(xiEntries, { condition: true });
+  const ratingFresh = lineupRating(xiEntries);
   const familiarity = Math.round(team.tacticFamiliarity?.[formation] ?? 60);
   const complexity = tacticalComplexity(tactics);
   const presets = allPresets(customPresets);
@@ -385,22 +387,33 @@ export default function TacticsBoardScreen({ navigation }) {
     const r = layout.pitch[i];
     const p = e.p;
     const role = e.slot.role;
-    const eff = p ? positionRating(p, role) : 0;
+    // Role rating at today's condition (same rounding as the bench chips' overallToday)
+    const today = p ? roleRatingToday(p, role) : null;
     const fit = p ? fitLevel(p, role) : "natural";
+    const fitness = p ? Math.max(0, Math.min(100, Math.round(p.fitness ?? 100))) : 0;
     const dragging = drag && drag.from.zone === "xi" && drag.from.index === i;
+    const D = layout.circleD;
     return (
-      <View key={`xi${i}`} testID={`xi-slot-${i}`} style={[styles.token, { left: r.x, top: r.y, width: r.w }, dragging && { opacity: 0.25 }]} pointerEvents="none">
-        <View style={[styles.tokenCircle, { width: layout.tokenW * 0.72, height: layout.tokenW * 0.72, borderRadius: layout.tokenW, borderColor: p ? FIT_COLOR[fit] : "rgba(255,255,255,0.4)" }, isSel("xi", i) && styles.tokenSel, isHover("xi", i) && styles.tokenHover]}>
-          {p ? <PlayerFace name={p.name} faceUrl={p.playerFaceUrl} playerId={p.id} size={layout.tokenW * 0.62} /> : <Ionicons name="add" size={20} color="rgba(255,255,255,0.6)" />}
+      <View key={`xi${i}`} testID={`xi-slot-${i}`} style={[styles.token, { left: r.x, top: r.y, width: r.w, height: r.h }, dragging && { opacity: 0.25 }]} pointerEvents="none">
+        <View style={[styles.tokenCircle, { width: D, height: D, borderRadius: D, borderColor: p ? FIT_COLOR[fit] : "rgba(255,255,255,0.4)" }, isSel("xi", i) && styles.tokenSel, isHover("xi", i) && styles.tokenHover]}>
+          {p ? <PlayerFace name={p.name} faceUrl={p.playerFaceUrl} playerId={p.id} size={Math.round(D * 0.86)} /> : <Ionicons name="add" size={20} color="rgba(255,255,255,0.6)" />}
           {p && (
-            <View style={[styles.ratingBadge, { backgroundColor: FIT_COLOR[fit] }]}>
-              <Text style={styles.ratingBadgeText}>{eff}</Text>
+            <View style={[styles.ratingBadge, { backgroundColor: FIT_COLOR[fit] }]} testID={`xi-rating-${i}`}>
+              <Text style={styles.ratingBadgeText}>
+                {today.eff}
+                {today.drop > 0 ? <Text style={styles.ratingBadgeDrop}>{"↓"}{today.drop}</Text> : null}
+              </Text>
             </View>
           )}
           {p?.injured > 0 && <Ionicons name="medkit" size={11} color="#FF5C7A" style={styles.flagIcon} />}
         </View>
         <Text style={styles.tokenName} numberOfLines={1}>{p ? lastName(p.name) : "Empty"}</Text>
         <Text style={styles.tokenRole}>{role}</Text>
+        {p ? (
+          <View style={styles.tokenFitTrack} testID={`xi-fitness-${i}`}>
+            <View style={[styles.fitFill, { width: `${fitness}%`, backgroundColor: fitnessColor(fitness) }]} />
+          </View>
+        ) : null}
       </View>
     );
   };
@@ -434,7 +447,7 @@ export default function TacticsBoardScreen({ navigation }) {
             <PlayerFace name={p.name} faceUrl={p.playerFaceUrl} playerId={p.id} size={26} />
             <Text style={styles.chipName} numberOfLines={1}>{lastName(p.name)}</Text>
             <View style={styles.fitTrack}>
-              <View style={[styles.fitFill, { width: `${p.fitness ?? 100}%`, backgroundColor: (p.fitness ?? 100) > 75 ? "#22C55E" : (p.fitness ?? 100) > 55 ? "#F5B942" : "#F0526B" }]} />
+              <View style={[styles.fitFill, { width: `${p.fitness ?? 100}%`, backgroundColor: fitnessColor(p.fitness) }]} />
             </View>
             {out && <Ionicons name={p.injured > 0 ? "medkit" : "card"} size={10} color="#FF5C7A" style={{ position: "absolute", top: 3, right: 3 }} />}
           </>
@@ -459,7 +472,7 @@ export default function TacticsBoardScreen({ navigation }) {
         </View>
         <View style={styles.ratingPill}>
           <Text style={styles.ratingPillVal}>{rating}</Text>
-          <Text style={styles.ratingPillLabel}>XI</Text>
+          <Text style={styles.ratingPillLabel}>{ratingFresh > rating ? `XI \u2193${ratingFresh - rating}` : "XI"}</Text>
         </View>
       </View>
       <View style={styles.tabs}>
@@ -499,7 +512,7 @@ export default function TacticsBoardScreen({ navigation }) {
                 <Text style={styles.autoNoteText}>{autoNote}</Text>
               </View>
             ) : null}
-            <Text style={styles.hint}>Hold & drag a player onto another to swap them — or tap one, then tap another. Anyone can play anywhere; the badge shows their rating in that role.</Text>
+            <Text style={styles.hint}>Hold & drag a player onto another to swap them — or tap one, then tap another. Anyone can play anywhere; the badge shows their rating in that role at today's fitness (↓ = lost to tiredness), the bar under each player their fitness.</Text>
 
             <View
               ref={boardRef}
@@ -533,7 +546,7 @@ export default function TacticsBoardScreen({ navigation }) {
                   <Text style={styles.dragName} numberOfLines={1}>{lastName(dragPlayer.name)}</Text>
                   {hover && hover.zone === "xi" && (
                     <Text style={[styles.dragRole, { color: FIT_COLOR[fitLevel(dragPlayer, slots[hover.index].role)] }]}>
-                      {slots[hover.index].role} {positionRating(dragPlayer, slots[hover.index].role)}
+                      {slots[hover.index].role} {fmtToday(roleRatingToday(dragPlayer, slots[hover.index].role))}
                     </Text>
                   )}
                 </View>
@@ -548,7 +561,7 @@ export default function TacticsBoardScreen({ navigation }) {
                   <Text style={styles.selMeta}>
                     {selPlayer.originalPositions || selPlayer.position} · OVR {selPlayer.overall}
                     {overallToday(selPlayer).drop > 0 ? ` (${overallToday(selPlayer).eff} at ${selPlayer.fitness}% fitness)` : ""}
-                    {selected.zone === "xi" ? ` · ${slots[selected.index].role} ${positionRating(selPlayer, slots[selected.index].role)}` : ""} · tap another player to swap
+                    {selected.zone === "xi" ? ` · ${slots[selected.index].role} ${fmtToday(roleRatingToday(selPlayer, slots[selected.index].role))}` : ""} · tap another player to swap
                   </Text>
                 </View>
                 <TouchableOpacity onPress={() => navigation.navigate("PlayerDetail", { player: selPlayer, team })}>
@@ -888,9 +901,12 @@ const styles = StyleSheet.create({
   tokenHover: { borderColor: "#FFD23F", transform: [{ scale: 1.15 }] },
   ratingBadge: { position: "absolute", bottom: -4, right: -8, minWidth: 22, paddingHorizontal: 3, height: 16, borderRadius: 8, alignItems: "center", justifyContent: "center" },
   ratingBadgeText: { fontSize: 10, fontWeight: "900", color: "#06140D" },
+  ratingBadgeDrop: { fontSize: 7.5, fontWeight: "900", color: "#5A0A18" },
   flagIcon: { position: "absolute", top: -4, left: -4 },
-  tokenName: { marginTop: 3, fontSize: 10, fontWeight: "800", color: "#FFFFFF", textShadowColor: "rgba(0,0,0,0.8)", textShadowRadius: 3, maxWidth: 74 },
-  tokenRole: { fontSize: 8, fontWeight: "900", color: "rgba(255,255,255,0.75)", letterSpacing: 0.5 },
+  // Text stack under the circle = pitchLayout.js TOKEN_TEXT_H (3+12 name, 10 role, 2+3 fitness bar)
+  tokenName: { marginTop: 3, height: 12, lineHeight: 12, fontSize: 10, fontWeight: "800", color: "#FFFFFF", textShadowColor: "rgba(0,0,0,0.8)", textShadowRadius: 3, maxWidth: "100%" },
+  tokenRole: { height: 10, lineHeight: 10, fontSize: 8, fontWeight: "900", color: "rgba(255,255,255,0.75)", letterSpacing: 0.5 },
+  tokenFitTrack: { marginTop: 2, width: "62%", height: 3, borderRadius: 2, backgroundColor: "rgba(0,0,0,0.45)", overflow: "hidden" },
   zoneTitle: { position: "absolute", left: 0, fontSize: 10, fontWeight: "800", letterSpacing: 1, color: theme.colors.textTertiary },
   chip: { position: "absolute", alignItems: "center", justifyContent: "center", gap: 2, borderRadius: 10, backgroundColor: theme.colors.cardBackground, borderWidth: 1, borderColor: theme.colors.cardBorder, paddingVertical: 4 },
   chipEmpty: { borderStyle: "dashed", backgroundColor: "transparent" },

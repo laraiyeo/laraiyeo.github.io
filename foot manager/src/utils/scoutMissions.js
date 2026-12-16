@@ -25,6 +25,7 @@ import { pay } from "./clubReducer";
 import { fakePlayerName, fakeTeamName } from "./fictional";
 import { WORLD_COUNTRIES } from "../data/worldLeagues";
 import { scoutEye, tripWidth } from "./scouting";
+import { staffMember } from "./staffRelativity";
 
 export const scoutActions = {
   START_SCOUT_MISSION: "START_SCOUT_MISSION",
@@ -66,7 +67,7 @@ const myTeam = (s) => (s?.teams || []).find((t) => t.id === s.playerTeam);
  * Older staff without sub-skills use their star rating for both.
  */
 export function scoutLevel(state) {
-  const m = state?.staff?.scout;
+  const m = staffMember(state, "scout");
   if (!m || !m.rating) return { stars: 0, eye: 0, contacts: 0, name: null, network: 0 };
   const stars = halfStars(m.rating);
   // An unsettled scout works a star below themselves (as other staff do)

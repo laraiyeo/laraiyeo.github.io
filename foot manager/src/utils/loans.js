@@ -26,6 +26,7 @@
  * at the season end, before the rollover).
  */
 import { getSeasonLength } from "./weekFlow";
+import { BADGE_TIERS, BADGE_DEFINITIONS, normalizeBadgeLevel } from "./badgeSystem";
 
 export const loanActions = {
   LOAN_IN_PLAYER: "LOAN_IN_PLAYER",
@@ -602,6 +603,9 @@ function respondLoanOffer(state, { playerId, offerId, accept }) {
       endSeason: state.currentSeason,
       endWeek,
       length: endWeek ? "half" : "season",
+      // Snapshot for the "back from loan" report (OVR / badge progress)
+      startOverall: p.overall ?? null,
+      startBadges: badgeSnap(p),
     },
     teamHistory: [...closeHistory(p.teamHistory, state), historyEntry(borrower, state, { loan: true })],
   };
@@ -648,6 +652,71 @@ function respondLoanOffer(state, { playerId, offerId, accept }) {
   };
 }
 
+/** A player's badges as { id: "bronze" | "silver" | "gold" | "diamond" }. */
+function badgeSnap(p) {
+  const out = {};
+  for (const [id, lvl] of Object.entries(p?.badges || {})) {
+    const n = normalizeBadgeLevel(lvl);
+    if (n) out[id] = n;
+  }
+  return out;
+}
+
+const tierName = (t) => (t ? t[0].toUpperCase() + t.slice(1) : "");
+
+/**
+ * How a player got on while out on loan: OVR then and now, and the badges he
+ * earned or upgraded. `start` is { overall, badges? } (badges null/undefined =
+ * not known, e.g. a loan agreed in an old save: the badge part is left out).
+ * @returns {{ ovrFrom, ovrTo, ovrChange, badges: Array<{ id, name, icon, from, to, upgraded }> | null } | null}
+ */
+export function loanProgress(start, p) {
+  if (!start || start.overall == null || !p) return null;
+  const ovrFrom = start.overall;
+  const ovrTo = p.overall ?? ovrFrom;
+  let badges = null;
+  if (start.badges && typeof start.badges === "object") {
+    badges = [];
+    for (const [id, to] of Object.entries(badgeSnap(p))) {
+      const from = normalizeBadgeLevel(start.badges[id]);
+      if (BADGE_TIERS.indexOf(to) > (from ? BADGE_TIERS.indexOf(from) : -1)) {
+        const def = BADGE_DEFINITIONS[id];
+        badges.push({ id, name: def?.name || id, icon: def?.icon || "", from: from || null, to, upgraded: !!from });
+      }
+    }
+    badges.sort((a, b) => BADGE_TIERS.indexOf(b.to) - BADGE_TIERS.indexOf(a.to));
+  }
+  return { ovrFrom, ovrTo, ovrChange: ovrTo - ovrFrom, badges };
+}
+
+/** The sentence(s) the "back from loan" mail adds about his progress. */
+export function loanProgressText(pr, name = "He") {
+  if (!pr) return "";
+  const first = String(name).split(" ").slice(-1)[0] || "He";
+  const ovr =
+    pr.ovrChange > 0
+      ? `${first} has come back a better player: ${pr.ovrFrom} → ${pr.ovrTo} OVR (+${pr.ovrChange}).`
+      : pr.ovrChange < 0
+        ? `${first}'s overall dropped while he was away: ${pr.ovrFrom} → ${pr.ovrTo} OVR (${pr.ovrChange}).`
+        : `${first}'s overall is unchanged at ${pr.ovrTo} OVR.`;
+  if (!pr.badges) return ovr;
+  if (!pr.badges.length) return `${ovr} No new badges.`;
+  const gained = pr.badges.filter((b) => !b.upgraded);
+  const upgraded = pr.badges.filter((b) => b.upgraded);
+  const parts = [ovr];
+  if (gained.length) parts.push(`New badge${gained.length === 1 ? "" : "s"}: ${gained.map((b) => `${b.name} (${tierName(b.to)})`).join(", ")}.`);
+  if (upgraded.length) parts.push(`Upgraded: ${upgraded.map((b) => `${b.name} (${tierName(b.from)} → ${tierName(b.to)})`).join(", ")}.`);
+  return parts.join(" ");
+}
+
+/** Loan-start snapshot for a returning player (old saves: the listing's OVR, badges unknown). */
+function loanStartOf(state, p) {
+  const l = p.loanOut || {};
+  if (l.startOverall != null) return { overall: l.startOverall, badges: l.startBadges || null };
+  const listing = (state.loanedPlayers || []).find((x) => String(x.playerId) === String(p.id) && x.status === "accepted" && x.overall != null);
+  return listing ? { overall: listing.overall, badges: null } : null;
+}
+
 /** Is a loaned-out player's spell over? */
 function loanOutDue(p, state, seasonEnd) {
   const l = p.loanOut;
@@ -679,13 +748,15 @@ export function endLoansOut(state, { seasonEnd = false } = {}) {
   const back = due.map(({ player: p, team }) => {
     const { loanOut, ...rest } = p;
     const apps = p.statistics?.[state.currentSeason]?.appearances;
+    const progress = loanProgress(loanStartOf(state, p), p);
+    const progressText = loanProgressText(progress, p.name);
     mails.push(
       mailItem(
         state,
         `mail_loan_back_${p.id}`,
         `Back from loan: ${p.name}`,
-        `${p.name}'s loan at ${team.name} is over and he has rejoined the squad${apps ? ` (${apps} appearance${apps === 1 ? "" : "s"} this season)` : ""}. His full wage is back on your books.`,
-        { playerId: p.id, data: { kind: "loanReturn", playerId: p.id, player: playerSnapLite(p), from: { id: team.id, name: team.name, color: team.teamColor || "", logo: team.teamLogoUrl || "" }, apps: apps || 0, goals: p.statistics?.[state.currentSeason]?.goals || 0, assists: p.statistics?.[state.currentSeason]?.assists || 0 } },
+        `${p.name}'s loan at ${team.name} is over and he has rejoined the squad${apps ? ` (${apps} appearance${apps === 1 ? "" : "s"} this season)` : ""}. His full wage is back on your books.${progressText ? `\n\n${progressText}` : ""}`,
+        { playerId: p.id, data: { kind: "loanReturn", playerId: p.id, player: playerSnapLite(p), from: { id: team.id, name: team.name, color: team.teamColor || "", logo: team.teamLogoUrl || "" }, apps: apps || 0, goals: p.statistics?.[state.currentSeason]?.goals || 0, assists: p.statistics?.[state.currentSeason]?.assists || 0, progress } },
       ),
     );
     history.push({ type: "IN", loan: true, loanReturn: true, playerName: p.name, playerId: p.id, position: p.position, overall: p.overall, age: p.age, amount: 0, week: state.currentWeek, season: state.currentSeason, timestamp: Date.now(), fromTeam: team.name, fromTeamId: team.id, toTeam: me.name, toTeamId: me.id });

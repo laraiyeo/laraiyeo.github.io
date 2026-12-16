@@ -353,7 +353,7 @@ const SettingsScreen = ({ navigation }) => {
 
         <View style={styles.card}>
           <Text style={styles.aboutTitle}>Football Manager</Text>
-          <Text style={styles.aboutText}>Version 2.0</Text>
+          <Text style={styles.aboutText}>Version 1.0</Text>
           <Text style={styles.aboutText}>
             Manage your team, set tactics, make transfers, and lead your club to
             glory!

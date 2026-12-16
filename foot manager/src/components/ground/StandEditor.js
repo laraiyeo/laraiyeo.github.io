@@ -128,7 +128,7 @@ export default function StandEditor({ visible, standKey, state, sandbox, onClose
         <View style={styles.tabs}>
           {TABS.map((t) => (
             <TouchableOpacity key={t} style={[styles.tab, tab === t && styles.tabOn]} onPress={() => setTab(t)} testID={`stand-tab-${t}`}>
-              <Text style={[styles.tabText, tab === t && styles.tabTextOn]}>{t}</Text>
+              <Text style={[styles.tabText, tab === t && styles.tabTextOn]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{t}</Text>
             </TouchableOpacity>
           ))}
         </View>
@@ -396,8 +396,9 @@ const styles = StyleSheet.create({
   title: { fontSize: 18, fontWeight: "900", color: theme.colors.textPrimary },
   resetBtn: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary },
   resetText: { fontSize: 11, fontWeight: "800", color: theme.colors.textSecondary },
-  tabs: { flexDirection: "row", gap: 6, paddingHorizontal: 12, paddingTop: 10 },
-  tab: { flex: 1, alignItems: "center", paddingVertical: 8, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary },
+  // paddingBottom + flexShrink 0: the pills never get squeezed or butt into the scrolling body below
+  tabs: { flexDirection: "row", gap: 6, paddingHorizontal: 12, paddingTop: 10, paddingBottom: 10, flexShrink: 0, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder },
+  tab: { flex: 1, minHeight: 34, alignItems: "center", justifyContent: "center", paddingVertical: 8, paddingHorizontal: 4, borderRadius: 999, borderWidth: 1, borderColor: "transparent", backgroundColor: theme.colors.surfaceSecondary },
   tabOn: { backgroundColor: theme.colors.accentSoft, borderWidth: 1, borderColor: theme.colors.accent },
   tabText: { fontSize: 11, fontWeight: "800", color: theme.colors.textSecondary },
   tabTextOn: { color: theme.colors.accent },

@@ -22,6 +22,7 @@ import {
   brandShort,
   migrateSponsor,
   traitWeekly,
+  sponsorBasis,
 } from "../utils/sponsors";
 
 const C = theme.colors;
@@ -112,6 +113,7 @@ export default function SponsorsScreen({ navigation }) {
   const slots = safe(() => sponsorSlots(state), []);
   const summary = safe(() => sponsorSummary(state), { weekly: 0, perHome: 0, weeklyEquivalent: 0 });
   const every = safe(() => dealEveryWeeks(state), 10);
+  const basisText = safe(() => sponsorBasis(state).text, "");
   const cm = state.staff?.commercialManager;
   const now = (state.currentSeason || 1) * 60 + (state.currentWeek || 1);
   const dealFor = (id) => deals.find((d) => d.slot === id);
@@ -193,6 +195,12 @@ export default function SponsorsScreen({ navigation }) {
         </LinearGradient>
 
         <View style={styles.infoCard}>
+          {basisText ? (
+            <View style={styles.infoRow} testID="sponsors-basis">
+              <Ionicons name="stats-chart-outline" size={16} color={C.gold} />
+              <Text style={styles.infoText}>{basisText} Signed deals keep the price agreed.</Text>
+            </View>
+          ) : null}
           <View style={styles.infoRow}>
             <Ionicons name="time-outline" size={16} color={C.sky} />
             <Text style={styles.infoText}>A new firm comes along for an empty space about every {plural(every, "week")}.</Text>

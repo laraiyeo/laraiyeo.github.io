@@ -13,6 +13,7 @@ import { groundEffects, buildingLevel, BUILDINGS } from "./groundBuilder";
 import { staffStars } from "./clubSystems";
 import { budgetAmount } from "./budgets";
 import { weatherFor, WEATHER } from "./fans";
+import { staffMember, staffRating } from "./staffRelativity";
 
 /** Events a week can hold in total (yours, the PA's and office business share them). */
 export const CHAIRMAN_SLOTS = 2;
@@ -56,8 +57,8 @@ export const createCalendar = () => ({ energy: 10, bookings: [], cooldowns: {}, 
 
 /** Helper pool: volunteers plus stewards (stadium manager) and the community officer's people. */
 export function helpersMax(state) {
-  const sm = staffStars(state.staff?.stadiumManager?.rating || 0);
-  const wf = staffStars(state.staff?.welfareOfficer?.rating || 0);
+  const sm = staffStars(staffRating(state, "stadiumManager"));
+  const wf = staffStars(staffRating(state, "welfareOfficer"));
   return 10 + sm + wf;
 }
 
@@ -150,7 +151,7 @@ export function runWeekEvents(state, doneWeek) {
   const cal = state.calendar || createCalendar();
   const mood = helperMood(state);
   let energy = cal.energy ?? mood.max;
-  const pa = state.staff?.pa;
+  const pa = staffMember(state, "pa");
   const fundraising = pa ? 1 + (pa.sub?.fundraising ?? staffStars(pa.rating)) * 0.05 : 1;
   const results = [];
   bookingsIn(state, doneWeek).forEach((b) => {
@@ -182,7 +183,7 @@ export function runWeekEvents(state, doneWeek) {
 /** Energy recovers every week; a good PA keeps the helpers fresh. */
 export function recoverEnergy(state, energy) {
   const max = helpersMax(state);
-  const pa = state.staff?.pa;
+  const pa = staffMember(state, "pa");
   const org = pa ? (pa.sub?.organising ?? staffStars(pa.rating)) : 0;
   return Math.min(max, energy + 3 + Math.round(org * 0.4));
 }
@@ -200,7 +201,7 @@ const eventValue = (state, ev) => {
  * events the events budget allows, keeping the helpers willing.
  */
 export function paAutoBook(state, pay) {
-  const pa = state.staff?.pa;
+  const pa = staffMember(state, "pa");
   if (!pa) return state;
   const cap = budgetAmount(state, "events") * 4;
   let s = state;
@@ -225,7 +226,7 @@ export function paAutoBook(state, pay) {
 
 /** "Every fundraiser is yours to book" / "Books two events a week…" */
 export function paSentence(state) {
-  const pa = state.staff?.pa;
+  const pa = staffMember(state, "pa");
   if (!pa) return `Nobody in the chair: every event is yours to book, ${CHAIRMAN_SLOTS} a week.`;
   const cap = budgetAmount(state, "events") * 4;
   const allowed = EVENTS.filter((e) => e.kind !== "Football" && eventCost(state, e) <= cap).length;

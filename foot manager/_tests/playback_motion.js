@@ -1,7 +1,8 @@
 // Live match view: players keep moving, play leads into every set piece, and
 // the clock / commentary / momentum bar only move with football on the pitch.
 // Drives the real path MatchDayScreen uses: liveMatchEngine minute by minute →
-// choreographer.scriptForMoment at the default highlight level → playback.
+// choreographer.scriptForMoment at the default highlight level (Full) → playback.
+// Key mode (fast-forward between key moments) is covered by match_modes.js.
 const h = require("./h.js");
 
 let fails = 0;
@@ -132,15 +133,15 @@ function playMatch(eng, level) {
 (async () => {
   const s = await h.career("Premier League", "Tottenham");
   const teams = s.teams;
-  const level = "extended"; // MatchDayScreen's default
+  const level = "full"; // MatchDayScreen's default (the old "extended" level now plays as Full)
 
   const all = { samples: [], setPieces: [], gates: [], scripts: [], log: [], display: [] };
   const wall = [];
   console.log(`== playback motion (${level} highlights, like MatchDayScreen)`);
-  // Three at the default level, one with every moment in full (throw-ins,
-  // goal kicks and every foul get their own scripts there)
+  // Four at the default level: every moment in full (throw-ins, goal kicks
+  // and every foul get their own scripts)
   for (let i = 0; i < 4; i++) {
-    const lvl = i < 3 ? level : "full";
+    const lvl = level;
     const a = teams[(i * 4) % teams.length];
     const b = teams[(i * 4 + 7) % teams.length];
     const eng = E.createLiveMatch({ match: { id: `pm${i}`, week: 1 }, homeTeam: a, awayTeam: b, playerTeamId: s.playerTeam, seed: 4242 + i * 101 });
@@ -257,7 +258,8 @@ function playMatch(eng, level) {
   // ── 5. Length ────────────────────────────────────────────────────────────
   const avg = wall.reduce((t, x) => t + x, 0) / wall.length;
   console.log(`  a match at ${level} highlights takes ${avg.toFixed(1)} min at 1x (pace ${PB.PLAYBACK_PACE})`);
-  ok(avg <= 8.5, `a match at the default highlight level stays under 8.5 min at 1x (${avg.toFixed(1)})`);
+  // Full shows the whole match; Key (match_modes.js) is the short way to watch
+  ok(avg <= 10.5, `a match in Full stays under 10.5 min at 1x (${avg.toFixed(1)})`);
 
   console.log(fails ? `\n${fails} PLAYBACK MOTION CHECK(S) FAILED` : "\nALL PLAYBACK MOTION CHECKS PASSED");
   process.exit(fails ? 1 : 0);

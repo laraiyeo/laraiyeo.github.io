@@ -127,6 +127,42 @@ export function resetPitch(S, ctx) {
   placeAll(S, { ball: S.ballRef.current, mode: "kickoff", poss: "home", over: {} });
 }
 
+/**
+ * Back from a fast-forward (Key mode): the pitch was hidden while minutes
+ * went by, so rather than have everyone sprint back from where they were,
+ * the teams are put straight into their shape around the ball, `side` on it
+ * at `ax` metres from its own goal (attack-normalised), ready for the
+ * lead-in. Nothing is changed while a script is still playing.
+ */
+export function resumePitch(S, ctx, { side = null, ax = 45 } = {}) {
+  if (S.playRef.current) return false;
+  S.ctxRef.current = ctx;
+  rebuildSlots(S, ctx);
+  const dir = (side && ctx.dirs?.[side]) || 1;
+  const x = dir > 0 ? ax : PITCH_L - ax;
+  const ball = { x: clamp(x, 8, PITCH_L - 8), y: PITCH_W / 2, z: 0 };
+  S.ballRef.current = ball;
+  S.anchorRef.current = { x: ball.x, y: ball.y };
+  S.holderRef.current = null;
+  S.hiddenRef.current = new Set();
+  S.ghostRef.current = [];
+  boxOf(S, "idleRef", true).current = true;
+  placeAll(S, { ball, mode: "play", poss: side, over: {} });
+  // The man nearest the ball (of the side on it) has it at his feet
+  if (side) {
+    let best = null;
+    for (const p of ctx.onPitch[side] || []) {
+      const q = S.posRef.current[p.id];
+      if (q && (!best || dist(q, ball) < dist(S.posRef.current[best], ball))) best = p.id;
+    }
+    if (best) {
+      S.posRef.current[best] = { x: ball.x, y: ball.y, down: false };
+      S.holderRef.current = best;
+    }
+  }
+  return true;
+}
+
 /** Begin a script; `resolve` is called when it has finished playing. */
 export function startScript(S, script, ctx, resolve) {
   S.ctxRef.current = ctx;

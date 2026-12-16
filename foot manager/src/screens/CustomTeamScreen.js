@@ -5,7 +5,7 @@
  * keeper; a keeper kit too close to an outfield kit blocks moving on) →
  * Squad (customTeam/SquadBuilder, budget = an average club of the league) →
  * the club replaces the league's lowest-rated side (customSquad.lowestRatedTeam:
- * best-16 squad average) and the career starts (LeagueSelect handles the
+ * the lowest OVR the team list shows) and the career starts (LeagueSelect handles the
  * INITIALIZE_GAME_WITH_DATA dispatch). The replaced club folds: its players
  * can be signed in the squad builder; the rest leave the game.
  *
@@ -31,7 +31,7 @@ import BadgeEditor from "../components/crest/BadgeEditor";
 import KitEditor from "../components/kit/KitEditor";
 import KitView from "../components/kit/KitView";
 import SquadBuilder from "./customTeam/SquadBuilder";
-import { squadAverageOverall, lowestRatedTeam, teamLevelOf } from "../utils/customSquad";
+import { squadAverageOverall, lowestRatedTeam, teamLevelOf, shownTeamOvr } from "../utils/customSquad";
 
 // Copy a picked image into permanent app storage so the logo survives
 // cache eviction and app restarts (picker URIs are temporary).
@@ -85,10 +85,10 @@ export default function CustomTeamScreen({ navigation, route }) {
   const shownCrest = useMemo(() => crestForClub({ presetId, crest, filledFor: crestFor }, { name: shownName, short: shownShort }), [presetId, crest, crestFor, shownName, shownShort]);
   const crestNow = () => crestForClub({ presetId, crest, filledFor: crestFor }, { name, short });
   const accent = crestColours(shownCrest).primary;
-  // The club the new side replaces (lowest best-16 squad level)
+  // The club the new side replaces (lowest OVR on the team list)
   const replaced = useMemo(() => (dbTeams?.length ? lowestRatedTeam(dbTeams, dbPlayers || []) : null), [dbTeams, dbPlayers]);
   const replacing = useMemo(
-    () => (replaced ? { name: replaced.display_name || replaced.team_name, level: teamLevelOf(replaced, dbPlayers || []) } : null),
+    () => (replaced ? { name: replaced.display_name || replaced.team_name, ovr: shownTeamOvr(replaced), level: teamLevelOf(replaced, dbPlayers || []) } : null),
     [replaced, dbPlayers],
   );
 
@@ -138,7 +138,7 @@ export default function CustomTeamScreen({ navigation, route }) {
     setSquad(players);
     setLoading(true);
     try {
-      // The league's lowest-rated club (by squad level) makes way for yours
+      // The league's lowest-rated club (lowest OVR on the team list) makes way for yours
       const leagueTeams = dbTeams?.length ? dbTeams : await getTeamsInLeague(leagueId);
       const lowestTeam = (dbTeams?.length && replaced) || lowestRatedTeam(leagueTeams, dbPlayers || []);
       if (!lowestTeam) throw new Error("No clubs in the league");
@@ -300,7 +300,7 @@ export default function CustomTeamScreen({ navigation, route }) {
             {customLogoUri ? <Text style={styles.help}>Your image is used as the club logo; the designed badge still sets your default kit colours.</Text> : null}
             {replacing ? (
               <Text style={[styles.help, { marginTop: 14 }]}>
-                Your club will take the place of {replacing.name}, the lowest-rated side in {leagueName || "the league"}.
+                Your club will take the place of {replacing.name}{replacing.ovr ? ` (OVR ${replacing.ovr})` : ""}, the lowest-rated side in {leagueName || "the league"}.
               </Text>
             ) : null}
           </ScrollView>

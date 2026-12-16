@@ -4,13 +4,16 @@
  * Firms buy a slot: the shirt, sleeve and kit (paid every week), or the
  * pitch-side boards, matchday, stand/stadium naming and training ground
  * (paid per HOME match, scaled by the crowd you pull). Offers depend on
- * reputation, league position, fan base and the commercial set-up.
+ * the league's money, the club's reputation and fan base (sponsorBasis),
+ * league position and the commercial set-up. Signed deals keep the amount
+ * agreed when they were signed.
  */
 import { getFacilityLevel, staffStars } from "./clubSystems";
 import { fanBaseFor, boardSpaces } from "./groundBuilder";
 import { followerEffects } from "./media";
 import { budgetIndex } from "./budgets";
-import { hash01 } from "./clubScale";
+import { hash01, moneyScale, myTeam } from "./clubScale";
+import { staffRating } from "./staffRelativity";
 
 export const SPONSOR_SLOTS = [
   { id: "shirt", group: "Kit", name: "Main Shirt Sponsor", icon: "shirt", pay: "weekly", mult: 1.0 },
@@ -51,7 +54,7 @@ export const STRUCTURES = {
 
 /** How often a new offer comes along for an empty space (weeks). */
 export function dealEveryWeeks(state, idx = budgetIndex(state, "commercial")) {
-  const cm = staffStars(state?.staff?.commercialManager?.rating || 0);
+  const cm = staffStars(staffRating(state, "commercialManager"));
   const boosted = (state?.calendar?.boost || 0) > 0 ? 2 : 1;
   return Math.max(2, Math.round(10 / (1 + idx * 0.5 + cm * 0.2) / boosted));
 }
@@ -150,17 +153,48 @@ export const brandShort = (name = "") => name.split(" ").map((w) => w[0]).join("
 
 const absWeek = (s) => (s.currentSeason || 1) * 60 + (s.currentWeek || 1);
 
+const clampN = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+/** A top-flight shirt "unit" for a club of reputation 80 with 50,000 fans. */
+export const SPONSOR_BASE = 136_000;
+
+/**
+ * What firms will pay this club, before position and the commercial set-up:
+ *   league = moneyScale^0.75 (the league's money: ≈1 Premier League, 0.6
+ *            Championship, 0.3 League One), 0.15 – 1.2
+ *   rep    = (reputation / 80)², 0.3 – 1.5
+ *   fans   = (fan base / 50,000)^0.3, 0.5 – 1.5
+ * so a small top-flight club out-earns a giant a division down, and a giant
+ * out-earns a small club in the same league. Each factor rises with its input.
+ */
+export function sponsorBasis(state) {
+  const team = myTeam(state);
+  const rep = team?.reputation ?? 60;
+  const fans = state?.fans?.base || fanBaseFor(rep);
+  const league = clampN(Math.pow(moneyScale(state), 0.75), 0.15, 1.2);
+  const repMult = clampN(Math.pow(rep / 80, 2), 0.3, 1.5);
+  const fanMult = clampN(Math.pow(fans / 50_000, 0.3), 0.5, 1.5);
+  const w = state?.world;
+  const leagueName = w?.meta?.[w?.userLeague]?.name || state?.selectedLeague?.league_name || state?.leagueData?.leagueName || "the league";
+  return {
+    league: Math.round(league * 100) / 100,
+    rep: Math.round(repMult * 100) / 100,
+    fans: Math.round(fanMult * 100) / 100,
+    mult: league * repMult * fanMult,
+    leagueName,
+    reputation: rep,
+    fanBase: fans,
+    text: `Offers are based on your league (${leagueName}), reputation (${Math.round(rep)}) and fan base (${Math.round(fans).toLocaleString("en-GB")}).`,
+  };
+}
+
 /** Value of one sponsorship "unit" for the club right now. */
 export function sponsorUnit(state) {
-  const team = state.teams?.find((t) => t.id === state.playerTeam);
-  const rep = team?.reputation ?? 60;
   const n = state.league?.length || state.teams?.length || 20;
   const pos = (state.league || []).findIndex((e) => e.teamId === state.playerTeam) + 1 || Math.ceil(n / 2);
   const played = state.league?.find((e) => e.teamId === state.playerTeam)?.played || 0;
   const posFactor = played > 3 ? 1.15 - ((pos - 1) / Math.max(1, n - 1)) * 0.3 : 1;
-  const fanFactor = Math.max(0.6, Math.min(1.6, Math.sqrt((state.fans?.base || fanBaseFor(rep)) / fanBaseFor(rep))));
-  const commercial = 1 + getFacilityLevel(state.facilities, "commercialDept") * 0.05 + staffStars(state.staff?.commercialManager?.rating || 0) * 0.06 + budgetIndex(state, "commercial") * 0.03;
-  return (40_000 + rep * 1_800) * posFactor * fanFactor * commercial * followerEffects(state.fans).sponsorMult;
+  const commercial = 1 + getFacilityLevel(state.facilities, "commercialDept") * 0.05 + staffStars(staffRating(state, "commercialManager")) * 0.06 + budgetIndex(state, "commercial") * 0.03;
+  return Math.max(1_500, SPONSOR_BASE * sponsorBasis(state).mult * posFactor * commercial * followerEffects(state.fans).sponsorMult);
 }
 
 export const getSlotFor = (state, slotId) => sponsorSlots(state).find((s) => s.id === slotId) || getSlot(slotId);
@@ -177,6 +211,7 @@ export function generateSlotOffer(state, slotId, exclude = []) {
   const named = slot.stand && state.stadium?.stands?.[slot.stand]?.extras?.nameSign ? 1.2 : 1;
   const fanTrait = BRAND_TRAITS[name] || null;
   const traitMult = fanTrait ? FAN_TRAITS[fanTrait].payMult : 1;
+  const basis = sponsorBasis(state);
   const base = sponsorUnit(state) * slot.mult * lengthMult * PERSONALITIES[pk].mult * named * traitMult * (0.85 + Math.random() * 0.3);
   const amount = Math.round((slot.pay === "home" ? base * 2 : base) / 500) * 500;
   const periods = (slot.pay === "home" ? 19 : 38) * seasons;
@@ -191,6 +226,8 @@ export function generateSlotOffer(state, slotId, exclude = []) {
     personality: pk,
     fanTrait,
     structure,
+    // What the price was built on (shown with the offer; old offers without it are re-priced once)
+    basis: { league: basis.league, rep: basis.rep, fans: basis.fans, leagueName: basis.leagueName },
     upfrontTotal: structure === "upfront" ? Math.round((amount * periods * 0.85) / 1000) * 1000 : 0,
     totalValue: structure === "upfront" ? Math.round((amount * periods * 0.85) / 1000) * 1000 : amount * periods,
     signingBonus: structure !== "upfront" && seasons >= 3 && Math.random() < 0.5 ? Math.round(amount * (slot.pay === "home" ? 4 : 6)) : 0,
@@ -232,7 +269,7 @@ export function migrateSponsor(s) {
 }
 
 export const sponsorBoost = (state) =>
-  1 + getFacilityLevel(state.facilities, "commercialDept") * 0.03 + staffStars(state.staff?.financialManager?.rating || 0) * 0.03;
+  1 + getFacilityLevel(state.facilities, "commercialDept") * 0.03 + staffStars(staffRating(state, "financialManager")) * 0.03;
 
 /** Weekly kit deals for this week. */
 export function weeklySponsorPayments(state) {

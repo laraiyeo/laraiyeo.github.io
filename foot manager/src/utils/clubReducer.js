@@ -31,6 +31,7 @@ import { gradingStatus, inspectionWeek, stayFine, getSeasonLength, GRADING, grou
 import { pickLetter, applyLetterEffect, checkPromises, makeTrialist, bumpFans, bumpReputation } from "./letters";
 import { moneyScale, niceMoney, leagueLevel, hash01, leagueWealth } from "./clubScale";
 import { autoTicketPrice } from "./ticketing";
+import { syncStaffRelativity, staffMember, staffRating } from "./staffRelativity";
 
 export const clubActions = {
   BUILD_ON_PLOT: "BUILD_ON_PLOT",
@@ -198,6 +199,8 @@ export function ensureClub(state, { fresh = false } = {}) {
   const slotIds = new Set(sponsorSlots(s).map((x) => x.id));
   const taken = new Set((s.sponsors || []).map((x) => x.slot));
   if ((s.sponsorOffers || []).some((o) => !o.slot) || [...slotIds].some((id) => !taken.has(id) && !(s.sponsorOffers || []).some((o) => o.slot === id))) s = { ...s, sponsorOffers: refreshOffers(s, !(s.sponsorOffers || []).length || (s.sponsorOffers || []).some((o) => !o.slot)) };
+  // A new club gets its own league's market (staff ability and wages follow the league)
+  if (fresh) s = { ...s, staffMarket: marketFor(s) };
   if ((s.staffMarket || []).some((c) => !c.shownRange)) s = { ...s, staffMarket: s.staffMarket.map((c) => (c.shownRange ? c : enrichCandidate(c))) };
   if (!s.staffMarket?.length) s = { ...s, staffMarket: marketFor(s) };
   else if (s.staffMarket.length < 8) s = { ...s, staffMarket: [...s.staffMarket, ...marketFor(s, 0).slice(0, 14 - s.staffMarket.length)] };
@@ -974,7 +977,7 @@ function weeklyTick(prev, s0) {
   // 12. The treasurer's monthly note
   if (s.currentWeek % 4 === 1 && s.currentWeek > 1) {
     const u = usualWeek(s, 4);
-    const fm = s.staff?.financialManager;
+    const fm = staffMember(s, "financialManager");
     s = addMail(s, mail(s, "mail_treasurer", `${fm ? fm.name.split(" ")[0] : "The books"}: the last four weeks ${u.net >= 0 ? "+" : ""}${formatMoney(u.net * u.weeks)}`, `${u.lines.slice(0, 6).map((l) => `${l.label} ${l.amount >= 0 ? "+" : ""}${formatMoney(l.amount)}/wk`).join(" · ")}.${fm ? "" : " (No financial manager — nobody is watching for trouble.)"}`, "finance", { link: { screen: "Office", params: { tab: "Money" } } }));
   }
 
@@ -1168,7 +1171,7 @@ function seasonTick(prev, s0) {
   if (left.length) s = addMail(s, mail(s, "mail_staff_left", `${left.length} staff contract${left.length > 1 ? "s" : ""} ended`, `${left.map((m) => `${m.name} (${STAFF_ROLES[m.role]?.name})`).join(", ")} reached the end of their contract${left.length > 1 ? "s" : ""}. Renew from this mail (or let them go).`, "staff", { data: { kind: "staffExpired", staff: left, decisions: {} } }));
 
   // Youth coach lifts the new intake
-  const yc = staffStars(prev.staff?.youthCoach?.rating || 0);
+  const yc = staffStars(staffRating(prev, "youthCoach"));
   if (yc) {
     const prevTeam = myTeam(prev);
     s = { ...s, teams: s.teams.map((t) => (t.id === s.playerTeam ? boostIntake(prevTeam, t, yc) : t)) };
@@ -1218,6 +1221,32 @@ export function clubHooks(prev, next, action) {
     console.warn("Club hooks failed:", e);
     return next;
   }
+}
+
+/**
+ * Runs after every action (gameReducer): staff ratings follow the club's
+ * league (staffRelativity.js: old saves' staff are converted once, and a
+ * promotion or relegation re-rates everyone), and sponsor offers priced
+ * before offers were tied to league, reputation and fans (no `basis`) are
+ * replaced once. Signed deals keep what was agreed. Returns `state` itself
+ * when nothing changed.
+ */
+export function relativityHooks(state) {
+  if (!state?.playerTeam) return state;
+  let s = state;
+  try {
+    s = syncStaffRelativity(s);
+  } catch (e) {
+    console.warn("Staff relativity sync failed:", e);
+  }
+  try {
+    if ((s.sponsorOffers || []).some((o) => o && o.slot && !o.basis) && s.teams?.some((t) => t.id === s.playerTeam)) {
+      s = { ...s, sponsorOffers: refreshOffers({ ...s, sponsorOffers: s.sponsorOffers.filter((o) => o && o.basis) }) };
+    }
+  } catch (e) {
+    console.warn("Sponsor offer re-pricing failed:", e);
+  }
+  return s;
 }
 
 export { ordinal, STAND_KEYS };

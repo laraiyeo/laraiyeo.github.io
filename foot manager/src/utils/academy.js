@@ -24,6 +24,7 @@
 
 import { budgetIndex } from "./budgets";
 import { getFacilityLevel, staffStars } from "./clubSystems";
+import { staffRating } from "./staffRelativity";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -60,7 +61,7 @@ export function intakeContext(state, team) {
     level: getFacilityLevel(state?.facilities, "youthAcademy"),
     reputation: t?.reputation ?? 60,
     youthBudget: state ? budgetIndex(state, "youth") : 0, // 0..3
-    youthCoachRating: state?.staff?.youthCoach?.rating || 0,
+    youthCoachRating: staffRating(state, "youthCoach"),
   };
 }
 

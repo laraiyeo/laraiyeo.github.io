@@ -904,8 +904,11 @@ const styles = StyleSheet.create({
   // Sort
   sortRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     paddingHorizontal: 16,
-    marginBottom: 8,
+    // Breathing room below the "selected country" banner
+    marginTop: 14,
+    marginBottom: 10,
     gap: 8,
   },
   sortChip: {

@@ -16,6 +16,7 @@ import { followerEffects, initialFollowers } from "./media";
 import { budgetIndex, COMMUNITY_MOOD } from "./budgets";
 import { pitchHomeEdge } from "./pitch";
 import { sponsorFanEffects } from "./sponsors";
+import { staffRating } from "./staffRelativity";
 
 export const SEGMENTS = {
   ultras: { name: "Ultras", icon: "flame", color: "#FF5C7A", share: 0.06, rate: 0.95, price: 0.5, result: 1.4, comfort: 0.2, star: 0.4, transfer: 1.2, atmosphere: 1.5, desc: "Drums, flags, every away day. Want a loud end and a winning side." },
@@ -151,7 +152,7 @@ export function attendanceContext(state, match) {
   const recentSignings = (state.transferHistory || []).filter(
     (t) => t.type === "IN" && t.season === state.currentSeason && nowAbs - (t.season * 60 + (t.week || 0)) <= 4 && (t.overall || 0) >= avgOvr(team) + 2,
   ).length;
-  const stadiumStars = staffStars(state.staff?.stadiumManager?.rating || 0);
+  const stadiumStars = staffStars(staffRating(state, "stadiumManager"));
 
   // Named factors as fractions of normal demand; per-segment weights pick who cares
   const factors = [
@@ -177,7 +178,7 @@ export function attendanceContext(state, match) {
     execBoxes: execBoxCount(state.stadium),
     pitch: getPitchOption(state.stadium?.pitch).quality,
     sideServing: (state.sideIncome || []).reduce((a, x) => a + (x.serving || 0), 0),
-    secretaryStars: staffStars(state.staff?.secretary?.rating || 0),
+    secretaryStars: staffStars(staffRating(state, "secretary")),
     toiletCapacity: ge.toiletCapacity,
   };
 }
@@ -416,7 +417,7 @@ export function weeklyFans(state, doneWeek) {
     }
   });
 
-  const welfare = staffStars(state.staff?.welfareOfficer?.rating || 0);
+  const welfare = staffStars(staffRating(state, "welfareOfficer"));
   const community = COMMUNITY_MOOD[budgetIndex(state, "community")] + welfare * 0.04;
   if (community > 0.2) drivers.push({ label: "Community work", delta: Math.round(community * 10) / 10 });
 
@@ -524,7 +525,7 @@ export function homeAdvantage(state, match) {
 export function matchdayCapacities(state) {
   const ge = groundEffects(state.ground);
   const cap = capacityOf(state.stadium);
-  const stars = staffStars(state.staff?.stadiumManager?.rating || 0);
+  const stars = staffStars(staffRating(state, "stadiumManager"));
   const side = (state.sideIncome || []).reduce((a, x) => a + (x.serving || 0), 0);
   return { toilets: Math.round(ge.toiletCapacity + cap * 0.75), serving: Math.round(ge.servingCapacity + cap * 0.6 + stars * 1500 + side) };
 }

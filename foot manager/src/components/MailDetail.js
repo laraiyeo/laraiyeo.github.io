@@ -617,6 +617,50 @@ function Deal({ title, icon, tone, player, from, to, amount, amountLabel, lines 
 
 const pct = (x) => `${Math.round((x ?? 1) * 100)}%`;
 
+const TIER_TONE = { bronze: C.bronze, silver: C.silver, gold: C.gold, diamond: C.diamond };
+const tierLabel = (t) => (t ? t[0].toUpperCase() + t.slice(1) : "");
+
+/** A returning loanee's progress: OVR before → after, badges gained or upgraded. */
+function LoanProgress({ pr }) {
+  const up = pr.ovrChange > 0;
+  const down = pr.ovrChange < 0;
+  const tone = up ? C.win : down ? C.loss : C.textTertiary;
+  return (
+    <View style={s.lpWrap} testID="mail-loan-progress">
+      <Text style={s.lpHead}>PROGRESS ON LOAN</Text>
+      <View style={s.lpOvrRow}>
+        <Ovr v={pr.ovrFrom} label="BEFORE" />
+        <Ionicons name="arrow-forward" size={16} color={C.textTertiary} />
+        <Ovr v={pr.ovrTo} label="NOW" />
+        <View style={[s.lpDelta, { borderColor: tone, backgroundColor: tone + "1F" }]}>
+          <Ionicons name={up ? "trending-up" : down ? "trending-down" : "remove"} size={13} color={tone} />
+          <Text style={[s.lpDeltaText, { color: tone }]} numberOfLines={1}>
+            {up ? `+${pr.ovrChange} OVR` : down ? `${pr.ovrChange} OVR` : "No change"}
+          </Text>
+        </View>
+      </View>
+      {pr.badges ? (
+        pr.badges.length ? (
+          pr.badges.map((b) => {
+            const c = TIER_TONE[b.to] || C.gold;
+            return (
+              <View key={b.id} style={s.lpBadge}>
+                <Ionicons name="medal" size={15} color={c} />
+                <Text style={s.lpBadgeName} numberOfLines={1}>{b.icon ? `${b.icon} ` : ""}{b.name}</Text>
+                <Text style={[s.lpBadgeTier, { color: c }]} numberOfLines={1}>
+                  {b.upgraded ? `${tierLabel(b.from)} → ${tierLabel(b.to)}` : `New · ${tierLabel(b.to)}`}
+                </Text>
+              </View>
+            );
+          })
+        ) : (
+          <Text style={s.pSub}>No new badges while he was away.</Text>
+        )
+      ) : null}
+    </View>
+  );
+}
+
 function LoanOffer({ d, state, dispatch }) {
   const listing = loanListing(state, d.playerId);
   const outCount = loanedOut(state).length;
@@ -1225,6 +1269,7 @@ export function MailDataView({ data: d, state, dispatch, nav, mail }) {
           ]}
           state={state}
           nav={nav}
+          extra={d.kind === "loanReturn" && d.progress ? <LoanProgress pr={d.progress} /> : null}
         />
       );
     }
@@ -1457,6 +1502,14 @@ const s = StyleSheet.create({
   badgeIcon: { width: 54, height: 54, borderRadius: 27, borderWidth: 2, alignItems: "center", justifyContent: "center" },
   badgeLevel: { fontSize: 10, fontWeight: "900", letterSpacing: 1 },
   badgeName: { fontSize: 16, fontWeight: "900", color: C.textPrimary },
+  lpWrap: { marginTop: 10, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.border || "rgba(255,255,255,0.12)", gap: 6 },
+  lpHead: { fontSize: 10, fontWeight: "900", letterSpacing: 1, color: C.textTertiary },
+  lpOvrRow: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
+  lpDelta: { flexDirection: "row", alignItems: "center", gap: 4, marginLeft: "auto", paddingHorizontal: 8, paddingVertical: 4, borderRadius: 10, borderWidth: 1 },
+  lpDeltaText: { fontSize: 12, fontWeight: "900" },
+  lpBadge: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 3 },
+  lpBadgeName: { flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: "800", color: C.textPrimary },
+  lpBadgeTier: { fontSize: 11.5, fontWeight: "900" },
   cardIcon: { width: 24, alignItems: "center" },
   cardShape: { width: 14, height: 19, borderRadius: 2 },
   dealClubs: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 4, marginBottom: 6 },

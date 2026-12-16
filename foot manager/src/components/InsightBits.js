@@ -136,7 +136,7 @@ export function QuickLinks({ links }) {
       {links.map((l) => (
         <TouchableOpacity key={l.key} style={s.quickBtn} onPress={l.onPress} testID={`quick-${l.key}`}>
           <Ionicons name={l.icon} size={14} color={l.color || C.accent} />
-          <Text style={s.quickText} numberOfLines={1}>{l.label}</Text>
+          <Text style={s.quickText} numberOfLines={2} adjustsFontSizeToFit minimumFontScale={0.75}>{l.label}</Text>
         </TouchableOpacity>
       ))}
     </View>
@@ -204,8 +204,9 @@ const s = StyleSheet.create({
   chip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: C.surfaceSecondary, borderWidth: 1, borderColor: "transparent" },
   chipText: { fontSize: 11, fontWeight: "800", color: C.textSecondary },
   quickRow: { flexDirection: "row", gap: 6, flexWrap: "wrap" },
-  quickBtn: { flexGrow: 1, flexBasis: "22%", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingVertical: 9, borderRadius: 10, backgroundColor: C.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: C.cardBorder },
-  quickText: { fontSize: 11, fontWeight: "800", color: C.textPrimary },
+  // Icon above the label, label wraps/shrinks inside the button (long labels like "Dressing room" on narrow phones)
+  quickBtn: { flexGrow: 1, flexBasis: "22%", minWidth: 64, flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 3, paddingVertical: 8, paddingHorizontal: 4, borderRadius: 10, backgroundColor: C.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: C.cardBorder },
+  quickText: { fontSize: 11, fontWeight: "800", color: C.textPrimary, textAlign: "center", flexShrink: 1, maxWidth: "100%" },
   barsRow: { flexDirection: "row", alignItems: "flex-end", gap: 6 },
   barCol: { flex: 1, alignItems: "center" },
   barValue: { fontSize: 10, fontWeight: "900", color: C.textPrimary, marginBottom: 3 },

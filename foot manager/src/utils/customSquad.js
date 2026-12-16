@@ -22,8 +22,8 @@
  *    real player's ("ST, LW") and get matching `positionRatings`.
  *  - Auto-fill aims at the league's usual squad level, prefers 19–28 year
  *    olds and keeps a balanced shape within budget.
- *  - The club replaces the league's lowest-rated side (lowestRatedTeam:
- *    best-16 squad average, the rating the world uses for clubs).
+ *  - The club replaces the league's lowest-rated side (lowestRatedTeam: the
+ *    lowest OVR the team list shows, shownTeamOvr; ties by squad level).
  *  - applySquadToWorld removes picked players from the clubs they came from.
  *
  * Pure: no React, no database. Safe to import from gameState.js.
@@ -99,12 +99,36 @@ export const STYLES = [
   { id: "power", label: "Powerful", bias: { physical: 7, shooting: 2, pace: -4, dribbling: -3 } },
 ];
 
-export const NATIONS = [
-  "England", "Scotland", "Wales", "Ireland", "Spain", "France", "Germany", "Italy", "Portugal",
-  "Netherlands", "Belgium", "Denmark", "Sweden", "Norway", "Poland", "Croatia", "Serbia", "Turkey",
-  "Brazil", "Argentina", "Uruguay", "Colombia", "Mexico", "United States", "Nigeria", "Ghana",
-  "Senegal", "Morocco", "Japan", "Korea Republic",
-];
+// Nations a created player can come from, each with its flag (regional-
+// indicator emoji; England / Scotland / Wales use their subdivision flags).
+const tagFlag = (code) => `\u{1F3F4}${[...code].map((c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join("")}\u{E007F}`;
+const isoFlag = (iso) => String.fromCodePoint(...[...iso.toUpperCase()].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
+export const NATION_FLAGS = {
+  England: tagFlag("gbeng"), Scotland: tagFlag("gbsct"), Wales: tagFlag("gbwls"), Ireland: isoFlag("IE"),
+  Spain: isoFlag("ES"), France: isoFlag("FR"), Germany: isoFlag("DE"), Italy: isoFlag("IT"), Portugal: isoFlag("PT"),
+  Netherlands: isoFlag("NL"), Belgium: isoFlag("BE"), Denmark: isoFlag("DK"), Sweden: isoFlag("SE"), Norway: isoFlag("NO"),
+  Poland: isoFlag("PL"), Croatia: isoFlag("HR"), Serbia: isoFlag("RS"), Turkey: isoFlag("TR"),
+  Brazil: isoFlag("BR"), Argentina: isoFlag("AR"), Uruguay: isoFlag("UY"), Colombia: isoFlag("CO"), Mexico: isoFlag("MX"),
+  "United States": isoFlag("US"), Nigeria: isoFlag("NG"), Ghana: isoFlag("GH"), Senegal: isoFlag("SN"), Morocco: isoFlag("MA"),
+  Japan: isoFlag("JP"), "Korea Republic": isoFlag("KR"),
+};
+/** A nation's flag emoji (white flag when unknown). */
+export const nationFlag = (n) => NATION_FLAGS[n] || "\u{1F3F3}\u{FE0F}";
+const foldName = (s) => {
+  let t = String(s || "");
+  try {
+    t = t.normalize("NFD").replace(/[̀-ͯ]/g, "");
+  } catch {
+    /* engines without normalize: compare as typed */
+  }
+  return t.toLowerCase();
+};
+/** Alphabetical, ignoring case and accents. */
+export const NATIONS = Object.keys(NATION_FLAGS).sort((a, b) => {
+  const x = foldName(a);
+  const y = foldName(b);
+  return x < y ? -1 : x > y ? 1 : 0;
+});
 export const HAIR_STYLES = ["Buzz", "Short", "Quiff", "Afro", "Bald"];
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -563,19 +587,51 @@ export function leagueSquadLevel(players, top = 16) {
 }
 
 /**
- * The club a custom side replaces: the league's lowest-rated, by squad level
- * (best-16 average from its players; clubs without player rows fall back to
- * the row's avg_overall + 1.5, the world's own estimate). Ties → lower
- * avg_overall. → the row (or null for no rows).
+ * The OVR the club pickers show for a club row (LeagueSelectScreen's team
+ * list: Math.round(avg_overall)); null when the row has none.
+ */
+export const shownTeamOvr = (row) => {
+  const a = Number(row?.avg_overall);
+  return a > 0 ? Math.round(a) : null;
+};
+
+/**
+ * The club a custom side replaces: the league's lowest-rated, by the OVR the
+ * team list shows (shownTeamOvr), so the club named is the one the player sees
+ * at the bottom. Ties → lower raw avg_overall → lower squad level (best-16
+ * average; avg_overall + 1.5 without player rows) → team id. Rows without an
+ * avg_overall are ranked by squad level − 1.5. → the row (or null for no rows).
  */
 export function lowestRatedTeam(rows, players) {
   const levels = teamLevels(players);
+  const keyOf = (r) => {
+    const avg = Number(r.avg_overall) > 0 ? Number(r.avg_overall) : null;
+    const lvl = levels.get(String(r.team_id)) ?? (avg ?? 62) + 1.5;
+    const raw = avg ?? lvl - 1.5;
+    return [Math.round(raw), raw, lvl];
+  };
   let best = null;
   for (const r of rows || []) {
-    const lvl = levels.get(String(r.team_id)) ?? (Number(r.avg_overall) || 62) + 1.5;
-    if (!best || lvl < best.lvl || (lvl === best.lvl && (Number(r.avg_overall) || 0) < (Number(best.row.avg_overall) || 0))) best = { row: r, lvl };
+    const k = keyOf(r);
+    let less = !best;
+    if (best) {
+      const i = k.findIndex((v, j) => v !== best.k[j]);
+      less = i >= 0 ? k[i] < best.k[i] : String(r.team_id) < String(best.row.team_id);
+    }
+    if (less) best = { row: r, k };
   }
   return best ? best.row : null;
+}
+/**
+ * A brand-new club's starting reputation: just under the league's lowest
+ * (the other clubs' reputations), so its fan base, ground and standing start
+ * at the bottom of the league. Never under the game's floor of 30.
+ */
+export const NEW_CLUB_REP_GAP = 2;
+export function newClubReputation(otherReps) {
+  const reps = (otherReps || []).map(Number).filter((r) => r > 0);
+  if (!reps.length) return 30;
+  return Math.max(30, Math.min(...reps) - NEW_CLUB_REP_GAP);
 }
 /** Squad level of one club (for "replaces X (level)" text). */
 export const teamLevelOf = (row, players) => (row ? teamLevels(players).get(String(row.team_id)) ?? (Number(row.avg_overall) || 62) + 1.5 : null);

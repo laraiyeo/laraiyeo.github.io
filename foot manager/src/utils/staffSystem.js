@@ -5,11 +5,18 @@
  * state.staff keeps its legacy shape ({ [role]: { id, name, rating, wage,
  * contract } }) so existing consumers (training, match engine, injuries)
  * keep reading `rating`. Skill is shown as 1–5 stars derived from rating.
+ *
+ * Ratings are RELATIVE to the club's league (staffRelativity.js): each member
+ * has an absolute `ability` and `rating` is what that ability is worth in the
+ * current division, kept in step after every action. Effects read the
+ * relative rating through staffMember / staffRating / effectiveStaffStars.
  */
 import { STAFF_ROLES, staffStars, halfStars, getScoutAccuracy, getFacilityLevel } from "./clubSystems";
 import { hash01 } from "./clubScale";
+import { staffMember, staffRating, relativeMember, leagueContext, starGlyphs } from "./staffRelativity";
 
 export { staffStars, halfStars, getScoutAccuracy };
+export { staffMember, staffRating, relativeMember, leagueContext, starGlyphs };
 
 export const STAFF_GROUPS = [
   { title: "Coaching", roles: ["headCoach", "assistantManager", "attackCoach", "defenceCoach", "goalkeepingCoach", "fitnessCoach", "analyst"] },
@@ -169,8 +176,9 @@ export function candidateView(c) {
  * Older saves' staff may lack sub-skills, character and the rest: each falls
  * back to something sensible (sub-skills to their overall stars).
  */
-export function memberView(m, role, state) {
-  if (!m) return null;
+export function memberView(m0, role, state) {
+  if (!m0) return null;
+  const m = relativeMember(m0, state) || m0;
   const r = role || m.role;
   const stars = halfStars(m.rating);
   const morale = Number.isFinite(m.morale) ? m.morale : 65;
@@ -204,7 +212,23 @@ export function memberView(m, role, state) {
     promise: m.promise?.type && WANTS[m.promise.type] ? { ...m.promise, label: WANTS[m.promise.type].label, desc: WANTS[m.promise.type].desc } : null,
     wants: m.wants && WANTS[m.wants] ? WANTS[m.wants].label : null,
     courses: m.lastCourse ? 1 : 0,
+    // Stars are relative to the league: "★★★ in Championship (★★★★★ in League One)"
+    league: leagueLine(m, state),
   };
+}
+
+/** The detail view's league line, or null without a state. */
+function leagueLine(m, state) {
+  let ctx = null;
+  try {
+    ctx = state ? leagueContext(m, state) : null;
+  } catch (e) {
+    ctx = null;
+  }
+  if (!ctx) return null;
+  const here = `${starGlyphs(ctx.here.stars)} in ${ctx.here.name}`;
+  const other = ctx.other && ctx.other.stars !== ctx.here.stars ? `${starGlyphs(ctx.other.stars)} in ${ctx.other.name}` : ctx.other ? `the same in ${ctx.other.name}` : null;
+  return { ...ctx, text: other ? `${here} (${other})` : here };
 }
 
 export const acceptLabel = (p) => (p < 0.3 ? "Unlikely" : p < 0.55 ? "Could go either way" : p < 0.8 ? "Likely" : "Very likely");
@@ -230,8 +254,14 @@ export function acceptChance(state, c, offer) {
 
 export const moodLabelStaff = (m) => (m >= 70 ? "Settled" : m >= 45 ? "Content" : "Unsettled");
 
-/** Stars the member actually works at (unsettled staff drop a star). */
-export const effStars = (m) => (m ? Math.max(0, staffStars(m.rating) - ((m.morale ?? 65) < 45 ? 1 : 0)) : 0);
+/** Stars the member actually works at (unsettled staff drop a star). Pass
+ *  `state` to see them from the current league (effectiveStaffStars). */
+export const effStars = (m, state) => {
+  const x = state ? relativeMember(m, state) : m;
+  return x ? Math.max(0, staffStars(x.rating) - ((x.morale ?? 65) < 45 ? 1 : 0)) : 0;
+};
+/** Whole stars (0–5) the holder of `role` works at in the current league. */
+export const effectiveStaffStars = (member, state) => effStars(member, state);
 
 /** A market with at least one candidate per role plus extras. */
 export function generateMarket(state, count = 18) {
@@ -320,15 +350,15 @@ export function renewAnswer(state, m, raise, years, opts = {}) {
 
 /** Strength bonus for the live engine from the coaching staff. */
 export function getMatchPrepBoost(state) {
-  const r = (k) => state.staff?.[k]?.rating || 0;
+  const r = (k) => staffRating(state, k);
   return r("headCoach") * 0.03 + r("assistantManager") * 0.015 + r("analyst") * 0.012;
 }
 
 /** Human-readable list of what the current staff is doing for the club. */
 export function staffEffects(state) {
-  const st = (k) => staffStars(state.staff?.[k]?.rating || 0);
+  const st = (k) => staffStars(staffRating(state, k));
   return [
-    { key: "training", label: "Training gains", value: `+${Math.round(((state.staff?.headCoach?.rating || 0) / 220) * 100 + (st("attackCoach") + st("defenceCoach") + st("goalkeepingCoach")) * 4)}%`, icon: "barbell" },
+    { key: "training", label: "Training gains", value: `+${Math.round((staffRating(state, "headCoach") / 220) * 100 + (st("attackCoach") + st("defenceCoach") + st("goalkeepingCoach")) * 4)}%`, icon: "barbell" },
     { key: "injury", label: "Injury recovery", value: `${st("physio") * 8}% faster`, icon: "medkit" },
     { key: "scout", label: "Scout's read (OVR)", value: `±${Math.ceil(require("./scouting").baseRatingWidth(state) / 2)}`, icon: "search" },
     { key: "youth", label: "Youth intake", value: `+${st("youthCoach")} potential`, icon: "school" },
@@ -355,7 +385,7 @@ export function applyStaffWeek(state, { trainingPitch = 0, rng = Math.random } =
   if (!team) return { teams: state.teams, improved: [], healed: [] };
   const improved = [];
   const healed = [];
-  const physio = staffStars(state.staff?.physio?.rating || 0);
+  const physio = staffStars(staffRating(state, "physio"));
   const medical = getFacilityLevel(state.facilities, "medicalCentre");
   const players = team.players.map((p) => {
     let next = p;
@@ -368,7 +398,7 @@ export function applyStaffWeek(state, { trainingPitch = 0, rng = Math.random } =
     let attrs = ["pace", "physical", "passing"];
     Object.entries(UNIT).forEach(([role, u]) => {
       if (!u.pos.includes(p.position)) return;
-      const s = staffStars(state.staff?.[role]?.rating || 0);
+      const s = staffStars(staffRating(state, role));
       if (s) {
         chance += s * 0.014;
         attrs = u.attrs;

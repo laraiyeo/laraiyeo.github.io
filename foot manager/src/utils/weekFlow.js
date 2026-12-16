@@ -139,6 +139,12 @@ export function mustReadInfo(state) {
     target = n - 3;
     label = "Avoid relegation";
   }
+  // A club founded for this career starts at the bottom: its first season's ask is survival
+  const mine = teams.find((t) => t.id === state.playerTeam);
+  if (mine?.isCustom && (state.currentSeason || 1) <= 1 && target < n - 3) {
+    target = n - 3;
+    label = "Avoid relegation";
+  }
   const pos = (state.league || []).findIndex((e) => e.teamId === state.playerTeam) + 1;
   const played = (state.league || []).find((e) => e.teamId === state.playerTeam)?.played || 0;
   let status = "neutral";

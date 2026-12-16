@@ -13,6 +13,7 @@ import { staffStars, formatMoney } from "./clubSystems";
 import { budgetIndex } from "./budgets";
 import { gradingStatus } from "./grading";
 import { groundEffects } from "./groundBuilder";
+import { staffMember, staffRating } from "./staffRelativity";
 
 export const LOAN_PRODUCTS = [
   { id: "small", name: "Small loan", base: 3_000_000, weeks: 52, rate: 0.09, desc: "For something on the site: floodlights, a kiosk, more staff." },
@@ -35,7 +36,7 @@ export const GRANTS = [
 ];
 export const getGrant = (id) => GRANTS.find((g) => g.id === id);
 
-const rateMult = (state) => 1 - staffStars(state.staff?.financialManager?.rating || 0) * 0.04;
+const rateMult = (state) => 1 - staffStars(staffRating(state, "financialManager")) * 0.04;
 
 /** Weekly turnover (last report's income), used for the lending limit. */
 const turnover = (state) => Math.max(0, state.weeklyReport?.income?.total || 0);
@@ -337,7 +338,7 @@ export function weeklyFlow(state, n = 10) {
 /** Treasurer's one-liner. */
 export function treasurerSentence(state) {
   const u = usualWeek(state);
-  const fm = state.staff?.financialManager;
+  const fm = staffMember(state, "financialManager");
   const who = fm ? fm.name.split(" ")[0] : "Nobody";
   const owed = debt(state);
   if (!fm) return `No financial manager: nobody is watching the books. In a usual week the club ${u.net >= 0 ? "clears" : "loses"} about ${formatMoney(Math.abs(u.net))}.`;

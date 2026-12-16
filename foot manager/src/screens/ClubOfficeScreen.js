@@ -38,6 +38,7 @@ import {
   hireFee,
 } from "../utils/staffSystem";
 import { staffSentence, emptyChairs, budgetForecast } from "../utils/clubForecasts";
+import { staffLeagueName } from "../utils/staffRelativity";
 import { BUDGETS, BUDGET_KEYS, budgetIndex, presetAmount } from "../utils/budgets";
 import { PITCH_KIT, kitPrice, pitchLabel } from "../utils/pitch";
 import {
@@ -305,6 +306,9 @@ function StaffTab({ state, dispatch, budget, onFind }) {
             <Text style={styles.heroTitle}>{safe(() => emptyChairs(state), "")}</Text>
             <Text style={styles.heroSub}>
               {filled} of {roles.length} chairs filled · staff wages {formatMoney(wages)}/wk
+            </Text>
+            <Text style={styles.heroSub} testID="office-staff-league-note">
+              Stars are relative to the {safe(() => staffLeagueName(state), "league")}
             </Text>
           </View>
         </View>

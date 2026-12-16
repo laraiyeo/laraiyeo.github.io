@@ -557,6 +557,20 @@ export function goalkeeperAttributes(player, boosts) {
   ];
 }
 
+/** Scouting-band seed key per outfield attribute (keepers use the lower-case code). */
+export const ATTR_SCOUT_KEY = { PAC: "pace", SHO: "shooting", PAS: "passing", DEF: "defending", DRI: "dribbling", PHY: "physical" };
+
+/**
+ * The six attributes a player is shown with anywhere (player screen, market):
+ * keepers get DIV/HAN/KIC/REF/SPD/POS, everyone else PAC/SHO/PAS/DEF/DRI/PHY.
+ * Each row also carries `key`, the seed for scouting.js bands, so the same
+ * player shows the same "62–70" band on every screen.
+ */
+export function faceAttributes(player, boosts) {
+  const rows = player?.position === "GK" ? goalkeeperAttributes(player, boosts) : outfieldAttributes(player || {}, boosts);
+  return rows.map((a) => ({ ...a, key: ATTR_SCOUT_KEY[a.k] || a.k.toLowerCase() }));
+}
+
 /** The six outfield attributes in the same shape. */
 export function outfieldAttributes(player, boosts) {
   return [

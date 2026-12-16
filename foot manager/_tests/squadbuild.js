@@ -238,18 +238,18 @@ const med = (a) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor
   console.log("== the lowest-rated club is replaced");
   const rows = eng1.rows;
   const lv1 = CS.teamLevels(eng1.players);
-  const minLvl = Math.min(...rows.map((r) => lv1.get(String(r.team_id))));
+  const minShown = Math.min(...rows.map((r) => CS.shownTeamOvr(r)));
   const lowest = CS.lowestRatedTeam(rows, eng1.players);
   const byAvg = [...rows].sort((a, b) => a.avg_overall - b.avg_overall)[0];
-  console.log(`  ENG1: lowest by squad level ${lowest.display_name || lowest.team_name} (${lv1.get(String(lowest.team_id))}); lowest by avg_overall ${byAvg.display_name || byAvg.team_name} (${byAvg.avg_overall} → level ${lv1.get(String(byAvg.team_id))})`);
-  ok(lv1.get(String(lowest.team_id)) === minLvl, "lowestRatedTeam = the club with the lowest best-16 squad average");
-  ok(CS.teamLevelOf(lowest, eng1.players) === minLvl, "teamLevelOf matches");
+  console.log(`  ENG1: replaced ${lowest.display_name || lowest.team_name} (OVR ${CS.shownTeamOvr(lowest)}, level ${lv1.get(String(lowest.team_id))}); lowest by avg_overall ${byAvg.display_name || byAvg.team_name} (${byAvg.avg_overall})`);
+  ok(CS.shownTeamOvr(lowest) === minShown && lowest === byAvg, "lowestRatedTeam = the club with the lowest OVR the team list shows (avg_overall)");
+  ok(CS.teamLevelOf(lowest, eng1.players) === lv1.get(String(lowest.team_id)), "teamLevelOf gives its squad level");
   ok(CS.lowestRatedTeam([{ team_id: "a", avg_overall: 70 }, { team_id: "b", avg_overall: 60 }], []).team_id === "b" && CS.lowestRatedTeam([], []) === null, "clubs without player rows fall back to avg_overall; no rows → null");
   const genRowsL = W.resolveTierRows(D.TIER_BY_KEY.ENG3, all);
   const genPl = [...eng3.players];
   genRowsL.filter((t) => t.generated).forEach((t) => genPl.push(...W.generatedSquadRows(t, t.nationality)));
   const low3 = CS.lowestRatedTeam(genRowsL, genPl);
-  ok(low3 && CS.teamLevelOf(low3, genPl) === Math.min(...[...CS.teamLevels(genPl).values()]), "works with generated clubs' squads too (ENG3)");
+  ok(low3 && CS.shownTeamOvr(low3) === Math.min(...genRowsL.map((r) => CS.shownTeamOvr(r))), "works with generated clubs too (ENG3)");
 
   console.log("== creating the career: picks leave their clubs");
   const sources = eng1.players.filter((p) => String(p.team_id) !== String(lowest.team_id) && p.overall >= 78).slice(0, 5);

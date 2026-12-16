@@ -100,6 +100,11 @@ export function StaffMemberDetail({ member, role, state, testID }) {
             Rated {v.rating}
             {v.unsettled ? ` · unsettled, working at ${starText(v.effStars)} stars` : ""}
           </Text>
+          {v.league?.text ? (
+            <Text style={styles.tiny} testID={testID ? `${testID}-league` : undefined}>
+              Stars are relative to the league: {v.league.text}
+            </Text>
+          ) : null}
         </View>
         <View style={{ alignItems: "flex-end" }}>
           <StaffStars lo={v.stars} size={13} />

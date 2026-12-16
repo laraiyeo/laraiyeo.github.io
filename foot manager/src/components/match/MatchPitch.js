@@ -13,6 +13,7 @@ import { View, Text, StyleSheet, Platform } from "react-native";
 // Native renders ~100 absolutely positioned views per frame; 30fps keeps the
 // JS thread responsive while the simulation itself still steps every frame.
 const MIN_RENDER_MS = Platform.OS === "web" ? 0 : 32;
+const STANDS_RENDER_MS = 40;
 import Svg, {
   Defs,
   LinearGradient,
@@ -26,8 +27,9 @@ import Svg, {
   G,
 } from "react-native-svg";
 import { PITCH_L, PITCH_W } from "../../engine/choreographer";
-import { resetPitch, startScript, stepPlayback, idleStep, PLAYBACK_PACE } from "../../engine/playback";
+import { resetPitch, resumePitch, startScript, stepPlayback, idleStep, PLAYBACK_PACE } from "../../engine/playback";
 import { buildStadiumScene, legacyLookModel } from "./stadiumModel";
+import StandsView from "../stands/StandsView";
 
 // ── Projection ───────────────────────────────────────────────────────────────
 const S_FAR = 0.7;
@@ -472,6 +474,7 @@ function gkShirt(teamColor) {
  * Imperative API (ref):
  *   reset(ctx)            place everyone in kickoff shape
  *   play(script, ctx)     → Promise resolved when the script finishes
+ *   resume(ctx, {side, ax}) put the teams in shape around the ball (after a fast-forward)
  *   getPositions(), getBall()
  *
  * ctx = { dirs, onPitch: {home, away}, formations: {home, away}, roster: {id: player} }
@@ -479,9 +482,12 @@ function gkShirt(teamColor) {
  * homeKit / awayKit (optional) = { outfield, keeper } kit specs from
  * utils/kits.js resolveMatchKits: players wear them (shirt pattern, shorts,
  * socks, number colour). Without them (Ultimate Team) homeColor/awayColor.
+ *
+ * active=false (Key mode fast-forward, the pitch hidden behind a simplified
+ * view) stops the animation/render loop altogether; state is kept.
  */
 const MatchPitch = forwardRef(function MatchPitch(
-  { width, height, look, homeColor, awayColor, homeKit = null, awayKit = null, paused, speed = 1, camera = "wide", onGoalShown },
+  { width, height, look, homeColor, awayColor, homeKit = null, awayKit = null, paused, speed = 1, camera = "wide", onGoalShown, active = true, standNames = null },
   ref,
 ) {
   const top = camera === "top";
@@ -513,6 +519,9 @@ const MatchPitch = forwardRef(function MatchPitch(
   const anchorRef = useRef({ x: PITCH_L / 2, y: PITCH_W / 2 });
   const lastRender = useRef(0);
 
+  // camera "stands": the match from a seat in the stands (components/stands/StandsView)
+  const standsRef = useRef(false);
+  standsRef.current = camera === "stands";
   pausedRef.current = paused;
   speedRef.current = speed;
   onGoalRef.current = onGoalShown;
@@ -531,6 +540,11 @@ const MatchPitch = forwardRef(function MatchPitch(
         resetPitch(S, ctx);
         setTick((t) => t + 1);
       },
+      resume(ctx, opts) {
+        const done = resumePitch(S, ctx, opts);
+        setTick((t) => t + 1);
+        return done;
+      },
       getPositions() {
         return { ...posRef.current };
       },
@@ -548,6 +562,7 @@ const MatchPitch = forwardRef(function MatchPitch(
   );
 
   useEffect(() => {
+    if (!active) return undefined;
     let raf = null;
     const loop = (ts) => {
       const rawDt = lastTs.current ? Math.min(0.05, (ts - lastTs.current) / 1000) : 0.016;
@@ -579,7 +594,8 @@ const MatchPitch = forwardRef(function MatchPitch(
         cam.ox = 0;
         cam.oy = 0;
       }
-      if (ts - lastRender.current >= MIN_RENDER_MS) {
+      // The stands view re-projects its players each render: a steady ~25fps is plenty
+      if (ts - lastRender.current >= (standsRef.current ? STANDS_RENDER_MS : MIN_RENDER_MS)) {
         lastRender.current = ts;
         setTick((t) => (t + 1) % 1000000);
       }
@@ -590,7 +606,7 @@ const MatchPitch = forwardRef(function MatchPitch(
       if (raf) cancelAnimationFrame(raf);
       lastTs.current = 0;
     };
-  }, [P, zoom, width, height, cw, ch, S]);
+  }, [P, zoom, width, height, cw, ch, S, active]);
 
   useEffect(() => {
     camRef.current.init = false;
@@ -687,6 +703,9 @@ const MatchPitch = forwardRef(function MatchPitch(
 
   return (
     <View testID="match-pitch" style={{ width, height, overflow: "hidden", backgroundColor: "#050A14" }}>
+      {camera === "stands" ? (
+        <StandsView width={width} height={height} look={look} homeColor={homeColor} awayColor={awayColor} homeKit={homeKit} awayKit={awayKit} sprites={sprites} ball={ball} refPos={refPos.current} carrier={ov.carrier} standNames={standNames} />
+      ) : (
       <View style={{ position: "absolute", width: cw, height: ch, left: cam.ox, top: cam.oy }}>
         {top ? <TopLayer cw={cw} ch={ch} look={look} /> : <StadiumLayer cw={cw} ch={ch} look={stadiumLook} />}
         {top ? (
@@ -707,6 +726,7 @@ const MatchPitch = forwardRef(function MatchPitch(
           <View pointerEvents="none" style={{ position: "absolute", left: flagPos.x, top: flagPos.y - 22 * unit, width: 9 * unit, height: 7 * unit, backgroundColor: "#FFD23F", borderLeftWidth: 1.5, borderLeftColor: "#fff" }} />
         ) : null}
       </View>
+      )}
 
       {ov.flash > 0 ? (
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(255,255,255,${(ov.flash * 0.5).toFixed(3)})` }]} />

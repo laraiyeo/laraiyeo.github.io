@@ -26,6 +26,7 @@ import {
   recoveryOptions,
   midweekGap,
 } from "./fitness";
+import { staffRating } from "./staffRelativity";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const involves = (m, id) => m.homeTeam === id || m.awayTeam === id;
@@ -36,7 +37,7 @@ export function clubRecoveryOptions(state, teamId) {
   return recoveryOptions({
     intensity: state.training?.intensity,
     focus: state.training?.focus,
-    fitnessCoachRating: state.staff?.fitnessCoach?.rating || 0,
+    fitnessCoachRating: staffRating(state, "fitnessCoach"),
     medicalLevel: getFacilityLevel(state.facilities, "medicalCentre"),
   });
 }

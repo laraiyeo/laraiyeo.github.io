@@ -32,6 +32,7 @@ import { fakePlayerName, fakeTeamName } from "../utils/fictional";
 import {
   valuationRange,
   ratingRange,
+  scoutedValue,
   askingPrice,
   marketLoanTerms,
   sortMarket,
@@ -60,6 +61,7 @@ import {
   shownLoanFee,
 } from "../utils/marketFilters";
 import RangeSlider from "../components/RangeSlider";
+import { faceAttributes } from "../utils/careerStats";
 import { formatMoney } from "../utils/clubSystems";
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get("window");
@@ -74,23 +76,21 @@ const MARKET_SORT_CHIPS = [
   { key: "age", label: "Age", dir: MARKET_SORT_DIRS.age },
 ];
 
-/** The six face attributes shown on market cards. */
-const FACE_STATS = [
-  ["PAC", "pace"],
-  ["SHO", "shooting"],
-  ["PAS", "passing"],
-  ["DEF", "defending"],
-  ["DRI", "dribbling"],
-  ["PHY", "physical"],
-];
+/**
+ * The six face attributes shown on market cards: [label, scouting key, value].
+ * Keepers get their goalkeeping attributes (DIV/HAN/KIC/REF/SPD/POS), the same
+ * rows and scouting bands as the player screen (careerStats.faceAttributes).
+ */
+const faceStats = (player) => faceAttributes(player).map((a) => [a.k, a.key, a.v]);
 
 /**
  * One scouted attribute: the label, the value (a "62–70" band unless scouting
  * is elite or the player is ours) and a bar that is solid up to the low end and
  * a lighter shade from the low to the high end.
  */
-function ScoutedStat({ player, state, label, statKey, style }) {
-  const rr = ratingRange(player, state, statKey);
+function ScoutedStat({ player, state, label, statKey, value, style }) {
+  // value: a derived figure (keeper attributes) banded with the same seed as the player screen
+  const rr = value !== undefined ? scoutedValue(player, state, value, statKey) : ratingRange(player, state, statKey);
   const color = theme.getRatingColor(rr.mid / 10);
   return (
     <View style={style}>
@@ -1506,13 +1506,14 @@ const TransferScreen = ({ navigation, route }) => {
           {isFocused && (
             <View style={styles.expandedSection}>
               <View style={styles.expandedStats}>
-                {FACE_STATS.map(([l, k]) => (
+                {faceStats(player).map(([l, k, v]) => (
                   <ScoutedStat
                     key={k}
                     player={player}
                     state={state}
                     label={l}
                     statKey={k}
+                    value={v}
                     style={styles.expandedStat}
                   />
                 ))}
@@ -1914,8 +1915,8 @@ const TransferScreen = ({ navigation, route }) => {
                   </View>
 
                   <View style={styles.inspectStats}>
-                    {FACE_STATS.map(([l, k]) => (
-                      <ScoutedStat key={k} player={p} state={state} label={l} statKey={k} style={styles.inspectStat} />
+                    {faceStats(p).map(([l, k, v]) => (
+                      <ScoutedStat key={k} player={p} state={state} label={l} statKey={k} value={v} style={styles.inspectStat} />
                     ))}
                   </View>
 

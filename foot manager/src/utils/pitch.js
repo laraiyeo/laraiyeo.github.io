@@ -9,6 +9,7 @@
 import { getPitchOption, staffStars } from "./clubSystems";
 import { budgetIndex } from "./budgets";
 import { moneyScale, niceMoney } from "./clubScale";
+import { staffMember } from "./staffRelativity";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -30,7 +31,7 @@ export const pitchLabel = (c) =>
   c >= 25 ? { label: "Poor", color: "#FFA53D" } : { label: "A bog", color: "#F0526B" };
 
 const groundsmanSkill = (state) => {
-  const m = state.staff?.groundsman;
+  const m = staffMember(state, "groundsman");
   if (!m) return { graft: 1.5, knowhow: 1, stars: 0 };
   const stars = staffStars(m.rating);
   return { graft: m.sub?.graft ?? stars, knowhow: m.sub?.knowhow ?? stars, stars };

@@ -135,6 +135,22 @@ export function positionRating(player, role) {
   return Math.max(15, Math.min(overall - gap, Math.round(est)));
 }
 
+/**
+ * A player's rating in `role` at today's condition, for the line-up screens:
+ * { base, eff, drop }. `base` is the role rating (positionRating), `eff` the
+ * same fitness curve as effectiveOverall.js applied to it, rounded the same
+ * way and never above `base`, so a natural striker shows exactly what his
+ * squad chip shows ("84↓1") on the bench and at ST. The live engine plays the
+ * same number (sideQuality: role rating − fatiguePenalty).
+ * Without a role it falls back to the player's overall (= overallToday).
+ */
+export function roleRatingToday(player, role, fitness = player?.fitness) {
+  if (!player) return { base: 0, eff: 0, drop: 0 };
+  const base = role ? positionRating(player, role) : player.overall || 0;
+  const eff = Math.min(base, Math.round(effectiveRating(base, fitness)));
+  return { base, eff, drop: Math.max(0, base - eff) };
+}
+
 /** Rating penalty band for UI colouring. */
 export function fitLevel(player, role) {
   const diff = (player?.overall || 0) - positionRating(player, role);

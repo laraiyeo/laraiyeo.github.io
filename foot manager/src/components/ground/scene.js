@@ -229,7 +229,7 @@ export function standLayout(st0, prof, L, nSeg, clubName, cover = null) {
     const best = Math.min(...segs.map(off));
     mid = segs.filter((s) => off(s) - best < 1e-9);
   }
-  const out = { mid, family: [], away: [], press: null, crest: null, name: null };
+  const out = { mid, family: [], away: [], press: null, crest: null, crests: [], name: null };
   if (!prof?.length) return out;
   const type = getStandType(st.type).id;
   if (ex.familySection) {
@@ -277,10 +277,21 @@ export function standLayout(st0, prof, L, nSeg, clubName, cover = null) {
     const dt = H / Math.max(0.01, sl);
     const tc = (c0 + c1) / 2;
     const at = (c) => ({ tier: 0, a0: L * c - H / 2, a1: L * c + H / 2, t0: tc - dt / 2, t1: tc + dt / 2 });
-    // Sharing the lower tier with the name, the crest moves to one end
-    const order = ex.nameSign && clubName && nameTier === 0 ? [0.14, 0.86, 0.5] : [0.5, 0.2, 0.8];
-    out.crest = order.map(at).find((r) => !clash(r)) || at(order[0]);
-    taken.push(out.crest);
+    // A press box takes the middle: a crest on each side of it, mirrored
+    // about the box (not pushed off to one end)
+    if (out.press) {
+      const pc = (out.press.a0 + out.press.a1) / 2;
+      const off = (out.press.a1 - out.press.a0) / 2 + L * 0.03 + H / 2;
+      const pair = [at((pc - off) / L), at((pc + off) / L)];
+      if (pair.every((r) => r.a0 >= -1e-6 && r.a1 <= L + 1e-6 && !clash(r))) out.crests = pair;
+    }
+    if (!out.crests.length) {
+      // Sharing the lower tier with the name, the crest moves to one end
+      const order = ex.nameSign && clubName && nameTier === 0 ? [0.14, 0.86, 0.5] : [0.5, 0.2, 0.8];
+      out.crests = [order.map(at).find((r) => !clash(r)) || at(order[0])];
+    }
+    out.crest = out.crests[0];
+    taken.push(...out.crests);
   }
   const text = ex.nameSign ? String(clubName || "").trim().toUpperCase() : "";
   if (text) {
@@ -303,13 +314,17 @@ export function standLayout(st0, prof, L, nSeg, clubName, cover = null) {
     // Bands of rows to letter across, kept to the rows the camera can see
     const tv = tVis(prof[ti]);
     const bandsT = [[0.08, 0.5], [0.42, 0.72], [0.56, 0.94]].map(([t0, t1]) => [t0, Math.min(t1, tv)]).filter(([t0, t1]) => t1 - t0 >= 0.2);
+    let part = null;
     for (const [t0, t1] of bandsT) {
       const iv = free(t0, t1);
       if (iv && iv[1] - iv[0] >= L * 0.25) {
         out.name = { tier: ti, a0: iv[0], a1: iv[1], t0, t1, text };
         break;
       }
+      if (iv && iv[1] - iv[0] >= L * 0.15 && (!part || iv[1] - iv[0] > part.a1 - part.a0)) part = { tier: ti, a0: iv[0], a1: iv[1], t0, t1, text };
     }
+    // Short of a long stretch, letter the longest free one rather than over the crests
+    if (!out.name && part) out.name = part;
     if (!out.name) out.name = { tier: ti, a0: L * 0.06, a1: L * 0.94, t0: 0.08, t1: Math.max(0.3, Math.min(0.5, tv)), text };
   }
   return out;
@@ -358,7 +373,7 @@ function drawStand(sc, st0, f, opts) {
   // Crest and name are decals over the seats. The seat cells under them and
   // the decals share one painter depth (the decals' furthest corner), so the
   // decals sit on their own seats and under anything standing in front.
-  const decals = lod >= 2 ? [] : [lay.crest && { ...lay.crest, kind: "crest" }, lay.name && { ...lay.name, kind: "text" }].filter(Boolean);
+  const decals = lod >= 2 ? [] : [...(lay.crests || []).map((c) => ({ ...c, kind: "crest" })), lay.name && { ...lay.name, kind: "text" }].filter(Boolean);
   const groupPts = {};
   decals.forEach((r) => {
     const p = prof[r.tier];

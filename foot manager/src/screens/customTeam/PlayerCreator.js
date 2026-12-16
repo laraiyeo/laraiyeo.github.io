@@ -25,6 +25,7 @@ import {
   ROLES,
   STYLES,
   NATIONS,
+  nationFlag,
   HAIR_STYLES,
   CREATE_AGE,
   CREATE_OVR,
@@ -161,7 +162,7 @@ export default function PlayerCreator({ budgetLeft = 0, squadFull = false, initi
               {spec.name || "New Player"}
             </Text>
             <Text style={styles.previewMeta}>
-              <Text style={{ color: roleColor, fontWeight: "800" }}>{[spec.role, ...spec.secondary].join(" / ")}</Text> · {spec.age} yrs · {spec.nationality} · {spec.foot} foot
+              <Text style={{ color: roleColor, fontWeight: "800" }}>{[spec.role, ...spec.secondary].join(" / ")}</Text> · {spec.age} yrs · {nationFlag(spec.nationality)} {spec.nationality} · {spec.foot} foot
             </Text>
             <Text style={styles.previewMeta}>
               Value {formatMoney(pricing.value)} · Wage {formatMoney(pricing.wage)}/wk
@@ -191,10 +192,16 @@ export default function PlayerCreator({ budgetLeft = 0, squadFull = false, initi
           maxLength={28}
         />
 
-        <Text style={styles.section}>Nationality</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+        <Text style={styles.section}>
+          Nationality{"  "}
+          <Text style={styles.sectionValue}>
+            {nationFlag(spec.nationality)} {spec.nationality}
+          </Text>
+        </Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chipScrollRow}>
           {NATIONS.map((n) => (
-            <TouchableOpacity key={n} onPress={() => set({ nationality: n })} style={[styles.chip, spec.nationality === n && styles.chipOn]}>
+            <TouchableOpacity key={n} onPress={() => set({ nationality: n })} style={[styles.chip, styles.nationChip, spec.nationality === n && styles.chipOn]} testID={`pc-nation-${n}`}>
+              <Text style={styles.flag}>{nationFlag(n)}</Text>
               <Text style={[styles.chipText, spec.nationality === n && styles.chipTextOn]}>{n}</Text>
             </TouchableOpacity>
           ))}
@@ -360,6 +367,12 @@ const styles = StyleSheet.create({
   },
   card: { backgroundColor: theme.colors.surface, borderRadius: 12, borderWidth: 1, borderColor: theme.colors.cardBorder, padding: 12, gap: 10 },
   chipWrap: { flexDirection: "row", flexWrap: "wrap", gap: 6, flexShrink: 1 },
+  // horizontal chip rows: never squeezed by the column, room under the chips
+  chipScroll: { flexGrow: 0, flexShrink: 0 },
+  chipScrollRow: { gap: 6, alignItems: "center", paddingTop: 2, paddingBottom: 6, paddingRight: 4 },
+  sectionValue: { textTransform: "none", color: theme.colors.textSecondary, letterSpacing: 0 },
+  nationChip: { flexDirection: "row", alignItems: "center", gap: 6 },
+  flag: { fontSize: 14, lineHeight: 18 },
   chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 14, backgroundColor: theme.colors.surface, borderWidth: 1, borderColor: theme.colors.cardBorder },
   chipOn: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accent + "22" },
   chipText: { fontSize: 12, fontWeight: "700", color: theme.colors.textSecondary },
