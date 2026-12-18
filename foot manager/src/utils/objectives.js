@@ -55,12 +55,14 @@ function secondaryPool(state, wealth) {
   const quality = 1 - (rank - 1) / Math.max(1, n - 1); // 1 = strongest squad
   const rival = ranked[rank - 2] || ranked[rank]; // the club just above (or below)
   const pool = [];
-  const fixed = (mult) => round(wealth * mult, 50000);
+  // Bonuses are a few weeks of the league's average wage bill at most: a
+  // sweetener, not a second income (all scale with the league's money)
+  const fixed = (mult) => round(wealth * mult * 0.4, 50000);
 
-  pool.push({ type: "per_goal", rate: round(wealth * 0.05, 5000), label: (o) => `${money(o.rate)} for every league goal` });
-  pool.push({ type: "per_clean_sheet", rate: round(wealth * 0.16, 10000), label: (o) => `${money(o.rate)} per clean sheet` });
-  pool.push({ type: "per_win", rate: round(wealth * 0.14, 10000), label: (o) => `${money(o.rate)} per league win` });
-  pool.push({ type: "per_assist", rate: round(wealth * 0.04, 5000), label: (o) => `${money(o.rate)} for every assist` });
+  pool.push({ type: "per_goal", rate: round(wealth * 0.02, 5000), label: (o) => `${money(o.rate)} for every league goal` });
+  pool.push({ type: "per_clean_sheet", rate: round(wealth * 0.06, 5000), label: (o) => `${money(o.rate)} per clean sheet` });
+  pool.push({ type: "per_win", rate: round(wealth * 0.05, 5000), label: (o) => `${money(o.rate)} per league win` });
+  pool.push({ type: "per_assist", rate: round(wealth * 0.015, 5000), label: (o) => `${money(o.rate)} for every assist` });
   pool.push({
     type: "goals_target",
     target: Math.round(userGames * (1.05 + quality * 0.95)),
@@ -135,7 +137,7 @@ export function generateSeasonObjectives(state) {
     {
       type: "league_position",
       target: board.target,
-      bonus: round(wealth * 5 * difficulty, 100000),
+      bonus: round(wealth * 2 * difficulty, 50000),
       label: () => (board.target === 1 ? "Win the league" : `${board.label} (${ord(board.target)} or better)`),
     },
     0,
@@ -158,6 +160,8 @@ export function generateSeasonObjectives(state) {
     alternatives: rest.map((o, i) => finalize(o, i + 10)),
   };
 }
+
+const count = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 
 function money(v) {
   if (v >= 1e6) return `$${(v / 1e6).toFixed(v >= 1e7 ? 0 : 1)}M`;
@@ -195,7 +199,10 @@ function seasonFacts(state) {
   );
   const pos = sorted.findIndex((e) => e.teamId === me) + 1;
   const points = sorted.find((e) => e.teamId === me)?.points || 0;
-  return { goals, conceded, wins, cleanSheets, homeLosses, assists, youthApps, topScorer, pos, points, sorted, played: mine.length };
+  // Every league fixture played: the standings are final ("Finished 2nd", not "Currently 2nd")
+  const fixtures = (state.matches || []).filter((m) => !m.isCup && (m.homeTeam === me || m.awayTeam === me));
+  const seasonOver = fixtures.length > 0 && fixtures.every((m) => m.played);
+  return { goals, conceded, wins, cleanSheets, homeLosses, assists, youthApps, topScorer, pos, points, sorted, played: mine.length, seasonOver };
 }
 
 /**
@@ -209,16 +216,16 @@ export function evaluateObjective(state, obj, facts = seasonFacts(state)) {
   switch (obj.type) {
     case "league_position": {
       const achieved = f.played > 0 && f.pos > 0 && f.pos <= obj.target;
-      return { current: f.pos, display: f.played ? `Currently ${ord(f.pos)}` : "Season not started", pct: f.pos ? pctOf(obj.target, f.pos) : 0, achieved, payout: achieved ? obj.bonus : 0 };
+      return { current: f.pos, display: f.played ? `${f.seasonOver ? "Finished" : "Currently"} ${ord(f.pos)}` : "Season not started", pct: f.pos ? pctOf(obj.target, f.pos) : 0, achieved, failed: f.seasonOver && !achieved, settled: f.seasonOver, payout: achieved ? obj.bonus : 0 };
     }
     case "per_goal":
-      return { current: f.goals, display: `${f.goals} goals → ${money(f.goals * obj.rate)}`, pct: 1, achieved: f.goals > 0, payout: f.goals * obj.rate };
+      return { current: f.goals, display: `${count(f.goals, "goal")} → ${money(f.goals * obj.rate)}`, pct: 1, achieved: f.goals > 0, payout: f.goals * obj.rate };
     case "per_clean_sheet":
-      return { current: f.cleanSheets, display: `${f.cleanSheets} clean sheets → ${money(f.cleanSheets * obj.rate)}`, pct: 1, achieved: f.cleanSheets > 0, payout: f.cleanSheets * obj.rate };
+      return { current: f.cleanSheets, display: `${count(f.cleanSheets, "clean sheet")} → ${money(f.cleanSheets * obj.rate)}`, pct: 1, achieved: f.cleanSheets > 0, payout: f.cleanSheets * obj.rate };
     case "per_win":
-      return { current: f.wins, display: `${f.wins} wins → ${money(f.wins * obj.rate)}`, pct: 1, achieved: f.wins > 0, payout: f.wins * obj.rate };
+      return { current: f.wins, display: `${count(f.wins, "win")} → ${money(f.wins * obj.rate)}`, pct: 1, achieved: f.wins > 0, payout: f.wins * obj.rate };
     case "per_assist":
-      return { current: f.assists, display: `${f.assists} assists → ${money(f.assists * obj.rate)}`, pct: 1, achieved: f.assists > 0, payout: f.assists * obj.rate };
+      return { current: f.assists, display: `${count(f.assists, "assist")} → ${money(f.assists * obj.rate)}`, pct: 1, achieved: f.assists > 0, payout: f.assists * obj.rate };
     case "goals_target":
       return thresholdUp(f.goals, obj, "goals");
     case "clean_sheets_target":
@@ -230,17 +237,20 @@ export function evaluateObjective(state, obj, facts = seasonFacts(state)) {
     case "top_scorer":
       return thresholdUp(f.topScorer, obj, "goals (best player)");
     case "concede_max": {
-      const achieved = f.conceded < obj.target;
-      return { current: f.conceded, display: `${f.conceded} conceded (limit ${obj.target - 1})`, pct: pctOf(f.conceded, obj.target), achieved, failed: !achieved, payout: achieved ? obj.bonus : 0, inverse: true };
+      // (nothing is earned before a ball is kicked: "bonus if the season ended now" starts at $0)
+      const within = f.conceded < obj.target;
+      const achieved = f.played > 0 && within;
+      return { current: f.conceded, display: `${f.conceded} conceded (limit ${obj.target - 1})`, pct: pctOf(f.conceded, obj.target), achieved, failed: !within, settled: f.seasonOver || !within, payout: achieved ? obj.bonus : 0, inverse: true };
     }
     case "home_unbeaten": {
-      const achieved = f.homeLosses <= obj.target;
-      return { current: f.homeLosses, display: `${f.homeLosses} home defeat${f.homeLosses === 1 ? "" : "s"} (limit ${obj.target})`, pct: pctOf(f.homeLosses, obj.target + 1), achieved, failed: !achieved, payout: achieved ? obj.bonus : 0, inverse: true };
+      const within = f.homeLosses <= obj.target;
+      const achieved = f.played > 0 && within;
+      return { current: f.homeLosses, display: `${f.homeLosses} home defeat${f.homeLosses === 1 ? "" : "s"} (limit ${obj.target})`, pct: pctOf(f.homeLosses, obj.target + 1), achieved, failed: !within, settled: f.seasonOver || !within, payout: achieved ? obj.bonus : 0, inverse: true };
     }
     case "finish_above": {
       const rp = f.sorted.findIndex((e) => e.teamId === obj.rivalId) + 1;
       const achieved = f.played > 0 && rp > 0 && f.pos < rp;
-      return { current: f.pos, display: f.played ? `You ${ord(f.pos)} · ${obj.rivalName} ${ord(rp)}` : "Season not started", pct: achieved ? 1 : 0.4, achieved, payout: achieved ? obj.bonus : 0 };
+      return { current: f.pos, display: f.played ? `You ${ord(f.pos)} · ${obj.rivalName} ${ord(rp)}` : "Season not started", pct: achieved ? 1 : 0.4, achieved, failed: f.seasonOver && !achieved, settled: f.seasonOver, payout: achieved ? obj.bonus : 0 };
     }
     default:
       return { current: 0, display: "", pct: 0, achieved: false, payout: 0 };
@@ -249,7 +259,7 @@ export function evaluateObjective(state, obj, facts = seasonFacts(state)) {
 
 function thresholdUp(cur, obj, unit) {
   const achieved = cur >= obj.target;
-  return { current: cur, display: `${cur}/${obj.target} ${unit}`, pct: Math.min(1, cur / obj.target), achieved, payout: achieved ? obj.bonus : 0 };
+  return { current: cur, display: `${cur}/${obj.target} ${unit}`, pct: Math.min(1, cur / obj.target), achieved, settled: achieved, payout: achieved ? obj.bonus : 0 };
 }
 
 export function evaluateAllObjectives(state) {

@@ -21,6 +21,7 @@ import { renewAnswer, raiseLabel } from "../utils/staffSystem";
 import { RenewPicker } from "../components/StaffRenew";
 import { StaffMemberDetail } from "../components/StaffDetail";
 import { staffLeagueName } from "../utils/staffRelativity";
+import { aOrAn } from "../utils/grammar";
 
 const TABS = ["My Staff", "Market"];
 
@@ -176,7 +177,7 @@ export default function StaffScreen({ navigation }) {
           </>
         ) : (
           <Text style={styles.vacantText}>
-            Hire a {def.name.toLowerCase()} from the market to unlock:{" "}
+            Hire {aOrAn(def.name.toLowerCase())} from the market to unlock:{" "}
             {def.effect(70)}
           </Text>
         )}

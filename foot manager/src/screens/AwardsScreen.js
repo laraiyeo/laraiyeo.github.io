@@ -11,6 +11,14 @@ import { ensureAwardStars } from "../utils/worldFlow";
 // Gold, silver, bronze: only the podium is awarded
 const MEDAL = ["#FFD23F", "#C9D2E3", "#D08A4A"];
 
+// Awards whose order comes from a blended score (not just the stat on show):
+// the row shows that score, so the list reads in order. Mirrors computeSeasonAwards.
+export const AWARD_RANKED_BY = {
+  bestDefender: "Ranked by score: average rating + 0.05 × tackles & interceptions per game",
+  youngPlayer: "Ranked by score: average rating + 0.8 × (goals + assists) per game",
+};
+export const awardScoreUnit = (k) => (k === "goldenBall" ? "PTS" : AWARD_RANKED_BY[k] ? "SCORE" : null);
+
 export default function AwardsScreen({ navigation }) {
   const { state, dispatch } = useGame();
   const insets = useSafeAreaInsets();
@@ -57,7 +65,9 @@ export default function AwardsScreen({ navigation }) {
         <Text style={styles.title}>Awards</Text>
         <View style={{ width: 40 }} />
       </View>
-      {/* flexShrink 0: next to the tall list below, Yoga would otherwise squash this row and clip the chips */}
+      {/* flexShrink 0: next to the tall list below, Yoga would otherwise squash this row and clip the chips.
+          One season only (the live race): nothing to switch to, so no chips */}
+      {seasons.length > 1 ? (
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chips} contentContainerStyle={styles.chipsContent}>
         {seasons.map((s) => (
           <TouchableOpacity key={s.key} testID={`awards-season-${s.key}`} style={[styles.chip, sel === s.key && styles.chipOn]} onPress={() => setSel(s.key)}>
@@ -65,6 +75,7 @@ export default function AwardsScreen({ navigation }) {
           </TouchableOpacity>
         ))}
       </ScrollView>
+      ) : null}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 14, paddingBottom: 40 + insets.bottom }}>
         <Text style={styles.dim}>
           {sel === "live"
@@ -77,6 +88,8 @@ export default function AwardsScreen({ navigation }) {
           // The podium only (seasons from older saves stored five places)
           const list = (record?.awards?.[k] || []).slice(0, AWARD_PLACES);
           const gb = k === "goldenBall";
+          // Awards ranked by a blended score show that score (what decides the order) above the stats
+          const scored = awardScoreUnit(k);
           return (
             <View key={k} style={styles.card} testID={`award-${k}`}>
               <View style={styles.cardHead}>
@@ -90,6 +103,11 @@ export default function AwardsScreen({ navigation }) {
                       ? `${isWorld ? "Best player in Europe's leagues" : def.short} · per club`
                       : `${def.short} · whole season in the league`}
                   </Text>
+                  {AWARD_RANKED_BY[k] ? (
+                    <Text style={styles.dim} testID={`award-${k}-rankedby`}>
+                      {AWARD_RANKED_BY[k]}
+                    </Text>
+                  ) : null}
                 </View>
                 {gb && (
                   <TouchableOpacity
@@ -122,10 +140,10 @@ export default function AwardsScreen({ navigation }) {
                         </Text>
                       </View>
                     </View>
-                    {gb ? (
+                    {scored ? (
                       <View style={styles.gbValue}>
                         <Text style={styles.pts}>
-                          {Number(e.value || 0).toFixed(2)} <Text style={styles.ptsUnit}>PTS</Text>
+                          {Number(e.value || 0).toFixed(2)} <Text style={styles.ptsUnit}>{scored}</Text>
                         </Text>
                         <Text style={styles.value} numberOfLines={1}>
                           {e.display}

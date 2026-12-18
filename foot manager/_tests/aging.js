@@ -96,7 +96,9 @@ const seeded = (seed) => { let s = seed >>> 0 || 1; return () => { s ^= s << 13;
   const postRoll = ages(n);
   const kept = Object.keys(preRoll).filter((id) => postRoll[id] != null && !String(id).startsWith("rep_"));
   ok(n.currentSeason === 2 && kept.length > 200 && kept.every((id) => postRoll[id] === preRoll[id]), "ADVANCE_SEASON no longer ages anyone (already aged in January)");
-  ok(me(n).players.filter((p) => contracts[p.id] != null).every((p) => p.contract === Math.max(0, contracts[p.id] - 1)), "contracts still run down a year at the rollover");
+  ok(me(n).players.filter((p) => contracts[p.id] >= 2).every((p) => p.contract === contracts[p.id] - 1), "contracts still run down a year at the rollover");
+  // Deals that ended (contracts.js): never warned here, so a one-year extension, not 0 years
+  ok(me(n).players.filter((p) => contracts[p.id] != null && contracts[p.id] <= 1).every((p) => p.contract === 1), "an expired deal never leaves a player on 0 years");
   ok(n.lastAgedYear === 2026, "lastAgedYear unchanged by the rollover");
   ok(!me(n).players.some((p) => AG.showYearBadge(n, p)), "no badge in the new season's first week");
   // Season 2's New Year

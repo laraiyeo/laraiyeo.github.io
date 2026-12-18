@@ -66,6 +66,7 @@ import { pressDue, buildPressConference } from "../utils/dynamics";
 import { preMatchTalkEffect } from "../utils/matchSimulation";
 
 import { teamById } from "../utils/teamLookup";
+import { SIM_EARLY_KICKOFFS } from "../engine/earlyKickoffs";
 import { competitionStanding, groupGoals } from "../utils/matchContext";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MENTALITIES = TAC_MENTALITIES.map((m) => ({ id: m.id, label: m.short, icon: m.icon }));
@@ -310,6 +311,12 @@ export default function MatchDayScreen({ route, navigation }) {
       mounted.current = false;
     };
   }, []);
+
+  // This week's games that kick off before this one are over by now (results,
+  // table, the opponents' legs) — before the team sheet is drawn up (engine/earlyKickoffs.js)
+  useEffect(() => {
+    if (match && !match.played) dispatch({ type: SIM_EARLY_KICKOFFS });
+  }, [matchId]);
 
   // The highlight mode last picked (an old saved "extended" / "ext" reads as Full)
   useEffect(() => {
@@ -881,7 +888,11 @@ export default function MatchDayScreen({ route, navigation }) {
     const motm = [...ratings].sort((a, b) => b.rating - a.rating)[0];
     const myRatings = ratings.filter((r) => r.teamId === state.playerTeam).sort((a, b) => b.rating - a.rating);
     const summary = state.lastMatchSummary;
-    const ms = fm?.matchStats;
+    // (a simulated friendly / quick-simmed match can carry no stats, or only some of them)
+    const rawMs = fm?.matchStats;
+    const ms = Array.isArray(rawMs?.possession)
+      ? { ...rawMs, shots: rawMs.shots || [0, 0], shotsOnTarget: rawMs.shotsOnTarget || [0, 0], corners: rawMs.corners || [0, 0], fouls: rawMs.fouls || [0, 0] }
+      : null;
     const weekResults = state.matches.filter((m) => m.week === match.week && m.id !== matchId && m.played);
     const myGoals = userSide === "home" ? fm?.homeScore : fm?.awayScore;
     const theirGoals = userSide === "home" ? fm?.awayScore : fm?.homeScore;

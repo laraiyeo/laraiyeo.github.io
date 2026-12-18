@@ -7,6 +7,7 @@ import { gameActions } from "../utils/gameState";
 import { theme } from "../styles/theme";
 import { evaluateAllObjectives, objectivesLocked, objectiveRewardText, formatBonus } from "../utils/objectives";
 import { getBoardObjective } from "../utils/weekFlow";
+import { boardReviewStatus, REVIEW_THRESHOLD, REVIEW_MATCHES } from "../utils/jobSecurity";
 
 const TYPE_ICON = {
   league_position: "podium",
@@ -52,7 +53,7 @@ export function ObjectiveRow({ o, compact }) {
         <Text style={[styles.reward, { color: p.achieved ? "#22C55E" : theme.colors.textPrimary }]}>
           {o.type.startsWith("per_") ? formatBonus(p.payout) : objectiveRewardText(o)}
         </Text>
-        <Text style={styles.rewardSub}>{o.type.startsWith("per_") ? objectiveRewardText(o) : p.achieved ? "on track" : "bonus"}</Text>
+        <Text style={styles.rewardSub}>{o.type.startsWith("per_") ? objectiveRewardText(o) : p.achieved ? (p.settled ? "achieved" : "on track") : p.failed && p.settled ? "missed" : "bonus"}</Text>
       </View>
     </View>
   );
@@ -68,7 +69,10 @@ export default function ObjectivesScreen({ navigation }) {
   const alternatives = state.seasonObjectives?.alternatives || [];
   const trust = state.managerTrust ?? 65;
   const projected = objectives.reduce((s, o) => s + (o.progress.achieved ? o.progress.payout : 0), 0);
+  // (every league fixture played: the bonus is what will be paid, not a projection)
+  const seasonDone = objectives.some((o) => o.type === "league_position" && o.progress.settled);
   const review = state.lastSeasonReview;
+  const jobReview = boardReviewStatus(state);
 
   return (
     <View style={styles.container}>
@@ -87,13 +91,25 @@ export default function ObjectivesScreen({ navigation }) {
           </View>
           <View style={styles.sumItem}>
             <Text style={[styles.sumVal, { color: "#22C55E" }]}>{formatBonus(projected)}</Text>
-            <Text style={styles.sumLabel}>Bonus if season ended now</Text>
+            <Text style={styles.sumLabel}>{seasonDone ? "Bonus due at season end" : "Bonus if season ended now"}</Text>
           </View>
           <View style={styles.sumItem}>
             <Text style={styles.sumVal}>{board ? `#${board.rank}` : "—"}</Text>
             <Text style={styles.sumLabel}>Squad strength rank</Text>
           </View>
         </View>
+
+        {jobReview ? (
+          <View testID="board-review-objectives" style={styles.reviewBox}>
+            <Ionicons name="warning" size={16} color="#F0526B" />
+            <Text style={styles.reviewText}>
+              <Text style={{ fontWeight: "900", color: "#F0526B" }}>Your position is under review. </Text>
+              Get board confidence back to {jobReview.target}% (now {jobReview.trust}%) within {jobReview.matchesLeft} competitive match{jobReview.matchesLeft === 1 ? "" : "es"} or you will be dismissed. At 0% you are dismissed immediately.
+            </Text>
+          </View>
+        ) : (
+          <Text style={styles.dim}>If board confidence falls below {REVIEW_THRESHOLD}% your position goes under review: {REVIEW_MATCHES} competitive matches to recover or you are dismissed.</Text>
+        )}
 
         <Text style={styles.section}>Season {state.currentSeason} objectives</Text>
         <View style={styles.card}>
@@ -159,6 +175,8 @@ const styles = StyleSheet.create({
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
   title: { fontSize: 19, fontWeight: "800", color: theme.colors.textPrimary },
   summary: { flexDirection: "row", gap: 8 },
+  reviewBox: { flexDirection: "row", alignItems: "flex-start", gap: 8, marginTop: 10, padding: 10, borderRadius: 12, backgroundColor: "rgba(240,82,107,0.1)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(240,82,107,0.4)" },
+  reviewText: { flex: 1, fontSize: 12, lineHeight: 17, color: theme.colors.textSecondary },
   sumItem: { flex: 1, padding: 10, borderRadius: 12, alignItems: "center", backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   sumVal: { fontSize: 16, fontWeight: "900", color: theme.colors.textPrimary },
   sumLabel: { fontSize: 9, fontWeight: "700", color: theme.colors.textTertiary, marginTop: 2, textAlign: "center" },

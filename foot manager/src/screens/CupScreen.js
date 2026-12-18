@@ -13,6 +13,9 @@ import { CompStats } from "../components/WorldLeaguesView";
 import { tierName } from "../utils/world";
 import { countryTiers, TIER_BY_KEY, fictionalLeagueShort } from "../data/worldLeagues";
 
+// Short name for lists, unless it is only a made-up code ("SHE" for Sheffield United): then the name
+const listName = (t) => (t?.shortName && !/^[A-Z]{2,4}$/.test(t.shortName) ? t.shortName : t?.name || "?");
+
 /** Domestic cup: every round's draw and results, prize money and past winners. */
 export default function CupScreen({ navigation }) {
   const { state } = useGame();
@@ -145,7 +148,7 @@ export default function CupScreen({ navigation }) {
                       style={[styles.teamName, k === 1 && { textAlign: "right" }, m.played && w !== id && { color: theme.colors.textTertiary }, id === state.playerTeam && { color: theme.colors.accent }]}
                       numberOfLines={1}
                     >
-                      {team(id)?.shortName || team(id)?.name}
+                      {listName(team(id))}
                     </Text>
                     {!!divTag(id) && (
                       <Text style={styles.divTag} numberOfLines={1}>
@@ -164,7 +167,7 @@ export default function CupScreen({ navigation }) {
           })}
           {round.byes?.length > 0 && (
             <Text style={[styles.dim, { marginTop: 8 }]}>
-              Byes: {round.byes.map((id) => team(id)?.shortName || team(id)?.name).join(", ")}
+              Byes: {round.byes.map((id) => listName(team(id))).join(", ")}
             </Text>
           )}
         </View>

@@ -25,6 +25,7 @@ import { EURO_KO, leagueAt, leaguePhaseRounds, playMatchday, playLeg, nextStage,
 import { pay } from "./clubReducer";
 import { getSeasonLength } from "./weekFlow";
 import { teamSnap } from "./mailReport";
+import { scheduleFixtures, matchWhen } from "./schedule";
 
 /** Prize money per competition (participation, per result, per round reached, winners). */
 export const EURO_PRIZES = {
@@ -115,11 +116,14 @@ function setup(s, comp) {
   });
   let next = withComp({ ...s, matches: [...s.matches, ...fixtures], euroTeams: [] }, { ...comp, userId: me });
   next = { ...next, euro: { season, key: comp.key, weeks, phaseDone: false, out: false, done: false, koDone: {}, squadsTried: [] } };
+  // Dates and kick-offs now, so the draw mail can name them (schedule.js)
+  next = scheduleFixtures(next);
+  const dated = fixtures.map((f) => next.matches.find((m) => m.id === f.id) || f);
   const P = EURO_PRIZES[comp.key];
   next = prize(next, comp, P.entry, "participation fee");
-  const lines = fixtures.map((m) => {
+  const lines = dated.map((m) => {
     const home = m.homeTeam === s.playerTeam;
-    return `MD${m.euroLeg + 1} (week ${m.week}): ${home ? "home to" : "away at"} ${nameOf(s, home ? m.awayTeam : m.homeTeam)}`;
+    return `MD${m.euroLeg + 1} (${matchWhen(m, season)}): ${home ? "home to" : "away at"} ${nameOf(s, home ? m.awayTeam : m.homeTeam)}`;
   });
   return addMail(
     next,
@@ -133,9 +137,9 @@ function setup(s, comp) {
         kind: "fixtureList",
         comp: comp.full,
         title: "LEAGUE PHASE FIXTURES",
-        rows: fixtures.map((m) => {
+        rows: dated.map((m) => {
           const home = m.homeTeam === s.playerTeam;
-          return { label: `MD${m.euroLeg + 1}`, week: m.week, home, opp: euroSnap(s, home ? m.awayTeam : m.homeTeam) };
+          return { label: `MD${m.euroLeg + 1}`, week: m.week, when: matchWhen(m, season), matchId: m.id, home, opp: euroSnap(s, home ? m.awayTeam : m.homeTeam) };
         }),
       },
     ),
@@ -167,7 +171,9 @@ function feed(s0) {
   }
   if (c.played === c.md && !eu.phaseDone) {
     const table = euroTable(c, teams);
-    const pos = table.findIndex((r) => r.id === me) + 1;
+    const pos = table.findIndex((r) => String(r.id) === me) + 1;
+    // Not our competition (a save whose club left it): no "0th of 36" mail
+    if (pos <= 0) return withComp({ ...s, euro: { ...eu, phaseDone: true, out: true, done: true, skipped: true } }, c);
     const row = table[pos - 1] || {};
     const out = pos > 24;
     const verdict = pos <= 8 ? "straight into the Round of 16" : out ? "out of Europe" : "into the knockout play-offs";
@@ -179,7 +185,7 @@ function feed(s0) {
         s,
         `mail_euro_${season}_phase`,
         `${c.full}: league phase ${out ? "— eliminated" : "complete"}`,
-        `We finished ${ORD(pos)} of 36 (W${row.w} D${row.d} L${row.l}, ${row.pts} pts) and go ${verdict}.` +
+        `We finished ${ORD(pos)} of ${table.length} (W${row.w} D${row.d} L${row.l}, ${row.pts} pts) and go ${verdict}.` +
           (out ? "" : ` Leaders: ${table.slice(0, 3).map((r) => nameOf(s, r.id)).join(", ")}.`),
         {
           kind: "euroTable",
@@ -210,7 +216,9 @@ function feed(s0) {
               euroMatch(s, c, legTag(si, 0), t.b, t.a, wk[0], `${c.ko[si].name} · 1st leg`, { euroStage: si, euroLeg: 0, noShootout: true }),
               euroMatch(s, c, legTag(si, 1), t.a, t.b, wk[1], `${c.ko[si].name} · 2nd leg`, { euroStage: si, euroLeg: 1 }),
             ];
-        s = { ...s, matches: [...s.matches, ...legs] };
+        s = scheduleFixtures({ ...s, matches: [...s.matches, ...legs] });
+        const dl = legs.map((l) => s.matches.find((m) => m.id === l.id) || l);
+        const when = (i) => matchWhen(dl[i], season);
         s = prize(s, c, P.rounds[si], `reached the ${c.ko[si].name}`);
         const opp = t.a === me ? t.b : t.a;
         s = addMail(
@@ -220,13 +228,13 @@ function feed(s0) {
             `mail_euro_${season}_draw${si}`,
             `${c.full}: ${c.ko[si].name} draw`,
             final
-              ? `We're in the ${c.full} final! ${nameOf(s, opp)} await in week ${wk[0]}. Reaching it earned ${money(P.rounds[si])}; winning adds ${money(P.winner)}.`
-              : `${c.ko[si].name}: ${nameOf(s, opp)}. 1st leg ${t.b === me ? "at home" : "away"} in week ${wk[0]}, 2nd leg ${t.a === me ? "at home" : "away"} in week ${wk[1]}. Prize for reaching this round: ${money(P.rounds[si])}.`,
+              ? `We're in the ${c.full} final! ${nameOf(s, opp)} await on ${when(0)}. Reaching it earned ${money(P.rounds[si])}; winning adds ${money(P.winner)}.`
+              : `${c.ko[si].name}: ${nameOf(s, opp)}. 1st leg ${t.b === me ? "at home" : "away"} on ${when(0)}, 2nd leg ${t.a === me ? "at home" : "away"} on ${when(1)}. Prize for reaching this round: ${money(P.rounds[si])}.`,
             {
               kind: "fixtureList",
               comp: c.full,
               title: c.ko[si].name.toUpperCase(),
-              rows: legs.map((m) => ({ label: final ? "Final" : m.euroLeg === 0 ? "1st leg" : "2nd leg", week: m.week, home: String(m.homeTeam) === me, opp: euroSnap(s, opp) })),
+              rows: dl.map((m) => ({ label: final ? "Final" : m.euroLeg === 0 ? "1st leg" : "2nd leg", week: m.week, when: matchWhen(m, season), matchId: m.id, home: String(m.homeTeam) === me, opp: euroSnap(s, opp) })),
             },
           ),
         );
@@ -349,7 +357,11 @@ export function progressEurope(state, { buildTeam } = {}) {
       const comp = Object.values(world.europe.comps).find((c) => c.order.includes(String(s.playerTeam)));
       if (comp) s = setup(s, comp);
     } else if (!s.euro.skipped && !s.euro.done) {
-      s = feed(s);
+      // Only a competition the manager's club is actually in (a job change or
+      // an old save can leave `euro` pointing at another one)
+      const c = world.europe.comps[s.euro.key];
+      if (!c || !(c.order || []).some((id) => String(id) === String(s.playerTeam))) s = { ...s, euro: { ...s.euro, skipped: true, done: true } };
+      else s = feed(s);
     }
   }
   // Guest squads: European opponents and domestic cup opponents from other divisions

@@ -323,6 +323,8 @@ export default function HeadToHeadScreen({ navigation, route }) {
                         key={`${m.s}_${m.id}`}
                         style={[styles.meet, i > 0 && styles.rowLine]}
                         activeOpacity={live ? 0.7 : 1}
+                        // (past seasons' fixtures are gone: only this season's open the match report)
+                        disabled={!live}
                         onPress={() => {
                           if (!live) return;
                           setOpen(null);
@@ -338,9 +340,11 @@ export default function HeadToHeadScreen({ navigation, route }) {
                             {m.n || KIND_LABEL[m.k] || "Match"} · {m.h ? "Home" : "Away"}
                           </Text>
                           <Text style={styles.dim} numberOfLines={1}>
-                            {m.g?.length ? m.g.map(([n, k]) => `${n}${k > 1 ? ` ×${k}` : ""}`).join(", ") : m.bf ? "From the old save" : " "}
-                            {m.ps ? ` · pens ${m.ps[0]}-${m.ps[1]}` : ""}
-                            {clubs.length > 1 ? ` · ${archivedName(state, m.t)}` : ""}
+                            {[
+                              m.g?.length ? m.g.map(([n, k]) => `${n}${k > 1 ? ` ×${k}` : ""}`).join(", ") : m.bf ? "From the old save" : "",
+                              m.ps ? `pens ${m.ps[0]}-${m.ps[1]}` : "",
+                              clubs.length > 1 ? archivedName(state, m.t) : "",
+                            ].filter(Boolean).join(" · ") || " "}
                           </Text>
                         </View>
                         <ResultPill r={m} />

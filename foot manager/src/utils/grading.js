@@ -10,6 +10,8 @@
 import { STAND_KEYS, standPlaces, standSeated, getRoof, groundEffects, normalizeStand, recomputeStadium, BUILDINGS, floodlightLux, CORNER_LABELS, CORNER_STANDS, STAND_DEFS } from "./groundBuilder";
 import { leagueLevel, leagueAbove, currentLeagueMeta, moneyScale } from "./clubScale";
 import { weeksLeft } from "./construction";
+import { sortStandings } from "./standings";
+import { AUTO_UP, PLAYOFF_SIZE } from "./world";
 
 /** Requirements by division level (1 = top flight). */
 export const GRADING = {
@@ -167,6 +169,77 @@ export function promotionMeter(state) {
   const posPart = pos ? 2.5 * Math.max(0, 1 - (pos - 1) / Math.max(1, n - 1)) : 1.25;
   const groundTxt = g.result ? (g.result.passedUp ? "Ground passed" : "Ground failed") : g.up.ok ? "Ground ready" : `Ground ${g.up.short} short`;
   return { segments: 5, filled: Math.round(groundPart + posPart), label: `${groundTxt}${pos ? `, team ${ord(pos)}` : ", season to come"}`, grading: g, top: false };
+}
+
+/**
+ * The promotion race against the ground: the club sits in the promotion or
+ * play-off places (or within `near` places of them) and its ground would fail
+ * — or has failed — the inspection for the level above. null when there's
+ * nothing to warn about (top flight, ground ready or passed, mid-table, no games yet).
+ * { pos, zone: "auto"|"playoff"|"near", upName, missing: [{ key, label, text, fix }],
+ *   inspected, failed, inspectionWeek, weeksToInspection }
+ */
+export function promotionGroundRisk(state, { near = 0 } = {}) {
+  if (!state?.playerTeam || !leagueAbove(state)) return null;
+  const table = sortStandings(state.league || []);
+  const idx = table.findIndex((e) => e.teamId === state.playerTeam);
+  if (idx < 0 || !(table[idx].played > 0)) return null;
+  const pos = idx + 1;
+  const last = AUTO_UP + (table.length >= AUTO_UP + PLAYOFF_SIZE + 2 ? PLAYOFF_SIZE : 0);
+  if (pos > last + near) return null;
+  const g = gradingStatus(state);
+  if (!g.up) return null;
+  if (g.result ? g.result.passedUp !== false : g.up.ok) return null;
+  const missing = g.result
+    ? (g.result.failed || []).map((label) => ({ key: label, label, text: "failed", fix: null }))
+    : g.up.checks
+        .filter((c) => !c.ok)
+        .map((c) => ({ key: c.key, label: c.label, text: c.kind === "number" ? `${Number(c.have).toLocaleString()} of ${Number(c.need).toLocaleString()}` : `${c.have}, needs ${c.need}`, fix: c.fix }));
+  return {
+    pos,
+    zone: pos <= AUTO_UP ? "auto" : pos <= last ? "playoff" : "near",
+    upName: g.up.name,
+    missing,
+    inspected: !!g.result,
+    failed: !!g.result,
+    inspectionWeek: g.inspectionWeek,
+    weeksToInspection: Math.max(0, g.inspectionWeek - (state.currentWeek || 1)),
+  };
+}
+
+/** How many weeks before the inspection the board sends its last warning. */
+export const GROUND_FINAL_WARNING_WEEKS = 4;
+
+/**
+ * Board mail about the ground while the club chases promotion (before the
+ * inspection): once when the club first gets into the promotion / play-off
+ * places with a ground that would fail, and a final warning a few weeks before
+ * the inspector comes (if it's still in or near the race). Each at most once a
+ * season: `key` is the flag to remember it by. null when there's nothing to say.
+ */
+export function groundWarningMail(state, seen = {}) {
+  const season = state?.currentSeason || 1;
+  const risk = promotionGroundRisk(state, { near: 3 });
+  if (!risk || risk.inspected) return null;
+  const list = risk.missing.map((m) => `• ${m.label}: ${m.text}${m.fix ? ` (${m.fix})` : ""}`).join("\n");
+  const how = "Building work counts if it's due to finish by the end of the season — check each quote's finish week in the Stadium screen.";
+  const weeks = risk.weeksToInspection;
+  const inWeeks = `${weeks} week${weeks === 1 ? "" : "s"}`;
+  if (weeks > 0 && weeks <= GROUND_FINAL_WARNING_WEEKS && !seen[`ground_final_${season}`]) {
+    return {
+      key: `ground_final_${season}`,
+      subject: `Final warning: the ground isn't ready for ${risk.upName}`,
+      body: `The league's inspector comes in week ${risk.inspectionWeek}, ${inWeeks} from now. As things stand the ground fails the grading for ${risk.upName}, and if it fails, the club can't go up — wherever the team finishes. The next club in line would take the place.\n\nStill missing:\n${list}\n\n${how}`,
+    };
+  }
+  if (risk.zone !== "near" && weeks > GROUND_FINAL_WARNING_WEEKS && !seen[`ground_zone_${season}`]) {
+    return {
+      key: `ground_zone_${season}`,
+      subject: `Promotion race: the ground needs work for ${risk.upName}`,
+      body: `The team is ${risk.zone === "auto" ? "in the automatic promotion places" : "in the play-off places"}, but the ground would fail the inspection for ${risk.upName}. Fail it and the club can't go up this season, wherever it finishes.\n\nThe inspector comes in week ${risk.inspectionWeek} (${inWeeks} from now). Still missing:\n${list}\n\n${how}`,
+    };
+  }
+  return null;
 }
 
 /** Fine for failing to stay graded (scaled to the league). */

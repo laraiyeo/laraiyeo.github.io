@@ -179,7 +179,7 @@ const StandingsScreen = ({ navigation, route }) => {
             <Text style={styles.cardTitle}>{board.label}</Text>
             <Text style={styles.cardMeta}>
               Season {state.currentSeason}
-              {board.key === "rating" ? ` · min ${minApps} apps` : ""}
+              {board.key === "rating" ? ` · min ${minApps} ${minApps === 1 ? "app" : "apps"}` : ""}
             </Text>
           </View>
           <View style={styles.listHead}>

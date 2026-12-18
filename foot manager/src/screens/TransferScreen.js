@@ -63,6 +63,7 @@ import {
 import RangeSlider from "../components/RangeSlider";
 import { faceAttributes } from "../utils/careerStats";
 import { formatMoney } from "../utils/clubSystems";
+import { flagEmoji } from "../utils/flags";
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get("window");
 
@@ -279,7 +280,7 @@ const COUNTRY_FLAGS = {
   Honduras: "\u{1F1ED}\u{1F1F3}",
   "El Salvador": "\u{1F1F8}\u{1F1FB}",
 };
-const getCountryFlag = (n) => COUNTRY_FLAGS[n] || "\u{1F3F3}";
+const getCountryFlag = (n) => COUNTRY_FLAGS[n] || flagEmoji(n) || "\u{1F3F3}";
 // Normalize text for search — strip accents so "Leao" matches "Leão"
 const normalizeForSearch = (text) =>
   (text || "")
@@ -481,6 +482,8 @@ const TransferScreen = ({ navigation, route }) => {
       // it as free agents (retirement.js)
       const retired = retiredIdSet(state);
       const listed = retired.size ? players.filter((p) => !retired.has(String(p.id))) : players;
+      // A fresh list from the database: sync it with the live squads again
+      teamSignatureRef.current = "";
       setTransferMarket([...marketFreeAgents(state), ...listed]);
       setIsLoading(false);
     });
@@ -498,7 +501,8 @@ const TransferScreen = ({ navigation, route }) => {
       .map((t) => `${t.id}:${t.players?.length || 0}`)
       .join("|");
     const historyLen = (state.transferHistory || []).length;
-    const fullSignature = `${signature}#${historyLen}`;
+    // Seasons and birthdays change ratings without changing squad sizes
+    const fullSignature = `${signature}#${historyLen}#${state.currentSeason}#${state.agedAt?.season || 0}.${state.agedAt?.week || 0}`;
     if (fullSignature === teamSignatureRef.current) return;
     teamSignatureRef.current = fullSignature;
 
@@ -510,6 +514,7 @@ const TransferScreen = ({ navigation, route }) => {
           teamName: team.name || team.displayName,
           teamColor: team.teamColor || "",
           teamLogoUrl: team.teamLogoUrl || "",
+          live: p,
         });
       }
     }
@@ -531,6 +536,31 @@ const TransferScreen = ({ navigation, route }) => {
           if (teamData && teamData.teamId === userTeamId) {
             changed = true;
             return null;
+          }
+          // The database row is the player as he was at the start of the
+          // career: a league player has aged, developed and been revalued
+          // since, so the market shows (and prices) the live player
+          const lv = teamData?.live;
+          if (lv && (lv.overall !== mp.overall || lv.age !== mp.age || lv.potential !== mp.potential || lv.value !== mp.value || lv.position !== mp.position)) {
+            changed = true;
+            mp = {
+              ...mp,
+              overall: lv.overall,
+              potential: lv.potential ?? mp.potential,
+              age: lv.age,
+              value: lv.value ?? mp.value,
+              wage: lv.wage ?? mp.wage,
+              contract: lv.contract ?? mp.contract,
+              position: lv.position || mp.position,
+              pace: lv.pace ?? mp.pace,
+              shooting: lv.shooting ?? mp.shooting,
+              passing: lv.passing ?? mp.passing,
+              defending: lv.defending ?? mp.defending,
+              dribbling: lv.dribbling ?? mp.dribbling,
+              physical: lv.physical ?? mp.physical,
+              positionRatings: lv.positionRatings || mp.positionRatings,
+              injured: lv.injured ?? 0,
+            };
           }
           // Update team info from live state for ALL players (not just transferred)
           if (
@@ -1593,7 +1623,7 @@ const TransferScreen = ({ navigation, route }) => {
         <Text style={styles.headerTitle}>Transfer Market</Text>
         <Text style={styles.headerSubtitle}>
           {transferMode === "buy"
-            ? `${filteredPlayers.length} players available`
+            ? `${filteredPlayers.length.toLocaleString("en-US")} player${filteredPlayers.length === 1 ? "" : "s"} available`
             : transferMode === "loan"
               ? "Loan players from other teams"
               : "Every deal on record, with the contract terms"}
@@ -1777,7 +1807,7 @@ const TransferScreen = ({ navigation, route }) => {
             ${(currentTeam.budget / 1000000).toFixed(1)}M
           </Text>
           <Text style={[styles.budgetLabel, { marginLeft: "auto" }]}>
-            {isRecent ? `${recentRows.length} transfer${recentRows.length === 1 ? "" : "s"}` : `${filteredPlayers.length} players`}
+            {isRecent ? `${recentRows.length} transfer${recentRows.length === 1 ? "" : "s"}` : `${filteredPlayers.length.toLocaleString("en-US")} player${filteredPlayers.length === 1 ? "" : "s"}`}
           </Text>
         </View>
       </View>

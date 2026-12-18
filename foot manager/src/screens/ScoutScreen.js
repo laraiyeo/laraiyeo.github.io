@@ -19,7 +19,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { PlayerFace } from "../components/UI";
-import { StaffStars, starText } from "../components/StaffDetail";
+import { StaffStars, starText, starsLabel } from "../components/StaffDetail";
 import { formatMoney } from "../utils/clubSystems";
 import { SortControl, useSort } from "../components/SortControl";
 import { sortBy as sortRows } from "../utils/sorting";
@@ -276,7 +276,7 @@ export default function ScoutScreen({ navigation }) {
             {scout ? (
               <View style={{ alignItems: "flex-end" }}>
                 <StaffStars lo={level.stars} size={13} />
-                <Text style={styles.tiny}>{starText(level.stars)} stars</Text>
+                <Text style={styles.tiny}>{starsLabel(level.stars)}</Text>
               </View>
             ) : null}
           </View>

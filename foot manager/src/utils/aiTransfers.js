@@ -1,5 +1,24 @@
 // AI Transfer Logic
-// AI teams make infrequent transfers based on team quality and needs
+// AI teams make infrequent transfers based on team quality and needs, and
+// only while a transfer window is open (by the calendar, see aiTransferWindow).
+import { seasonStart } from "./schedule";
+
+/**
+ * The window AI clubs trade in during `week` of `season`, by the date of the
+ * week's Saturday (schedule.js): "summer" from the start of the season to
+ * deadline day (1 September), "january" from 1 January to 3 February; null
+ * otherwise. (The manager himself may deal all season — the game has no
+ * window for him; only the AI clubs keep to these dates.)
+ */
+export function aiTransferWindow(week, season = 1) {
+  const start = seasonStart(season);
+  const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + (Math.max(1, week || 1) - 1) * 7, 12);
+  const m = d.getMonth();
+  const day = d.getDate();
+  if (m === 7 || (m === 8 && day <= 1)) return "summer";
+  if (m === 0 || (m === 1 && day <= 3)) return "january";
+  return null;
+}
 
 /**
  * Process AI transfers for a given week.
@@ -12,6 +31,9 @@ export const processAITransfers = (
   currentSeason,
   playerTeamId,
 ) => {
+  // Outside the windows the AI clubs don't trade
+  if (!aiTransferWindow(currentWeek, currentSeason)) return { transfers: [], updatedTeams: teams };
+
   // Build a mutable map of teamId -> team so we can apply multiple transfers
   // without re-scanning the full array each time
   const teamMap = {};
@@ -19,7 +41,8 @@ export const processAITransfers = (
     teamMap[t.id] = { ...t, players: [...(t.players || [])] };
   }
 
-  const aiTeamIds = Object.keys(teamMap).filter((id) => id !== playerTeamId);
+  // European / cup guest squads are stand-ins for world clubs: they neither buy nor sell
+  const aiTeamIds = Object.keys(teamMap).filter((id) => id !== playerTeamId && !teamMap[id].guest);
   const aiTeams = aiTeamIds.map((id) => teamMap[id]);
   const transfers = [];
   const transferredPlayerIds = new Set();
@@ -31,17 +54,18 @@ export const processAITransfers = (
       team.players.reduce((s, p) => s + (p.overall || 50), 0) /
       team.players.length;
 
+    // A window lasts a few weeks: the richer the squad, the busier the club
     let transferInterval;
     if (avgOVR >= 80) {
-      transferInterval = 4 + Math.floor(Math.random() * 3);
+      transferInterval = 1 + Math.floor(Math.random() * 2);
     } else if (avgOVR >= 70) {
-      transferInterval = 6 + Math.floor(Math.random() * 3);
+      transferInterval = 2 + Math.floor(Math.random() * 2);
     } else {
-      transferInterval = 8 + Math.floor(Math.random() * 3);
+      transferInterval = 3 + Math.floor(Math.random() * 2);
     }
 
     const teamHash =
-      parseInt(team.id.replace(/\D/g, "").slice(0, 4) || "0", 10) || 0;
+      parseInt(String(team.id).replace(/\D/g, "").slice(0, 4) || "0", 10) || 0;
     const triggerWeek = teamHash % transferInterval;
     if (currentWeek % transferInterval !== triggerWeek) continue;
 
@@ -70,6 +94,12 @@ export const processAITransfers = (
         weakestPos = pos;
       }
     }
+    // A line short of bodies (e.g. a single keeper) comes before quality
+    const shortPos = ["GK", "DEF", "MID", "FWD"].find((pos) => positionCount(team.players, pos) < MIN_PER_POSITION[pos]);
+    if (shortPos) {
+      weakestPos = shortPos;
+      weakestAvg = positionOVRs[shortPos].length ? positionOVRs[shortPos].reduce((a, b) => a + b, 0) / positionOVRs[shortPos].length : avgOVR - 6;
+    }
 
     if (!weakestPos) continue;
 
@@ -86,6 +116,10 @@ export const processAITransfers = (
 
     for (const otherTeam of aiTeams) {
       if (otherTeam.id === team.id) continue;
+      // A club never sells below a playable squad: 18 players and its
+      // minimum per line (it used to sell its last goalkeeper)
+      if ((otherTeam.players || []).length <= MIN_AI_SQUAD) continue;
+      if (positionCount(otherTeam.players, weakestPos) <= MIN_PER_POSITION[weakestPos]) continue;
       for (const player of otherTeam.players || []) {
         if (player.position !== weakestPos) continue;
         if (transferredPlayerIds.has(player.id)) continue;
@@ -184,18 +218,57 @@ export const processAITransfers = (
 
 /** Smallest squad an AI club is left with after selling to the manager. */
 export const MIN_AI_SQUAD = 18;
+/** Fewest players per line a club keeps (two keepers: one can be injured). */
+export const MIN_PER_POSITION = { GK: 2, DEF: 5, MID: 5, FWD: 3 };
+const positionCount = (players, pos) => (players || []).filter((p) => (p.position || "MID") === pos && !p.loanedOut).length;
+
+/**
+ * A club rebuilt from the database (promoted / relegated into the manager's
+ * league) may have lost players to other clubs since: its database keepers can
+ * be at a rival now. Sign generated players, a little under the squad's level,
+ * until every line has its minimum and the squad has MIN_AI_SQUAD players.
+ * `makePlayer(position, [lo, hi])` builds them.
+ */
+export const fillSquadGaps = (team, { makePlayer, season = 1, week = 1 } = {}) => {
+  if (!team || typeof makePlayer !== "function") return team;
+  const players = [...(team.players || [])];
+  const top = [...players].sort((a, b) => (b.overall || 0) - (a.overall || 0)).slice(0, 14);
+  const level = top.length ? Math.round(top.reduce((a, p) => a + (p.overall || 60), 0) / top.length) : 62;
+  const added = [];
+  const sign = (pos) => {
+    const p = makePlayer(pos, [Math.max(40, level - 8), Math.max(41, level - 2)]);
+    const n = added.length;
+    added.push({
+      ...p,
+      id: `fill_${team.id}_${season}_${week}_${n}`,
+      teamId: team.id,
+      teamName: team.name || team.displayName,
+      teamColor: team.teamColor || "",
+      teamHistory: [{ teamId: team.id, teamName: team.name || team.displayName, teamColor: team.teamColor || "", teamLogoUrl: team.teamLogoUrl || "", startSeason: season, startWeek: week }],
+    });
+  };
+  for (const pos of ["GK", "DEF", "MID", "FWD"]) {
+    while (positionCount([...players, ...added], pos) < MIN_PER_POSITION[pos]) sign(pos);
+  }
+  const fill = ["DEF", "MID", "FWD", "MID"];
+  while (players.length + added.length < MIN_AI_SQUAD) sign(fill[(players.length + added.length) % fill.length]);
+  return added.length ? { ...team, players: [...players, ...added] } : team;
+};
 
 /**
  * The selling club after the manager signs one of its players: the player
  * leaves the squad, the club is paid the fee, and if that leaves it short it
  * promotes a generated replacement in the same position (a little weaker).
+ * `replace: true` always promotes one (custom-squad picks, customSquad.js).
  * `makePlayer(position, [lo, hi])` builds the replacement.
  */
-export const sellerAfterSale = (team, player, fee, { makePlayer, season, week } = {}) => {
+export const sellerAfterSale = (team, player, fee, { makePlayer, season, week, replace = false } = {}) => {
   const players = (team.players || []).filter((p) => String(p.id) !== String(player.id));
   if (players.length === (team.players || []).length) return team;
   let next = { ...team, players, budget: (team.budget || 0) + (fee || 0) };
-  if (players.length < MIN_AI_SQUAD && typeof makePlayer === "function") {
+  const pos = player.position || "MID";
+  const short = replace || players.length < MIN_AI_SQUAD || positionCount(players, pos) < (MIN_PER_POSITION[pos] ?? 0);
+  if (short && typeof makePlayer === "function") {
     const ovr = player.overall || 60;
     const fresh = makePlayer(player.position || "MID", [Math.max(40, ovr - 9), Math.max(41, ovr - 3)]);
     const history = {

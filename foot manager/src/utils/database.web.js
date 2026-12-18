@@ -142,6 +142,18 @@ export async function getPlayerById(playerId) {
   return queryFirst(`SELECT * FROM players WHERE player_id = ?`, [playerId]);
 }
 
+/** Name, nationality and face of the given players (Settings → real names). */
+export async function getPlayerNamesByIds(playerIds) {
+  await ensure();
+  const ids = [...new Set((playerIds || []).map((x) => parseInt(x, 10)).filter((x) => Number.isFinite(x)))];
+  const out = [];
+  for (let i = 0; i < ids.length; i += 500) {
+    const chunk = ids.slice(i, i + 500);
+    out.push(...queryAll(`SELECT player_id, short_name, long_name, nationality, player_face_url, team_id FROM players WHERE player_id IN (${chunk.join(",")})`));
+  }
+  return out;
+}
+
 export async function getDatabaseStats() {
   await ensure();
   return {

@@ -22,20 +22,15 @@ import Svg, { Defs, LinearGradient, Stop, Rect } from "react-native-svg";
 import { useGame } from "../context/GameContext";
 import { gameActions, generateSeasonSummary } from "../utils/gameState";
 import { startNextSeason } from "../utils/worldFlow";
-import {
-  simulateWeekMatches,
-  updateLeagueTable,
-  processAIMatchStats,
-  generateTOTW,
-} from "../utils/matchSimulation";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
-import { getSeasonLength, getContinueAction, pendingReplies, fixtureDay } from "../utils/weekFlow";
+import { getSeasonLength, getContinueAction, pendingReplies } from "../utils/weekFlow";
+import { fixtureSections, byMatchOrder } from "../utils/schedule";
+import { standingPosition } from "../utils/standings";
 import FixtureCalendar from "../components/FixtureCalendar";
 
 import { teamById } from "../utils/teamLookup";
-import { fixtureFitnessBatch } from "../utils/matchFitness";
-import { getMatchKickoff, SIM_EARLY_KICKOFFS } from "../engine/earlyKickoffs";
+import { getMatchKickoff, earlyFixtures, SIM_EARLY_KICKOFFS, SIM_REST_OF_WEEK } from "../engine/earlyKickoffs";
 // Auto-sim tracing; flip to console.log when debugging (logging on every render slows native builds).
 const debugLog = () => {};
 
@@ -87,15 +82,16 @@ function resolveMatchColors({
   homeFallback,
   awayFallback,
 }) {
-  const homeColor = homePrimary ?? homeSecondary ?? homeFallback;
-  const awayColor = awayPrimary ?? awaySecondary ?? awayFallback;
+  // Empty strings (a custom club without a colour) count as missing
+  const homeColor = homePrimary || homeSecondary || homeFallback;
+  const awayColor = awayPrimary || awaySecondary || awayFallback;
   if (!areColorsSimilar(homePrimary, awayPrimary))
     return { homeColor, awayColor };
   if (!areColorsSimilar(homePrimary, awaySecondary))
-    return { homeColor, awayColor: awaySecondary ?? awayColor };
+    return { homeColor, awayColor: awaySecondary || awayColor };
   return {
-    homeColor: homeSecondary ?? homeColor,
-    awayColor: awaySecondary ?? awayColor,
+    homeColor: homeSecondary || homeColor,
+    awayColor: awaySecondary || awayColor,
   };
 }
 
@@ -351,6 +347,7 @@ function MatchGridCard({
   navigation,
   gIdx,
   isCurrentWeek,
+  isNext,
 }) {
   const [cardH, setCardH] = useState(0);
   const homeTeam = teams.find((t) => t.id === match.homeTeam) || teamById(lookup, match.homeTeam);
@@ -405,8 +402,8 @@ function MatchGridCard({
     playerResult = diff > 0 ? "W" : diff < 0 ? "L" : "D";
   }
 
-  // Play button only on current week for player's unplayed match
-  const showPlayButton = isCurrentWeek && isPlayerMatch && !isPlayed;
+  // Play button only on the manager's next game (whatever kicks off first is played first)
+  const showPlayButton = isCurrentWeek && isPlayerMatch && !isPlayed && isNext;
 
   const handlePress = () => {
     if (showPlayButton) {
@@ -660,9 +657,11 @@ function MatchGridCard({
 }
 
 // ─── Main Match Screen ───
-const MatchScreen = ({ navigation }) => {
+const MatchScreen = ({ navigation, route }) => {
   const { state, dispatch } = useGame();
-  const [selectedWeek, setSelectedWeek] = useState(state.currentWeek);
+  const [selectedWeek, setSelectedWeek] = useState(route?.params?.week || state.currentWeek);
+  // Date sections the manager opened (key → true); collapsed ones show their first two games
+  const [openDates, setOpenDates] = useState({});
   const [refreshing, setRefreshing] = useState(false);
   const [simulating, setSimulating] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
@@ -676,17 +675,11 @@ const MatchScreen = ({ navigation }) => {
     [seasonLength],
   );
 
-  // Matches for selected week — sorted by kickoff time ascending (earliest first)
+  // Matches for selected week — in date and kick-off order (earliest first)
   // If we have cached early-match results (from auto-sim), merge them in
   // so they display as played immediately without a visible flash
   const weekMatches = useMemo(() => {
-    const base = state.matches
-      .filter((m) => m.week === selectedWeek)
-      .sort((a, b) => {
-        const aKO = getMatchKickoff(a);
-        const bKO = getMatchKickoff(b);
-        return aKO.sortOrder - bKO.sortOrder;
-      });
+    const base = state.matches.filter((m) => m.week === selectedWeek).sort(byMatchOrder);
 
     const cache = earlyMatchCacheRef.current;
     if (cache.week === selectedWeek && cache.matches) {
@@ -714,12 +707,12 @@ const MatchScreen = ({ navigation }) => {
     return base;
   }, [state.matches, selectedWeek]);
 
-  // A week can hold a league game and a cup tie: the unplayed one comes first
-  // (in calendar order: Saturday's league game, a friendly, then the midweek tie)
+  // A week can hold a league game, a friendly and a midweek tie: the unplayed
+  // one that kicks off first (date, then time) is the one to play
   const playerMatch =
     weekMatches
       .filter((m) => !m.played && (m.homeTeam === state.playerTeam || m.awayTeam === state.playerTeam))
-      .sort((a, b) => fixtureDay(a) - fixtureDay(b))[0] ||
+      .sort(byMatchOrder)[0] ||
     weekMatches.find((m) => m.homeTeam === state.playerTeam || m.awayTeam === state.playerTeam);
 
   // Reset auto-sim flag when player finishes their match
@@ -729,6 +722,12 @@ const MatchScreen = ({ navigation }) => {
     }
   }, [playerMatch?.played]);
 
+  const sections = useMemo(
+    () => fixtureSections(weekMatches, { playerTeam: state.playerTeam, season: state.currentSeason, expanded: openDates }),
+    [weekMatches, state.playerTeam, state.currentSeason, openDates],
+  );
+  const toggleDate = useCallback((key) => setOpenDates((o) => ({ ...o, [key]: !o[key] })), []);
+
   const allPlayed = weekMatches.every((m) => m.played);
   const isCurrentWeek = selectedWeek === state.currentWeek;
   const isSeasonComplete =
@@ -736,144 +735,13 @@ const MatchScreen = ({ navigation }) => {
     state.matches.filter((m) => m.week === seasonLength).every((m) => m.played);
 
   // Simulate AI matches for current week (non-player matches that haven't been played yet)
+  // The rest of the week's fixtures (the manager's own excepted): one state
+  // transition — results, table, stats, cards, fitness, Team of the Week
+  // (engine/matchdayFinalizer.js simulateRestOfWeek, the same as on advance)
   const simulateAIMatches = async () => {
     setSimulating(true);
     try {
-      const currentRankingBefore =
-        state.league.findIndex((e) => e.teamId === state.playerTeam) + 1;
-
-      const simulatedMatches = simulateWeekMatches(
-        state.matches,
-        state.teams,
-        state.currentWeek,
-        state.playerTeam,
-      );
-      const updatedMatches = state.matches.map((m) => {
-        const sim = simulatedMatches.find((sm) => sm.id === m.id);
-        return sim || m;
-      });
-
-      let updatedLeague = [...state.league];
-      simulatedMatches.forEach((m) => {
-        updatedLeague = updateLeagueTable(updatedLeague, m, state.teams);
-      });
-      updatedLeague.sort(
-        (a, b) =>
-          b.points - a.points ||
-          b.goalsFor - b.goalsAgainst - (a.goalsFor - a.goalsAgainst),
-      );
-
-      const currentRankingAfter =
-        updatedLeague.findIndex((e) => e.teamId === state.playerTeam) + 1;
-      const rankingChange = currentRankingBefore - currentRankingAfter;
-
-      // Track AI match player stats and compute ratings
-      let latestMatches = updatedMatches;
-      if (simulatedMatches.length > 0) {
-        const {
-          statActions,
-          allRatings,
-          updatedMatches: matchesWithRatings,
-        } = processAIMatchStats(
-          simulatedMatches,
-          state.teams,
-          state.currentSeason,
-        );
-        // Batch dispatch all AI stats in a single reducer pass
-        if (statActions.length > 0) {
-          dispatch({
-            type: "BATCH_UPDATE_PLAYER_STATS",
-            payload: statActions,
-          });
-        }
-        if (matchesWithRatings && matchesWithRatings.length > 0) {
-          latestMatches = updatedMatches.map(
-            (m) => matchesWithRatings.find((um) => um.id === m.id) || m,
-          );
-        }
-      }
-
-      // Single consolidated dispatch for matches + league
-      dispatch({
-        type: "UPDATE_MATCHES_AND_LEAGUE",
-        payload: { matches: latestMatches, league: updatedLeague },
-      });
-
-      // Generate TOTW from ALL played matches this week
-      const allWeekRatings = [];
-      latestMatches
-        .filter((m) => m.week === state.currentWeek && m.played)
-        .forEach((m) => {
-          const ratingEvents = (m.events || []).filter(
-            (e) => e.type === "match_rating",
-          );
-          ratingEvents.forEach((e) => {
-            const team = teamById(state, e.teamId);
-            const player = team?.players?.find((p) => p.id === e.playerId);
-            allWeekRatings.push({
-              playerId: e.playerId,
-              teamId: e.teamId,
-              teamName: team?.name || "Unknown",
-              position: player?.position || "MID",
-              rating: e.rating,
-              matchId: m.id,
-              playerName: e.player,
-            });
-          });
-        });
-      const totw = generateTOTW(allWeekRatings, state.currentWeek);
-      if (totw) {
-        dispatch({ type: gameActions.SET_TOTW, payload: totw });
-        // Send TOTW mail if any player's team is the user's team
-        const myTeamTOTW = totw.entries.filter(
-          (e) => e.teamId === state.playerTeam,
-        );
-        if (myTeamTOTW.length > 0) {
-          const names = myTeamTOTW.map((e) => e.playerName).join(", ");
-          dispatch({
-            type: gameActions.ADD_MAIL,
-            payload: {
-              id: `totw_wk${state.currentWeek}_${Date.now()}`,
-              subject: `Team of the Week - Week ${state.currentWeek}`,
-              body: `Congratulations! ${names} ${myTeamTOTW.length > 1 ? "have" : "has"} been selected for the Team of the Week for Week ${state.currentWeek}. Great performance on the pitch!`,
-              type: "totw",
-              read: false,
-              week: state.currentWeek,
-              season: state.currentSeason,
-              timestamp: Date.now(),
-            },
-          });
-        }
-      }
-
-      if (rankingChange !== 0) {
-        dispatch({
-          type: "UPDATE_RANKING_CHANGE",
-          payload: {
-            previousRanking: currentRankingBefore,
-            change: rankingChange,
-          },
-        });
-      }
-
-      dispatch({ type: gameActions.REDUCE_SUSPENSIONS, payload: {} });
-      dispatch({ type: gameActions.REDUCE_INJURIES, payload: {} });
-
-      // ── Fitness for every club that just played (utils/matchFitness.js):
-      // drain by minutes played, no free recovery for the bench — recovery
-      // is time-based and happens when the week advances.
-      // Fitness and badges are merged into the CURRENT reducer state.
-      // Replacing state.teams wholesale from this render's snapshot (as this
-      // used to) wiped the player stats BATCH_UPDATE_PLAYER_STATS had just
-      // recorded for the week.
-      const staminaBatch = fixtureFitnessBatch(
-        { ...state, matches: latestMatches },
-        simulatedMatches,
-      );
-      if (staminaBatch.length > 0) {
-        dispatch({ type: gameActions.BATCH_UPDATE_STAMINA, payload: staminaBatch });
-      }
-      dispatch({ type: gameActions.REFRESH_PLAYER_BADGES, payload: {} });
+      dispatch({ type: SIM_REST_OF_WEEK });
     } catch (e) {
       console.error("AI simulation error:", e);
     } finally {
@@ -937,12 +805,17 @@ const MatchScreen = ({ navigation }) => {
   const prevWeekRef = useRef(state.currentWeek);
   useFocusEffect(
     useCallback(() => {
-      setSelectedWeek(state.currentWeek);
+      // Opened for a given week (Home > Full schedule): show it once, then back to normal
+      const wk = route?.params?.week;
+      if (wk) {
+        setSelectedWeek(wk);
+        navigation.setParams?.({ week: undefined });
+      } else setSelectedWeek(state.currentWeek);
       if (state.currentWeek !== prevWeekRef.current) {
         hasAutoSimmed.current = false;
         prevWeekRef.current = state.currentWeek;
       }
-    }, [state.currentWeek]),
+    }, [state.currentWeek, route?.params?.week]),
   );
 
   // Fixtures that kick off before the manager's are already over. This used
@@ -951,19 +824,13 @@ const MatchScreen = ({ navigation }) => {
   // pause when opening Fixtures. Now it is one state transition
   // (engine/earlyKickoffs.js), run once the tab transition has finished.
   useEffect(() => {
-    if (!isCurrentWeek || hasAutoSimmed.current) return undefined;
-    if (!playerMatch || playerMatch.played) return undefined;
-    const playerKO = getMatchKickoff(playerMatch).sortOrder;
-    const anyEarly = weekMatches.some(
-      (m) =>
-        !m.played &&
-        m.homeTeam !== state.playerTeam &&
-        m.awayTeam !== state.playerTeam &&
-        getMatchKickoff(m).sortOrder < playerKO,
-    );
-    if (!anyEarly) return undefined;
+    // Once per manager fixture: a midweek tie after his weekend game gets its own early kick-offs
+    if (!isCurrentWeek || !playerMatch || playerMatch.played) return undefined;
+    if (hasAutoSimmed.current === playerMatch.id) return undefined;
+    // Same rule as the reducer: games before the manager's (date, then kick-off)
+    if (!earlyFixtures(state).length) return undefined;
     const task = InteractionManager.runAfterInteractions(() => {
-      hasAutoSimmed.current = true;
+      hasAutoSimmed.current = playerMatch.id;
       dispatch({ type: SIM_EARLY_KICKOFFS });
     });
     return () => task?.cancel?.();
@@ -979,7 +846,7 @@ const MatchScreen = ({ navigation }) => {
         <Text style={styles.headerSubtitle}>
           {playerTeam?.name || "No Team"} • Season {state.currentSeason}
           {playerTeam
-            ? ` • ${state.league.findIndex((e) => e.teamId === state.playerTeam) + 1}${getOrdinal(state.league.findIndex((e) => e.teamId === state.playerTeam) + 1)}`
+            ? ` • ${standingPosition(state.league, state.playerTeam)}${getOrdinal(standingPosition(state.league, state.playerTeam))}`
             : ""}
         </Text>
       </View>
@@ -1037,12 +904,13 @@ const MatchScreen = ({ navigation }) => {
                 ? "Simulating..."
                 : playerMatch && !playerMatch.played
                   ? "Play Match"
-                  : "Simulate Week"}
+                  : "Simulate Rest of Week"}
             </Text>
           </TouchableOpacity>
         )}
 
-        {isCurrentWeek && allPlayed && state.currentWeek < seasonLength && (() => {
+        {/* The manager's games this week are done: advancing plays the rest (simulateRestOfWeek) */}
+        {isCurrentWeek && (allPlayed || !(playerMatch && !playerMatch.played)) && state.currentWeek < seasonLength && (() => {
           const repliesDue = pendingReplies(state).length;
           return (
             <TouchableOpacity
@@ -1084,22 +952,58 @@ const MatchScreen = ({ navigation }) => {
           </TouchableOpacity>
         )}
 
-        {/* Grid of matches */}
+        {/* The week's games by date: collapsed sections show their first two (kick-off order) */}
         {weekMatches.length > 0 ? (
-          <View style={styles.gridContainer}>
-            {weekMatches.map((match, idx) => (
-              <MatchGridCard
-                key={match.id}
-                match={match}
-                teams={state.teams}
-                lookup={state}
-                playerTeamId={state.playerTeam}
-                navigation={navigation}
-                gIdx={idx}
-                isCurrentWeek={isCurrentWeek}
-              />
-            ))}
-          </View>
+          (() => {
+            let gIdx = 0;
+            return sections.map((sec) => {
+              const more = sec.matches.length > 2;
+              return (
+                <View key={sec.key} style={styles.dateSection} testID={`fixture-date-${sec.key}`}>
+                  <TouchableOpacity
+                    style={styles.dateHead}
+                    activeOpacity={more ? 0.7 : 1}
+                    disabled={!more}
+                    onPress={() => toggleDate(sec.key)}
+                    testID={`fixture-date-toggle-${sec.key}`}
+                    accessibilityLabel={`${sec.label}${sec.mine ? ", your team plays" : ""}, ${sec.matches.length} match${sec.matches.length === 1 ? "" : "es"}`}
+                  >
+                    <View style={styles.dateStar}>
+                      {sec.mine ? <Ionicons name="star" size={14} color={theme.colors.gold || "#F5B942"} testID="fixture-date-star" /> : null}
+                    </View>
+                    <Text style={[styles.dateTitle, sec.mine && { color: theme.colors.textPrimary }]} numberOfLines={1}>
+                      {sec.label}
+                    </Text>
+                    <Text style={styles.dateCount}>
+                      {sec.matches.length} match{sec.matches.length === 1 ? "" : "es"}
+                    </Text>
+                    {more ? <Ionicons name={sec.open ? "chevron-up" : "chevron-down"} size={16} color={theme.colors.textTertiary} /> : null}
+                  </TouchableOpacity>
+                  <View style={styles.gridContainer}>
+                    {sec.visible.map((match) => (
+                      <MatchGridCard
+                        key={match.id}
+                        match={match}
+                        teams={state.teams}
+                        lookup={state}
+                        playerTeamId={state.playerTeam}
+                        navigation={navigation}
+                        gIdx={gIdx++}
+                        isCurrentWeek={isCurrentWeek}
+                        isNext={!!playerMatch && !playerMatch.played && playerMatch.id === match.id}
+                      />
+                    ))}
+                  </View>
+                  {sec.hidden > 0 || (more && sec.open) ? (
+                    <TouchableOpacity style={styles.dateMore} onPress={() => toggleDate(sec.key)} testID={`fixture-date-more-${sec.key}`}>
+                      <Text style={styles.dateMoreText}>{sec.open ? "Show less" : `Show all ${sec.matches.length} matches`}</Text>
+                      <Ionicons name={sec.open ? "chevron-up" : "chevron-down"} size={13} color={theme.colors.accent} />
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              );
+            });
+          })()
         ) : (
           <View style={styles.emptyState}>
             <Ionicons
@@ -1148,6 +1052,22 @@ const styles = StyleSheet.create({
   },
   actionButtonText: { color: "#fff", fontSize: 15, fontWeight: "700" },
   gridContainer: { flexDirection: "row", flexWrap: "wrap", gap: GRID_GAP },
+  dateSection: { marginBottom: 14 },
+  dateHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+    marginBottom: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: theme.colors.cardBorder,
+  },
+  dateStar: { width: 16, alignItems: "center" },
+  dateTitle: { flex: 1, fontSize: 14, fontWeight: "800", color: theme.colors.textSecondary },
+  dateCount: { fontSize: 11, fontWeight: "600", color: theme.colors.textTertiary },
+  dateMore: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingVertical: 8, marginTop: 4 },
+  dateMoreText: { fontSize: 12, fontWeight: "700", color: theme.colors.accent },
   emptyState: { alignItems: "center", paddingVertical: 60, gap: 12 },
   emptyText: {
     fontSize: 15,

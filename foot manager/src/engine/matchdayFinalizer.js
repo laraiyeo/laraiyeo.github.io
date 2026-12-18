@@ -6,10 +6,14 @@
  *
  * In one pass it:
  *   1. records the live match (score, events, stats, lineups, commentary)
- *   2. simulates every other unplayed fixture of the same week
+ *   2. simulates the other unplayed fixtures of the week that kick off before
+ *      (or at the same time as) the manager's — a Friday-night game leaves the
+ *      Saturday–Monday games unplayed; they are played when the week advances
+ *      (simulateRestOfWeek) or before the manager's next match that week
  *   3. credits player stats + match ratings for all those matches
  *   4. updates the league table, fitness, suspensions and injuries
- *   5. adjusts board confidence, builds Team of the Week, sends inbox mail
+ *   5. adjusts board confidence and sends inbox mail; the Team of the Week is
+ *      built once the whole round has been played (here or simulateRestOfWeek)
  */
 
 import { resolveShootout } from "../utils/cup";
@@ -20,10 +24,12 @@ import {
   updateLeagueTable,
   generateTOTW,
 } from "../utils/matchSimulation";
-import { updatePlayerBadges } from "../utils/badgeSystem";
+import { updatePlayerBadges, badgeDigestMail } from "../utils/badgeSystem";
 import { buildMatchReport, totwData, playerSnap } from "../utils/mailReport";
 import { goalMinuteText } from "./matchEvents";
 import { applyFixtureFitness } from "../utils/matchFitness";
+import { teamById } from "../utils/teamLookup";
+import { matchOrder } from "../utils/schedule";
 
 const INJURY_TYPES = [
   "Hamstring strain",
@@ -38,6 +44,8 @@ const INJURY_TYPES = [
 
 // One shared order with every table on screen (points, GD, GF, name, id).
 const sortTable = (league) => sortStandings(league);
+// "an ankle sprain", "a hamstring strain"
+const aOrAn = (w) => `${/^[aeiou]/i.test(w) ? "an" : "a"} ${w}`;
 
 const ordinal = (n) => {
   const s = ["th", "st", "nd", "rd"];
@@ -74,14 +82,19 @@ export function finalizeMatchday(state, result, helpers) {
 
   let matches = state.matches.map((m) => (m.id === match.id ? finalMatch : m));
 
-  // Every other fixture in this round
-  const aiMatches = simulateWeekMatches(matches, state.teams, match.week, state.playerTeam);
-  aiMatches.forEach((am) => {
-    matches = matches.map((m) => (m.id === am.id ? am : m));
-  });
+  // The other fixtures of this week that have kicked off by now (date, then
+  // kick-off; the same slot counts). Later ones stay unplayed until the
+  // manager advances (simulateRestOfWeek) or plays his next match this week.
+  const ko = matchOrder(match);
+  const due = matches.filter((m) => m.week === match.week && !m.played && m.id !== match.id && matchOrder(m) <= ko);
+  const aiMatches = simulateWeekMatches(due, state.teams, match.week, state.playerTeam);
+  const simById = new Map(aiMatches.map((am) => [am.id, am]));
+  if (simById.size) matches = matches.map((m) => simById.get(m.id) || m);
 
   const newlyPlayed = [finalMatch, ...aiMatches];
-  const { statActions, allRatings, updatedMatches } = processAIMatchStats(
+  // Early kick-offs played beforehand (earlyKickoffs.js) still owe their cards and badges
+  const backlog = matches.filter((m) => m.week === match.week && m.played && m.pendingDiscipline && m.id !== match.id);
+  const { statActions, updatedMatches } = processAIMatchStats(
     newlyPlayed,
     state.teams,
     state.currentSeason,
@@ -109,8 +122,8 @@ export function finalizeMatchday(state, result, helpers) {
   }
 
   s = applyMatchFitness(s, newlyPlayed, helpers);
-  const disc = applyDiscipline(s, newlyPlayed, state.playerTeam, helpers);
-  s = disc.state;
+  const disc = applyDiscipline(s, [...newlyPlayed, ...backlog], state.playerTeam, helpers);
+  s = clearBacklog(disc.state, backlog);
   const mails = disc.mails;
 
   // ── Injuries (heal a week, then apply new ones) ──
@@ -150,7 +163,7 @@ export function finalizeMatchday(state, result, helpers) {
         if (p)
           mails.push({
             subject: `Injury: ${p.name}`,
-            body: `${p.name} suffered a ${i.type.toLowerCase()} (${i.severity}). The medical team expects him to miss ${i.gamesOut} match${i.gamesOut > 1 ? "es" : ""}.`,
+            body: `${p.name} suffered ${aOrAn(i.type.toLowerCase())} (${i.severity}). The medical team expects him to miss ${i.gamesOut} match${i.gamesOut > 1 ? "es" : ""}.`,
             type: "injury",
             playerId: p.id,
             data: { kind: "injury", playerId: p.id, player: playerSnap(p), injuryType: i.type, severity: i.severity, gamesOut: i.gamesOut, minute: i.minute ?? null },
@@ -172,61 +185,24 @@ export function finalizeMatchday(state, result, helpers) {
     });
   }
 
-  // ── Team of the Week ──
-  const weekRatings = [...allRatings];
-  matches
-    .filter((m) => m.week === match.week && m.played && !newlyPlayed.some((n) => n.id === m.id))
-    .forEach((m) =>
-      (m.events || [])
-        .filter((e) => e.type === "match_rating")
-        .forEach((e) => {
-          const team = s.teams.find((t) => t.id === e.teamId);
-          const p = team?.players.find((x) => x.id === e.playerId);
-          weekRatings.push({
-            playerId: e.playerId,
-            teamId: e.teamId,
-            teamName: team?.name,
-            position: p?.position || "MID",
-            rating: e.rating,
-            matchId: m.id,
-            playerName: e.player,
-          });
-        }),
-    );
-  const totw = generateTOTW(weekRatings, match.week);
-  if (totw) {
-    s = gameReducer(s, { type: gameActions.SET_TOTW, payload: totw });
-    const mine = totw.entries.filter((e) => e.teamId === state.playerTeam);
-    if (mine.length)
-      mails.push({
-        subject: `Team of the Week — Week ${match.week}`,
-        body: `${mine.map((e) => e.playerName).join(", ")} ${mine.length > 1 ? "have" : "has"} been named in the Team of the Week.`,
-        type: "totw",
-        data: totwData(totw, matches, s),
-      });
-  }
+  // ── Team of the Week, once the whole round has been played ──
+  const round = roundTOTW(s, match.week, state.playerTeam, helpers);
+  s = round.state;
+  if (round.mail) mails.push(round.mail);
 
   // ── Badges for everyone who played this round ──
-  const badgeRun = applyBadges(s, newlyPlayed);
+  const badgeRun = applyBadges(s, [...newlyPlayed, ...backlog]);
   s = badgeRun.state;
-  badgeRun.earned
-    .filter((e) => e.teamId === state.playerTeam)
-    .slice(0, 4)
-    .forEach((e) =>
-      mails.push({
-        subject: `Badge earned: ${e.playerName}`,
-        body: `${e.playerName} has earned the ${e.level[0].toUpperCase()}${e.level.slice(1)} ${e.badgeName} badge (+${e.boost} ${e.statBoost}).`,
-        type: "totw",
-        playerId: e.playerId,
-        data: { kind: "badge", playerId: e.playerId, name: e.playerName, badgeName: e.badgeName, level: e.level, boost: e.boost, statBoost: e.statBoost },
-      }),
-    );
+  // One mail for all of them (badgeSystem.js)
+  const badgeMail = badgeDigestMail(badgeRun.earned.filter((e) => e.teamId === state.playerTeam));
+  if (badgeMail) mails.push(badgeMail);
 
   // ── Match report mail ──
   const isHome = match.homeTeam === state.playerTeam;
   const myGoals = isHome ? result.homeScore : result.awayScore;
   const theirGoals = isHome ? result.awayScore : result.homeScore;
-  const opp = state.teams.find((t) => t.id === (isHome ? match.awayTeam : match.homeTeam));
+  // (a guest — European or lower-division cup opponent — may not be in state.teams)
+  const opp = teamById(state, isHome ? match.awayTeam : match.homeTeam);
   const outcome = myGoals > theirGoals ? "Victory" : myGoals === theirGoals ? "Draw" : "Defeat";
   const scorers = result.events
     .filter((e) => e.type === "goal" && e.teamId === state.playerTeam)
@@ -241,7 +217,7 @@ export function finalizeMatchday(state, result, helpers) {
       ? `${finalMatch.competition}: ${cupOutcome || outcome} ${myGoals}-${theirGoals} vs ${opp?.name || "opponent"}`
       : `${outcome} ${myGoals}-${theirGoals} vs ${opp?.name || "opponent"}`,
     body: `${scorers ? `Scorers: ${scorers}. ` : ""}${trustChange > 0 ? "The board are pleased with the result." : trustChange < 0 ? "The board expected more." : ""}${
-      finalMatch.isCup ? ` ${finalMatch.round} of the ${finalMatch.competition}.` : ` You are now ${ordinal(posAfter || 0)} in the table.`
+      finalMatch.isCup ? ` ${finalMatch.round} of the ${finalMatch.competition}.` : posAfter > 0 ? ` You are now ${ordinal(posAfter)} in the table.` : ""
     }`,
     type: "match",
     // Compact report for the mail sheet: score, top/bottom ratings, line averages, key stats
@@ -249,20 +225,9 @@ export function finalizeMatchday(state, result, helpers) {
     report: buildMatchReport(matches.find((m) => m.id === match.id), state.playerTeam, s.teams),
   });
 
-  const now = Date.now();
+  s = withMails(s, mails, `mail_md_${match.id}`);
   s = {
     ...s,
-    mailbox: [
-      ...mails.map((m, i) => ({
-        id: `mail_md_${match.id}_${i}_${now}`,
-        read: false,
-        week: state.currentWeek,
-        season: state.currentSeason,
-        timestamp: now + i,
-        ...m,
-      })),
-      ...(s.mailbox || []),
-    ].slice(0, 200),
     teams: s.teams.map((t) => {
       if (t.id !== state.playerTeam) return t;
       // Tactical familiarity grows with every match played in a shape
@@ -338,7 +303,82 @@ function applyMatchFitness(s, newlyPlayed) {
   return applyFixtureFitness(s, newlyPlayed);
 }
 
-function applyDiscipline(s, newlyPlayed, playerTeam, helpers) {
+const sameId = (a, b) => a != null && b != null && String(a) === String(b);
+const involves = (m, id) => sameId(m.homeTeam, id) || sameId(m.awayTeam, id);
+
+/** Clear the "cards and badges still to process" flag (earlyKickoffs.js) on these matches. */
+function clearBacklog(s, backlog) {
+  if (!backlog?.length) return s;
+  const ids = new Set(backlog.map((m) => m.id));
+  return { ...s, matches: s.matches.map((m) => (ids.has(m.id) ? { ...m, pendingDiscipline: undefined } : m)) };
+}
+
+/** Every competitive fixture of `week` has been played (friendlies don't count). */
+export function roundComplete(s, week) {
+  const list = (s.matches || []).filter((m) => m.week === week && !m.isFriendly);
+  return list.length > 0 && list.every((m) => m.played);
+}
+
+/**
+ * Team of the Week from every played competitive match of `week` (their
+ * match_rating events), once the whole round is in. Returns { state, mail }.
+ */
+export function roundTOTW(s, week, playerTeam, { gameReducer, gameActions }) {
+  if (!roundComplete(s, week)) return { state: s, mail: null };
+  const teamOf = new Map((s.teams || []).map((t) => [String(t.id), t]));
+  const ratings = [];
+  s.matches
+    .filter((m) => m.week === week && m.played && !m.isFriendly)
+    .forEach((m) =>
+      (m.events || []).forEach((e) => {
+        if (e.type !== "match_rating") return;
+        const team = teamOf.get(String(e.teamId));
+        const p = team?.players.find((x) => x.id === e.playerId);
+        ratings.push({ playerId: e.playerId, teamId: e.teamId, teamName: team?.name, position: p?.position || "MID", rating: e.rating, matchId: m.id, playerName: e.player });
+      }),
+    );
+  const totw = generateTOTW(ratings, week);
+  if (!totw) return { state: s, mail: null };
+  const next = gameReducer(s, { type: gameActions.SET_TOTW, payload: totw });
+  const mine = totw.entries.filter((e) => sameId(e.teamId, playerTeam));
+  const mail = mine.length
+    ? {
+        subject: `Team of the Week — Week ${week}`,
+        body: `${mine.map((e) => e.playerName).join(", ")} ${mine.length > 1 ? "have" : "has"} been named in the Team of the Week.`,
+        type: "totw",
+        data: totwData(totw, next.matches, next),
+      }
+    : null;
+  return { state: next, mail };
+}
+
+/** Prepend matchday mails; a rebuilt Team of the Week replaces that week's earlier mail. */
+function withMails(s, mails, idBase) {
+  if (!mails.length) return s;
+  const now = Date.now();
+  const totwSubjects = new Set(mails.filter((m) => m.type === "totw" && /^Team of the Week/.test(m.subject)).map((m) => m.subject));
+  return {
+    ...s,
+    mailbox: [
+      ...mails.map((m, i) => ({
+        id: `${idBase}_${i}_${now}`,
+        read: false,
+        week: s.currentWeek,
+        season: s.currentSeason,
+        timestamp: now + i,
+        ...m,
+      })),
+      ...(s.mailbox || []).filter((m) => !(totwSubjects.has(m.subject) && m.season === s.currentSeason)),
+    ].slice(0, 200),
+  };
+}
+
+/**
+ * opts.tick (default true): move every suspension on a match first. The
+ * games played after the manager's matchday this week don't — his
+ * finalizeMatchday already did it for the week.
+ */
+function applyDiscipline(s, newlyPlayed, playerTeam, helpers, { tick = true } = {}) {
   const { gameReducer, gameActions } = helpers;
   const mails = [];
   const reds = [];
@@ -350,7 +390,7 @@ function applyDiscipline(s, newlyPlayed, playerTeam, helpers) {
     }),
   );
   const redIds = new Set(reds.map((r) => r.playerId));
-  s = gameReducer(s, { type: gameActions.REDUCE_SUSPENSIONS, payload: {} });
+  if (tick) s = gameReducer(s, { type: gameActions.REDUCE_SUSPENSIONS, payload: {} });
   yellows
     .filter((y) => !redIds.has(y.playerId))
     .forEach((y) => {
@@ -388,18 +428,27 @@ function applyDiscipline(s, newlyPlayed, playerTeam, helpers) {
 }
 
 /**
- * Plays every outstanding fixture of the current week when the manager's club
- * has no match (bye week in an odd-sized league), so ADVANCE_WEEK never
- * leaves results behind.
+ * Plays every outstanding fixture of the current week, so ADVANCE_WEEK never
+ * leaves results behind: the games that kick off after the manager's match
+ * (finalizeMatchday leaves them), or the whole round in a bye week. Builds
+ * the Team of the Week once the round is complete.
+ * opts.skipTeam: leave that club's fixtures alone (the Fixtures screen's
+ * "simulate the rest" while the manager still has a game this week).
  */
-export function simulateRestOfWeek(state, helpers) {
+export function simulateRestOfWeek(state, helpers, { skipTeam = null } = {}) {
   const { gameReducer, gameActions } = helpers;
   const week = state.currentWeek;
-  const aiMatches = simulateWeekMatches(state.matches, state.teams, week);
+  const me = state.playerTeam;
+  const aiMatches = simulateWeekMatches(state.matches, state.teams, week, skipTeam);
   if (!aiMatches.length) return state;
+  // The manager's own matchday this week already moved the injury and
+  // suspension clocks on (finalizeMatchday) — once a week, not twice
+  const ticked = state.matches.some((m) => m.week === week && m.played && !m.isFriendly && involves(m, me));
+  const simIds = new Map(aiMatches.map((a) => [a.id, a]));
+  const backlog = state.matches.filter((m) => m.week === week && m.played && m.pendingDiscipline && !simIds.has(m.id));
 
-  let matches = state.matches.map((m) => aiMatches.find((a) => a.id === m.id) || m);
-  const { statActions, allRatings, updatedMatches } = processAIMatchStats(
+  let matches = state.matches.map((m) => simIds.get(m.id) || m);
+  const { statActions, updatedMatches } = processAIMatchStats(
     aiMatches,
     state.teams,
     state.currentSeason,
@@ -421,11 +470,19 @@ export function simulateRestOfWeek(state, helpers) {
     s = gameReducer(s, { type: gameActions.BATCH_UPDATE_PLAYER_STATS, payload: statActions });
   }
   s = applyMatchFitness(s, aiMatches, helpers);
-  s = applyDiscipline(s, aiMatches, state.playerTeam, helpers).state;
-  s = gameReducer(s, { type: gameActions.REDUCE_INJURIES, payload: {} });
-  s = applyBadges(s, aiMatches).state;
-  const totw = generateTOTW(allRatings, week);
-  if (totw) s = gameReducer(s, { type: gameActions.SET_TOTW, payload: totw });
+  s = clearBacklog(applyDiscipline(s, [...aiMatches, ...backlog], me, helpers, { tick: !ticked }).state, backlog);
+  if (!ticked) s = gameReducer(s, { type: gameActions.REDUCE_INJURIES, payload: {} });
+  s = applyBadges(s, [...aiMatches, ...backlog]).state;
+  // The table after the whole round: the ranking arrow counts from before the manager's match
+  const pos0 = sortTable(state.league || []).findIndex((e) => sameId(e.teamId, me)) + 1;
+  const pos1 = league.findIndex((e) => sameId(e.teamId, me)) + 1;
+  if (pos0 > 0 && pos1 > 0 && pos0 !== pos1) {
+    const prev = ticked && state.previousRanking > 0 ? state.previousRanking : pos0;
+    s = gameReducer(s, { type: gameActions.UPDATE_RANKING_CHANGE, payload: { previousRanking: prev, change: prev - pos1 } });
+  }
+  const round = roundTOTW(s, week, me, helpers);
+  s = round.state;
+  if (round.mail) s = withMails(s, [round.mail], `mail_rw_${state.currentSeason}_${week}`);
   return s;
 }
 

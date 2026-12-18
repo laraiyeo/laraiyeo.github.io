@@ -11,19 +11,21 @@
  */
 import { autoTicketPrice, autoConcessionPrice, defaultTicketing } from "./ticketing";
 import { getStadiumRevenueMultiplier, getSeatTier, getPitchOption, staffStars } from "./clubSystems";
-import { groundEffects, stadiumMood, roofCoverage, fanBaseFor, execBoxCount, FAN_SEGMENT_KEYS } from "./groundBuilder";
+import { groundEffects, stadiumMood, roofCoverage, fanBaseFor, fanLevelMult, NEW_CLUB_FAN_SHARE, execBoxCount, FAN_SEGMENT_KEYS } from "./groundBuilder";
+import { leagueLevel } from "./clubScale";
 import { followerEffects, initialFollowers } from "./media";
 import { budgetIndex, COMMUNITY_MOOD } from "./budgets";
 import { pitchHomeEdge } from "./pitch";
 import { sponsorFanEffects } from "./sponsors";
 import { staffRating } from "./staffRelativity";
+import { teamById } from "./teamLookup";
 
 export const SEGMENTS = {
-  ultras: { name: "Ultras", icon: "flame", color: "#FF5C7A", share: 0.06, rate: 0.95, price: 0.5, result: 1.4, comfort: 0.2, star: 0.4, transfer: 1.2, atmosphere: 1.5, desc: "Drums, flags, every away day. Want a loud end and a winning side." },
-  core: { name: "Core Fans", icon: "people", color: "#00E08A", share: 0.34, rate: 0.82, price: 0.8, result: 1.0, comfort: 0.5, star: 0.6, transfer: 1.0, atmosphere: 0.8, desc: "Season-ticket holders. Loyal, but they notice prices and sales." },
-  families: { name: "Families", icon: "happy", color: "#FFC94A", share: 0.22, rate: 0.45, price: 1.6, result: 0.6, comfort: 1.4, star: 0.8, transfer: 0.4, atmosphere: 0.3, desc: "Price-sensitive. Want a roof, food, toilets and somewhere to park." },
-  casuals: { name: "Casuals", icon: "walk", color: "#4DA3FF", share: 0.3, rate: 0.22, price: 1.3, result: 1.3, comfort: 0.8, star: 1.4, transfer: 0.6, atmosphere: 0.5, desc: "Come when the team is flying or a big name is in town." },
-  corporate: { name: "Corporate", icon: "briefcase", color: "#A78BFA", share: 0.08, rate: 0.35, price: 0.2, result: 0.7, comfort: 1.5, star: 0.6, transfer: 0.3, atmosphere: 0.1, desc: "Boxes and lounges. Care about comfort and the league position." },
+  ultras: { name: "Ultras", icon: "flame", color: "#FF5C7A", share: 0.06, rate: 0.95, loyal: 0.8, price: 0.5, result: 1.4, comfort: 0.2, star: 0.4, transfer: 1.2, atmosphere: 1.5, desc: "Drums, flags, every away day. Want a loud end and a winning side." },
+  core: { name: "Core Fans", icon: "people", color: "#00E08A", share: 0.34, rate: 0.82, loyal: 0.72, price: 0.8, result: 1.0, comfort: 0.5, star: 0.6, transfer: 1.0, atmosphere: 0.8, desc: "Season-ticket holders. Loyal, but they notice prices and sales." },
+  families: { name: "Families", icon: "happy", color: "#FFC94A", share: 0.22, rate: 0.45, loyal: 0.4, price: 1.6, result: 0.6, comfort: 1.4, star: 0.8, transfer: 0.4, atmosphere: 0.3, desc: "Price-sensitive. Want a roof, food, toilets and somewhere to park." },
+  casuals: { name: "Casuals", icon: "walk", color: "#4DA3FF", share: 0.3, rate: 0.22, loyal: 0.25, price: 1.3, result: 1.3, comfort: 0.8, star: 1.4, transfer: 0.6, atmosphere: 0.5, desc: "Come when the team is flying or a big name is in town." },
+  corporate: { name: "Corporate", icon: "briefcase", color: "#A78BFA", share: 0.08, rate: 0.35, loyal: 0.55, price: 0.2, result: 0.7, comfort: 1.5, star: 0.6, transfer: 0.3, atmosphere: 0.1, desc: "Boxes and lounges. Care about comfort and the league position." },
 };
 
 export const PROMOTIONS = {
@@ -62,11 +64,34 @@ export const moodLabel = (m) =>
   m >= 35 ? { label: "Restless", color: "#FFC94A" } :
   m >= 20 ? { label: "Angry", color: "#FFA53D" } : { label: "Furious", color: "#F0526B" };
 
-export function createFans(team) {
+/**
+ * A club's supporters at the start of a career. The fan base follows the
+ * division as well as the reputation (groundBuilder.fanBaseFor), and a club
+ * the manager has just created starts with about half the following of an
+ * established club at that level — it grows with results.
+ */
+export function createFans(team, { level = 1, newClub = false } = {}) {
   const segments = {};
   FAN_SEGMENT_KEYS.forEach((k) => (segments[k] = { mood: 58 }));
-  const base = fanBaseFor(team?.reputation ?? 60);
-  return { v: 1, base, followers: initialFollowers({ base }), segments, attendance: [], moodHistory: [], drivers: [], seenTransfers: [], seasons: [] };
+  const full = fanBaseFor(team?.reputation ?? 60, level);
+  const base = Math.round(newClub ? full * NEW_CLUB_FAN_SHARE : full);
+  return { v: 2, base, followers: initialFollowers({ base }), segments, attendance: [], moodHistory: [], drivers: [], seenTransfers: [], seasons: [], ...(newClub ? { newClub: true } : {}) };
+}
+
+/**
+ * Old saves (fans v1) sized every club's following as if it played in the top
+ * flight, so lower-league grounds sold out every week. Bring the fan base and
+ * the online following down to the club's division once.
+ */
+export function migrateFans(fans, level = 1) {
+  if (!fans || (fans.v || 1) >= 2) return fans;
+  const k = fanLevelMult(level);
+  return {
+    ...fans,
+    v: 2,
+    base: Math.round((fans.base || 0) * k),
+    ...(fans.followers != null ? { followers: Math.max(500, Math.round(fans.followers * k)) } : {}),
+  };
 }
 
 export function overallMood(fans) {
@@ -83,9 +108,9 @@ export function overallMood(fans) {
 const moodMult = (mood) => 0.6 + (mood / 100) * 0.8;
 
 /** Last 5 results for the club, -1..1 */
-export function clubForm(state, teamId = state.playerTeam) {
+export function clubForm(state, teamId = state.playerTeam, skipId = null) {
   const ms = (state.matches || [])
-    .filter((m) => m.played && !m.isFriendly && (m.homeTeam === teamId || m.awayTeam === teamId))
+    .filter((m) => m.played && !m.isFriendly && m.id !== skipId && (m.homeTeam === teamId || m.awayTeam === teamId))
     .sort((a, b) => b.week - a.week)
     .slice(0, 5);
   if (!ms.length) return 0;
@@ -123,15 +148,81 @@ export function weatherFor(match, week = 1) {
  * Everything about a home match that doesn't depend on the ticket price —
  * computed once so the ticketing panel can sweep prices cheaply.
  */
+/** "Champions League" / "Europa League" / "Conference League" (or null). */
+const euroTier = (m) => {
+  if (!m?.isEuro && !/champions|europa|conference/i.test(m?.competition || "")) return null;
+  const c = `${m.euroKey || ""} ${m.competition || ""}`;
+  return /conference|uecl/i.test(c) ? "uecl" : /europa|uel/i.test(c) ? "uel" : "ucl";
+};
+/** Knock-out stage of a round name: 0 none/early … 4 final. */
+const roundStage = (round = "") => {
+  const r = String(round || "");
+  if (/semi/i.test(r)) return 3;
+  if (/quarter/i.test(r)) return 2;
+  if (/final/i.test(r)) return 4;
+  if (/round of 16|last 16|eighth/i.test(r)) return 1;
+  return 0;
+};
+/**
+ * What kind of occasion a home match is: European nights pull far more than
+ * a league game, an early domestic cup round (often midweek, often against a
+ * lesser side) far less, and the later rounds build to a sell-out.
+ */
+export function occasionFactor(match) {
+  if (!match?.isCup) return { f: 0, label: "League match" };
+  const stage = roundStage(match.round);
+  const euro = euroTier(match);
+  const comp = match.competition || "Cup";
+  if (euro) {
+    const base = { ucl: 0.3, uel: 0.17, uecl: 0.08 }[euro];
+    const ko = /play-?off/i.test(match.round || "") ? 0.03 : [0, 0.08, 0.14, 0.22, 0.32][stage];
+    return { f: base + ko, label: `European night: ${comp}` };
+  }
+  const f = [/^first round$|round of (64|128)|preliminary|qualif/i.test(match.round || "") ? -0.2 : /round of 32/i.test(match.round || "") ? -0.12 : -0.06, -0.02, 0.07, 0.2, 0.38][stage];
+  return { f, label: stage >= 2 ? `${comp} ${match.round}` : `${comp}: ${match.round || "early round"} (midweek)` };
+}
+
+const tableOrder = (league) =>
+  [...(league || [])].sort((a, b) => (b.points || 0) - (a.points || 0) || (b.goalDifference ?? (b.goalsFor || 0) - (b.goalsAgainst || 0)) - (a.goalDifference ?? (a.goalsFor || 0) - (a.goalsAgainst || 0)) || (b.goalsFor || 0) - (a.goalsFor || 0));
+
+/**
+ * What a league game is worth late in the season: a title or promotion race
+ * and a relegation fight bring people in; a mid-table side with nothing left
+ * to play for loses its casual fans.
+ */
+export function stakesFactor(state, match) {
+  if (match?.isCup || match?.isFriendly) return null;
+  const table = tableOrder(state.league);
+  const n = table.length;
+  if (n < 6) return null;
+  const i = table.findIndex((e) => e.teamId === state.playerTeam);
+  if (i < 0) return null;
+  const me = table[i];
+  const games = 2 * (n - 1);
+  const frac = (me.played || 0) / games;
+  if (frac < 0.55) return null;
+  const late = Math.min(1, (frac - 0.55) / 0.35);
+  const left = Math.max(1, games - (me.played || 0));
+  const reach = left * 3;
+  const top = table[0].points || 0;
+  const safe = table[Math.max(0, n - 4)]?.points || 0;
+  if (i < 3 || top - (me.points || 0) <= Math.min(9, reach * 0.4)) return { f: 0.05 + 0.08 * late, label: i === 0 ? "Top of the table run-in" : "In the race at the top" };
+  if (i >= n - 3 || (me.points || 0) - safe <= 4) return { f: 0.03 + 0.04 * late, label: "Relegation fight" };
+  if (frac >= 0.72 && top - (me.points || 0) > reach * 0.6 && (me.points || 0) - safe > Math.min(reach, 12)) return { f: -0.04 - 0.08 * late, label: "Nothing left to play for" };
+  return null;
+}
+
 export function attendanceContext(state, match) {
   const team = state.teams.find((t) => t.id === state.playerTeam);
   const oppId = match ? (match.homeTeam === state.playerTeam ? match.awayTeam : match.homeTeam) : null;
   const opp = state.teams.find((t) => t.id === oppId) || null;
   const rep = team?.reputation ?? 60;
-  const fans = state.fans || createFans(team);
+  const fans = state.fans || createFans(team, { level: leagueLevel(state) });
   const n = state.league?.length || state.teams.length || 20;
   const played = state.league?.find((e) => e.teamId === state.playerTeam)?.played || 0;
-  const pos = (state.league || []).findIndex((e) => e.teamId === state.playerTeam) + 1 || Math.ceil(n / 2);
+  const table = tableOrder(state.league);
+  const pos = table.findIndex((e) => e.teamId === state.playerTeam) + 1 || Math.ceil(n / 2);
+  const oppPos = opp ? table.findIndex((e) => e.teamId === opp.id) + 1 : 0;
   const ge = groundEffects(state.ground);
   const sm = stadiumMood(state.stadium);
   const cover = roofCoverage(state.stadium);
@@ -139,7 +230,7 @@ export function attendanceContext(state, match) {
   const week = match?.week || state.currentWeek;
   const weatherKey = weatherFor(match, week);
   const weather = WEATHER[weatherKey];
-  const form = clubForm(state);
+  const form = clubForm(state, state.playerTeam, match?.id);
 
   const avgOvr = (t) => {
     const top = [...(t?.players || [])].sort((a, b) => b.overall - a.overall).slice(0, 16);
@@ -147,7 +238,22 @@ export function attendanceContext(state, match) {
   };
   const leagueAvg = state.teams.reduce((s, t) => s + avgOvr(t), 0) / Math.max(1, state.teams.length);
   const stars = (team?.players || []).filter((p) => p.overall >= leagueAvg + 7 && !p.loanedOut).length;
-  const topReps = [...state.teams].sort((a, b) => (b.reputation || 0) - (a.reputation || 0)).slice(0, 3).map((t) => t.id);
+  const leagueTeams = state.league?.length ? state.teams.filter((t) => !t.guest && state.league.some((e) => e.teamId === t.id)) : state.teams.filter((t) => !t.guest);
+  const topReps = [...leagueTeams].sort((a, b) => (b.reputation || 0) - (a.reputation || 0)).slice(0, 3).map((t) => t.id);
+  const avgRep = leagueTeams.reduce((s, t) => s + (t.reputation || 60), 0) / Math.max(1, leagueTeams.length);
+  const oppRep = opp?.reputation || 60;
+  // A visiting side draws on two counts: how big it is next to us, and how big a name it is in this league
+  const oppPull = opp
+    ? clamp((oppRep - rep) * 0.005, -0.1, 0.2) + clamp((oppRep - avgRep) * 0.009, -0.05, 0.3) + (topReps.includes(opp.id) && !opp.guest ? 0.04 : 0) + (played > 5 && oppPos > 0 && oppPos <= 3 && !match?.isCup ? 0.04 : 0)
+    : 0;
+  const occasion = occasionFactor(match);
+  // An early cup round is only a turn-off against ordinary opposition: draw a giant and it's the day of the season
+  if (occasion.f < 0) occasion.f *= clamp(1 - Math.max(0, oppPull - 0.08) * 4, 0, 1);
+  // Glamour ties and big nights bring people who aren't regulars (0..1)
+  const glamour = clamp(Math.max(0, oppPull - 0.1) * 2 + Math.max(0, occasion.f - 0.15), 0, 1);
+  const stakes = stakesFactor(state, match);
+  // Every gate is a little different: kick-off time, TV pick, traffic…
+  const onTheDay = match?.id != null ? (hash(`${match.id}_gate`) - 0.5) * 0.12 : 0;
   const nowAbs = state.currentSeason * 60 + state.currentWeek;
   const recentSignings = (state.transferHistory || []).filter(
     (t) => t.type === "IN" && t.season === state.currentSeason && nowAbs - (t.season * 60 + (t.week || 0)) <= 4 && (t.overall || 0) >= avgOvr(team) + 2,
@@ -158,9 +264,11 @@ export function attendanceContext(state, match) {
   const factors = [
     { key: "form", label: form >= 0 ? "Team in form" : "Poor run of form", icon: "trending-up", f: form * 0.15, w: "result" },
     { key: "table", label: "League position", icon: "podium", f: played > 2 ? (0.5 - (pos - 1) / Math.max(1, n - 1)) * 0.2 : 0, w: "result" },
-    { key: "opponent", label: opp ? `Opponent: ${opp.name}` : "Opponent", icon: "shield", f: opp ? clamp(((opp.reputation || 60) - rep) / 100 * 0.6 + (topReps.includes(opp.id) ? 0.06 : 0), -0.12, 0.2) : 0, w: "star" },
+    { key: "opponent", label: opp ? `Opponent: ${opp.name}` : "Opponent", icon: "shield", f: clamp(oppPull, -0.14, 0.45), w: "star", base: 0.5 },
     { key: "derby", label: "Local derby", icon: "flame", f: opp && isDerby(team, opp) ? 0.18 : 0, w: "atmosphere", base: 0.6 },
-    { key: "cup", label: match?.isCup ? `${match.competition || "Cup"} match` : "Cup match", icon: "trophy", f: match?.isCup ? 0.05 + (/final/i.test(match.round || "") ? 0.15 : 0) : 0, w: "star" },
+    { key: "cup", label: occasion.label, icon: euroTier(match) ? "star" : "trophy", f: occasion.f, w: "star", base: 0.7 },
+    { key: "stakes", label: stakes?.label || "What's at stake", icon: "flag", f: stakes?.f || 0, w: "result", base: 0.5 },
+    { key: "day", label: "On the day", icon: "time", f: onTheDay, w: "result", base: 1 },
     { key: "stars", label: `Star players (${stars})`, icon: "star", f: Math.min(0.12, stars * 0.025) + recentSignings * 0.03, w: "star" },
     { key: "comfort", label: "Stadium comfort (seats, roof)", icon: "umbrella", f: (comfort - 1) * 0.025 + cover * 0.05 - 0.02, w: "comfort" },
     { key: "facilities", label: "Bars, food & facilities", icon: "beer", f: ge.attendance.access + ge.attendance.fanZone + Math.min(0.06, (ge.servingCapacity - 6000) / 300000) + stadiumStars * 0.004, w: "comfort" },
@@ -172,6 +280,9 @@ export function attendanceContext(state, match) {
   return {
     team, opp, rep, fans, factors, ge, sm, cover, weatherKey, promoKey,
     capacity: capacityOf(state.stadium),
+    glamour,
+    // Away following: a long European trip brings fewer than a league visit
+    awayDraw: opp ? (euroTier(match) ? 400 + oppRep * 25 : 600 + oppRep * 30) : 0,
     wealth: leagueWealth(state.teams),
     revenueMult: getStadiumRevenueMultiplier(state.stadium),
     stadiumStars,
@@ -226,14 +337,29 @@ export function attendanceFromContext(ctx, ticketing) {
       mult += pf;
       addReason("promo", `Promotion: ${promo.name}`, "megaphone", B * pf);
     }
-    const base = B * Math.max(0.04, mult);
+    // Season tickets are paid for: the loyal part of each group turns up however bad it gets
+    const floor = d.loyal || 0.04;
+    if (mult < floor) {
+      addReason("loyal", "Season-ticket holders", "card", B * (floor - mult));
+      mult = floor;
+    }
+    const base = B * mult;
     const v = base * priceMul;
     addReason("price", price > autoPrice ? "Ticket price (above going rate)" : price < autoPrice ? "Ticket price (bargain)" : "Ticket price", "pricetag", v - base);
     segments[k] = v;
     demand += v;
   });
 
-  const awayFans = ctx.opp ? Math.round(Math.min(ctx.capacity * 0.06, 600 + (ctx.opp.reputation || 60) * 30)) : 0;
+  // Neutrals for a big occasion: they buy like casuals
+  if (ctx.glamour > 0) {
+    const pm = Math.pow(autoPrice / price, 1.25 * (0.35 + SEGMENTS.casuals.price));
+    const neutrals = ctx.glamour * (ctx.fans.base * 0.25 + ctx.capacity * 0.35) * pm;
+    addReason("neutrals", "Big-match crowd (not regulars)", "sparkles", neutrals);
+    segments.casuals = (segments.casuals || 0) + neutrals;
+    demand += neutrals;
+  }
+
+  const awayFans = ctx.opp ? Math.round(Math.min(ctx.capacity * 0.06, ctx.awayDraw ?? 600 + (ctx.opp.reputation || 60) * 30)) : 0;
   const homeCap = Math.max(0, ctx.capacity - awayFans);
   const homeAttendance = Math.round(Math.min(demand, homeCap));
   const turnedAway = Math.max(0, Math.round(demand - homeCap));
@@ -367,18 +493,18 @@ export function weeklyFans(state, doneWeek) {
   let resultDelta = 0;
   my.forEach((m) => {
     const r = resultOf(m, team.id);
-    const opp = state.teams.find((t) => t.id === (m.homeTeam === team.id ? m.awayTeam : m.homeTeam));
+    const opp = teamById(state, m.homeTeam === team.id ? m.awayTeam : m.homeTeam);
     const derby = isDerby(team, opp) ? 1.5 : 1;
     const big = m.isFriendly ? 0.25 : m.isCup ? 1.2 : 1; // fans shrug off friendlies
     const d = (r.won ? 3.5 + Math.min(3, r.f - r.a) * 0.6 : r.lost ? -4 - Math.min(3, r.a - r.f) * 0.7 : -0.3) * derby * big;
     resultDelta += d;
-    drivers.push({ label: `${r.won ? "Win" : r.lost ? "Defeat" : "Draw"} ${r.f}-${r.a} vs ${opp?.name || "opponent"}${derby > 1 ? " (derby)" : ""}`, delta: Math.round(d * 10) / 10 });
+    drivers.push({ label: `${r.won ? "Win" : r.lost ? "Defeat" : "Draw"} ${r.f}-${r.a} vs ${opp?.name || m.opponentName || "opponent"}${derby > 1 ? " (derby)" : ""}`, delta: Math.round(d * 10) / 10 });
   });
 
   // Table vs expectation (reputation rank)
   const n = state.league?.length || state.teams.length;
   const played = state.league?.find((e) => e.teamId === team.id)?.played || 0;
-  const pos = (state.league || []).findIndex((e) => e.teamId === team.id) + 1;
+  const pos = require("./standings").standingPosition(state.league, team.id);
   const expected = [...state.teams].sort((a, b) => (b.reputation || 0) - (a.reputation || 0)).findIndex((t) => t.id === team.id) + 1;
   let tableDelta = 0;
   if (played >= 4 && pos > 0) {
@@ -445,7 +571,7 @@ export function weeklyFans(state, doneWeek) {
   const overall = overallMood(nextFans);
 
   // Fan base: mood, success and community buildings; anchored to reputation
-  const anchor = fanBaseFor(rep);
+  const anchor = fanBaseFor(rep, leagueLevel(state));
   let growth = ((overall - 55) / 45) * 0.003 + ge.fanGrowth + (resultDelta > 0 ? 0.0006 : 0);
   let base = fans.base * (1 + growth);
   base = clamp(base, anchor * 0.35, anchor * 3.5);
@@ -473,7 +599,8 @@ export function seasonFans(fans, { position, totalTeams, competition, season }) 
   if (!fans) return fans;
   let mult = 1;
   let note = "";
-  if (position === 1) (mult = 1.08), (note = "Champions!");
+  if (competition && /promot/i.test(competition)) (mult = position === 1 ? 1.14 : 1.1), (note = position === 1 ? "Champions — promoted!" : "Promoted");
+  else if (position === 1) (mult = 1.08), (note = "Champions!");
   else if (competition && /champions|europa|conference/i.test(competition)) (mult = 1.04), (note = `Qualified for ${competition}`);
   else if (competition && /relegat/i.test(competition)) (mult = 0.9), (note = "Relegated");
   else if (position && totalTeams && position > totalTeams * 0.75) (mult = 0.97), (note = "Poor season");

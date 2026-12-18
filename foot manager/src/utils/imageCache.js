@@ -47,6 +47,11 @@ function buildFaceCandidates(faceUrl) {
   return candidates;
 }
 
+// Images already on the device (a picked club logo, a data/blob URI) are
+// shown as they are: nothing to download, and copying them through
+// downloadAsync reports a non-200 status even when the copy succeeds.
+export const isLocalUri = (u) => /^(file|content|data|blob|ph|assets-library):/i.test(String(u || ""));
+
 // In-memory map: playerId → localUri  (avoids repeated filesystem checks)
 const memCache = new Map();
 
@@ -79,7 +84,9 @@ async function ensureDir() {
  * @returns {string|null}     – Local URI if cached, null if download started
  */
 export function getCachedFaceUri(faceUrl, playerId, onCached) {
-  if (!faceUrl || !playerId) return null;
+  if (!faceUrl) return null;
+  if (isLocalUri(faceUrl)) return faceUrl;
+  if (!playerId) return null;
 
   const key = String(playerId);
 
@@ -140,7 +147,9 @@ export function getCachedFaceUri(faceUrl, playerId, onCached) {
  * Use this to initialize state so cached images render immediately without flashing initials.
  */
 export function getCachedFaceUriSync(faceUrl, playerId) {
-  if (!faceUrl || !playerId) return null;
+  if (!faceUrl) return null;
+  if (isLocalUri(faceUrl)) return faceUrl;
+  if (!playerId) return null;
   return memCache.get(String(playerId)) || null;
 }
 

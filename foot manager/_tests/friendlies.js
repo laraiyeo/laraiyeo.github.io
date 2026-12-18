@@ -57,7 +57,9 @@ console.log("== fee scaling");
   const busy = new Set([...F.busyDays(s, me), ...F.busyDays(s, opp.id)]);
   ok(dates.length > 20, `plenty of dates (${dates.length})`);
   ok(dates.every((d) => !busy.has(d.abs - 1) && !busy.has(d.abs) && !busy.has(d.abs + 1)), "never on or next to either club's fixture");
-  ok(dates.every((d) => d.day >= 2 && d.day <= 5), "never the weekend of a league round (Fri/Sat/Sun)");
+  // League rounds run Friday–Monday (schedule.js): never on or next to either club's league day
+  const leagueDays = new Set(s.matches.filter((m) => !m.isCup && (mine(s, m) || String(m.homeTeam) === String(opp.id) || String(m.awayTeam) === String(opp.id))).map((m) => F.absDay(m.week, m.day)));
+  ok(dates.every((d) => ![d.abs - 1, d.abs, d.abs + 1].some((x) => leagueDays.has(x))), "never on or next to a league game (Fri–Mon weekends)");
   const sL = W.getSeasonLength(s);
   ok(dates.every((d) => d.week >= s.currentWeek && d.week < sL), "this season, not the final week");
   // A week of one of the manager's cup rounds (drawn or not yet): only the Monday is free
@@ -231,7 +233,8 @@ console.log("== fee scaling");
     console.log(`  ${wo.length} clubs; top foreign: ${foreign?.name} (${foreign?.league}) OVR ${foreign?.ovr} fee ${foreign?.fee}`);
     ok(wo.length > 200 && !!foreign, `the whole world to invite (${wo.length}; top foreign ${foreign?.name} ${foreign?.ovr} ${foreign?.league})`);
     const fb = F.busyDays(w, foreign.id);
-    ok([1, 5, 10].every((wk) => fb.has(F.absDay(wk, 0))), "a foreign club is busy on its league Saturdays");
+    const SCH = h.req("src/utils/schedule.js");
+    ok([1, 5, 10].every((wk) => fb.has(F.absDay(wk, SCH.worldLeagueDay(foreign.id, w.currentSeason, wk)))), "a foreign club is busy on its league day (Fri–Mon) every weekend");
     const fd = F.friendlyDates(w, foreign.id).find((d) => d.week === w.currentWeek + 1);
     ok(!!fd, "a date next week");
     w = book(w, foreign.id, fd);

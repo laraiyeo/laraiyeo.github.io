@@ -250,15 +250,15 @@ function resolveMatchColors({
   homeFallback,
   awayFallback,
 }) {
-  const homeColor = homePrimary ?? homeSecondary ?? homeFallback;
-  const awayColor = awayPrimary ?? awaySecondary ?? awayFallback;
+  const homeColor = homePrimary || homeSecondary || homeFallback;
+  const awayColor = awayPrimary || awaySecondary || awayFallback;
   if (!areColorsSimilar(homePrimary, awayPrimary))
     return { homeColor, awayColor };
   if (!areColorsSimilar(homePrimary, awaySecondary))
-    return { homeColor, awayColor: awaySecondary ?? awayColor };
+    return { homeColor, awayColor: awaySecondary || awayColor };
   return {
-    homeColor: homeSecondary ?? homeColor,
-    awayColor: awaySecondary ?? awayColor,
+    homeColor: homeSecondary || homeColor,
+    awayColor: awaySecondary || awayColor,
   };
 }
 
@@ -1737,8 +1737,8 @@ function PlayerDetailModal({
                 { color: theme.colors.textSecondary },
               ]}
             >
-              {player.position} {"\u00B7"} {player.age}y {"\u00B7"}{" "}
-              {team?.name || ""}
+              {player.position} {"\u00B7"} {player.age}y
+              {team?.name ? ` \u00B7 ${team.name}` : ""}
             </Text>
           </View>
 
@@ -3150,7 +3150,40 @@ function getStartingEleven(team) {
 }
 
 // ─── Main Component ───────────────────────────────────────────────────────────
+// The match can disappear while this card is open (new season replaces the
+// fixture list): the body runs ~40 hooks, so it only mounts while the match
+// exists — an early return between its hooks would change the hook count
+// ("Rendered fewer hooks than expected").
 const MatchDetailScreen = ({ route, navigation }) => {
+  const { state } = useGame();
+  const matchId = route?.params?.matchId;
+  const found = (state.matches || []).some((m) => m.id === matchId);
+  if (found) return <MatchDetailBody route={route} navigation={navigation} />;
+  return (
+    <View
+      style={[styles.centered, { backgroundColor: theme.colors.primary }]}
+    >
+      <Ionicons name="alert-circle" size={48} color={theme.colors.error} />
+      <Text
+        style={{
+          fontSize: 16,
+          color: theme.colors.textSecondary,
+          marginTop: 10,
+        }}
+      >
+        Match not found
+      </Text>
+      <TouchableOpacity
+        onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate("Main"))}
+        style={styles.retryBtn}
+      >
+        <Text style={styles.retryBtnText}>Go Back</Text>
+      </TouchableOpacity>
+    </View>
+  );
+};
+
+const MatchDetailBody = ({ route, navigation }) => {
   const { matchId, startSimulation } = route.params || {};
   const { state, dispatch } = useGame();
   const [activeTab, setActiveTab] = useState("Main");
@@ -5108,31 +5141,6 @@ const MatchDetailScreen = ({ route, navigation }) => {
     navigation.goBack();
   }, [simHomeScore, simAwayScore, simEvents, match, state]);
 
-  if (!match) {
-    return (
-      <View
-        style={[styles.centered, { backgroundColor: theme.colors.primary }]}
-      >
-        <Ionicons name="alert-circle" size={48} color={theme.colors.error} />
-        <Text
-          style={{
-            fontSize: 16,
-            color: theme.colors.textSecondary,
-            marginTop: 10,
-          }}
-        >
-          Match not found
-        </Text>
-        <TouchableOpacity
-          onPress={() => navigation.goBack()}
-          style={styles.retryBtn}
-        >
-          <Text style={styles.retryBtnText}>Go Back</Text>
-        </TouchableOpacity>
-      </View>
-    );
-  }
-
   const homeTeam = teamById(state, match.homeTeam);
   const awayTeam = teamById(state, match.awayTeam);
   const playerTeam = state.teams.find((t) => t.id === state.playerTeam);
@@ -6030,9 +6038,12 @@ const MatchDetailScreen = ({ route, navigation }) => {
         visible={!!selectedPlayer}
         onClose={() => setSelectedPlayer(null)}
         player={selectedPlayer}
-        team={state.teams.find((t) =>
-          t.players?.some((p) => p.id === selectedPlayer?.id),
-        )}
+        team={
+          // (a guest side — a cup opponent from another division — is not in state.teams)
+          [...state.teams, homeTeam, awayTeam].find((t) =>
+            t?.players?.some((p) => String(p.id) === String(selectedPlayer?.id)),
+          )
+        }
         teamColor={theme.colors.accent}
         matchEvents={sortedEvents}
         match={match}

@@ -251,7 +251,9 @@ export function retireAtSeasonEnd(state, { rng = Math.random, makePlayer } = {})
 export function pruneFreeAgents(state, season = state.currentSeason) {
   if (!Array.isArray(state.freeAgents)) return state;
   const kept = state.freeAgents
+    // Regens and released players (contracts.js) sign abroad after FREE_AGENT_SEASONS
     .filter((p) => p && (p.formerOf?.retiredSeason == null || season - p.formerOf.retiredSeason < FREE_AGENT_SEASONS))
+    .filter((p) => p.released?.season == null || season - p.released.season < FREE_AGENT_SEASONS)
     .slice(0, FREE_AGENT_CAP);
   return kept.length === state.freeAgents.length ? state : { ...state, freeAgents: kept };
 }

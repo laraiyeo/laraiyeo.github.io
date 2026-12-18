@@ -87,7 +87,7 @@ export const FACILITY_DEFS = {
     maxLevel: 10,
     baseCost: 900_000,
     costGrowth: 1.4,
-    effect: (level) => `$${(level * 45_000).toLocaleString()}/wk`,
+    effect: (level) => `${formatMoney(level * 45_000)}/wk`,
   },
   hospitality: {
     name: "Hospitality",
@@ -97,7 +97,7 @@ export const FACILITY_DEFS = {
     maxLevel: 10,
     baseCost: 1_200_000,
     costGrowth: 1.42,
-    effect: (level) => `$${(level * 60_000).toLocaleString()}/wk`,
+    effect: (level) => `${formatMoney(level * 60_000)}/wk`,
   },
 };
 
@@ -530,6 +530,36 @@ export const getSponsorWeeklyIncome = (sponsors) =>
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
+ * Weekly TV money: an equal central share of the league's deal (about half the
+ * league's average weekly wage bill) plus a facility fee of up to a fifth more
+ * for famous clubs, picked for live games more often. Depends only on the
+ * league's money and the club's reputation — never on its own wage bill.
+ */
+export function broadcastShare(leagueWageBill, reputation = 60) {
+  const L = Math.max(0, leagueWageBill || 0);
+  const fame = Math.max(0, Math.min(1, (reputation - 50) / 45));
+  // Lower divisions: central distribution and solidarity money follow the
+  // square root of the league's wealth, like the club's running costs
+  // (moneyScale), so a third-tier club isn't left with TV money worth a
+  // fraction of its ground upkeep. Below the top flight's own deal.
+  const solidarity = BROADCAST_SOLIDARITY * Math.max(0.12, Math.min(1.3, Math.sqrt(L / 1_800_000)));
+  return Math.round(Math.max(L * (0.48 + 0.2 * fame), solidarity));
+}
+/** Weekly central-distribution floor at top-flight money (scaled by √ of the league's wealth). */
+export const BROADCAST_SOLIDARITY = 650_000;
+
+/**
+ * Weekly league merit: the top of the table earns about a third of the league's
+ * average wage bill a week, the bottom a sliver. The season review pays no
+ * separate position prize on top of it.
+ */
+export function leagueMerit(leagueWageBill, position = 10, totalTeams = 20) {
+  const n = Math.max(1, totalTeams);
+  const pos = Math.max(1, Math.min(n, position || n));
+  return Math.round(Math.max(0, leagueWageBill || 0) * 0.32 * ((n - pos + 1) / n));
+}
+
+/**
  * Compute the club's weekly income breakdown.
  * Returns { total, lines: [{ label, amount, icon, color }] }
  */
@@ -621,21 +651,20 @@ export const computeWeeklyIncome = ({
     });
   }
 
-  // Broadcasting: an equal central share (tied to the league's wage level, so
-  // richer leagues pay more) plus a facility fee that scales with club size.
-  const wageOf = (t) => (t?.players || []).reduce((s, p) => s + (p.wage || 0), 0);
-  const ownWage = wageOf(team);
-  const leagueWage =
-    leagueTeams && leagueTeams.length
-      ? leagueTeams.reduce((s, t) => s + wageOf(t), 0) / leagueTeams.length
-      : ownWage;
-  const broadcast = Math.round(leagueWage * 0.6 + ownWage * 0.3);
+  // Broadcasting: the league's deal, not the club's own payroll (raising your
+  // own wages must not raise your TV money). An equal central share tied to
+  // the league's money (its average wage bill) plus a facility fee for how
+  // often the club is picked for live games (reputation).
+  // (the league's money is measured on the other clubs, so the own payroll has no say at all)
+  const rivals = (leagueTeams || []).filter((t) => t && t.id !== team?.id);
+  const leagueMoney = rivals.length ? rivals.reduce((s, t) => s + wageOfTeam(t), 0) / rivals.length : leagueWageBill;
+  const broadcast = broadcastShare(leagueMoney, reputation);
   lines.push({ label: "TV & Broadcasting", amount: broadcast, icon: "tv", color: "#00E08A" });
 
-  // League merit payment – better position pays more
-  const merit = Math.round(
-    (totalTeams - leaguePosition + 1) * 55_000 * (0.7 + reputation / 150) * wealthScale,
-  );
+  // League merit – the running share of the league's merit pot for the current
+  // position. This is the only position money: the season review pays no
+  // second "prize" for the same finish (gameState ADVANCE_SEASON).
+  const merit = leagueMerit(leagueMoney, leaguePosition, totalTeams);
   lines.push({ label: "League Merit", amount: merit, icon: "trophy", color: "#A78BFA" });
 
   const total = lines.reduce((s, l) => s + l.amount, 0);

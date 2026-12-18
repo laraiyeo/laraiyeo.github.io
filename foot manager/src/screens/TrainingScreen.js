@@ -178,7 +178,7 @@ export default function TrainingScreen({ navigation }) {
                   <View style={[styles.potFill, { width: `${f}%`, backgroundColor: fitnessColor(f) }]} />
                 </View>
                 <Text style={[styles.potText, { width: 76, color: fitnessColor(f) }]}>
-                  {f}%<Text style={{ color: theme.colors.textTertiary, fontWeight: "700" }}> →{next.fitness ?? 100}</Text>
+                  {f}%<Text style={{ color: theme.colors.textTertiary, fontWeight: "700" }}> → {next.fitness ?? 100}%</Text>
                 </Text>
               </TouchableOpacity>
             );

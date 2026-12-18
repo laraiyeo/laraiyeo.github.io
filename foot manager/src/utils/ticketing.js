@@ -10,9 +10,15 @@
 
 export const defaultTicketing = () => ({ mode: "auto", price: null, concessionMode: "auto", concessionPrice: null });
 
-/** Going rate for a ticket, from the league's average weekly wage bill. */
+/**
+ * Going rate for a ticket, from the league's average weekly wage bill:
+ * about 15 in League One, low-20s in the Championship, mid-30s at the top.
+ * Prices rise with the square root of the league's money — wages are ten times
+ * higher a division up, ticket prices aren't — so a mid-table top-flight club
+ * takes a real-world-like £30–60M a season on the gate, not more than its wage bill.
+ */
 export function autoTicketPrice(wealth, reputation = 60) {
-  const base = 10 + wealth / 42000;
+  const base = 10 + 26 * Math.sqrt(Math.max(0, wealth || 0) / 1_800_000);
   const rep = 0.85 + (reputation - 60) / 200;
   return Math.max(8, Math.min(120, Math.round(base * rep)));
 }

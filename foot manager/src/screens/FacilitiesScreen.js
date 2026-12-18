@@ -22,6 +22,7 @@ import {
 import GroundMap from "../components/ground/GroundMap";
 import { getFloodlightOption } from "../utils/clubSystems";
 import { facilityStatus } from "../utils/construction";
+import { compactMoneyIn } from "../utils/groundBuilder";
 
 // The stadium has its own builder (Stadium screen), so it isn't upgraded here.
 const FACILITY_KEYS = Object.keys(FACILITY_DEFS).filter((k) => k !== "stadium");
@@ -85,7 +86,7 @@ export default function FacilitiesScreen({ navigation }) {
     }
     Alert.alert(
       level ? `Upgrade ${def.name}?` : `Build ${def.name}?`,
-      `Level ${level} → ${level + 1}\nCost: ${formatMoney(cost)}\n\n${def.effect(level + 1)}\n\nThe builders need a few weeks; the new level counts once they finish.`,
+      `Level ${level} → ${level + 1}\nCost: ${formatMoney(cost)}\n\n${compactMoneyIn(def.effect(level + 1))}\n\nThe builders need a few weeks; the new level counts once they finish.`,
       [
         { text: "Cancel", style: "cancel" },
         {
@@ -209,12 +210,12 @@ export default function FacilitiesScreen({ navigation }) {
 
               <View style={styles.cardBottom}>
                 <View style={{ flex: 1, marginRight: 8 }}>
-                  <Text style={styles.effectText}>{level ? def.effect(level) : "Not built yet"}</Text>
+                  <Text style={styles.effectText}>{level ? compactMoneyIn(def.effect(level)) : "Not built yet"}</Text>
                   {work ? (
                     <Text style={[styles.workText, { color: workColor }]}>
                       {work.stalled
                         ? `Work stopped: ${work.builder || "the builders"} want paying`
-                        : `Level ${work.toLevel} next: ${def.effect(work.toLevel)}`}
+                        : `Level ${work.toLevel} next: ${compactMoneyIn(def.effect(work.toLevel))}`}
                     </Text>
                   ) : null}
                 </View>

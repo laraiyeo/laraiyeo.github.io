@@ -573,7 +573,7 @@ const HomeTabNavigator = () => {
   );
 };
 
-const USE_TOP5_FOR_SOCCER = false ;
+const USE_TOP5_FOR_SOCCER = true ;
 
 // Sport Tab Navigator (for specific sport navigation - NFL, MLB, and F1)
 const SportTabNavigator = ({ route }) => {

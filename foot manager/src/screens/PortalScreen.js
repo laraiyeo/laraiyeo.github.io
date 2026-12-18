@@ -6,7 +6,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { TeamBadge, PlayerFace } from "../components/UI";
-import { getNextFixture, getBoardObjective } from "../utils/weekFlow";
+import { getNextFixture, getBoardObjective, getSeasonLength } from "../utils/weekFlow";
+import { boardReviewStatus } from "../utils/jobSecurity";
 import { formatMoney } from "../utils/clubSystems";
 import { evaluateAllObjectives, formatBonus } from "../utils/objectives";
 import { ObjectiveRow } from "./ObjectivesScreen";
@@ -16,12 +17,100 @@ import LineChart from "../components/Charts";
 
 import { teamById } from "../utils/teamLookup";
 import { competitionStanding, competitionTag } from "../utils/matchContext";
+import { byMatchOrder, matchWhen, matchDateOf, dateLabel } from "../utils/schedule";
 import { sortStandings } from "../utils/standings";
+import { promotionGroundRisk } from "../utils/grading";
 const ord = (n) => {
   const s = ["th", "st", "nd", "rd"];
   const v = n % 100;
   return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`;
 };
+
+const isLeagueGame = (m) => !m.isCup && !m.isEuro && !m.isFriendly && !m.isPlayoff;
+
+/** The hero's league line: "3rd · 12 pts", or when the season starts before a ball is kicked. */
+export function heroLeagueLine(state, pos, entry) {
+  if (pos && entry?.played > 0) return `${ord(pos)} · ${entry?.points ?? 0} pts`;
+  const me = state.playerTeam;
+  const first = (state.matches || [])
+    .filter((m) => isLeagueGame(m) && !m.played && (m.homeTeam === me || m.awayTeam === me))
+    .sort((a, b) => (a.week || 0) - (b.week || 0) || byMatchOrder(a, b))[0];
+  return first ? `Season starts ${dateLabel(matchDateOf(first, state.currentSeason), true)}` : "Pre-season";
+}
+
+/** The club's next tie in the domestic cup (never a European, friendly or play-off game). */
+export function nextCupTie(state, teamId, cupName) {
+  return (state.matches || [])
+    .filter((m) => m.isCup && !m.isEuro && !m.isFriendly && !m.isPlayoff && !m.played && (m.homeTeam === teamId || m.awayTeam === teamId) && (!cupName || !m.competition || m.competition === cupName))
+    .sort((a, b) => (a.week || 0) - (b.week || 0) || byMatchOrder(a, b))[0] || null;
+}
+
+/** Every league game played (the table is final; the board's verdict is in). */
+export function leagueFinished(state) {
+  const league = (state.matches || []).filter(isLeagueGame);
+  return league.length > 0 && league.every((m) => m.played);
+}
+/** The whole season's done: the last week is reached and every game in it is played. */
+export function seasonFinished(state) {
+  const len = getSeasonLength(state);
+  return (state.currentWeek || 1) >= len && (state.matches || []).filter((m) => m.week === state.currentWeek).every((m) => m.played) && leagueFinished(state);
+}
+
+/** Board objective chip: live wording during the season, a verdict once the league's over. */
+export function objectiveStatusMeta(status, final) {
+  if (final) {
+    if (status === "on_track") return { label: "Target met", color: "#22C55E" };
+    if (status === "behind" || status === "failing") return { label: "Target missed", color: status === "failing" ? "#F0526B" : "#F5B942" };
+  }
+  return {
+    on_track: { label: "On track", color: "#22C55E" },
+    behind: { label: "Slightly behind", color: "#F5B942" },
+    failing: { label: "Board concerned", color: "#F0526B" },
+    neutral: { label: "Season starting", color: theme.colors.textSecondary },
+  }[status || "neutral"] || { label: "Season starting", color: theme.colors.textSecondary };
+}
+
+/**
+ * Home banner: the team is in the promotion / play-off places but the ground
+ * would fail (or has failed) the inspection for the division above.
+ */
+export function GroundRiskBanner({ state, navigation }) {
+  let risk = null;
+  try {
+    risk = promotionGroundRisk(state);
+  } catch (e) {
+    risk = null;
+  }
+  if (!risk) return null;
+  const place = risk.zone === "auto" ? "a promotion place" : "the play-off places";
+  const title = risk.failed ? `Ground failed the ${risk.upName} inspection` : `Ground not ready for ${risk.upName}`;
+  const text = risk.failed
+    ? `The team is in ${place}, but the ground failed the inspection: the club can't go up this season and the next club in line takes the place.`
+    : `The team is in ${place}, but the ground would fail the inspection in week ${risk.inspectionWeek}${risk.weeksToInspection ? ` (${risk.weeksToInspection} week${risk.weeksToInspection === 1 ? "" : "s"} away)` : ""}. Fail it and the club can't go up.`;
+  const missing = risk.missing.slice(0, 4).map((m) => (risk.failed ? m.label : `${m.label} (${m.text})`)).join(" · ");
+  return (
+    <View style={styles.riskBanner} testID="ground-risk-banner">
+      <View style={styles.riskHead}>
+        <Ionicons name="warning" size={16} color="#F0526B" />
+        <Text style={styles.riskTitle} numberOfLines={2}>{title}</Text>
+      </View>
+      <Text style={styles.riskText}>{text}</Text>
+      {missing ? (
+        <Text style={styles.riskMissing} testID="ground-risk-missing">
+          {risk.failed ? "Failed: " : "Missing: "}
+          {missing}
+          {risk.missing.length > 4 ? ` · +${risk.missing.length - 4} more` : ""}
+        </Text>
+      ) : null}
+      {!risk.failed ? (
+        <TouchableOpacity style={styles.riskBtn} onPress={() => navigation.navigate("Stadium", { panel: "grading" })} testID="ground-risk-fix">
+          <Ionicons name="construct" size={14} color="#04120C" />
+          <Text style={styles.riskBtnText}>Fix the ground</Text>
+        </TouchableOpacity>
+      ) : null}
+    </View>
+  );
+}
 
 /**
  * League-position tracker for the current season. Replays the played matches
@@ -176,9 +265,11 @@ export default function PortalScreen({ navigation }) {
     const table = sortStandings(state.league);
     const pos = table.findIndex((e) => e.teamId === team.id) + 1;
     const entry = table.find((e) => e.teamId === team.id);
+    // Newest first, by date and kick-off (a week can hold two or three games)
     const played = state.matches
       .filter((m) => m.played && (m.homeTeam === team.id || m.awayTeam === team.id))
-      .sort((a, b) => b.week - a.week);
+      .sort((a, b) => (b.week || 0) - (a.week || 0) || byMatchOrder(b, a));
+    const toPlay = state.matches.filter((m) => !m.played && (m.homeTeam === team.id || m.awayTeam === team.id)).length;
     // Last five, oldest → newest (left to right, like FM)
     const form = played
       .slice(0, 5)
@@ -206,12 +297,12 @@ export default function PortalScreen({ navigation }) {
       const start = Math.min(i, Math.max(0, table.length - 5));
       return table.slice(start, start + 5).map((e) => ({ ...e, pos: table.indexOf(e) + 1 }));
     })();
-    return { next, objective, objectives, pos, entry, form, injured, suspended, avgFit, avgMorale, scorers, unread, window, last: played[0] };
+    return { next, objective, objectives, pos, entry, form, injured, suspended, avgFit, avgMorale, scorers, unread, window, last: played[0], toPlay };
   }, [state, team]);
 
   if (!team) return <TitleScreen navigation={navigation} />;
 
-  const { next, objective, objectives, pos, entry, form, injured, suspended, avgFit, avgMorale, scorers, unread, window, last } = data;
+  const { next, objective, objectives, pos, entry, form, injured, suspended, avgFit, avgMorale, scorers, unread, window, last, toPlay } = data;
   const opp = next ? teamById(state, (next.homeTeam === team.id ? next.awayTeam : next.homeTeam)) : null;
   const isHome = next?.homeTeam === team.id;
   // Records in the next match's competition (league table, European league phase or the cup run)
@@ -222,15 +313,13 @@ export default function PortalScreen({ navigation }) {
   const heroKicker = cupDay ? standMe.title || next.competition || "Cup" : state.leagueData?.leagueName || "League";
   const heroLine = cupDay
     ? `${standMe.primary}${standMe.secondary && standMe.secondary !== standMe.primary ? ` · ${standMe.secondary}` : ""}`
-    : pos ? `${ord(pos)} · ${entry?.points ?? 0} pts` : "—";
+    : heroLeagueLine(state, pos, entry);
   const trust = state.managerTrust ?? 65;
   const trustColor = trust >= 70 ? "#22C55E" : trust >= 45 ? "#F5B942" : "#F0526B";
-  const statusMeta = {
-    on_track: { label: "On track", color: "#22C55E" },
-    behind: { label: "Slightly behind", color: "#F5B942" },
-    failing: { label: "Board concerned", color: "#F0526B" },
-    neutral: { label: "Season starting", color: theme.colors.textSecondary },
-  }[objective?.status || "neutral"];
+  const review = boardReviewStatus(state); // position under review below 45% (jobSecurity.js)
+  const leagueOver = leagueFinished(state);
+  const seasonOver = seasonFinished(state);
+  const statusMeta = objectiveStatusMeta(objective?.status, leagueOver);
 
   const stickyOpacity = scrollY.interpolate({ inputRange: [stickyAt - 30, stickyAt + 10], outputRange: [0, 1], extrapolate: "clamp" });
   const stickyShift = scrollY.interpolate({ inputRange: [stickyAt - 30, stickyAt + 10], outputRange: [-12, 0], extrapolate: "clamp" });
@@ -261,11 +350,12 @@ export default function PortalScreen({ navigation }) {
       </LinearGradient>
 
       <View style={styles.body}>
+        <GroundRiskBanner state={state} navigation={navigation} />
         {next && opp && (
           <TouchableOpacity testID="next-match-card" style={[styles.nextCard, next.isCup && { borderColor: theme.alpha(theme.colors.amber, 0.6) }]} activeOpacity={0.85} onPress={() => navigation.navigate("MatchDay", { matchId: next.id })}>
             <View style={styles.nextHeader}>
               <View style={{ flex: 1, marginRight: 8 }}>
-                <Text style={styles.kicker}>NEXT MATCH · WEEK {next.week}</Text>
+                <Text style={styles.kicker} numberOfLines={1} testID="next-match-when">NEXT MATCH · {matchWhen(next, state.currentSeason).toUpperCase()}</Text>
                 {next.isCup ? (
                   <View style={styles.compRow}>
                     <Ionicons name="trophy" size={11} color={theme.colors.amber} />
@@ -305,6 +395,16 @@ export default function PortalScreen({ navigation }) {
           </TouchableOpacity>
         )}
 
+        {/* The whole season in one list (every competition, by date) */}
+        <TouchableOpacity testID="full-schedule" style={[styles.card, styles.scheduleRow]} activeOpacity={0.85} onPress={() => navigation.navigate("Schedule")}>
+          <Ionicons name="calendar" size={16} color={theme.colors.accent} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.cardTitle}>Full schedule</Text>
+            <Text style={styles.dim} numberOfLines={1}>Every fixture this season by date · {toPlay} to play</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={16} color={theme.colors.textTertiary} />
+        </TouchableOpacity>
+
         <View style={styles.card} testID="form-card">
           <View style={styles.cardHead}>
             <Ionicons name="pulse" size={14} color={theme.colors.accent} />
@@ -341,11 +441,20 @@ export default function PortalScreen({ navigation }) {
             </View>
             <Text style={[styles.confVal, { color: trustColor }]}>{trust}%</Text>
           </View>
+          {review && (
+            <View testID="board-review" style={styles.reviewBox}>
+              <Ionicons name="warning" size={14} color="#F0526B" />
+              <Text style={styles.reviewText}>
+                <Text style={{ fontWeight: "900", color: "#F0526B" }}>Position under review. </Text>
+                Get confidence back to {review.target}% within {review.matchesLeft} competitive match{review.matchesLeft === 1 ? "" : "es"} or you will be dismissed.
+              </Text>
+            </View>
+          )}
           {objectives.map((o) => (
             <ObjectiveRow key={o.id} o={o} compact />
           ))}
           <View style={styles.objFoot}>
-            <Text style={styles.dim}>Bonus if the season ended now: <Text style={{ color: "#22C55E", fontWeight: "900" }}>{formatBonus(objectives.reduce((sum, o) => sum + (o.progress.achieved ? o.progress.payout : 0), 0))}</Text></Text>
+            <Text style={styles.dim} testID="objectives-bonus">{seasonOver ? "Bonus earned this season" : "Bonus if the season ended now"}: <Text style={{ color: "#22C55E", fontWeight: "900" }}>{formatBonus(objectives.reduce((sum, o) => sum + (o.progress.achieved ? o.progress.payout : 0), 0))}</Text></Text>
             <Text style={styles.link}>All objectives ›</Text>
           </View>
         </TouchableOpacity>
@@ -395,7 +504,7 @@ export default function PortalScreen({ navigation }) {
         {(() => {
           const cup = cupOverview(state);
           if (!cup) return null;
-          const nextTie = state.matches.find((m) => m.isCup && !m.isFriendly && !m.played && (m.homeTeam === team.id || m.awayTeam === team.id));
+          const nextTie = nextCupTie(state, team.id, cup.name);
           const nextOpp = nextTie && teamById(state, (nextTie.homeTeam === team.id ? nextTie.awayTeam : nextTie.homeTeam));
           const live = cup.rounds.find((r) => r.drawn && !r.done);
           const text = cup.winner
@@ -565,6 +674,15 @@ const styles = StyleSheet.create({
   formScore: { fontSize: 12, fontWeight: "900", color: theme.colors.textPrimary },
   formOpp: { fontSize: 9, fontWeight: "700", color: theme.colors.textTertiary, maxWidth: 60 },
   confRow: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 4 },
+  riskBanner: { padding: 12, borderRadius: 14, borderWidth: 1, borderColor: "rgba(240,82,107,0.55)", backgroundColor: "rgba(240,82,107,0.12)", gap: 6 },
+  riskHead: { flexDirection: "row", alignItems: "center", gap: 6 },
+  riskTitle: { flex: 1, fontSize: 13.5, fontWeight: "900", color: "#F0526B" },
+  riskText: { fontSize: 12, lineHeight: 16, color: theme.colors.textSecondary },
+  riskMissing: { fontSize: 11.5, lineHeight: 15, fontWeight: "700", color: theme.colors.textPrimary },
+  riskBtn: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, backgroundColor: "#F0526B" },
+  riskBtnText: { fontSize: 12, fontWeight: "900", color: "#04120C" },
+  reviewBox: { flexDirection: "row", alignItems: "flex-start", gap: 6, marginTop: 2, marginBottom: 6, padding: 8, borderRadius: 10, backgroundColor: "rgba(240,82,107,0.1)" },
+  reviewText: { flex: 1, fontSize: 11, lineHeight: 15, color: theme.colors.textSecondary },
   confVal: { fontSize: 13, fontWeight: "900", minWidth: 36, textAlign: "right" },
   objFoot: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 4, gap: 8 },
   nextOpp: { fontSize: 16, fontWeight: "800", color: theme.colors.textPrimary },
@@ -585,6 +703,7 @@ const styles = StyleSheet.create({
   card: { padding: 12, borderRadius: theme.borderRadius.md, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   cardHead: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 8 },
   cardTitle: { flex: 1, fontSize: 13, fontWeight: "800", color: theme.colors.textPrimary },
+  scheduleRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   status: { fontSize: 11, fontWeight: "800" },
   objective: { fontSize: 16, fontWeight: "900", color: theme.colors.textPrimary, marginBottom: 4 },
   bigNum: { fontSize: 26, fontWeight: "900", marginTop: 4 },

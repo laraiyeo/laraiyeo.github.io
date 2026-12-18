@@ -67,6 +67,12 @@ export const AWARD_ORDER = ["goldenBall", "goldenBoot", "playmaker", "goldenGlov
 
 // Prize money share for 1st, 2nd and 3rd
 const RANK_SHARE = [1, 0.6, 0.4];
+/**
+ * Award money as a share of the league's average weekly wage bill: a Golden
+ * Ball winner is worth about one week of it to his club, a clean sweep of the
+ * gala a few weeks — a pat on the back, not a second income.
+ */
+export const AWARD_PRIZE_SCALE = 0.25;
 
 /** Clubs of the manager's league (European / cup guests excluded). */
 const leagueClubs = (state) => (state.teams || []).filter((x) => !x.guest);
@@ -341,7 +347,7 @@ export function applySeasonAwards(state, wealth) {
       // awards to the club he finished the season at
       (byPlayer[e.playerId] = byPlayer[e.playerId] || []).push({ key, rank: i + 1, teamId: key === "goldenBall" ? e.teamId : null });
       if (e.teamId === state.playerTeam) {
-        const amount = Math.round((wealth * AWARD_DEFS[key].base * (RANK_SHARE[i] || 0)) / 10000) * 10000;
+        const amount = Math.round((wealth * AWARD_DEFS[key].base * AWARD_PRIZE_SCALE * (RANK_SHARE[i] || 0)) / 10000) * 10000;
         bonus += amount;
         lines.push({ key, rank: i + 1, name: e.name, amount });
       }

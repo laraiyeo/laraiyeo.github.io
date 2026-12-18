@@ -674,8 +674,7 @@ const HomeScreen = ({ navigation }) => {
 
   const currentTeam = state.teams.find((t) => t.id === state.playerTeam);
   const leagueEntry = state.league.find((e) => e.teamId === state.playerTeam);
-  const position =
-    state.league.findIndex((e) => e.teamId === state.playerTeam) + 1;
+  const position = require("../utils/standings").standingPosition(state.league, state.playerTeam);
 
   // Move all derived data + hooks before any early returns
   const teamMatches = (state.matches || []).filter(

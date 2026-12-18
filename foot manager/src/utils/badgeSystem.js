@@ -682,3 +682,38 @@ export const getBadgePower = (player) =>
 
 /** Quality bonus a player's badges give in matches (max +2.5). */
 export const getBadgeMatchBonus = (player) => Math.min(2.5, getBadgePower(player) * 0.18);
+
+const tierName = (lv) => `${String(lv || "")[0]?.toUpperCase() || ""}${String(lv || "").slice(1)}`;
+const andList = (xs) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
+/**
+ * One mail for every badge the manager's players earned in a match (not one
+ * per badge). A single badge keeps the classic "Badge earned" mail; two or
+ * more make a digest listing them all. null when there's nothing to tell.
+ * `earned`: [{ playerId, playerName, badgeName, level, boost, statBoost }]
+ */
+export function badgeDigestMail(earned) {
+  const list = (earned || []).filter(Boolean);
+  if (!list.length) return null;
+  if (list.length === 1) {
+    const e = list[0];
+    return {
+      subject: `Badge earned: ${e.playerName}`,
+      body: `${e.playerName} has earned the ${tierName(e.level)} ${e.badgeName} badge (+${e.boost} ${e.statBoost}).`,
+      type: "totw",
+      playerId: e.playerId,
+      data: { kind: "badge", playerId: e.playerId, name: e.playerName, badgeName: e.badgeName, level: e.level, boost: e.boost, statBoost: e.statBoost },
+    };
+  }
+  const players = [...new Set(list.map((e) => e.playerName))];
+  const who = players.length <= 3 ? andList(players) : `${players.slice(0, 2).join(", ")} and ${players.length - 2} more`;
+  return {
+    subject: `${list.length} badges earned: ${who}`,
+    body: list.map((e) => `${e.playerName}: ${tierName(e.level)} ${e.badgeName} (+${e.boost} ${e.statBoost})`).join("\n"),
+    type: "totw",
+    data: {
+      kind: "badgeDigest",
+      badges: list.map((e) => ({ playerId: e.playerId, name: e.playerName, badgeName: e.badgeName, level: e.level, boost: e.boost, statBoost: e.statBoost })),
+    },
+  };
+}

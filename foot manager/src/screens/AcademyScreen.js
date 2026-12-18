@@ -80,6 +80,13 @@ const FILTER_CHIPS = [
 const SORT_CHIPS = Object.entries(PROSPECT_SORTS).map(([key, v]) => ({ key, label: v.label, dir: v.dir }));
 const TIER_COLOR = { wonderkid: "#8FE9FF", top: C.accent, good: C.sky, squad: C.amber, long: C.textTertiary };
 
+/** "Sam Hill turns 19 before the next intake and will leave the academy." (one or many; first four named) */
+export function leavingSentence(names, age) {
+  const n = names.length;
+  const who = n > 4 ? `${names.slice(0, 4).join(", ")} and ${n - 4} more` : n > 1 ? `${names.slice(0, -1).join(", ")} and ${names[n - 1]}` : names.join("");
+  return `${who} ${n === 1 ? "turns" : "turn"} ${age} before the next intake and will leave the academy.`;
+}
+
 function RatingTracker({ player }) {
   const [chartW, setChartW] = useState(300);
   // null = follow the latest week (the default); a number = the week the
@@ -128,7 +135,7 @@ function RatingTracker({ player }) {
                     ? theme.colors.success + "33"
                     : diff < 0
                       ? "#FF3B3022"
-                      : theme.colors.cardBorder + "22",
+                      : theme.colors.cardBorder, // (already an rgba: a hex alpha suffix made it invalid)
               },
             ]}
           >
@@ -411,7 +418,7 @@ function RatingTracker({ player }) {
 }
 
 /** One academy prospect in the list: potential stars, growth line, progress to potential. */
-const ProspectCard = React.memo(function ProspectCard({ p, season, hoy, onPress }) {
+const ProspectCard = React.memo(function ProspectCard({ p, season, hoy, onPress, onToggleLock }) {
   const posColor = theme.getPositionColor(p.position);
   // Potential as the Head of Youth reads it (a band; utils/academyInsights.js)
   const potR = academyPotentialRange(p, hoy);
@@ -446,6 +453,18 @@ const ProspectCard = React.memo(function ProspectCard({ p, season, hoy, onPress 
           </View>
           {dev.gain > 0 && <Text style={styles.gainText}>+{dev.gain}</Text>}
         </View>
+        {onToggleLock ? (
+          <TouchableOpacity
+            onPress={() => onToggleLock(p)}
+            hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+            style={[styles.cardLockBtn, p.locked && styles.cardLockBtnOn]}
+            accessibilityRole="button"
+            accessibilityLabel={p.locked ? `Unlock ${p.name}` : `Lock ${p.name}`}
+            testID={`prospect-lock-${p.id}`}
+          >
+            <Ionicons name={p.locked ? "lock-closed" : "lock-open-outline"} size={16} color={p.locked ? "#FFD700" : C.textTertiary} />
+          </TouchableOpacity>
+        ) : null}
       </View>
       <View style={styles.progressRow}>
         <Text style={styles.progressLabel}>{dev.start}</Text>
@@ -539,17 +558,18 @@ export default function AcademyScreen({ navigation, route }) {
     ]);
   };
 
-  const handleToggleLock = (player) => {
-    const updated = academyPlayers.map((p) =>
-      p.id === player.id ? { ...p, locked: !p.locked } : p,
-    );
-    dispatch({
-      type: "UPDATE_ACADEMY",
-      payload: { teamId: state.playerTeam, academyPlayers: updated },
-    });
-    if (selectedPlayer?.id === player.id)
-      setSelectedPlayer({ ...player, locked: !player.locked });
-  };
+  // Lock / unlock by id (gameState TOGGLE_ACADEMY_LOCK reads the live academy,
+  // so a press is never lost to a stale copy of the list). Stable for the
+  // memoised cards.
+  const handleToggleLock = React.useCallback(
+    (player) => {
+      if (!player) return;
+      const locked = !player.locked;
+      dispatch({ type: gameActions.TOGGLE_ACADEMY_LOCK, payload: { playerId: player.id, locked } });
+      setSelectedPlayer((cur) => (cur && cur.id === player.id ? { ...cur, locked } : cur));
+    },
+    [dispatch],
+  );
 
   const handlePromote = (player) => {
     if (player.age < 17) {
@@ -639,8 +659,7 @@ export default function AcademyScreen({ navigation, route }) {
           <Ionicons name="alert-circle" size={16} color={C.rose} />
           <Text style={[IS.body, { flex: 1 }]}>
             <Text style={IS.strong}>Promote or lose them: </Text>
-            {leavingNames.slice(0, 4).join(", ")}
-            {leavingNames.length > 4 ? ` and ${leavingNames.length - 4} more` : ""} turn {ACADEMY_LEAVE_AGE} before the next intake and will leave the academy.
+            {leavingSentence(leavingNames, ACADEMY_LEAVE_AGE)}
           </Text>
         </View>
       )}
@@ -795,7 +814,7 @@ export default function AcademyScreen({ navigation, route }) {
         <Text style={[IS.body, { marginTop: 10 }]}>
           {mode === "release"
             ? `Next summer: ${unlocked.length} unlocked player${unlocked.length === 1 ? "" : "s"} will be released, ${academyPlayers.length - unlocked.length} locked will stay.`
-            : `Next summer: everyone stays${agesMix.leaving.length ? ` except the ${agesMix.leaving.length} who turn ${ACADEMY_LEAVE_AGE}` : ""}; new kids fill up to ${nextFree} free place${nextFree === 1 ? "" : "s"}.`}
+            : `Next summer: everyone stays${agesMix.leaving.length ? ` except ${agesMix.leaving.length === 1 ? "the one who turns" : `the ${agesMix.leaving.length} who turn`} ${ACADEMY_LEAVE_AGE}` : ""}; new kids fill up to ${nextFree} free place${nextFree === 1 ? "" : "s"}.`}
         </Text>
         {unlocked.length > 0 && (
           <TouchableOpacity style={styles.releaseAllBtn} onPress={handleReleaseUnlocked} testID="academy-release-unlocked">
@@ -927,7 +946,7 @@ export default function AcademyScreen({ navigation, route }) {
         <FlatList
           data={listed}
           keyExtractor={(p) => String(p.id)}
-          renderItem={({ item }) => <ProspectCard p={item} season={state.currentSeason} hoy={hoyStars} onPress={openProspect} />}
+          renderItem={({ item }) => <ProspectCard p={item} season={state.currentSeason} hoy={hoyStars} onPress={openProspect} onToggleLock={handleToggleLock} />}
           ListHeaderComponent={prospectsHeader}
           ListEmptyComponent={
             <View style={styles.emptyState}>
@@ -958,14 +977,14 @@ export default function AcademyScreen({ navigation, route }) {
         animationType="slide"
         onRequestClose={() => setSelectedPlayer(null)}
       >
-        <Pressable
-          style={styles.modalOverlay}
-          onPress={() => setSelectedPlayer(null)}
-        >
+        <View style={styles.modalOverlay}>
           <Pressable
-            style={styles.modalContainer}
-            onPress={(e) => e.stopPropagation()}
-          >
+            style={StyleSheet.absoluteFill}
+            onPress={() => setSelectedPlayer(null)}
+            accessibilityLabel="Close"
+            testID="academy-detail-backdrop"
+          />
+          <View style={styles.modalContainer} testID="academy-detail">
             {selectedPlayer &&
               (() => {
                 // Live copy, so a lock toggle or a week's growth shows straight away
@@ -1211,7 +1230,8 @@ export default function AcademyScreen({ navigation, route }) {
                         </>
                       )}
 
-                      {/* Actions */}
+                    </ScrollView>
+                      {/* Actions: outside the scroll, so Lock / Promote / Release are always in reach */}
                       <View style={styles.detailActions}>
                         <TouchableOpacity
                           style={[
@@ -1223,6 +1243,8 @@ export default function AcademyScreen({ navigation, route }) {
                             },
                           ]}
                           onPress={() => handleToggleLock(p)}
+                          accessibilityRole="button"
+                          testID="academy-detail-lock"
                         >
                           <Ionicons
                             name={p.locked ? "lock-closed" : "lock-open"}
@@ -1241,7 +1263,7 @@ export default function AcademyScreen({ navigation, route }) {
                               },
                             ]}
                           >
-                            {p.locked ? "Locked" : "Lock"}
+                            {p.locked ? "Unlock" : "Lock"}
                           </Text>
                         </TouchableOpacity>
                         {canPromote && (
@@ -1251,6 +1273,7 @@ export default function AcademyScreen({ navigation, route }) {
                               { backgroundColor: theme.colors.accent },
                             ]}
                             onPress={() => handlePromote(p)}
+                            testID="academy-detail-promote"
                           >
                             <Ionicons name="arrow-up" size={18} color="#fff" />
                             <Text
@@ -1267,6 +1290,7 @@ export default function AcademyScreen({ navigation, route }) {
                               { backgroundColor: "#FF3B3022" },
                             ]}
                             onPress={() => handleRelease(p)}
+                            testID="academy-detail-release"
                           >
                             <Ionicons
                               name="exit-outline"
@@ -1281,12 +1305,16 @@ export default function AcademyScreen({ navigation, route }) {
                           </TouchableOpacity>
                         )}
                       </View>
-                    </ScrollView>
+                      {p.locked ? (
+                        <Text style={[IS.dim, { textAlign: "center", marginBottom: 4 }]}>
+                          Locked: he stays through an auto-release intake and can't be released until you unlock him.
+                        </Text>
+                      ) : null}
                   </>
                 );
               })()}
-          </Pressable>
-        </Pressable>
+          </View>
+        </View>
       </Modal>
     </View>
   );
@@ -1398,6 +1426,15 @@ const styles = StyleSheet.create({
   ovrText: { fontSize: 14, fontWeight: "800" },
   cardStats: { flexDirection: "row", marginTop: 8, gap: 12 },
   starLabel: { fontSize: 10, color: "#FFD700" },
+  cardLockBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(255,255,255,0.06)",
+  },
+  cardLockBtnOn: { backgroundColor: "#FFD70022" },
   lockBadge: {
     position: "absolute",
     top: 8,

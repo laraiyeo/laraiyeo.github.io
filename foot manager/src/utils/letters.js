@@ -40,6 +40,30 @@ export function npcRelation(state, key) {
   return state.npcs?.[key]?.relation ?? 0;
 }
 
+/** Points the pitch must fall below the last complaint before the groundsman writes again. */
+export const PITCH_LETTER_DROP = 10;
+/** …or weeks since the last complaint if it never got better (about once a season). */
+export const PITCH_LETTER_REMIND = 26;
+
+/**
+ * One letter per bad spell, not one every few weeks: the groundsman writes
+ * when the pitch first drops below 40, then again only if it has since
+ * recovered to 50+ and fallen back (a new spell), got markedly worse
+ * (PITCH_LETTER_DROP points under his last letter), or stayed poor for half a
+ * year.
+ */
+export function pitchLetterDue(s, c = s.pitch?.condition ?? 60) {
+  const seen = s.letters?.seen || {};
+  const last = seen.pitch;
+  if (!last) return true;
+  const lastC = seen.pitch_c;
+  if (lastC == null) return absWeek(s) - last >= PITCH_LETTER_REMIND; // letters from older saves
+  const recovered = (s.pitch?.history || []).some((h) => h.season * 60 + h.week > last && h.c >= 50);
+  if (recovered) return true;
+  if (c <= lastC - PITCH_LETTER_DROP) return true;
+  return absWeek(s) - last >= PITCH_LETTER_REMIND;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // The deck
 // ─────────────────────────────────────────────────────────────────────────────
@@ -53,6 +77,8 @@ const DECK = [
       return {
         sender: d.club, type: "staff", link: { screen: "Office", params: { tab: "Staff" } },
         subject: `${d.club} want ${d.name}`,
+        // Who they want: the mail shows this member's profile (MailDetail StaffPoach)
+        data: { kind: "staffPoach", role: d.role, staffId: d.id ?? null, name: d.name, club: d.club, wage: d.wage, current: d.current, promiseTime: !!d.promiseTime, member: d.member || null },
         body: `${d.club} have offered ${d.name}, your ${role.toLowerCase()}, ${fmt(d.wage)} a week — ${fmt(d.wage - d.current)} more than you pay.${d.promiseTime ? "\n\nYou promised them time to build. They'll remember if you let them go cheaply." : ""}`,
         choices: [
           { label: "Match it", hint: `${fmt(d.wage)}/wk from now on`, primary: true, effect: { staffMatch: { role: d.role, wage: d.wage }, staffMorale: { role: d.role, delta: 15 } } },
@@ -140,10 +166,11 @@ const DECK = [
   },
   {
     id: "pitch",
-    cooldown: 6,
+    cooldown: 8,
     when: (s) => {
       const c = s.pitch?.condition ?? 60;
       if (c >= 40) return null;
+      if (!pitchLetterDue(s, c)) return null;
       const kit = s.pitch?.kit || {};
       const want = PITCH_KIT.filter((k) => !kit[k.id])[0];
       return { c: Math.round(c), want };
@@ -354,6 +381,7 @@ export function pickLetter(state, ctx = {}) {
   const built = def.build(state, pick.data);
   const nextSeen = { ...seen, [pick.id]: now };
   if (pick.id === "prices") nextSeen[`prices_${state.currentSeason}`] = now;
+  if (pick.id === "pitch") nextSeen.pitch_c = pick.data?.c ?? null;
   return { letter: { ...built, deckId: pick.id }, letters: { ...(state.letters || {}), seen: nextSeen, queue: rest } };
 }
 

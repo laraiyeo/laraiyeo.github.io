@@ -12,8 +12,9 @@ import { getFacilityLevel, staffStars } from "./clubSystems";
 import { fanBaseFor, boardSpaces } from "./groundBuilder";
 import { followerEffects } from "./media";
 import { budgetIndex } from "./budgets";
-import { hash01, moneyScale, myTeam } from "./clubScale";
+import { hash01, moneyScale, myTeam, leagueLevel } from "./clubScale";
 import { staffRating } from "./staffRelativity";
+import { standingPosition } from "./standings";
 
 export const SPONSOR_SLOTS = [
   { id: "shirt", group: "Kit", name: "Main Shirt Sponsor", icon: "shirt", pay: "weekly", mult: 1.0 },
@@ -48,9 +49,14 @@ export const PERSONALITIES = {
 };
 export const STRUCTURES = {
   standard: { label: "Pay as we go", desc: "Paid every period for the length of the deal." },
-  upfront: { label: "All up front", desc: "One payment now, about 15% less in total." },
+  upfront: { label: "All up front", desc: "One payment now (two seasons at most), about a quarter less in total." },
   long: { label: "Long-term", desc: "Four seasons at a lower rate, guaranteed." },
 };
+
+/** An up-front deal pays this share of what the same deal pays over time… */
+export const UPFRONT_RATE = 0.75;
+/** …and covers at most this many seasons. */
+export const UPFRONT_MAX_SEASONS = 2;
 
 /** How often a new offer comes along for an empty space (weeks). */
 export function dealEveryWeeks(state, idx = budgetIndex(state, "commercial")) {
@@ -159,20 +165,22 @@ export const SPONSOR_BASE = 136_000;
 
 /**
  * What firms will pay this club, before position and the commercial set-up:
- *   league = moneyScale^0.75 (the league's money: ≈1 Premier League, 0.6
- *            Championship, 0.3 League One), 0.15 – 1.2
+ *   league = moneyScale^1.15 (the league's money: ≈1 Premier League, 0.45
+ *            Championship, 0.15 League One), 0.06 – 1.25
  *   rep    = (reputation / 80)², 0.3 – 1.5
- *   fans   = (fan base / 50,000)^0.3, 0.5 – 1.5
+ *   fans   = (fan base / 50,000)^0.4, 0.3 – 1.5
  * so a small top-flight club out-earns a giant a division down, and a giant
  * out-earns a small club in the same league. Each factor rises with its input.
+ * Third-tier deals are modest: a new League One club is offered a few
+ * thousand a week for its shirt, not a top-flight sum.
  */
 export function sponsorBasis(state) {
   const team = myTeam(state);
   const rep = team?.reputation ?? 60;
-  const fans = state?.fans?.base || fanBaseFor(rep);
-  const league = clampN(Math.pow(moneyScale(state), 0.75), 0.15, 1.2);
+  const fans = state?.fans?.base || fanBaseFor(rep, leagueLevel(state));
+  const league = clampN(Math.pow(moneyScale(state), 1.15), 0.06, 1.25);
   const repMult = clampN(Math.pow(rep / 80, 2), 0.3, 1.5);
-  const fanMult = clampN(Math.pow(fans / 50_000, 0.3), 0.5, 1.5);
+  const fanMult = clampN(Math.pow(fans / 50_000, 0.4), 0.3, 1.5);
   const w = state?.world;
   const leagueName = w?.meta?.[w?.userLeague]?.name || state?.selectedLeague?.league_name || state?.leagueData?.leagueName || "the league";
   return {
@@ -190,8 +198,9 @@ export function sponsorBasis(state) {
 /** Value of one sponsorship "unit" for the club right now. */
 export function sponsorUnit(state) {
   const n = state.league?.length || state.teams?.length || 20;
-  const pos = (state.league || []).findIndex((e) => e.teamId === state.playerTeam) + 1 || Math.ceil(n / 2);
-  const played = state.league?.find((e) => e.teamId === state.playerTeam)?.played || 0;
+  // Table order (standings.js), not the array order of state.league
+  const pos = standingPosition(state.league, state.playerTeam) || Math.ceil(n / 2);
+  const played = state.league?.find((e) => String(e.teamId) === String(state.playerTeam))?.played || 0;
   const posFactor = played > 3 ? 1.15 - ((pos - 1) / Math.max(1, n - 1)) * 0.3 : 1;
   const commercial = 1 + getFacilityLevel(state.facilities, "commercialDept") * 0.05 + staffStars(staffRating(state, "commercialManager")) * 0.06 + budgetIndex(state, "commercial") * 0.03;
   return Math.max(1_500, SPONSOR_BASE * sponsorBasis(state).mult * posFactor * commercial * followerEffects(state.fans).sponsorMult);
@@ -206,7 +215,8 @@ export function generateSlotOffer(state, slotId, exclude = []) {
   const pk = ["friendly", "neutral", "tough"][Math.floor(Math.random() * 3)];
   const r = Math.random();
   const structure = r < 0.6 ? "standard" : r < 0.8 ? "upfront" : "long";
-  const seasons = structure === "long" ? 4 : 1 + Math.floor(Math.random() * 3);
+  // Up-front money covers at most two seasons (a bigger lump buys a squad)
+  const seasons = structure === "long" ? 4 : Math.min(structure === "upfront" ? UPFRONT_MAX_SEASONS : 3, 1 + Math.floor(Math.random() * 3));
   const lengthMult = structure === "long" ? 0.9 : 1 - (seasons - 1) * 0.03;
   const named = slot.stand && state.stadium?.stands?.[slot.stand]?.extras?.nameSign ? 1.2 : 1;
   const fanTrait = BRAND_TRAITS[name] || null;
@@ -228,8 +238,8 @@ export function generateSlotOffer(state, slotId, exclude = []) {
     structure,
     // What the price was built on (shown with the offer; old offers without it are re-priced once)
     basis: { league: basis.league, rep: basis.rep, fans: basis.fans, leagueName: basis.leagueName },
-    upfrontTotal: structure === "upfront" ? Math.round((amount * periods * 0.85) / 1000) * 1000 : 0,
-    totalValue: structure === "upfront" ? Math.round((amount * periods * 0.85) / 1000) * 1000 : amount * periods,
+    upfrontTotal: structure === "upfront" ? Math.round((amount * periods * UPFRONT_RATE) / 1000) * 1000 : 0,
+    totalValue: structure === "upfront" ? Math.round((amount * periods * UPFRONT_RATE) / 1000) * 1000 : amount * periods,
     signingBonus: structure !== "upfront" && seasons >= 3 && Math.random() < 0.5 ? Math.round(amount * (slot.pay === "home" ? 4 : 6)) : 0,
     expires: absWeek(state) + 4 + Math.floor(Math.random() * 4),
   };

@@ -341,7 +341,7 @@ export default function SquadScreen({ navigation }) {
                     {p.id === team.captain && <Text style={styles.cap}>C</Text>}
                     {p.retiring && <Text style={styles.retTag}>RET</Text>}
                   </View>
-                  <Text style={styles.meta} numberOfLines={1}>{p.position} · {p.nationality || "—"} · {r.apps} apps{r.goals ? ` · ${r.goals}⚽` : ""}</Text>
+                  <Text style={styles.meta} numberOfLines={1}>{p.position} · {p.nationality || "—"} · {r.apps} {r.apps === 1 ? "app" : "apps"}{r.goals ? ` · ${r.goals}⚽` : ""}</Text>
                 </View>
               </View>
               {today.drop > 0 ? (

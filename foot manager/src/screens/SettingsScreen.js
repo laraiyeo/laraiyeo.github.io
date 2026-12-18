@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -7,6 +7,8 @@ import {
   TouchableOpacity,
   Alert,
   Switch,
+  TextInput,
+  ActivityIndicator,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useGame } from "../context/GameContext";
@@ -16,6 +18,10 @@ import { TeamBadge } from "../components/UI";
 import { HeaderBackButton } from "../components/BackButton";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MAIL_CATEGORIES, MAIL_MAX_AGE_WEEKS, getMailSettings, settingsActions } from "../utils/mailSettings";
+import { gameActions } from "../utils/gameState";
+import { isRealDataCode, REAL_DATA_CODE } from "../utils/fictional";
+import { collectRealNameIds, usesRealNames } from "../utils/realNames";
+import { isLicenceRemembered, rememberLicence } from "../utils/licenceDevice";
 
 const TOAST_MODES = [
   { key: "all", label: "All mail" },
@@ -129,6 +135,130 @@ function MailSettings({ state, dispatch }) {
   );
 }
 
+/**
+ * Licence code → real club names, player names, logos and competition names
+ * for this save, converted in place (realNames.js): no new career needed.
+ */
+function RealNamesSettings({ state, dispatch }) {
+  const isReal = usesRealNames(state);
+  const [code, setCode] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [remembered, setRemembered] = useState(false);
+  useEffect(() => {
+    let live = true;
+    isLicenceRemembered().then((v) => live && setRemembered(v));
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const unlock = async (useRemembered = false) => {
+    if (busy) return;
+    const entered = useRemembered ? REAL_DATA_CODE : code;
+    if (!isRealDataCode(entered)) {
+      setError(code.trim() ? "That code isn't valid. Check it and try again." : "Enter the licence code first.");
+      return;
+    }
+    setError("");
+    setBusy(true);
+    try {
+      // (loaded on demand: the database module pulls in expo-sqlite)
+      const { getAllTeams, getPlayerNamesByIds } = require("../utils/database");
+      const { playerIds } = collectRealNameIds(state);
+      const [teams, players] = await Promise.all([getAllTeams(), getPlayerNamesByIds(playerIds)]);
+      if (!teams?.length) throw new Error("no club data");
+      dispatch({ type: gameActions.APPLY_REAL_NAMES, payload: { code: entered, teams, players: players || [] } });
+      await rememberLicence();
+      setRemembered(true);
+      setCode("");
+    } catch (e) {
+      setError("Couldn't read the club database. Please try again.");
+    }
+    setBusy(false);
+  };
+
+  if (isReal) {
+    return (
+      <View style={styles.settingRow} testID="settings-realnames">
+        <View style={styles.iconCircle}>
+          <Ionicons name="lock-open" size={20} color={theme.colors.accent} />
+        </View>
+        <View style={styles.settingText}>
+          <Text style={styles.settingTitle}>Real names & logos</Text>
+          <Text style={styles.settingSubtitle}>This save already uses real names, real logos and real competition names.</Text>
+        </View>
+      </View>
+    );
+  }
+  return (
+    <View style={styles.card} testID="settings-realnames">
+      <View style={styles.mailHead}>
+        <View style={styles.iconCircle}>
+          <Ionicons name="key" size={20} color={theme.colors.accent} />
+        </View>
+        <View style={styles.settingText}>
+          <Text style={styles.settingTitle}>Real names & logos</Text>
+          <Text style={styles.settingSubtitle}>
+            This save uses look-alike names and generated crests. Enter the licence code to switch it to real clubs, players, logos and
+            competitions. Your progress is kept.
+          </Text>
+        </View>
+      </View>
+      {remembered ? (
+        <TouchableOpacity
+          style={[styles.unlockBtn, { marginTop: 12 }, busy && { opacity: 0.6 }]}
+          onPress={() => unlock(true)}
+          activeOpacity={0.8}
+          disabled={busy}
+          testID="settings-realnames-apply"
+        >
+          {busy ? <ActivityIndicator size="small" color="#04140C" /> : <Ionicons name="lock-open" size={16} color="#04140C" />}
+          <Text style={styles.unlockText}>{busy ? "Converting..." : "Use real names (licence accepted on this device)"}</Text>
+        </TouchableOpacity>
+      ) : (
+        <View style={styles.codeRow}>
+          <TextInput
+            testID="settings-realnames-code"
+            style={[styles.codeInput, !!error && { borderColor: theme.colors.error }]}
+            placeholder="Licence code"
+            placeholderTextColor={theme.colors.textTertiary}
+            value={code}
+            onChangeText={(t) => {
+              setCode(t);
+              if (error) setError("");
+            }}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            editable={!busy}
+            onSubmitEditing={() => unlock()}
+            returnKeyType="done"
+          />
+          <TouchableOpacity
+            style={[styles.unlockBtn, busy && { opacity: 0.6 }]}
+            onPress={() => unlock()}
+            activeOpacity={0.8}
+            disabled={busy}
+            testID="settings-realnames-unlock"
+          >
+            {busy ? <ActivityIndicator size="small" color="#04140C" /> : null}
+            <Text style={styles.unlockText}>{busy ? "Converting..." : "Unlock"}</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+      {error ? (
+        <Text style={styles.codeError} testID="settings-realnames-error">
+          {error}
+        </Text>
+      ) : null}
+      <Text style={styles.mailNoteText}>
+        Your own custom club, anything you renamed in Club Look, generated clubs and youth/regen players keep their names. Mail already
+        received isn't rewritten.
+      </Text>
+    </View>
+  );
+}
+
 const SettingsScreen = ({ navigation }) => {
   const insets = useSafeAreaInsets();
   const { state, dispatch, resetGame } = useGame();
@@ -168,17 +298,21 @@ const SettingsScreen = ({ navigation }) => {
   };
 
   const handleResetSeason = () => {
+    // (it ends the season where it stands: say so, it can't be undone)
+    const left = (state.matches || []).filter((m) => !m.played && !m.isFriendly && (m.homeTeam === state.playerTeam || m.awayTeam === state.playerTeam)).length;
     Alert.alert(
-      "Reset Season",
-      "This will reset the current season to Week 1 without deleting your team data.",
+      `End season ${state.currentSeason} now?`,
+      left
+        ? `You still have ${left} match${left === 1 ? "" : "es"} to play. They are abandoned: the table as it stands is final for prize money, promotion, relegation and the awards. This can't be undone.`
+        : "Close out the season and start the next one.",
       [
         { text: "Cancel", style: "cancel" },
         {
-          text: "Reset Season",
+          text: "End season",
           style: "destructive",
           onPress: async () => {
             await startNextSeason(state, dispatch);
-            Alert.alert("Season Reset", "A new season has started.");
+            Alert.alert("New season", `Season ${state.currentSeason + 1} has started.`);
           },
         },
       ],
@@ -291,7 +425,7 @@ const SettingsScreen = ({ navigation }) => {
                     {playerTeam.displayName || playerTeam.name}
                   </Text>
                   <Text style={styles.teamInfo}>
-                    {playerTeam.shortName || playerTeam.symbolicName} | OVR{" "}
+                    {[playerTeam.shortName, playerTeam.symbolicName].find((x) => x && x !== (playerTeam.displayName || playerTeam.name)) ? `${[playerTeam.shortName, playerTeam.symbolicName].find((x) => x && x !== (playerTeam.displayName || playerTeam.name))} | ` : ""}OVR{" "}
                     {Math.round(
                       playerTeam.players.reduce((s, p) => s + p.overall, 0) /
                         playerTeam.players.length,
@@ -316,6 +450,16 @@ const SettingsScreen = ({ navigation }) => {
         </View>
         <MailSettings state={state} dispatch={dispatch} />
 
+        {/* Licence: real names & logos for this save */}
+        {state.playerTeam ? (
+          <>
+            <View style={styles.sectionBubble}>
+              <Text style={styles.sectionBubbleText}>Real Names & Logos</Text>
+            </View>
+            <RealNamesSettings state={state} dispatch={dispatch} />
+          </>
+        ) : null}
+
         {/* Danger Zone */}
         <View
           style={[
@@ -332,8 +476,8 @@ const SettingsScreen = ({ navigation }) => {
 
         <SettingRow
           icon="refresh-outline"
-          title="New Season"
-          subtitle="Advance to the next season"
+          title="End Season Now"
+          subtitle="Skip the rest of this season: the table as it stands is final"
           onPress={handleResetSeason}
           danger
         />
@@ -529,6 +673,31 @@ const styles = StyleSheet.create({
   mailCatDesc: { fontSize: 11.5, color: theme.colors.textTertiary, marginTop: 1 },
   mailNote: { flexDirection: "row", alignItems: "flex-start", gap: 6, paddingTop: 8, paddingBottom: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.cardBorder },
   mailNoteText: { flex: 1, fontSize: 11, lineHeight: 15, color: theme.colors.textTertiary },
+  codeRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 12, marginBottom: 8 },
+  codeInput: {
+    flex: 1,
+    color: theme.colors.textPrimary,
+    fontSize: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: theme.colors.cardBorder,
+    backgroundColor: theme.colors.surfaceSecondary,
+  },
+  unlockBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: theme.colors.accent,
+    marginBottom: 8,
+  },
+  unlockText: { fontSize: 13, fontWeight: "800", color: "#04140C" },
+  codeError: { fontSize: 12, color: theme.colors.error, marginBottom: 6 },
   aboutTitle: {
     fontSize: 18,
     fontWeight: "800",

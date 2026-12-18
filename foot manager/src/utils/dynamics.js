@@ -30,6 +30,11 @@ export const STATUS = {
   prospect: { label: "Hot Prospect", expect: 0.12, color: "#F5B942" },
 };
 
+/** Playing-time shortfall (expected share − actual share over 6 weeks) before a player minds. */
+export const BENCH_GAP = 0.2;
+/** Morale lost per week per unit of shortfall, by standing. */
+export const BENCH_WEIGHT = { star: 8, key: 7, first: 6, rotation: 4, backup: 0, prospect: 2 };
+
 export function defaultDynamics() {
   return { lastWeekKey: null, promises: [], talks: {}, apps: {}, unhappyWeeks: {}, requests: [], fanMood: 0, pressBoost: 0, pressDone: null, history: [] };
 }
@@ -171,18 +176,23 @@ export function weeklyDynamics(state) {
     const st = status[p.id] || "rotation";
     const played = myMatches.length ? myMatches.some((x) => appeared(x, team.id, p.id)) : null;
     const hist = [...(apps[p.id] || [])];
-    if (played !== null) hist.push(played ? 1 : 0);
+    // A week out injured doesn't count as being left out
+    if (played !== null && (played || !(p.injured > 0))) hist.push(played ? 1 : 0);
     while (hist.length > 6) hist.shift();
     apps[p.id] = hist;
 
     m += resultDelta * (played ? 1 : 0.6);
     if (played) m += 0.5;
     const share = hist.length ? hist.reduce((s, x) => s + x, 0) / hist.length : STATUS[st].expect;
-    if (hist.length >= 3 && share < STATUS[st].expect - 0.35 && !(p.injured > 0)) m -= st === "star" ? 4 : st === "key" ? 3 : 1.5;
-    // Leaders pull the dressing room with them
-    m += (leaderMood - m) * 0.06;
-    // Drift back towards normal
-    m += (70 - m) * 0.12;
+    // Left out more than his standing deserves: the bigger the gap, the more it hurts
+    const gap = STATUS[st].expect - share;
+    const benched = hist.length >= 3 && gap > BENCH_GAP && !(p.injured > 0);
+    if (benched) m -= gap * (BENCH_WEIGHT[st] || 0);
+    // Leaders pull the dressing room with them; a player stewing on the bench
+    // listens less, and his mood only slowly drifts back to normal while he's
+    // still left out (it used to bounce back every week, so nobody stayed unhappy)
+    m += (leaderMood - m) * (benched ? 0.03 : 0.06);
+    m += (70 - m) * (benched ? 0.04 : 0.12);
 
     const pr = settled.find((x) => x.playerId === p.id);
     if (pr) m += pr.status === "kept" ? 10 : -18;

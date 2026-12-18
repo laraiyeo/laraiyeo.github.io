@@ -18,19 +18,21 @@ import {
 } from "./groundBuilder";
 import { refreshOffers, migrateSponsor, weeklySponsorPayments, homeSponsorPayments, getSlot, getSlotFor, sponsorSlots, dealEveryWeeks, sponsorTrait } from "./sponsors";
 import { applyStaffDeparture } from "./dynamics";
-import { createFans, computeAttendance, weeklyFans, matchdayMoodEffects, seasonFans, fansSentiment, nextHomeMatch, ordinal, weatherFor } from "./fans";
+import { createFans, migrateFans, computeAttendance, weeklyFans, matchdayMoodEffects, seasonFans, fansSentiment, nextHomeMatch, ordinal, weatherFor } from "./fans";
 import { generateMarket, hireFee, severance, courseCost, canTakeCourse, renewTerms, applyStaffWeek, boostIntake, candidateFor, enrichCandidate, staffWage, acceptChance, CHARACTERS, ROLE_BUDGET, WANTS, effStars, renewAnswer, raiseLabel, expiredStaffDecision } from "./staffSystem";
 import { staffSnap, sponsorSnap } from "./mailReport";
 import { startContract, tickContracts, jobOn, PAYMENT_PLAN } from "./construction";
-import { defaultBudgets, budgetIndex, weeklyBudgetLines, budgetAmount, BUDGETS, YOUTH_SPEED } from "./budgets";
+import { defaultBudgets, budgetIndex, weeklyBudgetLines, budgetAmount, BUDGETS, YOUTH_SPEED, budgetChairEmpty, budgetsForNewChair } from "./budgets";
 import { createPitch, weeklyPitch, kitPrice, PITCH_KIT } from "./pitch";
 import { weeklyFollowers, initialFollowers } from "./media";
 import { createCalendar, bookEvent, cancelBooking, runWeekEvents, recoverEnergy, paAutoBook, getEvent, weekSlotsFree } from "./events";
 import { takeLoan, repayLoan, payLoans, applyGrant, decideGrants, getGrant, loanTerms, usualWeek } from "./finance";
-import { gradingStatus, inspectionWeek, stayFine, getSeasonLength, GRADING, groundStats } from "./grading";
+import { gradingStatus, inspectionWeek, stayFine, getSeasonLength, GRADING, groundStats, groundWarningMail } from "./grading";
+import { getMailSettings, isMailDelivered } from "./mailSettings";
 import { pickLetter, applyLetterEffect, checkPromises, makeTrialist, bumpFans, bumpReputation } from "./letters";
-import { moneyScale, niceMoney, leagueLevel, hash01, leagueWealth } from "./clubScale";
+import { moneyScale, niceMoney, leagueLevel, hash01, leagueWealth, startGradeLevel } from "./clubScale";
 import { autoTicketPrice } from "./ticketing";
+import { applyRenewChoice } from "./contracts";
 import { syncStaffRelativity, staffMember, staffRating } from "./staffRelativity";
 
 export const clubActions = {
@@ -152,11 +154,15 @@ export function ensureClub(state, { fresh = false } = {}) {
   const rep = team.reputation ?? 60;
   let s = state;
   const level = leagueLevel(s);
+  // The grading a new ground is built to: a real club's ground already meets
+  // its own division's and the one above's (it could go up); a club the
+  // manager created starts at its own level only (clubScale.js)
+  const gl = fresh ? startGradeLevel(s) : level;
   if (!s.stadium || s.stadium.v !== 2) {
-    s = { ...s, stadium: migrateStadium(s.stadium, rep, s.facilities, fresh, level) };
-    // An established club already has the lights its league needs
-    if (fresh) s = { ...s, stadium: { ...s.stadium, floodlights: level <= 1 ? "broadcast" : level === 2 ? "enhanced" : "standard" } };
-    if (fresh && level <= 1) {
+    s = { ...s, stadium: migrateStadium(s.stadium, rep, s.facilities, fresh, level, fresh ? GRADING[Math.min(3, gl)]?.capacity || 0 : 0) };
+    // An established club already has the lights its league (and the one above) needs
+    if (fresh) s = { ...s, stadium: { ...s.stadium, floodlights: gl <= 1 ? "broadcast" : gl === 2 ? "enhanced" : "standard" } };
+    if (fresh && gl <= 1) {
       const stands = { ...s.stadium.stands };
       stands.north = { ...stands.north, extras: { ...(stands.north.extras || {}), pressBox: true, boards: true } };
       stands.south = { ...stands.south, extras: { ...(stands.south.extras || {}), awayEnd: true, boards: true } };
@@ -168,7 +174,7 @@ export function ensureClub(state, { fresh = false } = {}) {
     }
     // ...and enough roof to meet its own league's grading for cover
     if (fresh) {
-      const need = GRADING[Math.min(3, level)]?.covered || 0;
+      const need = GRADING[Math.min(3, gl)]?.covered || 0;
       const order = ["north", "south", "east", "west"];
       for (const roof of ["partial", "full"]) {
         for (const k of order) {
@@ -179,15 +185,17 @@ export function ensureClub(state, { fresh = false } = {}) {
         }
       }
     }
-    if (fresh && level === 2) {
+    if (fresh && gl === 2) {
       const stands = { ...s.stadium.stands, south: { ...s.stadium.stands.south, extras: { ...(s.stadium.stands.south.extras || {}), awayEnd: true } } };
       s = { ...s, stadium: recomputeStadium({ ...s.stadium, stands }) };
     }
   }
-  if (!s.ground) s = withGround(s, createGround(s.facilities, rep, level));
+  if (!s.ground) s = withGround(s, createGround(s.facilities, rep, fresh ? gl : level));
   else if ((s.ground.v || 1) < 2) s = { ...s, ground: migrateGround(s.ground, rep) };
-  if (!s.fans) s = { ...s, fans: createFans(team) };
+  // Fan base sized for the division; a club the manager created starts smaller (fans.js)
+  if (!s.fans) s = { ...s, fans: createFans(team, { level, newClub: !!team.isCustom }) };
   else if (s.fans.followers == null) s = { ...s, fans: { ...s.fans, followers: initialFollowers(s.fans) } };
+  if ((s.fans.v || 1) < 2) s = { ...s, fans: migrateFans(s.fans, level) };
   if (!s.budgets) s = { ...s, budgets: defaultBudgets(rep) };
   if (!s.pitch) s = { ...s, pitch: createPitch(s) };
   if (!s.calendar) s = { ...s, calendar: createCalendar() };
@@ -305,8 +313,10 @@ function hire(s, candidate) {
   const fee = hireFee(candidate);
   if (budgetOf(s) < fee) return s;
   const prev = s.staff?.[candidate.role];
+  // Filling an empty chair: their department starts from the minimum it ran on
+  const base = prev ? s : budgetsForNewChair(s, candidate.role);
   let next = {
-    ...s,
+    ...base,
     staff: { ...(s.staff || {}), [candidate.role]: { ...candidate, offer: undefined, interviewing: undefined, morale: candidate.morale ?? 65, hiredSeason: s.currentSeason, hiredWeek: s.currentWeek } },
     staffMarket: (s.staffMarket || []).filter((c) => c.id !== candidate.id),
   };
@@ -506,6 +516,8 @@ function useSlot(s, label, extra = {}) {
 
 function setBudget(s, key, preset) {
   if (!BUDGETS[key] || !BUDGETS[key].presets.some((p) => p.id === preset)) return s;
+  // Nobody in the chair that spends it: nothing to set until someone's hired
+  if (budgetChairEmpty(s, key)) return s;
   return { ...s, budgets: { ...(s.budgets || defaultBudgets()), [key]: preset } };
 }
 
@@ -637,6 +649,12 @@ export function answerMail(s, id, answer) {
     outcome.push(`The fans ${e.fans > 0 ? "happier" : "less happy"} (${e.fans > 0 ? "+" : ""}${e.fans})`);
   }
   if (e.academy) next = { ...next, academyBoost: Math.max(0, (next.academyBoost || 0) + e.academy) };
+  // Expiring deals (contracts.js): renew the key players / everyone willing / nobody
+  if (e.renew) {
+    const r = applyRenewChoice(next, mail0, e.renew);
+    next = r.state;
+    outcome.push(...r.lines);
+  }
   const r = applyLetterEffect(next, e, pay, { cancelContract, quickLoan: (x) => takeLoan(x, "quick", pay) });
   next = r.state;
   outcome.push(...r.lines);
@@ -686,7 +704,13 @@ export function processHomeMatch(s, match) {
   const pendingCosts = [...(meta.pendingCosts || []), ...(att.stewarding ? [{ label: "Matchday staffing", amount: -att.stewarding, icon: "shield", color: "#FF9F0A" }] : [])];
   next = { ...next, fans, clubMeta: { ...meta, pendingLines, pendingCosts } };
   const top = [...att.reasons].filter((r) => r.key !== "regulars" && r.key !== "soldout").sort((a, b) => Math.abs(b.value) - Math.abs(a.value)).slice(0, 3);
-  return addMail(next, mail(next, `mail_gate_${match.id}`, `Matchday report: ${att.attendance.toLocaleString()} at home ${vs}`, `${att.attendance.toLocaleString()} of ${att.capacity.toLocaleString()} (${Math.round(att.fill * 100)}%)${att.turnedAway ? `, ${att.turnedAway.toLocaleString()} turned away` : ""}. ${top.map((r) => `${r.label}: ${r.value > 0 ? "+" : ""}${r.value.toLocaleString()}`).join(" · ")}. Takings ${formatMoney(gate + sponsorTotal)}.`, "fans", { data: { kind: "gate", attendance: att.attendance, capacity: att.capacity, fill: att.fill, turnedAway: att.turnedAway || 0, gate: gate + side, sponsors: sponsorTotal || 0, staffing: att.stewarding || 0, reasons: top.map((r) => ({ label: r.label, value: r.value })) } }));
+  const gateText = `${att.attendance.toLocaleString()} of ${att.capacity.toLocaleString()} (${Math.round(att.fill * 100)}%)${att.turnedAway ? `, ${att.turnedAway.toLocaleString()} turned away` : ""}. ${top.map((r) => `${r.label}: ${r.value > 0 ? "+" : ""}${r.value.toLocaleString()}`).join(" · ")}. Takings ${formatMoney(gate + sponsorTotal)}.`;
+  const gateData = { kind: "gate", attendance: att.attendance, capacity: att.capacity, fill: att.fill, turnedAway: att.turnedAway || 0, gate: gate + side, sponsors: sponsorTotal || 0, staffing: att.stewarding || 0, reasons: top.map((r) => ({ label: r.label, value: r.value })) };
+  // One mail per match: the gate goes into the match report when there is one
+  // (and the manager hasn't muted match reports — then the gate comes on its own)
+  const report = (next.mailbox || []).find((m) => m.type === "match" && m.matchId === match.id && !m.gate && isMailDelivered(m, getMailSettings(next)));
+  if (report) return { ...next, mailbox: next.mailbox.map((m) => (m === report ? { ...m, gate: gateData, body: `${m.body}${m.body ? "\n\n" : ""}Matchday: ${gateText}` } : m)) };
+  return addMail(next, mail(next, `mail_gate_${match.id}`, `Matchday report: ${att.attendance.toLocaleString()} at home ${vs}`, gateText, "fans", { data: gateData }));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -843,7 +867,7 @@ function weeklyTick(prev, s0) {
     s = { ...s, calendar: { ...s.calendar, bookings, history: history.slice(-60), cooldowns, boost: Math.max(0, (s.calendar.boost || 0) - 1) } };
     ctx.eventWear = eventWear;
     if (run.results.length) {
-      s = addMail(s, mail(s, "mail_events", `Last week: ${run.results.map((r) => r.ev.name).join(", ")}`, run.results.map((r) => `${r.ev.name}: ${r.money ? `raised ${formatMoney(r.money)}` : "done"}${r.wet ? " (the weather kept numbers down)" : ""}${r.short ? " (not enough helpers)" : ""}.`).join("\n"), "general", { link: { screen: "Clubhouse", params: { tab: "Events" } } }));
+      s = addMail(s, mail(s, "mail_events", `Last week: ${run.results.map((r) => r.ev.name).join(", ")}`, run.results.map((r) => `${r.ev.name}: ${r.money ? `raised ${formatMoney(r.money)}` : "done"}${r.wet ? " (the weather kept numbers down)" : ""}${r.short ? " (not enough helpers)" : ""}.${r.note ? ` ${r.note}` : ""}`).join("\n"), "general", { link: { screen: "Clubhouse", params: { tab: "Events" } } }));
     }
   }
 
@@ -1065,7 +1089,8 @@ function staffWeek(s0, doneWeek, ctx, rep) {
       if (hash01(`poach_${role}_${s.currentSeason}_${s.currentWeek}`) < ch) {
         const rivals = (s.teams || []).filter((t) => t.id !== s.playerTeam && (t.reputation || 60) >= rep - 6);
         const club = rivals[Math.floor(hash01(`pc_${role}_${s.currentWeek}`) * rivals.length)]?.name || "A rival club";
-        poach = { role, name: m.name, club, current: m.wage, wage: niceMoney(m.wage * 1.35), promiseTime: m.promise?.type === "time" };
+        // (id + a snapshot so the mail can show who they want, even after they've gone)
+        poach = { role, id: m.id ?? null, name: m.name, club, current: m.wage, wage: niceMoney(m.wage * 1.35), promiseTime: m.promise?.type === "time", member: staffSnap({ ...m, role }) };
       }
     }
   });
@@ -1085,6 +1110,12 @@ function gradingWeek(s0) {
     const shortList = target.checks.filter((c) => !c.ok).map((c) => `${c.label} (${c.kind === "number" ? `${c.have.toLocaleString()} of ${c.need.toLocaleString()}` : `${c.have}, needs ${c.need}`})`);
     s = addMail(s, mail(s, "mail_grading", g.up ? `Ground grading for ${g.up.name}` : `Ground grading for ${g.stay.name}`, `${g.up ? `To go up to ${g.up.name}, the ground has to pass the league's inspection.` : `The league checks every ground stays up to standard.`} The inspector comes in week ${insp}. Building work due to finish by the end of the season counts.\n\n${shortList.length ? `Short: ${shortList.join("; ")}.` : "Everything the inspector looks for is in place."}${g.up && !g.stay.ok ? `\n\nThe ground is also ${g.stay.short} short of what ${g.stay.name} itself needs.` : ""}`, "board", { link: { screen: "Stadium", params: { panel: "grading" } } }));
     s = { ...s, letters: { ...(s.letters || {}), seen: { ...(s.letters?.seen || {}), [`grading_${s.currentSeason}`]: 1 } } };
+  }
+  // Chasing promotion with a ground that would fail: tell the manager in time
+  const warn = groundWarningMail(s, s.letters?.seen || {});
+  if (warn) {
+    s = addMail(s, mail(s, "mail_ground_warning", warn.subject, warn.body, "board", { link: { screen: "Stadium", params: { panel: "grading" } } }));
+    s = { ...s, letters: { ...(s.letters || {}), seen: { ...(s.letters?.seen || {}), [warn.key]: 1 } } };
   }
   if (s.currentWeek - 1 === insp && s.grading?.season !== s.currentSeason) {
     const passedUp = g.up ? g.up.ok : null;
@@ -1195,8 +1226,10 @@ export function clubHooks(prev, next, action) {
     let s = next;
     const t = action.type;
     const newClub = t === "INITIALIZE_GAME_WITH_DATA" || (t === "TAKE_JOB" && prev?.playerTeam !== next.playerTeam);
-    if (newClub) s = ensureClub({ ...s, ground: null, fans: null, clubMeta: null, stadium: t === "INITIALIZE_GAME_WITH_DATA" ? s.stadium : null }, { fresh: true });
-    else if (!s.ground || s.stadium?.v !== 2 || !s.fans || !s.clubMeta) s = ensureClub(s);
+    // A new job: the old club's ground, fans, budgets, pitch, diary, builders,
+    // bank loans and grants stay behind with it (they used to follow the manager)
+    if (newClub) s = ensureClub({ ...s, ground: null, fans: null, clubMeta: null, stadium: t === "INITIALIZE_GAME_WITH_DATA" ? s.stadium : null, ...(t === "TAKE_JOB" ? { budgets: null, pitch: null, calendar: null, contracts: null, loans: null, grants: null, groundPlan: null, sideIncome: null } : {}) }, { fresh: true });
+    else if (!s.ground || s.stadium?.v !== 2 || !s.fans || (s.fans.v || 1) < 2 || !s.clubMeta) s = ensureClub(s);
     if (t === "FINALIZE_MATCHDAY") {
       const m = s.matches?.find((x) => x.id === action.payload?.matchId);
       if (m) s = processHomeMatch(s, m);

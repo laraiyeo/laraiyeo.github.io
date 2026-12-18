@@ -20,6 +20,7 @@ import { loanListing, loanActions, loanedOut, MAX_LOANS_OUT } from "../utils/loa
 import { mentionsForMail } from "../utils/mailReport";
 import { acceptChance, hireFee, WANTS, SUBSTATS, expiredKey, raiseLabel } from "../utils/staffSystem";
 import { StaffBubble, HalfStars, RenewPicker } from "./StaffRenew";
+import { StaffMemberDetail } from "./StaffDetail";
 import { academyPotentialRange, youthEyeStars } from "../utils/academyInsights";
 
 const C = theme.colors;
@@ -258,7 +259,7 @@ function CupDraw({ d, state, nav }) {
         title={`${(d.cup || "Cup").toUpperCase()} · ${String(d.round || "").toUpperCase()}`}
         icon="trophy-outline"
         tone={C.gold}
-        right={d.week ? <Text style={s.headRight}>Week {d.week}</Text> : null}
+        right={d.when ? <Text style={s.headRight}>{d.when}</Text> : d.week ? <Text style={s.headRight}>Week {d.week}</Text> : null}
         testID="mail-ctx-cupdraw"
       >
         {mine ? (
@@ -498,6 +499,30 @@ function Badge({ d, state, nav }) {
         sub={live?.player ? `${live.player.overall} OVR` : null}
         onPress={live ? () => nav("PlayerDetail", { player: live.player, team: live.team }) : undefined}
       />
+    </Section>
+  );
+}
+
+/** Every badge the squad earned in one match, in one mail (badgeSystem.badgeDigestMail). */
+function BadgeDigest({ d, state, nav }) {
+  const list = d.badges || [];
+  return (
+    <Section title={`BADGES EARNED · ${list.length}`} icon="medal-outline" tone={C.gold}>
+      <View testID="mail-badge-digest">
+        {list.map((b, i) => {
+          const tone = { bronze: C.bronze, silver: C.silver, gold: C.gold, diamond: C.diamond }[b.level] || C.gold;
+          const live = livePlayer(state, b.playerId);
+          return (
+            <PlayerLine
+              key={`${b.playerId}_${b.badgeName}_${i}`}
+              p={{ id: b.playerId, name: b.name, position: live?.player?.position }}
+              sub={`${String(b.level || "").toUpperCase()} ${b.badgeName} · +${b.boost} ${b.statBoost}`}
+              right={<Ionicons name="medal" size={20} color={tone} />}
+              onPress={live ? () => nav("PlayerDetail", { player: live.player, team: live.team }) : undefined}
+            />
+          );
+        })}
+      </View>
     </Section>
   );
 }
@@ -812,7 +837,7 @@ function FixtureList({ d }) {
           </View>
           <Crest t={r.opp} size={22} />
           <Text style={[s.pName, { flex: 1, fontSize: 13 }]} numberOfLines={1}>{r.opp?.name}</Text>
-          {r.week ? <Text style={s.pSub}>Wk {r.week}</Text> : null}
+          {r.when ? <Text style={s.pSub}>{r.when}</Text> : r.week ? <Text style={s.pSub}>Wk {r.week}</Text> : null}
         </View>
       ))}
     </Section>
@@ -1157,19 +1182,87 @@ function StaffJoined({ d, state }) {
   );
 }
 
+/**
+ * The member of staff a mail is about, as they are now: the one in their chair
+ * if it's still them (matched by id, or by name for old saves), else null.
+ */
+export function liveStaffFor(state, role, staffId, name) {
+  const m = role ? state?.staff?.[role] : null;
+  if (!m) return null;
+  if (staffId != null && m.id != null) return String(m.id) === String(staffId) ? m : null;
+  return name && m.name === name ? m : null;
+}
+
+/**
+ * Payload for an old "<club> want <name>" poaching letter saved before the
+ * letter carried one: the member is found by name among the current staff.
+ */
+export function poachDataFromMail(mail, state) {
+  if (!mail || mail.type !== "staff" || !/^mail_letter_poach_/.test(String(mail.id || ""))) return null;
+  const subj = String(mail.subject || "");
+  const at = subj.indexOf(" want ");
+  if (at < 0) return null;
+  const club = subj.slice(0, at);
+  const name = subj.slice(at + 6);
+  const entry = Object.entries(state?.staff || {}).find(([, m]) => m && m.name === name);
+  return entry ? { kind: "staffPoach", role: entry[0], staffId: entry[1].id ?? null, name, club, member: null } : { kind: "staffPoach", role: null, staffId: null, name, club, member: null };
+}
+
+/**
+ * Another club wants one of your staff: their profile (stars, skills,
+ * character, contract, wage, mood…) and the offer next to what you pay, then
+ * what came of it once answered.
+ */
+function StaffPoach({ d, state, nav, mail }) {
+  const live = liveStaffFor(state, d.role, d.staffId, d.name);
+  const m = live || (d.member ? { ...d.member, role: d.member.role || d.role } : null);
+  const role = d.role || m?.role;
+  const answer = typeof mail?.answered === "string" && mail.answered !== "(lapsed)" ? mail.answered : null;
+  const gone = !live && !!role;
+  const matched = !!live && d.wage && live.wage >= d.wage;
+  const raise = d.wage && d.current ? d.wage - d.current : null;
+  return (
+    <Section title={`${String(d.club || "A rival club").toUpperCase()} WANT ${String(d.name || m?.name || "YOUR STAFF").toUpperCase()}`} icon="person-remove-outline" tone={C.amber} testID="mail-ctx-staffpoach">
+      {m ? (
+        <View style={s.staffBubble}>
+          <StaffBubble member={m} role={role} sub={[m.age ? `Age ${m.age}` : null, m.character || null].filter(Boolean).join(" · ") || undefined} testID="mail-poach-member" />
+        </View>
+      ) : (
+        <Text style={s.pSub}>{d.name || "This member of staff"} is no longer on your books.</Text>
+      )}
+      {d.wage || d.current ? (
+        <View style={s.factGrid}>
+          {d.current ? <Fact label="You pay" value={`${money(d.current)}/wk`} /> : null}
+          {d.wage ? <Fact label={`${d.club || "They"} offer`} value={`${money(d.wage)}/wk`} tone={C.amber} /> : null}
+          {raise ? <Fact label="Difference" value={`+${money(raise)}/wk`} tone={C.loss} /> : null}
+        </View>
+      ) : null}
+      {gone ? (
+        <Text style={[s.pSub, { color: C.amber, marginTop: 8 }]} testID="mail-poach-gone">Left the club{d.club ? ` (to ${d.club})` : ""}.</Text>
+      ) : matched ? (
+        <Text style={[s.pSub, { color: C.win, marginTop: 8 }]} testID="mail-poach-matched">You matched it: staying on {money(live.wage)}/wk.</Text>
+      ) : answer ? (
+        <Text style={[s.pSub, { marginTop: 8 }]}>You answered: {answer}</Text>
+      ) : null}
+      {m ? <StaffMemberDetail member={m} role={role} state={state} testID="mail-poach-detail" /> : null}
+      {nav ? <LinkBtn label="Open the Club Office" onPress={() => nav("Office", { tab: "Staff" })} /> : null}
+    </Section>
+  );
+}
+
 /** Payload kinds that have a view here. */
 export const MAIL_DATA_KINDS = new Set([
-  "academyIntake", "prospect", "cupDraw", "cupFinal", "cupResult", "awards", "objectives", "totw", "badge",
+  "academyIntake", "prospect", "cupDraw", "cupFinal", "cupResult", "awards", "objectives", "totw", "badge", "badgeDigest",
   "injury", "suspension", "training", "transfer", "loanIn", "loanOut", "loanReturn", "loanEnd", "loanOffer",
   "loanListing", "seasonReview", "leagueMove", "fixtureList", "euroTable", "gate",
-  "staffExpired", "staffInterview", "staffJoined", "sponsorExpired", "sponsorSigned",
+  "staffExpired", "staffInterview", "staffJoined", "staffPoach", "sponsorExpired", "sponsorSigned",
 ]);
 
 /** The rich view for a mail payload, or null if there is none for this kind. */
 export function MailDataView({ data: d, state, dispatch, nav, mail }) {
   if (!d?.kind) return null;
   // linked: the sheet footer already has a "Go to …" button for this mail
-  const props = { d, state, dispatch, nav, mailId: mail?.id, linked: !!mail?.link?.screen };
+  const props = { d, state, dispatch, nav, mailId: mail?.id, linked: !!mail?.link?.screen, mail };
   switch (d.kind) {
     case "academyIntake":
       return <AcademyIntake {...props} />;
@@ -1189,6 +1282,8 @@ export function MailDataView({ data: d, state, dispatch, nav, mail }) {
       return <Totw {...props} />;
     case "badge":
       return <Badge {...props} />;
+    case "badgeDigest":
+      return <BadgeDigest {...props} />;
     case "injury":
     case "suspension":
       return <PlayerStatus {...props} kind={d.kind} />;
@@ -1293,6 +1388,8 @@ export function MailDataView({ data: d, state, dispatch, nav, mail }) {
       return <StaffInterview {...props} />;
     case "staffJoined":
       return <StaffJoined {...props} />;
+    case "staffPoach":
+      return <StaffPoach {...props} />;
     case "sponsorExpired":
     case "sponsorSigned":
       return <SponsorDeals {...props} />;
@@ -1411,7 +1508,12 @@ export function MailTypeContext({ mail, state, nav }) {
   if (!mail) return null;
   const extra = (() => {
     if (mail.type === "sponsor") return <SponsorContext state={state} nav={nav} />;
-    if (mail.type === "staff") return <StaffContext state={state} nav={nav} />;
+    if (mail.type === "staff") {
+      // A club after one of your staff (old saves: no payload): their profile, not the whole staff list
+      const poach = mail.data?.kind === "staffPoach" ? mail.data : poachDataFromMail(mail, state);
+      if (poach) return <StaffPoach d={poach} state={state} nav={nav} mail={mail} />;
+      return <StaffContext state={state} nav={nav} />;
+    }
     if (mail.type === "fans") return <FansContext state={state} />;
     return null;
   })();

@@ -200,7 +200,10 @@ function applyRuleAction(m, side, rule, api) {
       if (!MENTALITY_BY_ID[a.value] || s.mentality === a.value) return false;
       s.mentality = a.value;
       s.tactics = { ...(s.tactics || {}), mentality: a.value };
-      say(`${s.name} switch to a ${MENTALITY_BY_ID[a.value].label.toLowerCase()} mentality.`);
+      {
+        const w = MENTALITY_BY_ID[a.value].label.toLowerCase();
+        say(`${s.name} switch to ${/^[aeiou]/.test(w) ? "an" : "a"} ${w} mentality.`);
+      }
       return true;
     }
     case "autoSub": {

@@ -8,10 +8,10 @@ import { BUDGETS, budgetIndex, presetAmount, WIN_BONUS_BOOST, COMMUNITY_MOOD, YO
 import { groundsmanSentence, pitchModel } from "./pitch";
 import { mediaForecast } from "./media";
 import { EVENTS, eventCost, paSentence } from "./events";
-import { STAFF_ROLES, staffStars, getScoutAccuracy } from "./clubSystems";
+import { STAFF_ROLES, staffStars, getScoutAccuracy, computeWeeklyCosts, formatMoney } from "./clubSystems";
 import { effStars } from "./staffSystem";
 import { sponsorSlots, dealEveryWeeks, sponsorSummary } from "./sponsors";
-import { treasurerSentence } from "./finance";
+import { treasurerSentence, usualWeek } from "./finance";
 import { getSeasonLength } from "./grading";
 import { groundEffects } from "./groundBuilder";
 import { moneyScale } from "./clubScale";
@@ -85,6 +85,23 @@ function strengthRank(state) {
 
 const ord = (p) => `${p}${p % 10 === 1 && p % 100 !== 11 ? "st" : p % 10 === 2 && p % 100 !== 12 ? "nd" : p % 10 === 3 && p % 100 !== 13 ? "rd" : "th"}`;
 
+/**
+ * The treasurer's line. Before any money has moved (the first week) there's no
+ * usual week to describe, so say so — with the one figure already known, the
+ * wage bill — instead of "the club clears about $0".
+ */
+export function treasurerLine(state) {
+  const uw = usualWeek(state);
+  if ((uw.flow?.weeks ?? 0) > 0 && (uw.lines || []).length) return treasurerSentence(state);
+  const team = (state.teams || []).find((t) => t.id === state.playerTeam);
+  const wages = Math.abs(computeWeeklyCosts({ team, staff: state.staff }).total || 0);
+  const bill = wages ? `the wage bill alone is ${formatMoney(wages)} a week` : "nothing has come in or gone out";
+  const fm = staffMember(state, "financialManager");
+  return fm
+    ? `${fm.name.split(" ")[0]}: "Not enough data yet to say what a usual week looks like — ${bill}. Give it a week or two."`
+    : `No financial manager: nobody is watching the books. Not enough data yet for a usual week; ${bill}.`;
+}
+
 /** One concrete sentence about what this member of staff is doing for the club. */
 export function staffSentence(state, role) {
   const m = staffMember(state, role);
@@ -114,7 +131,7 @@ export function staffSentence(state, role) {
       if (!m) return "Nobody on the forms: mix-ups now and then, and stewards at the full rate.";
       return `Mix-ups with the forms ${st >= 4 ? "hardly ever" : st >= 2 ? "now and then" : "fairly often"}. Stewards organised at ${100 - st * 3}% of the usual cost.`;
     case "financialManager":
-      return treasurerSentence(state);
+      return treasurerLine(state);
     case "welfareOfficer":
       if (!m) return "Nobody running community work: the volunteers look after themselves.";
       return `${budgetForecast(state, "community")} Brings ${st} extra helpers for events.`;

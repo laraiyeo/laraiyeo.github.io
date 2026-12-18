@@ -42,6 +42,19 @@ export function leagueAbove(state) {
   return up || null;
 }
 
+/**
+ * The division whose ground grading a new career's ground is built to: a real
+ * club plays at a ground that meets its own league's grading and the one
+ * above's (it could be promoted this season); a club the manager created
+ * starts at its own level and has to build up.
+ */
+export function startGradeLevel(state) {
+  const level = leagueLevel(state);
+  if (myTeam(state)?.isCustom) return level;
+  const above = leagueAbove(state);
+  return above ? Math.max(1, Math.min(level, above.level)) : level;
+}
+
 export function currentLeagueMeta(state) {
   const w = state?.world;
   return w?.meta?.[w?.userLeague] || null;

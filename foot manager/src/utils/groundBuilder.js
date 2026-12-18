@@ -13,7 +13,12 @@
  *
  * Pure functions only — reducer glue lives in clubReducer.js.
  */
-import { FACILITY_DEFS, getFacilityUpgradeCost, getFloodlightOption, getPitchOption, getSeatTier, staffStars } from "./clubSystems";
+import { FACILITY_DEFS, getFacilityUpgradeCost, getFloodlightOption, getPitchOption, getSeatTier, staffStars, formatMoney } from "./clubSystems";
+
+/** Money written out in full inside a description ("$60,000/wk") → the game's compact format ("$60K/wk"). */
+export const compactMoneyIn = (text) => String(text ?? "").replace(/\$(\d{1,3}(?:,\d{3})+|\d{4,})(?![\d.])/g, (_, n) => formatMoney(Number(n.replace(/,/g, ""))));
+/** A facility's effect at a level, money in the compact format. */
+export const facilityEffect = (key, lv) => compactMoneyIn(FACILITY_DEFS[key]?.effect(lv));
 
 export const GRID = 9;
 export const STADIUM_RECT = { x: 3, y: 3, w: 3, h: 3 };
@@ -35,7 +40,7 @@ const fac = (key, extra) => ({
   maxCount: 1,
   buildWeeks: 3,
   category: "Football",
-  describe: (lv) => (lv > 0 ? FACILITY_DEFS[key].effect(lv) : "Not built"),
+  describe: (lv) => (lv > 0 ? facilityEffect(key, lv) : "Not built"),
   ...extra,
 });
 
@@ -512,8 +517,25 @@ export function recomputeStadium(stadium) {
   return next;
 }
 
-/** Fan base the club "should" have from its reputation. */
-export const fanBaseFor = (rep = 60) => Math.round(6000 + Math.pow(Math.max(0, rep - 30), 2) * 26);
+/**
+ * Supporters a club "should" have from its reputation and division. A club's
+ * reputation comes from its squad, so a League One side rated 65 would carry
+ * a top-flight-sized following without the division factor: real third-tier
+ * crowds are a third of a mid Premier League club's. The very biggest names
+ * (80+) pull clear of the rest, so their grounds sell out week in, week out.
+ *   level 1 ×1 · level 2 ×0.56 · level 3 ×0.32 · lower ×0.22
+ */
+export const FAN_LEVEL_MULT = { 1: 1, 2: 0.56, 3: 0.32 };
+export const fanLevelMult = (level = 1) => FAN_LEVEL_MULT[Math.max(1, Math.round(level || 1))] ?? 0.22;
+export const fanBaseFor = (rep = 60, level = 1) => {
+  const r = Math.max(0, rep - 30);
+  const pull = r * r * 26 * (1 + Math.max(0, rep - 80) * 0.02);
+  return Math.round((6000 + pull) * fanLevelMult(level));
+};
+/** A brand-new club starts with about half the following an established club of its level has. */
+export const NEW_CLUB_FAN_SHARE = 0.6;
+/** The ground a club is given at the start is sized from the older, division-blind measure (then cut by LEVEL_CAPACITY). */
+const groundFanBase = (rep = 60) => Math.round(6000 + Math.pow(Math.max(0, rep - 30), 2) * 26);
 
 const makeStand = (rows, tiers, seatColor, roof = "none") => {
   const r = [];
@@ -548,7 +570,7 @@ function standsForCapacity(target, seatColor, roof) {
 // A new club's ground fits its division too, not only its reputation: a big
 // name in the third tier still plays somewhere nearer 14,000 than 34,000.
 const LEVEL_CAPACITY = { 1: [1, 62000], 2: [0.62, 36000], 3: [0.4, 24000] };
-export function migrateStadium(old, rep = 60, facilities = null, fresh = false, level = 1) {
+export function migrateStadium(old, rep = 60, facilities = null, fresh = false, level = 1, minCapacity = 0) {
   if (old?.v === 2) return old;
   const o = old || {};
   const seatColor = o.seatColor || getSeatTier(o.seatTier).color || "#8E8E93";
@@ -557,7 +579,8 @@ export function migrateStadium(old, rep = 60, facilities = null, fresh = false, 
   let stands;
   if (fresh || isDefault) {
     const [mult, cap] = LEVEL_CAPACITY[level] || [0.25, 15000];
-    const target = Math.max(5000, Math.min(cap, (2000 + fanBaseFor(rep) * 0.6) * mult));
+    // (never below the capacity the grading it's built to asks for, with a little to spare)
+    const target = Math.max(5000, minCapacity * 1.06, Math.min(cap, (2000 + groundFanBase(rep) * 0.6) * mult));
     stands = standsForCapacity(target, seatColor, rep >= 75 ? "partial" : legacyRoof);
   } else {
     const floor = 20000 + (facilities?.stadium?.level ?? 1) * 8000;

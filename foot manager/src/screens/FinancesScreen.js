@@ -12,8 +12,9 @@ import { Ionicons } from "@expo/vector-icons";
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
-import LineChart from "../components/Charts";
+import LineChart, { calloutLayout, segmentStarts } from "../components/Charts";
 import { weeklyFlow, USUAL_WEEK_SPAN } from "../utils/finance";
+import { formatMoney as money } from "../utils/clubSystems";
 import { shadeRamp, layoutSegments, flowScales } from "../utils/flowBar";
 
 const IN_GREEN = "#22C55E";
@@ -25,20 +26,16 @@ const OUT_LIGHT = "#FECDD3";
 const OUT_DARK = "#881337";
 const SEG_FONT = 11;
 
-/** "$3,400,000" — to the nearest thousand, which is all an average is good for. */
-export const fullMoney = (v) => {
-  const n = Math.round(Math.abs(v || 0) / 1000) * 1000;
-  return `${v < 0 ? "-" : ""}$${String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",")}`;
-};
-const compactMoney = (v) => {
-  const abs = Math.abs(v || 0);
-  const sign = v < 0 ? "-" : "";
-  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(abs >= 10_000_000 ? 0 : 1)}M`;
-  if (abs >= 1000) return `${sign}$${Math.round(abs / 1000)}K`;
-  return `${sign}$${Math.round(abs)}`;
-};
-// A label goes inside its segment only whole: full figure, else the short one
-const segVariants = (s) => [`${fullMoney(s.amount)} ${s.label}`, `${compactMoney(s.amount)} ${s.label}`];
+/**
+ * Money on this screen: every summary figure (balance, totals, a usual week,
+ * the chart) in the game's one compact format ($3.6M, $60K — clubSystems'
+ * formatMoney); only ledger lines, where the exact sum matters, in full.
+ */
+export const summaryMoney = (v) => money(v);
+/** "$7,127,450" — a ledger line, to the dollar. */
+export const ledgerMoney = (v) => `${v < 0 ? "-" : ""}$${Math.round(Math.abs(v || 0)).toLocaleString("en-US")}`;
+// A label goes inside its segment only whole
+const segVariants = (s) => [`${money(s.amount)} ${s.label}`];
 
 /**
  * One stacked bar: segments sized by amount (flex), each labelled inside when
@@ -76,10 +73,37 @@ function BelowLabels({ segs, side, picked, onPick }) {
         <Pressable key={s.key} style={styles.flowBelowItem} onPress={() => onPick(`${side}:${s.key}`)}>
           <View style={[styles.flowSwatch, { backgroundColor: s.shade.bg }]} />
           <Text style={[styles.flowBelowText, picked === `${side}:${s.key}` && { color: theme.colors.textPrimary }]}>
-            {s.label} <Text style={styles.flowBullet}>•</Text> {compactMoney(s.amount)}
+            {s.label} <Text style={styles.flowBullet}>•</Text> {money(s.amount)}
           </Text>
         </Pressable>
       ))}
+    </View>
+  );
+}
+
+/**
+ * What a tapped segment is, written in a box right under its own bar (In or
+ * Out), centred under the segment and slid sideways so it never runs off the
+ * card, with a caret pointing up at it.
+ */
+const CALLOUT_W = 230;
+export function pickText(side, sel, flow) {
+  if (!sel) return "";
+  return side === "in"
+    ? `${sel.label} brings in ${money(sel.amount)} a week · ${Math.round((sel.amount / Math.max(1, flow.in)) * 100)}% of income`
+    : `${sel.label} costs ${money(sel.amount)} a week · ${Math.round((sel.amount / Math.max(1, flow.outTotal)) * 100)}% of spending`;
+}
+export function PickCallout({ side, segs, pickKey, barW, flow, color }) {
+  const i = segs.findIndex((s) => s.key === pickKey);
+  if (i < 0) return null;
+  const sel = segs[i];
+  const at = calloutLayout({ start: segmentStarts(segs)[i], width: sel.px, barWidth: barW, boxWidth: CALLOUT_W });
+  return (
+    <View style={styles.flowCalloutWrap} testID={`finances-${side}-pick`}>
+      <View style={[styles.flowCaret, { marginLeft: at.caretLeft, borderBottomColor: color }]} />
+      <View style={[styles.flowCallout, { marginLeft: at.boxLeft, width: at.boxWidth || undefined, borderColor: color }]}>
+        <Text style={styles.flowPicked} testID={`finances-${side}-pick-text`}>{pickText(side, sel, flow)}</Text>
+      </View>
     </View>
   );
 }
@@ -123,7 +147,6 @@ function UsualWeekCard({ state, estWidth }) {
   const outSegs = lay(flow.out, outShades, bars.outScale);
   const pick = (key) => setPicked((p) => (p === key ? null : key));
   const [pickSide, pickKey] = String(picked || "").split(":");
-  const sel = picked ? (pickSide === "in" ? inSegs : outSegs).find((s) => s.key === pickKey) : null;
   const onLayout = (e) => {
     const w = Math.round(e.nativeEvent.layout.width);
     if (w > 0 && Math.abs(w - barW) > 1) setBarW(w);
@@ -144,23 +167,24 @@ function UsualWeekCard({ state, estWidth }) {
         <View style={styles.flowHead}>
           <Text style={[styles.flowHeadText, { color: IN_GREEN }]}>In</Text>
           <Text style={styles.flowBullet}>•</Text>
-          <Text style={[styles.flowHeadText, { color: IN_GREEN }]} testID="finances-usual-in">{fullMoney(flow.in)}</Text>
+          <Text style={[styles.flowHeadText, { color: IN_GREEN }]} testID="finances-usual-in">{money(flow.in)}</Text>
         </View>
         <View style={styles.flowBarRow}>
           {flow.in > 0 && <FlowBar segs={inSegs} side="in" picked={picked} onPick={pick} fill={1} />}
         </View>
+        {pickSide === "in" && <PickCallout side="in" segs={inSegs} pickKey={pickKey} barW={barW} flow={flow} color={IN_GREEN} />}
         <BelowLabels segs={inSegs} side="in" picked={picked} onPick={pick} />
 
         {/* Out: on the In scale while it fits, else full width (the shortfall is written above it) */}
         <View style={[styles.flowHead, { marginTop: 12 }]}>
           <Text style={[styles.flowHeadText, { color: OUT_RED }]}>Out</Text>
           <Text style={styles.flowBullet}>•</Text>
-          <Text style={[styles.flowHeadText, { color: OUT_RED }]} testID="finances-usual-out">{fullMoney(flow.outTotal)}</Text>
+          <Text style={[styles.flowHeadText, { color: OUT_RED }]} testID="finances-usual-out">{money(flow.outTotal)}</Text>
         </View>
         {/* What is left over (or short) sits above the right end of the bar and may run over the red */}
         {leftOver !== 0 && (
           <Text style={[styles.flowLeftText, { color: leftOver > 0 ? IN_GREEN : OUT_RED }]} testID="finances-usual-left" numberOfLines={1}>
-            {leftOver > 0 ? `${fullMoney(leftOver)} • left over` : `${fullMoney(-leftOver)} • short`}
+            {leftOver > 0 ? `${money(leftOver)} • left over` : `${money(-leftOver)} • short`}
           </Text>
         )}
         <View style={styles.flowBarRow}>
@@ -175,15 +199,9 @@ function UsualWeekCard({ state, estWidth }) {
           )}
           {leftOver > 0 && <View style={[styles.flowLeft, { flex: leftOver }, flow.outTotal > 0 && styles.flowSegGapWide]} />}
         </View>
+        {pickSide === "out" && <PickCallout side="out" segs={outSegs} pickKey={pickKey} barW={barW} flow={flow} color={OUT_RED} />}
       </View>
 
-      {sel && (
-        <Text style={styles.flowPicked}>
-          {pickSide === "in"
-            ? `${sel.label} brings in ${fullMoney(sel.amount)} a week · ${Math.round((sel.amount / Math.max(1, flow.in)) * 100)}% of income`
-            : `${sel.label} costs ${fullMoney(sel.amount)} a week · ${Math.round((sel.amount / Math.max(1, flow.outTotal)) * 100)}% of spending`}
-        </Text>
-      )}
       {outSegs.length > 0 && (
         <View style={styles.flowLegend} testID="finances-usual-costs">
           {outSegs.map((s) => (
@@ -191,7 +209,7 @@ function UsualWeekCard({ state, estWidth }) {
               <View style={[styles.flowSwatch, { backgroundColor: s.shade.bg }]} />
               <Ionicons name={s.icon} size={13} color={OUT_RED} />
               <Text style={styles.flowLegendText} numberOfLines={1}>
-                {s.label} <Text style={styles.flowBullet}>•</Text> {fullMoney(s.amount)}
+                {s.label} <Text style={styles.flowBullet}>•</Text> {money(s.amount)}
               </Text>
               <Text style={styles.flowLegendPct}>{Math.round((s.amount / Math.max(1, flow.outTotal)) * 100)}%</Text>
             </View>
@@ -255,19 +273,7 @@ const FinancesScreen = ({ navigation }) => {
   const axisMin = trough >= 0 ? Math.max(0, trough - span * 0.15) : trough - span * 0.15;
   const axisMax = peak + span * 0.15;
 
-  const formatMoney = (amount) => {
-    const abs = Math.abs(amount);
-    if (abs >= 1000000) return `$${(abs / 1000000).toFixed(1)}M`;
-    if (abs >= 1000) return `$${(abs / 1000).toFixed(0)}K`;
-    return `$${abs.toFixed(0)}`;
-  };
-
-  const shortMoney = (v) => {
-    const abs = Math.abs(v);
-    if (abs >= 1000000) return `${v < 0 ? "-" : ""}$${(abs / 1000000).toFixed(abs >= 10000000 ? 0 : 1)}M`;
-    if (abs >= 1000) return `${v < 0 ? "-" : ""}$${(abs / 1000).toFixed(0)}K`;
-    return `${v < 0 ? "-" : ""}$${abs.toFixed(0)}`;
-  };
+  const shortMoney = money;
 
   const getTypeIcon = (type) => {
     switch (type) {
@@ -303,10 +309,10 @@ const FinancesScreen = ({ navigation }) => {
               { color: isPositive ? "#34C759" : "#FF3B30" },
             ]}
           >
-            {isPositive ? "+" : "-"}{formatMoney(item.amount)}
+            {isPositive ? "+" : "-"}{ledgerMoney(Math.abs(item.amount))}
           </Text>
           <Text style={styles.financeBalance}>
-            Bal: {formatMoney(item.balance)}
+            Bal: {ledgerMoney(item.balance)}
           </Text>
         </View>
       </View>
@@ -340,7 +346,7 @@ const FinancesScreen = ({ navigation }) => {
             <View style={{ flex: 1, marginLeft: 10 }}>
               <Text style={styles.budgetLabel}>Current Budget</Text>
               <Text style={styles.budgetValue}>
-                ${(playerTeam.budget / 1000000).toFixed(1)}M
+                {money(playerTeam.budget)}
               </Text>
             </View>
           </View>
@@ -349,17 +355,17 @@ const FinancesScreen = ({ navigation }) => {
             <View style={styles.summaryItem}>
               <Text style={styles.summaryLabel}>Spent</Text>
               <Text style={[styles.summaryValue, { color: "#FF3B30" }]}>
-                {formatMoney(
-                  finances
+                {money(
+                  Math.abs(finances
                     .filter((f) => f.amount < 0)
-                    .reduce((s, f) => s + f.amount, 0),
+                    .reduce((s, f) => s + f.amount, 0)),
                 )}
               </Text>
             </View>
             <View style={styles.summaryItem}>
               <Text style={styles.summaryLabel}>Earned</Text>
               <Text style={[styles.summaryValue, { color: "#34C759" }]}>
-                {formatMoney(
+                {money(
                   finances
                     .filter((f) => f.amount > 0)
                     .reduce((s, f) => s + f.amount, 0),
@@ -495,7 +501,24 @@ const styles = StyleSheet.create({
   flowBelow: { flexDirection: "row", flexWrap: "wrap", columnGap: 12, rowGap: 4, marginTop: 6 },
   flowBelowItem: { flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 1 },
   flowBelowText: { fontSize: 11, fontWeight: "700", color: theme.colors.textSecondary },
-  flowPicked: { fontSize: 11, fontWeight: "700", color: theme.colors.textSecondary, marginTop: 6 },
+  flowPicked: { fontSize: 11, fontWeight: "700", color: theme.colors.textSecondary },
+  flowCalloutWrap: { marginTop: 4, alignSelf: "stretch" },
+  flowCaret: {
+    width: 0,
+    height: 0,
+    borderLeftWidth: 6,
+    borderRightWidth: 6,
+    borderBottomWidth: 6,
+    borderLeftColor: "transparent",
+    borderRightColor: "transparent",
+  },
+  flowCallout: {
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    backgroundColor: theme.colors.surface,
+  },
   flowLegend: { marginTop: 10, gap: 4 },
   flowLegendRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 2 },
   flowSwatch: { width: 8, height: 8, borderRadius: 2 },

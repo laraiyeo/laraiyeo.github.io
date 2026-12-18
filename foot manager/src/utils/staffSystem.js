@@ -14,6 +14,7 @@
 import { STAFF_ROLES, staffStars, halfStars, getScoutAccuracy, getFacilityLevel } from "./clubSystems";
 import { hash01 } from "./clubScale";
 import { staffMember, staffRating, relativeMember, leagueContext, starGlyphs } from "./staffRelativity";
+import { budgetsForNewChair } from "./budgets";
 
 export { staffStars, halfStars, getScoutAccuracy };
 export { staffMember, staffRating, relativeMember, leagueContext, starGlyphs };
@@ -478,7 +479,9 @@ export function expiredStaffDecision(s, p = {}, pay) {
   const team = s.teams?.find((t) => t.id === s.playerTeam);
   if ((team?.budget || 0) < r.offer.fee) return s;
   const back = { ...r.member, role, hiredSeason: m.hiredSeason ?? s.currentSeason, hiredWeek: m.hiredWeek ?? s.currentWeek };
-  let next = { ...s, staff: { ...(s.staff || {}), [role]: back } };
+  // The chair was empty since the contract ended: the department restarts from the minimum
+  const base = budgetsForNewChair(s, role);
+  let next = { ...base, staff: { ...(base.staff || {}), [role]: back } };
   next = patch(next, r.member, { status: "renewed", raise: r.offer.raise, years: r.offer.contract, wage: r.offer.wage, season: s.currentSeason, week: s.currentWeek });
   return typeof pay === "function" ? pay(next, -r.offer.fee, "staff", `${m.name} re-signed for ${r.offer.contract} year${r.offer.contract > 1 ? "s" : ""} (${raiseLabel(r.offer.raise)} pay)`) : next;
 }

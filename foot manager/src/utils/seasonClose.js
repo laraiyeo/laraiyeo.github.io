@@ -10,6 +10,7 @@ import { simulateLeagueTo } from "./world";
 import { worldTablesSnapshot } from "./careerStats";
 import { newYearOf, lastAgedYear, runYearlyAging, tickContracts } from "./aging";
 import { rollRetirements, retireAtSeasonEnd } from "./retirement";
+import { expireContracts } from "./contracts";
 
 /** Seasons of world tables kept for the careers of players signed from other leagues. */
 const WORLD_TABLE_SEASONS = 6;
@@ -41,6 +42,31 @@ export function archiveWorldTables(state) {
 }
 
 const ORD = ["1st", "2nd", "3rd", "4th", "5th"];
+
+/**
+ * A fair weekly wage for a generated player of this level and age, on the same
+ * curve as the world's generated squads (world.js: value = 1.2^(ovr−50) × 120k,
+ * wage = value / 260): ~3K at 60 OVR, ~18K at 70, ~110K at 80.
+ */
+export const fairWeeklyWage = (overall = 60, age = 26) =>
+  Math.max(1000, Math.round((Math.pow(1.2, (overall || 60) - 50) * 120000 * (age < 24 ? 1.4 : age > 30 ? 0.6 : 1)) / 260));
+
+/**
+ * Generated AI players used to be paid 10% of their value a week (a League One
+ * squad filler on a Premier League wage), which inflated every league's money.
+ * Saves that still carry them are repaired at the season's end: an AI player
+ * paid more than 8% of his value a week (no real deal comes close) gets the
+ * fair wage for his level. The manager's own squad is left alone.
+ */
+export function healFillerWages(state) {
+  let changed = false;
+  const teams = (state.teams || []).map((t) => {
+    if (t.id === state.playerTeam || !t.players?.some((p) => p.wage > Math.max(20_000, (p.value || 0) * 0.08))) return t;
+    changed = true;
+    return { ...t, players: t.players.map((p) => (p.wage > Math.max(20_000, (p.value || 0) * 0.08) ? { ...p, wage: Math.min(p.wage, fairWeeklyWage(p.overall, p.age)) } : p)) };
+  });
+  return changed ? { ...state, teams } : state;
+}
 
 export function closeSeason(state) {
   const wealth = leagueWealth(state.teams);
@@ -154,11 +180,12 @@ export function closeSeason(state) {
  *   • a season that ended before January (short calendars) does the yearly
  *     aging now, so nobody misses a birthday (aging.js — once per year);
  *   • every player who announced his retirement retires (retirement.js);
- *   • contracts run down a year.
+ *   • expiring deals: the manager's unrenewed players leave on a free, AI
+ *     clubs renew (contracts.js); then contracts run down a year.
  * @param opts.makePlayer generator for AI clubs' replacements of retirees
  */
 export function seasonEndPlayers(state, { makePlayer, rng = Math.random } = {}) {
-  let s = state;
+  let s = healFillerWages(state);
   const year = newYearOf(state.currentSeason);
   if (lastAgedYear(state) < year) {
     s = runYearlyAging(s, { year, at: { season: state.currentSeason + 1, week: 1 }, rng, rollRetirements });
@@ -166,5 +193,8 @@ export function seasonEndPlayers(state, { makePlayer, rng = Math.random } = {}) 
     s = { ...s, lastAgedYear: lastAgedYear(state) };
   }
   s = retireAtSeasonEnd(s, { rng, makePlayer });
+  // Deals that end now: free transfers for the manager's unrenewed players,
+  // automatic renewals at AI clubs (contracts.js)
+  s = expireContracts(s);
   return { ...s, teams: tickContracts(s.teams) };
 }

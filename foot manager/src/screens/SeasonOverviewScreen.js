@@ -18,6 +18,7 @@ import { evaluateAllObjectives, formatBonus } from "../utils/objectives";
 import { getSeasonLength } from "../utils/weekFlow";
 import { compDisplayName } from "../utils/competitions";
 import LineChart, { winRateSeries } from "../components/Charts";
+import { seasonFinished } from "./PortalScreen";
 
 const ord = (n) => {
   const s = ["th", "st", "nd", "rd"];
@@ -84,7 +85,7 @@ export default function SeasonOverviewScreen({ navigation }) {
     });
 
     const entry = (state.league || []).find((e) => e.teamId === team.id);
-    const pos = (state.league || []).findIndex((e) => e.teamId === team.id) + 1;
+    const pos = require("../utils/standings").standingPosition(state.league, team.id);
     const totalTeams = (state.league || []).length || 20;
     const ppg = entry?.played ? (entry.points / entry.played).toFixed(2) : "—";
     const form = played.slice(-5).map((m) => {
@@ -107,9 +108,10 @@ export default function SeasonOverviewScreen({ navigation }) {
         const st = stat(p);
         const n = st.matchRatingCount || 0;
         return { p, v: n ? (st.matchRating || 0) / n : 0, n };
-      })
-      .filter((x) => x.n >= 3)
-      .sort((a, b) => b.v - a.v);
+      });
+    // A regular's average, not a 7.9 from a couple of cameos: a quarter of the busiest player's games (3 at least)
+    const minRated = Math.max(3, Math.round(Math.max(0, ...ratings.map((x) => x.n)) * 0.25));
+    const rated = ratings.filter((x) => x.n >= minRated).sort((a, b) => b.v - a.v);
 
     const objectives = evaluateAllObjectives(state);
     const earned = objectives.reduce((s, o) => s + (o.progress.achieved ? o.progress.payout : 0), 0);
@@ -127,7 +129,7 @@ export default function SeasonOverviewScreen({ navigation }) {
       played: played.length, won, drawn, lost, gf, ga, cleanSheets, failedToScore, biggest,
       entry, pos, totalTeams, ppg, form,
       winRate: winRateSeries(state.matches, team.id),
-      goals: byGoals, assists: byAssists, apps: byApps, ratings,
+      goals: byGoals, assists: byAssists, apps: byApps, ratings: rated, minRated,
       objectives, earned, income, costs, avgAtt, capacity, matchesAtt: att.length,
       honour: (state.seasonHistory || []).slice(-3).reverse(),
     };
@@ -272,7 +274,7 @@ export default function SeasonOverviewScreen({ navigation }) {
           )}
           {data.ratings.length > 0 && (
             <>
-              <Text style={styles.subHead}>BEST AVERAGE RATING</Text>
+              <Text style={styles.subHead}>BEST AVERAGE RATING · MIN {data.minRated} GAMES</Text>
               {data.ratings.slice(0, 3).map((r) => (
                 <TouchableOpacity
                   key={r.p.id}
@@ -281,6 +283,7 @@ export default function SeasonOverviewScreen({ navigation }) {
                 >
                   <PlayerFace name={r.p.name} playerId={r.p.id} size={28} />
                   <Text style={[styles.leaderName, { flex: 1 }]} numberOfLines={1}>{r.p.name}</Text>
+                  <Text style={styles.dim}>{r.n} games  </Text>
                   <Text style={styles.ratingValue}>{r.v.toFixed(2)}</Text>
                 </TouchableOpacity>
               ))}
@@ -317,7 +320,7 @@ export default function SeasonOverviewScreen({ navigation }) {
             </View>
           ))}
           <Text style={styles.footnote}>
-            Bonus banked so far: <Text style={{ color: "#22C55E", fontWeight: "900" }}>{formatBonus(data.earned)}</Text>
+            {seasonFinished(state) ? "Bonus earned this season" : "Bonus if the season ended now"}: <Text style={{ color: "#22C55E", fontWeight: "900" }}>{formatBonus(data.earned)}</Text>
           </Text>
         </Section>
 

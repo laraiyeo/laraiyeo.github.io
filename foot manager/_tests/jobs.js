@@ -4,9 +4,11 @@ const { req, career, playWeek } = require("./h");
   const W = req("src/utils/weekFlow.js");
   const D = req("src/utils/dynamics.js");
   let s = await career("Premier League", "Everton");
-  s = { ...s, managerTrust: 20 };
+  // Past the new-career grace weeks (as if the job started last season)
+  s = { ...s, managerTrust: 20, jobStarted: { season: 0, week: 1 } };
   s = playWeek(s).s;
-  console.log("trust", s.managerTrust, "warned", s.boardWarnedSeason, "sacked", !!s.sacked, s.mailbox.slice(0, 3).map((m) => m.subject));
+  console.log("trust", s.managerTrust, "review", JSON.stringify(s.jobReview), "sacked", !!s.sacked, s.mailbox.slice(0, 3).map((m) => m.subject));
+  if (!s.jobReview && !s.sacked) throw new Error("no board review below 45%");
   // A win can lift trust back over the line, so keep the board unhappy until they act
   for (let i = 0; i < 6 && !s.sacked; i++) {
     s = { ...s, managerTrust: 0 };
@@ -14,8 +16,8 @@ const { req, career, playWeek } = require("./h");
   }
   if (!s.sacked) throw new Error("never sacked at zero trust");
   console.log("sacked", JSON.stringify(s.sacked), "continue", JSON.stringify(W.getContinueAction(s)));
-  const a = gs.gameReducer(s, { type: gs.gameActions.APPEAL_BOARD });
-  console.log("appeal -> trust", a.managerTrust, "sacked", a.sacked, "used", a.secondChanceUsed);
+  // No appeal any more: the manager must take one of exactly 5 offers
+  if (s.sacked.offers.length !== 5) throw new Error("expected 5 job offers, got " + s.sacked.offers.length);
   const j = gs.gameReducer(s, { type: gs.gameActions.TAKE_JOB, payload: { teamId: s.sacked.offers[0].teamId } });
   console.log("job -> team", j.teams.find((t) => t.id === j.playerTeam).name, "trust", j.managerTrust, "objectives", j.seasonObjectives.list.map((o) => o.label), "academy", j.teams.find((t) => t.id === j.playerTeam).academyPlayers.length);
   let k = j;

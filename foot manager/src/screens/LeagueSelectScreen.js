@@ -42,6 +42,7 @@ const LEAGUE_SORT_BY = {
 import { WORLD_COUNTRIES, countryTiers } from "../data/worldLeagues";
 import { resolveTierRows, tierDestinations, generatedSquadRows } from "../utils/world";
 import { isRealDataCode, fictionalizeTeamRows, fictionalizePlayerRow } from "../utils/fictional";
+import { isLicenceRemembered, rememberLicence } from "../utils/licenceDevice";
 import { fictionalLeagueName, fictionalLeagueShort } from "../data/worldLeagues";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
@@ -393,7 +394,23 @@ export default function LeagueSelectScreen({ navigation, route }) {
   const [searchQuery, setSearchQuery] = useState("");
   const { key: sortBy, dir: sortDir, onSort: setSortBy } = useSort("level", "asc", LEAGUE_SORTS); // level, name, teams
   const [code, setCode] = useState("");
-  const realNames = isRealDataCode(code);
+  // Accepted once on this device (here or in Settings): new careers start licensed
+  const [deviceLicence, setDeviceLicence] = useState(false);
+  const codeOk = isRealDataCode(code);
+  const realNames = codeOk || (deviceLicence && !code.trim());
+  useEffect(() => {
+    let live = true;
+    isLicenceRemembered().then((v) => live && setDeviceLicence(v));
+    return () => {
+      live = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (codeOk && !deviceLicence) {
+      rememberLicence();
+      setDeviceLicence(true);
+    }
+  }, [codeOk]);
 
   // Every DB club once – divisions are resolved from the world definition
   useEffect(() => {
@@ -480,12 +497,13 @@ export default function LeagueSelectScreen({ navigation, route }) {
         const league = ld || selectedLeague;
         const rows = resolveTierRows(league.league_id, allTeams);
         const others = await loadTierPlayers(rows.filter((t) => String(t.team_id) !== String(replaceTeamId)));
-        const pickedIds = new Set(customPlayers.map((p) => String(p.player_id)));
         await startCareer({
           league,
           team: customTeam,
           rows: rows.map((t) => (String(t.team_id) === String(replaceTeamId) ? { ...t, ...customTeam, generated: false } : t)),
-          players: others.filter((p) => !pickedIds.has(String(p.player_id))),
+          // The picks stay in their clubs' rows: INITIALIZE_GAME_WITH_DATA takes them off
+          // (customSquad.applySquadToWorld: fee paid, a replacement promoted)
+          players: others,
           customTeamOverride: { teamId: replaceTeamId, team: customTeam, players: customPlayers },
         });
       } catch (err) {
@@ -631,7 +649,7 @@ export default function LeagueSelectScreen({ navigation, route }) {
             <TextInput
               testID="licence-code"
               style={styles.searchInput}
-              placeholder="Licence code (optional) – unlocks real names & logos"
+              placeholder={deviceLicence ? "Licence accepted on this device" : "Licence code (optional) – unlocks real names & logos"}
               placeholderTextColor={theme.colors.textTertiary}
               value={code}
               onChangeText={setCode}

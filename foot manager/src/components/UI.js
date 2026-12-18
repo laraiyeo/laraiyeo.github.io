@@ -358,10 +358,18 @@ export const TeamBadge = memo(function TeamBadge({
   });
 
   useEffect(() => {
-    if (!logoUrl) return;
+    if (!logoUrl) {
+      // Logo removed (e.g. back to a designed badge): drop the old image
+      setLocalUri(null);
+      return;
+    }
     const key = `team_${(teamName || "").replace(/\s+/g, "_")}`;
-    const cached = getCachedFaceUri(logoUrl, key, (uri) => setLocalUri(uri));
-    if (cached) setLocalUri(cached);
+    let live = true;
+    const cached = getCachedFaceUri(logoUrl, key, (uri) => live && setLocalUri(uri));
+    setLocalUri(cached || null);
+    return () => {
+      live = false;
+    };
   }, [logoUrl, teamName]);
 
   const initials = (teamName || "")

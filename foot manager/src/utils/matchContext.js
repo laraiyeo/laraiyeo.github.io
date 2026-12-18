@@ -6,11 +6,16 @@
  *    so the home screen and the pre-match view show the right numbers on a
  *    cup or European night instead of the domestic league table.
  *  • matchDate / seasonCalendar: the game counts weeks; the calendar view
- *    needs real dates. League games are on the weekend (Saturday), cup and
- *    European games midweek (Wednesday), starting mid-August.
+ *    needs real dates. Every fixture carries its day and kick-off time
+ *    (schedule.js: league Fri–Mon, Europe Tue/Wed, cup ties midweek, cup
+ *    finals on Saturday), starting mid-August.
  *  • groupGoals: "D. Solanke 44', 85'" style goal lists.
  */
 import { euroTable } from "./competitions";
+import { sortStandings, standingPosition } from "./standings";
+import { BASE_YEAR, seasonStart, matchDateOf, matchOrder, scheduleOf, MONTHS } from "./schedule";
+
+export { BASE_YEAR, seasonStart, MONTHS };
 
 export const ordinal = (n) => {
   const s = ["th", "st", "nd", "rd"];
@@ -75,7 +80,7 @@ export function competitionStanding(state, match, teamId) {
 
   // ── Domestic league ──
   if (!match.isCup) {
-    const league = state.league || [];
+    const league = sortStandings(state.league || []);
     const i = league.findIndex((e) => String(e.teamId) === id);
     if (i < 0) return { kind: "league", title: competitionTag(match, state), pos: null, pts: null, record: null, primary: "—", secondary: "" };
     const e = league[i];
@@ -86,7 +91,8 @@ export function competitionStanding(state, match, teamId) {
       pos: i + 1,
       pts: e.points || 0,
       record: r,
-      primary: `${ordinal(i + 1)} · ${e.points || 0} pts`,
+      // Before a ball is kicked there is no position to show
+      primary: r.p ? `${ordinal(i + 1)} · ${e.points || 0} pts` : "No games yet",
       secondary: recordText(r),
     };
   }
@@ -144,7 +150,7 @@ export function competitionStanding(state, match, teamId) {
   const r = recordFromMatches(compMatches(state, match, teamId), teamId);
   let secondary = match.round || "";
   if (match.isPlayoff) {
-    const i = (state.league || []).findIndex((e) => String(e.teamId) === id);
+    const i = standingPosition(state.league, id) - 1;
     if (i >= 0) secondary = `Finished ${ordinal(i + 1)}`;
   }
   return {
@@ -159,29 +165,12 @@ export function competitionStanding(state, match, teamId) {
 }
 
 // ── Calendar ─────────────────────────────────────────────────────────────────
-/** Base year of season 1 (the database is 2025/26). */
-export const BASE_YEAR = 2025;
-
-/** Saturday of the first league weekend of `season`: the first Saturday on or after 13 August. */
-export function seasonStart(season = 1) {
-  const y = BASE_YEAR + Math.max(0, (season || 1) - 1);
-  const from = new Date(y, 7, 13, 12);
-  const toSat = (6 - from.getDay() + 7) % 7;
-  return new Date(y, 7, 13 + toSat, 12);
-}
-
-/** Calendar date of a fixture: league games on Saturday, cup/European games the Wednesday after. */
+/** Calendar date of a fixture (its scheduled day, see schedule.js; season 1 = 2025/26). */
 export function matchDate(match, season) {
-  const start = seasonStart(match?.season || season || 1);
-  const wk = Math.max(1, match?.week || 1);
-  // Friendlies carry their own day of the week (0 Sat … 6 Fri)
-  const offset = (wk - 1) * 7 + (match?.day != null ? match.day : match?.isCup ? 4 : 0);
-  // Built from y/m/d (not ms) so daylight-saving changes never shift the day
-  return new Date(start.getFullYear(), start.getMonth(), start.getDate() + offset, 12);
+  return matchDateOf(match, season);
 }
 
 export const dateKey = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-export const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 /**
  * The user's fixtures this season grouped by day:
@@ -214,10 +203,11 @@ export function seasonCalendar(state, teamLookup) {
         result,
         my,
         th,
+        kickoff: scheduleOf(m).kickoff,
         tag: competitionTag(m, state),
       };
     })
-    .sort((a, b) => a.date - b.date);
+    .sort((a, b) => a.date - b.date || matchOrder(a.match) - matchOrder(b.match));
   entries.forEach((e) => {
     (byDay[dateKey(e.date)] = byDay[dateKey(e.date)] || []).push(e);
   });

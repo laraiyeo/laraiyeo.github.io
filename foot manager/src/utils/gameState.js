@@ -30,20 +30,22 @@ import { finalizeMatchday, simulateRestOfWeek } from "../engine/matchdayFinalize
 import { applyWeeklyTraining, defaultTraining } from "./training";
 import { weeklyRestDays } from "./fitness";
 import { generateSeasonObjectives } from "./objectives";
-import { closeSeason, seasonEndPlayers } from "./seasonClose";
+import { closeSeason, seasonEndPlayers, fairWeeklyWage } from "./seasonClose";
 import { applyNewYear } from "./aging";
 import { withoutFreeAgent } from "./retirement";
 import { defaultTicketing } from "./ticketing";
 import { progressCup } from "./cup";
 import { progressPlayoffs, seasonQualificationText } from "./playoffs";
 import { progressEurope, applyEuroSquads } from "./europeFlow";
-import { checkJobSecurity, appealBoard, takeJob } from "./jobSecurity";
+import { checkJobSecurity, appealBoard, takeJob, ensureSackedOffers } from "./jobSecurity";
 import { weeklyDynamics, playerTalk, applyPressConference, fanSentiment } from "./dynamics";
 import { clubActions, isClubAction, clubReducer, clubHooks, pay, relativityHooks } from "./clubReducer";
 import { buildWorld, advanceWorld, planRollover, applyRollover, generatedSquadRows, squadRating, tierDestinations, findTierForTeams } from "./world";
-import { fictionalizeTeamRow, fictionalizeTeamRows, fictionalizePlayerRow, hashStr } from "./fictional";
+import { fictionalizeTeamRow, fictionalizeTeamRows, fictionalizePlayerRow, hashStr, isRealDataCode } from "./fictional";
+import { applyRealNames } from "./realNames";
 import { getSeasonLength, pendingReplies } from "./weekFlow";
 import { scheduleFriendly, cancelFriendly, finalizeFriendly, isFriendlyResult, settleFriendlies } from "./friendlies";
+import { ensureSchedule } from "./schedule";
 import { syncCareerResults, snapshotSeason, ensureCareerResults } from "./headToHead";
 import { isLoanAction, loanReducer, endLoans, loansOutWeek } from "./loans";
 import { isScoutAction, scoutReducer, scoutWeek } from "./scoutMissions";
@@ -496,7 +498,11 @@ export const generateRandomPlayer = (
     overall,
     ...attributes,
     value,
-    wage: Math.floor(value * 0.1),
+    // Weekly wage on the world's curve for this level (world.js generated
+    // squads: value/260). It was 10% of the value a WEEK, so every AI filler
+    // and retiree replacement earned a Premier League wage in League One and
+    // the league's money (TV, prices, bonuses) ran away season after season.
+    wage: fairWeeklyWage(overall, age),
     contract: 1 + Math.floor(Math.random() * 4), // 1-4 years
   });
 };
@@ -629,6 +635,8 @@ export const gameActions = {
   ADD_LOAN_LISTING: "ADD_LOAN_LISTING",
   ACCEPT_LOAN_OFFER: "ACCEPT_LOAN_OFFER",
   UPDATE_ACADEMY: "UPDATE_ACADEMY",
+  // One prospect's lock (kept through an auto-release intake): { playerId, locked? }
+  TOGGLE_ACADEMY_LOCK: "TOGGLE_ACADEMY_LOCK",
   SET_ACADEMY_SETTINGS: "SET_ACADEMY_SETTINGS",
   UPDATE_CLUB_LOOK: "UPDATE_CLUB_LOOK",
   // ── Club systems ──
@@ -654,6 +662,7 @@ export const gameActions = {
   DISMISS_TALK: "DISMISS_TALK",
   TAKE_JOB: "TAKE_JOB",
   APPEAL_BOARD: "APPEAL_BOARD",
+  REFRESH_JOB_OFFERS: "REFRESH_JOB_OFFERS",
   INIT_WORLD: "INIT_WORLD",
   SET_WORLD_STARS: "SET_WORLD_STARS",
   SET_EURO_SQUADS: "SET_EURO_SQUADS",
@@ -661,6 +670,10 @@ export const gameActions = {
   // Friendlies the manager books (friendlies.js)
   SCHEDULE_FRIENDLY: "SCHEDULE_FRIENDLY",
   CANCEL_FRIENDLY: "CANCEL_FRIENDLY",
+  // Licence code entered in Settings: this save switches to real names (realNames.js)
+  APPLY_REAL_NAMES: "APPLY_REAL_NAMES",
+  // A new deal for one of the manager's players (contracts.js): { playerId, years?, wage? }
+  RENEW_CONTRACT: "RENEW_CONTRACT",
   ...clubActions,
 };
 
@@ -674,6 +687,8 @@ const coreReducer = (state, action) => {
     }
     case gameActions.APPEAL_BOARD:
       return appealBoard(state);
+    case gameActions.REFRESH_JOB_OFFERS:
+      return ensureSackedOffers(state);
     case gameActions.TAKE_JOB: {
       const next = takeJob(state, action.payload?.teamId);
       return next === state ? state : { ...next, seasonObjectives: generateSeasonObjectives(next) };
@@ -807,6 +822,14 @@ const coreReducer = (state, action) => {
           if (Number.isFinite(startCash) && startCash >= 0) realTeams[idx].budget = startCash;
           realTeams.splice(0, realTeams.length, ...applySquadToWorld(realTeams, overridePlayers, { customTeamId: overrideId, makePlayer: generateRandomPlayer }));
         }
+      }
+
+      // Clubs a custom squad was picked from (the picks never reach them from
+      // LeagueSelect) keep a playable squad: two keepers, a minimum per line
+      if (customTeamOverride?.teamId != null) {
+        const { fillSquadGaps } = require("./aiTransfers");
+        const ownId = String(customTeamOverride.teamId);
+        realTeams.splice(0, realTeams.length, ...realTeams.map((t) => (t.id === ownId ? t : fillSquadGaps(t, { makePlayer: generateRandomPlayer, season: 1 }))));
       }
 
       // Backfill teamHistory entries with team color and logo URL
@@ -1082,17 +1105,17 @@ const coreReducer = (state, action) => {
       const playerTeamAfter = teamsWithGrownAcademy.find(
         (t) => t.id === state.playerTeam,
       );
-      const leaguePos =
-        (state.league || []).findIndex((e) => e.teamId === state.playerTeam) + 1;
+      const leaguePos = require("./standings").standingPosition(state.league, state.playerTeam);
       const income = computeWeeklyIncome({
         team: playerTeamAfter,
         facilities: state.facilities,
         sponsors: state.sponsors,
         staff: state.staff,
         leaguePosition: leaguePos > 0 ? leaguePos : 10,
-        totalTeams: (state.teams || []).length || 20,
+        // League clubs only: European guest squads aren't part of the TV deal or the table
+        totalTeams: (state.league || []).length || (state.teams || []).filter((t) => !t.guest).length || 20,
         stadium: state.stadium,
-        leagueTeams: state.teams,
+        leagueTeams: (state.teams || []).filter((t) => !t.guest),
         ticketing: state.ticketing,
         form: Math.max(-1, Math.min(1, recentForm(state) + fanSentiment(state))),
       });
@@ -1250,7 +1273,11 @@ const coreReducer = (state, action) => {
           const takenIds = new Set([...kept.flatMap((t) => t.players.map((p) => String(p.id))), ...(rolledPlayers.retiredIds || [])]);
           const incomingRows = (action.payload?.incomingPlayers || []).filter((p) => !takenIds.has(String(p.player_id)));
           const meta = world.meta[plan.newUserLeague] || {};
-          const added = plan.incoming.map((id) => buildIncomingTeam(world.teams[id], incomingRows, state.realNames !== false, meta));
+          // A returning club's database keepers may be at a rival by now: fill the gaps
+          const { fillSquadGaps } = require("./aiTransfers");
+          const added = plan.incoming.map((id) =>
+            fillSquadGaps(buildIncomingTeam(world.teams[id], incomingRows, state.realNames !== false, meta), { makePlayer: generateRandomPlayer, season: state.currentSeason + 1 }),
+          );
           leagueTeams = [...kept, ...added];
           rollover = { plan, world, meta };
         } catch (e) {
@@ -1273,34 +1300,25 @@ const coreReducer = (state, action) => {
       }));
 
       // ── Season review: final position, competition, prize money ──
-      const finalTable = [...(state.league || [])].sort(
-        (a, b) =>
-          b.points - a.points ||
-          b.goalsFor - b.goalsAgainst - (a.goalsFor - a.goalsAgainst),
-      );
+      // The one table order (standings.js): goals scored and name break ties,
+      // as on the Standings screen and in the world's promotion/relegation
+      const finalTable = require("./standings").sortStandings(state.league || []);
       const finalPos =
         finalTable.findIndex((e) => e.teamId === state.playerTeam) + 1;
-      const competition = getCompetitionForPosition(
+      const qualifiedFor = getCompetitionForPosition(
         finalPos || finalTable.length,
         finalTable.length || 20,
         state.leagueData?.destinations,
       );
-      const qualificationPrize = finishedLevel === 1 ? getCompetitionPrize(competition, finalPos || 20) : 0;
-      // League merit payment for final position (scaled down in lower divisions)
-      const tierScale = finishedLevel === 1 ? 1 : finishedLevel === 2 ? 0.18 : 0.05;
-      const meritPrize = Math.round(tierScale * (!finalPos
-        ? 0
-        : finalPos === 1
-          ? 50000000
-          : finalPos <= 4
-            ? 30000000
-            : finalPos <= 6
-              ? 15000000
-              : finalPos <= 10
-                ? 8000000
-                : finalPos <= 17
-                  ? 3000000
-                  : 1000000));
+      // Unlicensed saves show the look-alike competition names (competitions.js)
+      const competition = qualifiedFor ? { ...qualifiedFor, name: require("./competitions").compDisplayName(qualifiedFor.name, state.realNames) } : qualifiedFor;
+      // With a simulated Europe the competition pays its own entry fee and
+      // results (europeFlow.js); the old flat qualification prize paid twice
+      const qualificationPrize = finishedLevel === 1 && !state.world?.europe ? getCompetitionPrize(qualifiedFor, finalPos || 20) : 0;
+      // League position money is paid as the weekly "League Merit" line
+      // (clubSystems.leagueMerit); a season-end prize for the same finish
+      // paid it twice, so the review adds no merit prize of its own.
+      const meritPrize = 0;
       const userMove = rollover?.plan.userMove || null;
       const moveBonus = userMove === "promoted" ? (rollover.meta.level === 1 ? 25000000 : 6000000) : 0;
       const competitionPrize = qualificationPrize + meritPrize + moveBonus;
@@ -1435,7 +1453,9 @@ const coreReducer = (state, action) => {
               {
                 id: `fin_prize_s${state.currentSeason}_${Date.now()}`,
                 type: "prize",
-                description: `${competition?.name || "League"} prize money (finished ${finalPos}${ordinalSuffix(finalPos)})`,
+                description: qualificationPrize > 0 || !moveBonus
+                  ? `${(qualificationPrize > 0 && competition?.name) || "League"} prize money (finished ${finalPos}${ordinalSuffix(finalPos)})${moveBonus ? " and promotion bonus" : ""}`
+                  : `Promotion bonus (finished ${finalPos}${ordinalSuffix(finalPos)})`,
                 amount: competitionPrize,
                 balance: 0,
                 week: 1,
@@ -2343,6 +2363,11 @@ const coreReducer = (state, action) => {
     case gameActions.SET_WORLD_STARS:
       return state.world && action.payload ? { ...state, world: { ...state.world, stars: action.payload } } : state;
 
+    // Real names & logos for this save: payload = database rows loaded by the Settings screen
+    case gameActions.APPLY_REAL_NAMES:
+      if (!state.playerTeam || !isRealDataCode(action.payload?.code)) return state;
+      return applyRealNames(state, action.payload);
+
     case gameActions.INIT_WORLD: {
       // Saves from before the multi-league world: build it around the current league
       if (state.world || !state.playerTeam || !action.payload?.dbTeams?.length) return state;
@@ -2581,6 +2606,25 @@ const coreReducer = (state, action) => {
           : team,
       );
       return { ...state, teams: teamsWithAcademy };
+    }
+
+    // Lock / unlock one prospect by id against the live academy (not a copy
+    // of the list the screen rendered), so a press can't be lost to a stale list.
+    case gameActions.TOGGLE_ACADEMY_LOCK: {
+      const id = action.payload?.playerId;
+      const team = state.teams?.find((t) => t.id === state.playerTeam);
+      const target = (team?.academyPlayers || []).find((p) => String(p.id) === String(id));
+      if (!target) return state;
+      const locked = typeof action.payload.locked === "boolean" ? action.payload.locked : !target.locked;
+      if (!!target.locked === locked) return state;
+      return {
+        ...state,
+        teams: state.teams.map((t) =>
+          t.id === state.playerTeam
+            ? { ...t, academyPlayers: t.academyPlayers.map((p) => (p === target ? { ...p, locked } : p)) }
+            : t,
+        ),
+      };
     }
 
     // Academy intake policy (academy.js): { intakeMode: "keep" | "release" }
@@ -3443,8 +3487,7 @@ export const generateSeasonSummary = (state) => {
   });
 
   // Prize money based on position
-  const position =
-    state.league.findIndex((e) => e.teamId === state.playerTeam) + 1;
+  const position = require("./standings").standingPosition(state.league, state.playerTeam);
   let prizeMoney = 0;
   if (position === 1) prizeMoney = 50000000;
   else if (position <= 4) prizeMoney = 30000000;
@@ -3488,7 +3531,19 @@ const HOOKED_ACTIONS = new Set([
 // dropped as they are created
 // Staff ratings follow the club's league, old sponsor offers are re-priced
 // (staffRelativity.js, sponsors.js) — after every action
-export const gameReducer = (state, action) => relativityHooks(withMailSettings(state, action, gameReducerCore));
+// Fixtures get their date and kick-off time as they are created, old saves
+// on load (schedule.js: league Fri–Mon, Europe Tue/Wed, cup finals Saturday)
+export const gameReducer = (state, action) => relativityHooks(withMailSettings(state, action, scheduledReducerCore));
+// The table is always stored in table order (standings.js), so anything that
+// reads a position from the array index agrees with the Standings screen
+const inTableOrder = (next, prev) => {
+  const rows = next?.league;
+  if (!Array.isArray(rows) || rows === prev?.league || rows.length < 2) return next;
+  const { compareStandings } = require("./standings");
+  for (let i = 1; i < rows.length; i++) if (compareStandings(rows[i - 1], rows[i]) > 0) return { ...next, league: [...rows].sort(compareStandings) };
+  return next;
+};
+const scheduledReducerCore = (state, action) => inTableOrder(ensureSchedule(gameReducerCore(state, action), state), state);
 
 const gameReducerCore = (state, action) => {
   // Ground builder, stands, sponsors, fans and staff live in clubReducer.js
@@ -3497,6 +3552,7 @@ const gameReducerCore = (state, action) => {
   if (isScoutAction(action.type)) return scoutReducer(state, action);
   // Loans in (loans.js); season-long loans end after the awards, before the rollover
   // (the borrowed player is the live one from his parent club, history intact)
+  if (action.type === gameActions.RENEW_CONTRACT) return require("./contracts").renewContract(state, action.payload?.playerId, action.payload || {});
   if (isLoanAction(action.type))
     return loanReducer(state, action.payload?.player
       ? { ...action, payload: { ...action.payload, player: liveSigning(state, action.payload.player, { terms: false }) } }
@@ -3515,7 +3571,15 @@ const gameReducerCore = (state, action) => {
   }
   const next = clubHooks(state, coreReducer(state, action), action);
   // Old saves: rebuild the archive from what survives (once), then keep it current
-  if (action.type === gameActions.LOAD_GAME) return ensureCareerResults(next);
+  if (action.type === gameActions.LOAD_GAME) {
+    const loaded = ensureCareerResults(next);
+    try {
+      return ensureSackedOffers(loaded); // old saves dismissed with 3 offers get the 5
+    } catch (e) {
+      console.warn("Job offers refresh failed:", e);
+      return loaded;
+    }
+  }
   if (!HOOKED_ACTIONS.has(action.type) || next === state || !next?.playerTeam) return next;
   let s = next;
   if (action.type !== gameActions.FINALIZE_MATCHDAY) {
@@ -3559,12 +3623,23 @@ const gameReducerCore = (state, action) => {
       console.warn("Scouting update failed:", e);
     }
     try {
+      s = require("./contracts").contractsWeek(s); // deals ending this summer: the manager decides (contracts.js)
+    } catch (e) {
+      console.warn("Contracts update failed:", e);
+    }
+    try {
       s = weeklyDynamics(s);
     } catch (e) {
       console.warn("Dynamics update failed:", e);
     }
   }
-  if (action.type !== gameActions.INITIALIZE_GAME_WITH_DATA) s = checkJobSecurity(s);
+  if (action.type !== gameActions.INITIALIZE_GAME_WITH_DATA) {
+    try {
+      s = checkJobSecurity(s); // board review below 45%, dismissal (jobSecurity.js)
+    } catch (e) {
+      console.warn("Job security check failed:", e);
+    }
+  }
   try {
     s = syncCareerResults(s);
   } catch (e) {

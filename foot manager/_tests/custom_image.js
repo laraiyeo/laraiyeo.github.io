@@ -2,6 +2,7 @@
 // for a Club Colours step, the kits come from those colours, the created club
 // carries the image (no designed crest), and picking an image first asks how
 // much of the photo library to share (select photos / all photos / cancel).
+const fs = require("fs");
 const path = require("path");
 const Module = require("module");
 const h = require("./h.js");
@@ -151,6 +152,17 @@ const IDX = { step: 0, teamName: 1, crest: 5, kits: 7, kitsEdited: 8, customLogo
   el = screen({ step: 3, teamName: "Harbour Town" });
   await findProps(el, SquadBuilder).onComplete({ players, startingBudget: 10e6 });
   ok(navigated?.customTeam?.crest && !navigated.customTeam.team_logo_url, "badge club still stores its designed crest");
+
+  console.log("== the image shows on the first badge drawn (Home tab)");
+  const IC = h.req("src/utils/imageCache.js");
+  // A picked logo lives on the device: it is shown as-is, never "downloaded"
+  // into the face cache (that copy reported failure, so the first badge drawn
+  // (the Home tab) kept the generated crest).
+  ok(IC.getCachedFaceUriSync("file:///data/custom_logos/logo_1.png", "team_Harbour_Town") === "file:///data/custom_logos/logo_1.png", "device logo is used on first render (sync)");
+  ok(IC.getCachedFaceUri("file:///data/custom_logos/logo_1.png", "team_Harbour_Town") === "file:///data/custom_logos/logo_1.png", "device logo is used straight away (async path)");
+  ok(["content://x/1", "data:image/png;base64,AA", "blob:x", "ph://1"].every((u) => IC.isLocalUri(u)) && !IC.isLocalUri("https://cdn.example/x.png"), "local vs remote logo URIs told apart");
+  const UIsrc = fs.readFileSync(path.join(__dirname, "..", "src", "components", "UI.js"), "utf8");
+  ok(/if \(!logoUrl\) \{[\s\S]{0,120}setLocalUri\(null\)/.test(UIsrc), "removing the image drops it from the badge");
 
   console.log(fails ? `\n${fails} FAILED` : "\nall custom image checks passed");
   process.exit(fails ? 1 : 0);

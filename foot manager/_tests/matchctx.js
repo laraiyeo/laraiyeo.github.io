@@ -29,9 +29,14 @@ const ok = (c, m) => { console.log(`${c ? "ok  " : "FAIL"} ${m}`); if (!c) fails
   const s1 = X.seasonStart(1);
   ok(s1.getFullYear() === 2025 && s1.getMonth() === 7 && s1.getDay() === 6, `season 1 opens on a Saturday in August 2025 (${s1.toDateString()})`);
   ok(X.seasonStart(2).getFullYear() === 2026, "season 2 starts in 2026");
-  const lg = X.matchDate({ week: 3, season: 1 });
-  const cup = X.matchDate({ week: 3, season: 1, isCup: true });
-  ok(lg.getDay() === 6 && cup.getDay() === 3 && (cup - lg) / 86400000 === 4, "league games on Saturday, cup/European games the Wednesday after");
+  // Each fixture sits on its own scheduled day (schedule.js): league Fri–Mon, cups midweek
+  const lg = X.matchDate({ week: 3, season: 1, day: 0, kickoff: 900 });
+  const cup = X.matchDate({ week: 3, season: 1, isCup: true, day: 4, kickoff: 1185 });
+  ok(lg.getDay() === 6 && cup.getDay() === 3 && (cup - lg) / 86400000 === 4, "a Saturday league game, a Wednesday cup tie four days later");
+  const fri = X.matchDate({ week: 3, season: 1, day: -1, kickoff: 1200 });
+  const mon = X.matchDate({ week: 3, season: 1, day: 2, kickoff: 1200 });
+  ok(fri.getDay() === 5 && mon.getDay() === 1 && (mon - fri) / 86400000 === 3, "the league weekend runs Friday to Monday");
+  ok([1, 2, 3, 4, 5, 6].every((w) => [5, 6, 0, 1].includes(X.matchDate({ id: w * 7, week: w, season: 1 }).getDay())), "an undated league game falls Fri–Mon");
   ok(X.matchDate({ week: 38, season: 1 }).getFullYear() === 2026, "week 38 falls in 2026");
   const grid = X.monthGrid(2025, 8); // September 2025 starts on a Monday
   ok(grid[0][0] && grid[0][0].getDate() === 1 && grid.every((r) => r.length === 7), "month grid is Monday-first, 7 columns");

@@ -47,6 +47,8 @@ export const starText = (v) => {
   const whole = Math.floor(v);
   return `${whole || ""}${v - whole >= 0.5 ? "½" : ""}`;
 };
+// "1 star", "½ star", "1½ stars", "3 stars"
+export const starsLabel = (v) => `${starText(v)} ${v > 0 && v <= 1 ? "star" : "stars"}`;
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const moodColor = (m) => (m >= 70 ? C.success : m >= 45 ? C.gold : C.error);
 
@@ -98,7 +100,7 @@ export function StaffMemberDetail({ member, role, state, testID }) {
           <Text style={styles.subLabel}>Overall</Text>
           <Text style={styles.tiny}>
             Rated {v.rating}
-            {v.unsettled ? ` · unsettled, working at ${starText(v.effStars)} stars` : ""}
+            {v.unsettled ? ` · unsettled, working at ${starsLabel(v.effStars)}` : ""}
           </Text>
           {v.league?.text ? (
             <Text style={styles.tiny} testID={testID ? `${testID}-league` : undefined}>
@@ -108,7 +110,7 @@ export function StaffMemberDetail({ member, role, state, testID }) {
         </View>
         <View style={{ alignItems: "flex-end" }}>
           <StaffStars lo={v.stars} size={13} />
-          <Text style={styles.tiny}>{starText(v.stars)} stars</Text>
+          <Text style={styles.tiny}>{starsLabel(v.stars)}</Text>
         </View>
       </View>
       <View style={{ marginTop: 8, gap: 8 }}>

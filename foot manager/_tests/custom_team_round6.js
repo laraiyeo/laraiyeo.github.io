@@ -158,8 +158,11 @@ const fold = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
     const others = s.teams.filter((x) => x.id !== mine.id);
     const minRep = Math.min(...others.map((x) => x.reputation));
     ok(mine.isCustom && mine.reputation <= minRep && mine.reputation >= 30, `${key}: reputation ${mine.reputation} ≤ the league's lowest ${minRep} (squad avg ${customTeam.avg_overall})`);
-    const minFans = GB.fanBaseFor(minRep); // the fan base the least-followed real club would start with
-    ok(s.fans && s.fans.base <= minFans && s.fans.base === GB.fanBaseFor(mine.reputation), `${key}: fan base ${s.fans?.base} ≤ the weakest club's ${minFans}`);
+    // The fan base the least-followed real club would start with in this division; a new club starts with a share of its own
+    const level = D.TIER_BY_KEY[key].level;
+    const minFans = GB.fanBaseFor(minRep, level);
+    const newFans = Math.round(GB.fanBaseFor(mine.reputation, level) * GB.NEW_CLUB_FAN_SHARE);
+    ok(s.fans && s.fans.base <= minFans * 0.7 && s.fans.base === newFans, `${key}: fan base ${s.fans?.base} (new club) well under the weakest club's ${minFans}`);
     const repRank = [...s.teams].sort((a, b) => b.reputation - a.reputation).findIndex((x) => x.id === mine.id) + 1;
     ok(repRank === s.teams.length, `${key}: last in the league by reputation (${repRank}/${s.teams.length})`);
     const board = WF.getBoardObjective(s);

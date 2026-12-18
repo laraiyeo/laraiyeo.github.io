@@ -12,52 +12,36 @@
 import { simulateWeekMatches, processAIMatchStats, updateLeagueTable } from "../utils/matchSimulation";
 import { sortStandings } from "../utils/standings";
 import { applyFixtureFitness } from "../utils/matchFitness";
+import { scheduleOf, kickoff12, kickoffText, matchOrder, byMatchOrder } from "../utils/schedule";
 
 export const SIM_EARLY_KICKOFFS = "SIM_EARLY_KICKOFFS";
 
-const KICKOFF_SLOTS = [
-  { h24: 10, m: 30 },
-  { h24: 11, m: 0 },
-  { h24: 11, m: 30 },
-  { h24: 12, m: 0 },
-  { h24: 12, m: 30 },
-  { h24: 13, m: 0 },
-  { h24: 13, m: 30 },
-  { h24: 14, m: 0 },
-  { h24: 14, m: 30 },
-  { h24: 15, m: 0 },
-];
-
-/** Deterministic kick-off time for a fixture (from its id). */
+/**
+ * Kick-off of a fixture (stored on the match, see utils/schedule.js):
+ * { time: "3:00", ampm: "PM", label: "15:00", day, kickoff, sortOrder } —
+ * sortOrder orders the fixtures of one week by day, then time.
+ */
 export function getMatchKickoff(match) {
-  const hash =
-    typeof match.id === "number"
-      ? match.id
-      : String(match.id)
-          .split("")
-          .reduce((a, c) => a + c.charCodeAt(0), 0);
-  const slot = KICKOFF_SLOTS[hash % KICKOFF_SLOTS.length];
-  const ampm = slot.h24 >= 12 ? "PM" : "AM";
-  const displayH = slot.h24 > 12 ? slot.h24 - 12 : slot.h24;
-  const displayM = String(slot.m).padStart(2, "0");
-  return { time: `${displayH}:${displayM}`, ampm, sortOrder: slot.h24 * 60 + slot.m };
+  const { day, kickoff } = scheduleOf(match);
+  const { time, ampm } = kickoff12(kickoff);
+  return { time, ampm, label: kickoffText(kickoff), day, kickoff, sortOrder: (day + 1) * 1440 + kickoff };
 }
 
-const isMine = (m, me) => m.homeTeam === me || m.awayTeam === me;
+const isMine = (m, me) => String(m.homeTeam) === String(me) || String(m.awayTeam) === String(me);
 
-/** The manager's next unplayed fixture this week, if any. */
-function userFixture(state) {
+/** The manager's next unplayed fixture this week (the one that kicks off first), if any. */
+export function userFixture(state) {
   const me = state.playerTeam;
-  return (state.matches || []).find((m) => m.week === state.currentWeek && !m.played && isMine(m, me)) || null;
+  return (state.matches || []).filter((m) => m.week === state.currentWeek && !m.played && isMine(m, me)).sort(byMatchOrder)[0] || null;
 }
 
-/** Other fixtures of the week that kick off before the manager's and are still unplayed. */
+/** Other fixtures of the week that kick off (date, then time) before the manager's and are still unplayed. */
 export function earlyFixtures(state) {
   const mine = userFixture(state);
   if (!mine) return [];
-  const ko = getMatchKickoff(mine).sortOrder;
+  const ko = matchOrder(mine);
   return (state.matches || []).filter(
-    (m) => m.week === state.currentWeek && !m.played && !isMine(m, state.playerTeam) && getMatchKickoff(m).sortOrder < ko,
+    (m) => m.week === state.currentWeek && !m.played && !isMine(m, state.playerTeam) && matchOrder(m) < ko,
   );
 }
 
@@ -77,7 +61,9 @@ export function simEarlyKickoffs(state, { gameReducer, gameActions }) {
   if (!simulated.length) return state;
 
   const { statActions, updatedMatches } = processAIMatchStats(simulated, state.teams, state.currentSeason);
-  const byId = new Map(simulated.map((m) => [m.id, m]));
+  // Cards (suspensions) and badges are settled with the manager's matchday
+  // (matchdayFinalizer: the week's suspension clock moves once, there)
+  const byId = new Map(simulated.map((m) => [m.id, { ...m, pendingDiscipline: true }]));
   (updatedMatches || []).forEach((um) => {
     const m = byId.get(um.id);
     if (m) byId.set(um.id, { ...m, events: um.events, matchStats: um.matchStats });
@@ -96,3 +82,5 @@ export function simEarlyKickoffs(state, { gameReducer, gameActions }) {
   s = applyFixtureFitness(s, [...byId.values()]);
   return s;
 }
+
+export const SIM_REST_OF_WEEK = "SIM_REST_OF_WEEK";

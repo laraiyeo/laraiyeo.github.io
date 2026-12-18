@@ -206,7 +206,13 @@ export function buildSeatCamera(model, seatId, W, H, { fov = 0.8 } = {}) {
 // ── Following the ball ───────────────────────────────────────────────────────
 /** Where the camera wants to be: the ball (on the ground) and a zoom — tighter when it's far away. */
 export function followTarget(cam, ball) {
-  const p = (ball && cam.P(ball.x, ball.y, 0)) || cam.P(CENTRE[0], CENTRE[1], 0) || { x: cam.cw / 2, y: cam.ch / 2, depth: cam.centreDepth };
+  // A ball without finite coordinates aims at the centre spot: a NaN here would
+  // stick in the eased follow state and reach the canvas transform (iOS throws
+  // on a NaN layer position).
+  const ok = (q) => q && Number.isFinite(q.x) && Number.isFinite(q.y) && Number.isFinite(q.depth);
+  const pb = ball && cam.P(ball.x, ball.y, 0);
+  const pc = cam.P(CENTRE[0], CENTRE[1], 0);
+  const p = ok(pb) ? pb : ok(pc) ? pc : { x: cam.cw / 2, y: cam.ch / 2, depth: cam.centreDepth };
   const ratio = p.depth / Math.max(1, cam.centreDepth);
   return { x: p.x, y: p.y, zoom: clamp(ZOOM_MIN + (ratio - 0.6) * 0.6, ZOOM_MIN, ZOOM_MAX) };
 }

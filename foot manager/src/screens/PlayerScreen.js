@@ -1192,7 +1192,21 @@ function CurrentSeasonCard({ player, team, seasonStats, currentSeason }) {
 }
 
 // ─── Main PlayerScreen ──────────────────────────────────────────────────────
+// No player in the params (a card opened without one): a back card instead of
+// a TypeError on `routePlayer.id` (the body's hooks can't early-return).
 const PlayerScreen = ({ route, navigation }) => {
+  if (route?.params?.player) return <PlayerScreenBody route={route} navigation={navigation} />;
+  return (
+    <View style={{ flex: 1, backgroundColor: theme.colors.primary, alignItems: "center", justifyContent: "center", gap: 12 }}>
+      <Text style={{ color: theme.colors.textSecondary, fontSize: 16 }}>Player not found</Text>
+      <TouchableOpacity onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate("Main"))}>
+        <Text style={{ color: theme.colors.accent, fontWeight: "700" }}>Go Back</Text>
+      </TouchableOpacity>
+    </View>
+  );
+};
+
+const PlayerScreenBody = ({ route, navigation }) => {
   const { player: routePlayer, team: routeTeam } = route.params;
   const { state } = useGame();
   const insets = useSafeAreaInsets();

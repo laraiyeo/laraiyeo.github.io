@@ -150,11 +150,11 @@ export function LineChart({
             <Stop offset="100%" stopColor={color} stopOpacity="0.02" />
           </LinearGradient>
         </Defs>
-        {ticks.map((t) => {
+        {ticks.map((t, i) => {
           const y = geo.yOf(t);
           if (!Number.isFinite(y) || y < geo.plot.top - 1 || y > geo.plot.bottom + 1) return null;
           return (
-            <React.Fragment key={t}>
+            <React.Fragment key={`${i}-${t}`}>
               <Line x1={PAD.left} y1={y} x2={w - PAD.right} y2={y} stroke={theme.colors.cardBorder} strokeWidth="0.5" strokeDasharray="4,4" />
               <SvgText x={PAD.left - 5} y={y + 3.5} fontSize="9" fill={theme.colors.textTertiary} textAnchor="end">
                 {format(t)}
@@ -203,6 +203,45 @@ export function LineChart({
       </Svg>
     </View>
   );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Callouts under a tapped bar segment
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Where to put an explanation box under one segment of a horizontal bar:
+ * centred under the segment, slid sideways so it never runs past either end
+ * of the bar (or the card), with a caret pointing up at the segment.
+ *
+ * @param start     segment's left edge, px from the bar's left
+ * @param width     segment's width in px
+ * @param barWidth  the bar's (and the box's container's) width in px
+ * @param boxWidth  preferred box width; capped at the bar's width
+ * @param caret     caret width in px
+ * @returns {{ boxLeft: number, boxWidth: number, caretLeft: number, center: number }}
+ *          caretLeft is relative to the bar's left edge, like boxLeft
+ */
+export function calloutLayout({ start = 0, width = 0, barWidth = 0, boxWidth = 240, caret = 12 } = {}) {
+  const bw = Math.max(0, Number(barWidth) || 0);
+  const box = Math.max(0, Math.min(bw, Number(boxWidth) || 0));
+  const s = Math.max(0, Math.min(bw, Number(start) || 0));
+  const center = Math.max(0, Math.min(bw, s + Math.max(0, Number(width) || 0) / 2));
+  const boxLeft = Math.max(0, Math.min(bw - box, center - box / 2));
+  // The caret stays over the segment but inside the box's rounded corners
+  const caretLeft = Math.max(boxLeft + 4, Math.min(boxLeft + box - caret - 4, center - caret / 2));
+  const r = (v) => Math.round(v * 10) / 10;
+  return { boxLeft: r(boxLeft), boxWidth: r(box), caretLeft: r(Math.max(0, caretLeft)), center: r(center) };
+}
+
+/** Left edge (px) of each segment of a stacked bar laid out by flowBar.layoutSegments. */
+export function segmentStarts(segs) {
+  let x = 0;
+  return (segs || []).map((s) => {
+    const start = x;
+    x += Math.max(0, s?.px || 0);
+    return start;
+  });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -277,13 +316,22 @@ export function priceSweepGeometry(sweep, { width, price, panelH = 84 }) {
   for (let v = minT < 0 ? Math.floor(minT / step) * step : 0; v <= maxT + 1e-6; v += step) moneyTicks.push({ value: v, y: f(yM(v)) });
 
   // Price axis: round ticks, the going rate's tick replacing any too close to it
-  const pStep = niceStep(span, Math.max(2, Math.min(6, Math.floor(w / 60))));
-  const xTicks = [];
-  for (let v = Math.ceil(lo / pStep) * pStep; v <= hi + 1e-6; v += pStep) xTicks.push({ value: Math.round(v * 100) / 100, x: f(x(v)) });
   const autoX = f(x(sweep?.auto ?? lo));
-  const ticks = xTicks.filter((t) => Math.abs(t.x - autoX) >= 26);
-  ticks.push({ value: sweep?.auto ?? lo, x: autoX, auto: true });
-  ticks.sort((a, b) => a.x - b.x);
+  const priceTicks = (n) => {
+    const pStep = niceStep(span, n);
+    const out = [];
+    for (let v = Math.ceil(lo / pStep) * pStep; v <= hi + 1e-6; v += pStep) out.push({ value: Math.round(v * 100) / 100, x: f(x(v)) });
+    const kept = out.filter((t) => Math.abs(t.x - autoX) >= 26);
+    kept.push({ value: sweep?.auto ?? lo, x: autoX, auto: true });
+    return kept.sort((a, b) => a.x - b.x);
+  };
+  const nT = Math.max(2, Math.min(6, Math.floor(w / 60)));
+  let ticks = priceTicks(nT);
+  // The going rate can swallow one of only two round ticks: go one step finer
+  if (ticks.length < 3) {
+    const finer = priceTicks(nT + 2);
+    if (finer.length > ticks.length && finer.every((t, i) => i === 0 || t.x - finer[i - 1].x >= 20)) ticks = finer;
+  }
 
   const furiousPrice = sweep?.furiousFrom != null ? Math.min(sweep.furiousFrom, (sweep.auto || 0) * 1.3) : null;
   return {

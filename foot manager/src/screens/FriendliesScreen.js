@@ -1,7 +1,9 @@
 /**
  * FriendliesScreen — book friendly matches (friendlies.js): pick any club in
  * the world (OVR and fee shown), then a date that suits both clubs. Always at
- * home; up to three a month; cancel ones not yet played (refund policy shown).
+ * home; up to three a month and one per club a month (a club already booked
+ * for a month shows as unavailable for it); cancel ones not yet played
+ * (refund policy shown).
  */
 import React, { memo, useCallback, useDeferredValue, useMemo, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, FlatList, Modal, Alert } from "react-native";
@@ -17,6 +19,7 @@ import { useSort, SortArrow } from "../components/SortControl";
 import { sortBy, sortA11yLabel } from "../utils/sorting";
 import { matchDate, MONTHS } from "../utils/matchContext";
 import useAfterTransition from "../utils/useAfterTransition";
+import { byMatchOrder, kickoffText, scheduleOf } from "../utils/schedule";
 import {
   friendlyOpponents,
   friendlyOpponent,
@@ -29,7 +32,10 @@ import {
   monthLabel,
   FRIENDLY_MONTH_CAP,
   FULL_REFUND_WEEKS,
-  DAY_NAMES,
+  friendlyBookings,
+  rebookReason,
+  monthKeyOf,
+  dayName,
 } from "../utils/friendlies";
 
 // Tap for the natural order (OVR high→low, Fee cheapest first, Name A→Z); tap again to reverse
@@ -44,21 +50,28 @@ const OPP_SORTS = {
   name: { get: (o) => o.name, dir: "asc" },
 };
 const SCOPES = [
-  { id: "all", label: "All clubs" },
-  { id: "country", label: "My country" },
   { id: "league", label: "My league" },
+  { id: "country", label: "My country" },
+  { id: "all", label: "All clubs" },
 ];
 const RES_COLOR = { W: theme.colors.win, D: theme.colors.draw, L: theme.colors.loss };
 // One club in the invite list (memoised: typing in the search box or opening
 // a club's dates doesn't redraw every visible row)
-const OppRow = memo(function OppRow({ o, myOvr, onPick }) {
+// `blocked`: "Already booked in August" when the club is taken for the current month;
+// `bookedNote`: the other months it is booked for
+const OppRow = memo(function OppRow({ o, myOvr, onPick, blocked, bookedNote }) {
   const diff = Math.round((o.ovr - myOvr) * 10) / 10;
   return (
-    <TouchableOpacity testID={`friendly-opp-${o.id}`} style={styles.oppRow} activeOpacity={0.8} onPress={() => onPick(o)}>
+    <TouchableOpacity testID={`friendly-opp-${o.id}`} style={[styles.oppRow, blocked && { opacity: 0.55 }]} activeOpacity={0.8} onPress={() => onPick(o)} accessibilityHint={blocked || undefined}>
       <TeamBadge teamName={o.name} teamColor={o.color} logoUrl={o.logo} size={30} />
       <View style={{ flex: 1 }}>
         <Text style={styles.name} numberOfLines={1}>{o.name}</Text>
         <Text style={styles.dim} numberOfLines={1}>{o.flag ? `${o.flag} ` : ""}{o.league}</Text>
+        {blocked || bookedNote ? (
+          <Text style={[styles.dim, { color: theme.colors.amber, fontWeight: "800" }]} numberOfLines={1} testID={blocked ? `friendly-opp-blocked-${o.id}` : undefined}>
+            {blocked || bookedNote}
+          </Text>
+        ) : null}
       </View>
       <View style={styles.ovrBox}>
         <Text style={styles.ovr}>{Math.round(o.ovr)}</Text>
@@ -71,7 +84,7 @@ const OppRow = memo(function OppRow({ o, myOvr, onPick }) {
 
 const dateText = (m, season) => {
   const d = matchDate(m, season);
-  return `${DAY_NAMES[m.day ?? 0]} ${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)}`;
+  return `${dayName(m.day ?? 0)} ${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)} · ${kickoffText(scheduleOf(m).kickoff)}`;
 };
 
 export default function FriendliesScreen({ navigation, route }) {
@@ -79,7 +92,7 @@ export default function FriendliesScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
   const [query, setQuery] = useState("");
   const { key: sort, dir: sortDir, onSort } = useSort("ovr", "desc", SORTS);
-  const [scope, setScope] = useState("all");
+  const [scope, setScope] = useState("league");
   // The ~600-club list is built once the card has slid in (the frame and the
   // booked friendlies show straight away)
   const ready = useAfterTransition();
@@ -98,10 +111,13 @@ export default function FriendliesScreen({ navigation, route }) {
   const myOvr = useMemo(() => clubOvr(state, state.playerTeam), [state.teams, state.playerTeam]);
   const myCountry = useMemo(() => opponents.find((o) => o.sameLeague)?.country || "", [opponents]);
   const booked = useMemo(
-    () => seasonFriendlies(state).sort((a, b) => (a.week - b.week) || ((a.day ?? 0) - (b.day ?? 0))),
+    () => seasonFriendlies(state).sort(byMatchOrder),
     [state.matches, state.currentSeason, state.playerTeam],
   );
   const byMonth = useMemo(() => friendliesByMonth(state), [state.matches, state.currentSeason, state.playerTeam]);
+  // One friendly per club a month: clubs already booked for this month show as unavailable
+  const bookings = useMemo(() => friendlyBookings(state), [state.matches, state.currentSeason, state.playerTeam]);
+  const thisMonth = useMemo(() => monthKeyOf(matchDate({ week: state.currentWeek || 1, day: 0, season: state.currentSeason }, state.currentSeason)), [state.currentWeek, state.currentSeason]);
 
   const list = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -125,7 +141,15 @@ export default function FriendliesScreen({ navigation, route }) {
     return out;
   }, [dates]);
   const check = useMemo(() => (pick && slot ? canSchedule(state, { oppId: pick.id, week: slot.week, day: slot.day }) : null), [pick, slot, state]);
-  const renderOpp = useCallback(({ item }) => <OppRow o={item} myOvr={myOvr} onPick={onPick} />, [myOvr, onPick]);
+  const renderOpp = useCallback(
+    ({ item }) => {
+      const set = bookings.get(String(item.id));
+      const blocked = set ? rebookReason(null, item.id, thisMonth, bookings) : "";
+      const others = set ? [...set].filter((k) => k !== thisMonth).map((k) => monthLabel(k).split(" ")[0]) : [];
+      return <OppRow o={item} myOvr={myOvr} onPick={onPick} blocked={blocked} bookedNote={others.length ? `Already booked in ${others.join(", ")}` : ""} />;
+    },
+    [myOvr, onPick, bookings, thisMonth],
+  );
 
   const book = () => {
     if (!check?.ok) return;
@@ -154,7 +178,7 @@ export default function FriendliesScreen({ navigation, route }) {
         <View style={{ flex: 1 }}>
           <Text style={styles.heroText}>Friendly matches</Text>
           <Text style={styles.dim}>
-            Always at home. Up to {FRIENDLY_MONTH_CAP} a month, on a day both clubs are free (not the day before or after a game). The fee depends on the opponent's level and how much stronger they are than you (OVR {myOvr}). Friendlies give minutes and match sharpness but never count for the table, stats or awards.
+            Always at home. Up to {FRIENDLY_MONTH_CAP} a month (one per club a month), on a day both clubs are free (not the day before or after a game). The fee depends on the opponent's level and how much stronger they are than you (OVR {myOvr}). Friendlies give minutes and match sharpness but never count for the table, stats or awards.
           </Text>
         </View>
       </View>
@@ -187,7 +211,7 @@ export default function FriendliesScreen({ navigation, route }) {
                 onPress={() => m.played && navigation.navigate("MatchDetail", { matchId: m.id })}
               >
                 <View style={styles.dateBox}>
-                  <Text style={styles.dateDow}>{DAY_NAMES[m.day ?? 0]}</Text>
+                  <Text style={styles.dateDow}>{dayName(m.day ?? 0)}</Text>
                   <Text style={styles.dateDay}>{matchDate(m, state.currentSeason).getDate()}</Text>
                   <Text style={styles.dateMon}>{MONTHS[matchDate(m, state.currentSeason).getMonth()].slice(0, 3)}</Text>
                 </View>
@@ -195,7 +219,7 @@ export default function FriendliesScreen({ navigation, route }) {
                 <View style={{ flex: 1 }}>
                   <Text style={styles.name} numberOfLines={1}>vs {opp?.name || "Opponent"}</Text>
                   <Text style={styles.dim} numberOfLines={1}>
-                    Week {m.week} · fee {formatMoney(m.fee || 0)}{m.played && m.gate ? ` · gate ${formatMoney(m.gate)}` : ""}
+                    Week {m.week} · {kickoffText(scheduleOf(m).kickoff)} · fee {formatMoney(m.fee || 0)}{m.played && m.gate ? ` · gate ${formatMoney(m.gate)}` : ""}
                   </Text>
                 </View>
                 {m.played ? (
@@ -298,11 +322,13 @@ export default function FriendliesScreen({ navigation, route }) {
                   {dateMonths.length ? (
                     dateMonths.map((g) => {
                       const n = byMonth[g.month] || 0;
+                      const again = g.items[0]?.rebooked || "";
                       return (
                         <View key={g.month} style={{ marginBottom: 10 }}>
                           <Text style={styles.monthHead}>
                             {monthLabel(g.month)} <Text style={{ color: n >= FRIENDLY_MONTH_CAP ? theme.colors.amber : theme.colors.textTertiary }}>· {n}/{FRIENDLY_MONTH_CAP} booked</Text>
                           </Text>
+                          {again ? <Text style={[styles.dim, { color: theme.colors.amber, marginTop: -4, marginBottom: 6 }]} testID={`friendly-rebooked-${g.month}`}>{again} — one friendly per club a month</Text> : null}
                           <View style={styles.chipRow}>
                             {g.items.map((d) => {
                               const on = slot && slot.week === d.week && slot.day === d.day;
@@ -310,8 +336,8 @@ export default function FriendliesScreen({ navigation, route }) {
                                 <TouchableOpacity
                                   key={`${d.week}_${d.day}`}
                                   testID={`friendly-date-${d.week}-${d.day}`}
-                                  disabled={d.full}
-                                  style={[styles.dateChip, on && styles.chipOn, d.full && { opacity: 0.35 }]}
+                                  disabled={d.full || !!d.rebooked}
+                                  style={[styles.dateChip, on && styles.chipOn, (d.full || d.rebooked) && { opacity: 0.35 }]}
                                   onPress={() => setSlot(d)}
                                 >
                                   <Text style={[styles.chipText, on && styles.chipTextOn]}>{d.label}</Text>

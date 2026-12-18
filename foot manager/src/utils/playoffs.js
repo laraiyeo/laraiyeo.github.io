@@ -15,6 +15,7 @@
  * Idempotent: safe to call after every hooked action.
  */
 import { hasPlayoffs, promotionPlaces, gradingFailedClub, userLeagueRows, tierDestinations, AUTO_UP, PLAYOFF_SIZE } from "./world";
+import { scheduleFixtures, matchWhen } from "./schedule";
 
 /**
  * Saves from before the play-off rule stored "Promotion 1–3" for the
@@ -112,22 +113,24 @@ export function progressPlayoffs(state0) {
       winner: null,
     };
     const semis = [tie(state, po, po.semis[0], ids[0], ids[3], "Semi-final"), tie(state, po, po.semis[1], ids[1], ids[2], "Semi-final")];
-    const mine = semis.find((m) => String(m.homeTeam) === me || String(m.awayTeam) === me);
+    // Dated now (schedule.js: semis Tue / Wed), so the mail names the day
+    const dated = scheduleFixtures({ ...state, matches: [...state.matches, ...semis] });
+    const mine0 = semis.find((m) => String(m.homeTeam) === me || String(m.awayTeam) === me);
+    const mine = dated.matches.find((m) => m.id === mine0.id) || mine0;
     const pos = rows.findIndex((r) => String(r.id) === me) + 1;
     const home = String(mine.homeTeam) === me;
     return {
-      ...state,
+      ...dated,
       playoff: po,
-      matches: [...state.matches, ...semis],
       mailbox: [
         mail(
           state,
           `mail_playoff_${season}_draw`,
           "Promotion play-offs!",
-          `We finished ${ORD(pos)}, so we're in the ${po.name} for the last promotion place. Semi-final: ${home ? "at home to" : "away at"} ${name(home ? mine.awayTeam : mine.homeTeam)}. ` +
+          `We finished ${ORD(pos)}, so we're in the ${po.name} for the last promotion place. Semi-final (${matchWhen(mine, season)}): ${home ? "at home to" : "away at"} ${name(home ? mine.awayTeam : mine.homeTeam)}. ` +
             `The other semi is ${name(semis.find((m) => m !== mine).homeTeam)} v ${name(semis.find((m) => m !== mine).awayTeam)}. Win it and the final decides who goes up.`,
         ),
-        ...(state.mailbox || []),
+        ...(dated.mailbox || []),
       ],
     };
   }
@@ -141,24 +144,30 @@ export function progressPlayoffs(state0) {
     // Better league finish hosts the final (seed order)
     const seedIdx = (id) => po.seeds.findIndex((s) => String(s) === String(id));
     const [h, a] = seedIdx(w1) <= seedIdx(w2) ? [w1, w2] : [w2, w1];
-    const fin = tie(state, po, `po${season}_final`, h, a, "Final");
+    // The Saturday after the semis — also when the later semi was only
+    // played as the week advanced (week + 1, day 0 is the same Saturday)
+    const sfWeek = Math.max(...sf.map((m) => m.week || state.currentWeek));
+    const fin0 = tie(state, po, `po${season}_final`, h, a, "Final");
+    const late = state.currentWeek - sfWeek;
+    const fin = late === 1 ? { ...fin0, day: 0 } : fin0;
+    const datedF = scheduleFixtures({ ...state, matches: [...state.matches, fin] });
+    const finD = datedF.matches.find((m) => m.id === fin.id) || fin;
     const inFinal = String(h) === me || String(a) === me;
     const mySemi = sf.find((m) => String(m.homeTeam) === me || String(m.awayTeam) === me);
     const score = (m) => `${m.homeScore}-${m.awayScore}${m.shootout ? ` (${m.shootout.home}-${m.shootout.away} pens)` : ""}`;
     return {
-      ...state,
+      ...datedF,
       playoff: { ...po, final: fin.id },
-      matches: [...state.matches, fin],
       mailbox: [
         mail(
           state,
           `mail_playoff_${season}_final`,
           inFinal ? "Play-off final!" : "Play-off heartbreak",
           inFinal
-            ? `We're through to the ${po.name} final after ${name(mySemi.homeTeam)} ${score(mySemi)} ${name(mySemi.awayTeam)}. ${name(String(h) === me ? a : h)} stand between us and promotion.`
+            ? `We're through to the ${po.name} final after ${name(mySemi.homeTeam)} ${score(mySemi)} ${name(mySemi.awayTeam)}. ${name(String(h) === me ? a : h)} stand between us and promotion on ${matchWhen(finD, season)}.`
             : `Our season is over: ${name(mySemi.homeTeam)} ${score(mySemi)} ${name(mySemi.awayTeam)} in the semi-final. ${name(h)} meet ${name(a)} in the final.`,
         ),
-        ...(state.mailbox || []),
+        ...(datedF.mailbox || []),
       ],
     };
   }

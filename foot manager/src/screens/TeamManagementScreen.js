@@ -39,8 +39,9 @@ import {
   sortSquad,
   SQUAD_SORTS,
 } from "../utils/teamInsights";
+import { renewalTerms, RENEW_CONTRACT } from "../utils/contracts";
 
-const money = (n) => (Math.abs(n || 0) >= 1e6 ? `$${((n || 0) / 1e6).toFixed(1)}M` : `$${Math.round((n || 0) / 1000)}K`);
+const money = (n) => (Math.abs(n || 0) >= 1e9 ? `${((n || 0) / 1e9).toFixed(2)}B` : Math.abs(n || 0) >= 1e6 ? `${((n || 0) / 1e6).toFixed(1)}M` : `${Math.round((n || 0) / 1000)}K`);
 const C = theme.colors;
 const TABS = [
   { key: "overview", label: "Overview", icon: "analytics" },
@@ -167,7 +168,8 @@ export default function TeamManagementScreen({ navigation, route }) {
       return;
     }
     // Generate 2-4 interested teams with offers
-    const otherTeams = state.teams.filter((t) => t.id !== state.playerTeam && !t.guest);
+    // Clubs with room in the squad (30 max, as for the manager)
+    const otherTeams = state.teams.filter((t) => t.id !== state.playerTeam && !t.guest && (t.players?.length || 0) < 30);
     const numOffers = 2 + Math.floor(Math.random() * 3);
     const shuffled = [...otherTeams].sort(() => Math.random() - 0.5);
     const offers = shuffled.slice(0, numOffers).map((team) => {
@@ -222,11 +224,12 @@ export default function TeamManagementScreen({ navigation, route }) {
       });
     }
     if (loanListing(state, sellPlayer.id)) dispatch({ type: loanActions.CANCEL_LOAN_LISTING, payload: { playerId: sellPlayer.id } });
-    // Add funds
+    // Add funds (the buying club pays them)
     dispatch({
       type: "UPDATE_TEAM_BUDGET",
       payload: { teamId: state.playerTeam, amount: offer.amount },
     });
+    if (buyer) dispatch({ type: "UPDATE_TEAM_BUDGET", payload: { teamId: buyer.id, amount: -offer.amount } });
     // Record finance
     dispatch({
       type: "ADD_FINANCE",
@@ -428,7 +431,7 @@ export default function TeamManagementScreen({ navigation, route }) {
               <Text style={styles.playerName} numberOfLines={1}>{p.name}</Text>
               <Text style={styles.playerMeta} numberOfLines={1}>
                 {p.position} • {p.overall} OVR • back {p.loanOut?.endWeek ? `wk ${p.loanOut.endWeek}` : "end of season"}
-                {st.appearances ? ` • ${st.appearances} apps` : ""}
+                {st.appearances ? ` • ${st.appearances} ${st.appearances === 1 ? "app" : "apps"}` : ""}
               </Text>
             </View>
             <TeamBadge teamName={team.name} teamColor={team.teamColor} logoUrl={team.teamLogoUrl} size={28} />
@@ -483,7 +486,7 @@ export default function TeamManagementScreen({ navigation, route }) {
             key: b.key,
             label: b.label,
             value: b.count,
-            note: b.count ? `${b.avgOvr} avg` : "",
+            note: b.count ? `${b.avgOvr} avg` : "—",
             color: [C.violet, C.sky, C.accent, C.accent, C.amber, C.rose][i],
           }))}
           max={ages.max}
@@ -685,6 +688,21 @@ export default function TeamManagementScreen({ navigation, route }) {
     );
   };
 
+  // ── New deals (contracts.js): what he asks, then confirm ──
+  const offerNewDeal = (p) => {
+    const t = renewalTerms(state, p, playerTeam);
+    if (!t.willing) {
+      Alert.alert("Won't sign", `${p.name}: ${t.reason}.`);
+      return;
+    }
+    confirmAction(
+      `New deal for ${p.name}`,
+      `He asks ${money(t.wage)}/wk (now ${money(p.wage)}) for ${t.years} more season${t.years > 1 ? "s" : ""}.`,
+      "Agree",
+      () => dispatch({ type: RENEW_CONTRACT, payload: { playerId: p.id, years: t.years, wage: t.wage } }),
+    );
+  };
+
   // ── Contracts tab ──
   const renderContracts = () => {
     const keyIds = new Set(contracts.expiringKey.map((p) => p.id));
@@ -729,6 +747,12 @@ export default function TeamManagementScreen({ navigation, route }) {
                       </Text>
                     </View>
                   </TouchableOpacity>
+                  {!p.retiring && (
+                    <TouchableOpacity testID={`renew-${p.id}`} style={[styles.actionBtn, { backgroundColor: C.accent + "22", marginRight: 6 }]} onPress={() => offerNewDeal(p)}>
+                      <Ionicons name="create-outline" size={14} color={C.accent} />
+                      <Text style={[styles.actionBtnText, { color: C.accent }]}>Renew</Text>
+                    </TouchableOpacity>
+                  )}
                   {!p.loanedOut && (
                     <TouchableOpacity style={[styles.actionBtn, { backgroundColor: "#FF3B30" + "22" }]} onPress={() => openSell(p)}>
                       <Ionicons name="cash-outline" size={14} color="#FF3B30" />

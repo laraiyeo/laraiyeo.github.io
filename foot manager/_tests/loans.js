@@ -130,7 +130,11 @@ const loanIn = (s, player, opts) => gs.gameReducer(s, { type: L.loanActions.LOAN
   ok(everywhere.length === 1 && everywhere[0] === b.playerTeam, `bought player in exactly one squad (${everywhere.join(",")})`);
   ok(findIn(mine(b), buy.player.id)[0]?.teamId === b.playerTeam, "his teamId is now the manager's club");
   ok(teamOf(b, buy.parent.id).budget === sellerBudget0 + 9e6, "selling club paid the fee");
-  ok(teamOf(b, buy.parent.id).players.length === sellerSize0 - 1, "selling club one player down (squad was big enough)");
+  // aiTransfers.sellerAfterSale: a replacement only when the squad or his line (MIN_PER_POSITION) runs short
+  const AT = h.req("src/utils/aiTransfers.js");
+  const lineLeft = teamOf(b, buy.parent.id).players.filter((p) => p.position === buy.player.position && !p.replacementFor).length;
+  const shortLine = lineLeft < (AT.MIN_PER_POSITION[buy.player.position] ?? 0);
+  ok(teamOf(b, buy.parent.id).players.length === sellerSize0 - (shortLine ? 0 : 1), `selling club one player down unless his line ran short (${shortLine ? "replaced" : "no replacement"})`);
   const again = gs.gameReducer(b, { type: "BUY_PLAYER", payload: { playerId: buy.player.id, player: buy.player, fee: 9e6 } });
   ok(again === b, "buying a player you already have does nothing");
   // A thin squad gets a generated replacement in the same position

@@ -316,6 +316,14 @@ function MapInner({
   const g = useRef({});
   const wrap = useRef(null);
   const page = useRef({ x: 0, y: 0 });
+  // Has the view left its starting framing? (the re-centre button only works then)
+  const [moved, setMovedState] = useState(false);
+  const movedRef = useRef(false);
+  const setMoved = (m) => {
+    if (movedRef.current === m) return;
+    movedRef.current = m;
+    setMovedState(m);
+  };
 
   const setT = (s, x, y, animate = false) => {
     const lim = (val, size, box) => {
@@ -348,11 +356,18 @@ function MapInner({
     if (!box.w) return;
     if (focus) centreOn(focus.x, focus.y, fit * (focus.zoom || 2.4), false);
     else centreOn(45, 45, fit * initialZoom, false);
+    setMoved(!!focus);
   }, [box.w, box.h]);
   useEffect(() => {
     if (!box.w || !focus) return;
     centreOn(focus.x, focus.y, fit * (focus.zoom || 2.4), true);
+    setMoved(true);
   }, [focus?.x, focus?.y, focus?.zoom, shownRot]);
+  // Back to the whole ground at the opening zoom
+  const recentre = () => {
+    centreOn(45, 45, fit * initialZoom, true);
+    setMoved(false);
+  };
   // The camera swings round the ground's centre, so bring that into view first
   useEffect(() => {
     if (box.w) centreOn(45, 45, cur.current.s, false);
@@ -385,6 +400,7 @@ function MapInner({
       onPanResponderMove: (e, gs) => {
         const t = e.nativeEvent.touches || [];
         g.current.moved = Math.max(g.current.moved, Math.hypot(gs.dx, gs.dy));
+        if (g.current.moved >= 8) setMoved(true);
         if (t.length >= 2) {
           const d = Math.hypot(t[0].pageX - t[1].pageX, t[0].pageY - t[1].pageY);
           if (!g.current.dist) g.current.dist = d;
@@ -419,6 +435,7 @@ function MapInner({
       ev.preventDefault();
       const s = cur.current.s * (ev.deltaY < 0 ? 1.12 : 1 / 1.12);
       setT(s, cur.current.x * (s / cur.current.s), cur.current.y * (s / cur.current.s));
+      setMoved(true);
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
@@ -427,6 +444,7 @@ function MapInner({
   const zoomBy = (f) => {
     const s = cur.current.s * f;
     setT(s, cur.current.x * (s / cur.current.s), cur.current.y * (s / cur.current.s), true);
+    setMoved(true);
   };
 
   // Compass + "viewing from" label (destination of a rotation shows at once)
@@ -511,7 +529,13 @@ function MapInner({
           <TouchableOpacity style={styles.zoomBtn} onPress={() => zoomBy(1 / 1.3)} testID="map-zoom-out">
             <Ionicons name="remove" size={18} color="#fff" />
           </TouchableOpacity>
-          <TouchableOpacity style={styles.zoomBtn} onPress={() => centreOn(45, 45, fit * initialZoom, true)} testID="map-recenter">
+          <TouchableOpacity
+            style={[styles.zoomBtn, !moved && { opacity: 0.4 }]}
+            onPress={recentre}
+            disabled={!moved}
+            testID="map-recenter"
+            accessibilityLabel={moved ? "Re-centre on the ground" : "Already centred"}
+          >
             <Ionicons name="locate" size={16} color="#fff" />
           </TouchableOpacity>
         </View>

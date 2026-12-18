@@ -24,7 +24,8 @@
  *    olds and keeps a balanced shape within budget.
  *  - The club replaces the league's lowest-rated side (lowestRatedTeam: the
  *    lowest OVR the team list shows, shownTeamOvr; ties by squad level).
- *  - applySquadToWorld removes picked players from the clubs they came from.
+ *  - applySquadToWorld removes picked players from the clubs they came from;
+ *    each club is paid and promotes a generated replacement in that position.
  *
  * Pure: no React, no database. Safe to import from gameState.js.
  */
@@ -826,7 +827,8 @@ export function applySquadToWorld(teamsOrState, players, opts = {}) {
     let team = t;
     for (const p of picks) {
       if (!(team.players || []).some((x) => String(x.id) === String(p.id))) continue;
-      team = sellerAfterSale(team, p, p.squadPrice ?? squadPrice(p), { makePlayer: opts.makePlayer, season: opts.season ?? 1, week: opts.week ?? 1 });
+      // The club is paid and promotes a replacement in the same position (it never plays a man short)
+      team = sellerAfterSale(team, p, p.squadPrice ?? squadPrice(p), { makePlayer: opts.makePlayer, season: opts.season ?? 1, week: opts.week ?? 1, replace: opts.replace !== false });
     }
     return team;
   });

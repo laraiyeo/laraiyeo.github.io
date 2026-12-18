@@ -49,8 +49,47 @@ export const EVENTS = [
   { id: "legendsMatch", name: "Legends match", icon: "star", kind: "Fundraiser", cost: 100_000, helpers: 3, lead: 3, cooldown: 16, money: [300_000, 900_000], outdoor: true, pitchWear: 8, desc: "Old favourites pull their boots back on. The pitch suffers.", effects: { fans: { core: 2, ultras: 2 }, followers: 0.01 } },
   { id: "galaDinner", name: "Gala dinner", icon: "restaurant", kind: "Business", cost: 150_000, helpers: 3, lead: 2, cooldown: 10, money: [400_000, 1_100_000], needs: { clubhouse: 4 }, desc: "Black tie, an auction and a guest speaker.", effects: { fans: { corporate: 3 }, reputation: 1 } },
   { id: "summerConcert", name: "Concert at the ground", icon: "musical-notes", kind: "Fundraiser", cost: 500_000, helpers: 3, lead: 4, cooldown: 30, money: [1_500_000, 3_500_000], outdoor: true, pitchWear: 25, desc: "A headline act on a stage over the pitch. Huge money — and a ruined pitch.", effects: { followers: 0.02 } },
-  { id: "boardLunch", name: "Lunch with the board", icon: "briefcase", kind: "Business", cost: 0, helpers: 0, lead: 0, cooldown: 6, money: [0, 0], desc: "Keep the people who pay you on side.", effects: { trust: 3 } },
+  { id: "boardLunch", name: "Lunch with the board", icon: "briefcase", kind: "Business", cost: 25_000, helpers: 0, lead: 0, cooldown: 8, money: [0, 0], desc: "Keep the people who pay you on side. Works best while results are fine; each lunch in a season counts for less, and no lunch saves a manager under review.", effects: { trust: 3 } },
 ];
+
+/** Board-trust gain from a lunch, by lunch number in the season (4th and later: nothing). */
+const LUNCH_TRUST = [3, 2, 1];
+
+/** Recent competitive results of the manager's club, newest last ("W" / "D" / "L"). */
+function recentResults(state, n = 5) {
+  const me = state.playerTeam;
+  return (state.matches || [])
+    .filter((m) => m.played && !m.isFriendly && (m.homeTeam === me || m.awayTeam === me))
+    .sort((a, b) => (a.season ?? state.currentSeason) - (b.season ?? state.currentSeason) || (a.week || 0) - (b.week || 0))
+    .slice(-n)
+    .map((m) => {
+      const f = m.homeTeam === me ? m.homeScore : m.awayScore;
+      const a = m.homeTeam === me ? m.awayScore : m.homeScore;
+      return f > a ? "W" : f < a ? "L" : "D";
+    });
+}
+
+/**
+ * What a lunch with the board does now: { trust, why }. It can't be farmed or
+ * used to talk your way out of trouble —
+ *   • under a board review (or confidence below 45%) it does nothing: the board want results;
+ *   • a poor run (one win or fewer in five) halves it;
+ *   • each lunch in the same season counts for less (3, 2, 1, then nothing);
+ *   • a board that already rates you highly (75%+) has little left to give.
+ */
+export function lunchTrust(state) {
+  const trust = state.managerTrust ?? 65;
+  const lunches = (state.calendar?.history || []).filter((h) => h.eventId === "boardLunch" && h.season === state.currentSeason).length;
+  if (state.jobReview || trust < 45) return { trust: 0, why: "The board ate, listened and want results, not lunches." };
+  let gain = LUNCH_TRUST[lunches] ?? 0;
+  if (!gain) return { trust: 0, why: "Another lunch this season — the board have heard it all before." };
+  const res = recentResults(state);
+  const wins = res.filter((r) => r === "W").length;
+  if (res.length >= 4 && wins <= 1) gain = Math.floor(gain / 2);
+  if (trust >= 75) gain = Math.min(gain, 1);
+  if (!gain) return { trust: 0, why: wins <= 1 ? "Pleasant enough, but the results did the talking." : "They like you already; nothing more to gain." };
+  return { trust: gain, why: lunches ? "Useful, though the board have heard most of it before." : "The board appreciated the update." };
+}
 export const getEvent = (id) => EVENTS.find((e) => e.id === id);
 
 export const createCalendar = () => ({ energy: 10, bookings: [], cooldowns: {}, history: [], boost: 0 });
@@ -64,7 +103,8 @@ export function helpersMax(state) {
 
 export function helperMood(state) {
   const max = helpersMax(state);
-  const e = state.calendar?.energy ?? max;
+  // (the pool shrinks when a stadium manager / welfare officer leaves: never show 14/10)
+  const e = Math.min(state.calendar?.energy ?? max, max);
   const r = e / max;
   if (r >= 0.7) return { label: "Raring to go", color: "#22C55E", mult: 1.1, energy: e, max };
   if (r >= 0.4) return { label: "Willing", color: "#4DA3FF", mult: 1, energy: e, max };
@@ -175,7 +215,10 @@ export function runWeekEvents(state, doneWeek) {
     if (wet) bits.push(`${WEATHER[weatherKey].name.toLowerCase()} kept numbers down`);
     if (short) bits.push("not enough helpers");
     const trialist = ev.effects?.trialist && roll < ev.effects.trialist + 0.0001;
-    results.push({ booking: b, ev, money, wet, short, trialist, effects: ev.effects || {}, pitchWear: ev.pitchWear || 0 });
+    // A lunch's trust depends on the moment (lunchTrust), not a fixed +3
+    const lunch = ev.id === "boardLunch" ? lunchTrust(state) : null;
+    const effects = lunch ? { ...(ev.effects || {}), trust: lunch.trust } : ev.effects || {};
+    results.push({ booking: b, ev, money, wet, short, trialist, effects, pitchWear: ev.pitchWear || 0, note: lunch ? `${lunch.why}${lunch.trust ? ` Board confidence +${lunch.trust}.` : ""}` : null });
   });
   return { results, energy };
 }
@@ -196,6 +239,22 @@ const eventValue = (state, ev) => {
   return mid + fansV + (ev.effects?.reputation || 0) * 60_000 * moneyScale(state) - (ev.pitchWear || 0) * 25_000 * moneyScale(state);
 };
 
+/** The pitch condition the PA keeps clear of: below it the groundsman starts writing letters. */
+export const PA_PITCH_FLOOR = 50;
+
+/**
+ * The PA won't book an event that churns up the pitch unless the pitch can take
+ * it: the surface (counting wear already booked in the diary) must stay at
+ * PA_PITCH_FLOOR or better. You can still book them yourself.
+ */
+export function paPitchOk(state, ev) {
+  if (!ev.pitchWear) return true;
+  const booked = (state.calendar?.bookings || [])
+    .filter((b) => b.status === "booked" && b.season === state.currentSeason && b.week >= state.currentWeek)
+    .reduce((a, b) => a + (getEvent(b.eventId)?.pitchWear || 0), 0);
+  return (state.pitch?.condition ?? 60) - booked - ev.pitchWear >= PA_PITCH_FLOOR;
+}
+
 /**
  * The PA fills their own diary (2 a week, up to 3 weeks ahead) with the best
  * events the events budget allows, keeping the helpers willing.
@@ -210,7 +269,7 @@ export function paAutoBook(state, pay) {
     const week = s.currentWeek + ahead;
     const planned = bookingsIn(s, week).reduce((a, b) => a + (getEvent(b.eventId)?.helpers || 0), 0);
     let room = Math.max(0, helpersMax(s) * (0.45 + org * 0.05) - planned);
-    const options = EVENTS.filter((ev) => ev.kind !== "Football" && ev.id !== "boardLunch" && eventCost(s, ev) <= cap && ev.helpers <= room && !cantBook(s, ev.id, week, "pa"))
+    const options = EVENTS.filter((ev) => ev.kind !== "Football" && ev.id !== "boardLunch" && eventCost(s, ev) <= cap && ev.helpers <= room && paPitchOk(s, ev) && !cantBook(s, ev.id, week, "pa"))
       .map((ev) => ({ ev, v: eventValue(s, ev) * (0.85 + hash01(`${ev.id}${week}${s.currentSeason}`) * 0.3) }))
       .filter((o) => o.v > 0)
       .sort((a, b) => b.v - a.v);

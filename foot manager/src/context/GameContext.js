@@ -14,7 +14,8 @@ import { initialGameState, gameReducer, gameActions } from "../utils/gameState";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { saveGame, loadGame, autoSave, deleteSave, setSavesUrgent } from "../utils/saveSystem";
 import { safeReducer } from "../utils/errorLog";
-import { SIM_EARLY_KICKOFFS, simEarlyKickoffs } from "../engine/earlyKickoffs";
+import { SIM_EARLY_KICKOFFS, SIM_REST_OF_WEEK, simEarlyKickoffs } from "../engine/earlyKickoffs";
+import { simulateRestOfWeek } from "../engine/matchdayFinalizer";
 import { initDatabase } from "../utils/database";
 import { ensureWorld, ensureEuroSquads } from "../utils/worldFlow";
 import { euroSquadsNeeded } from "../utils/europeFlow";
@@ -37,6 +38,8 @@ const rootReducer = safeReducer((state, action) => {
   if (action?.type === RESET_ALL_DATA) return { ...initialGameState };
   // Fixtures kicking off before the manager's (engine/earlyKickoffs.js)
   if (action?.type === SIM_EARLY_KICKOFFS) return simEarlyKickoffs(state, { gameReducer, gameActions });
+  // The rest of the week's fixtures (Fixtures screen), the manager's own left to play
+  if (action?.type === SIM_REST_OF_WEEK) return state?.playerTeam ? simulateRestOfWeek(state, { gameReducer, gameActions }, { skipTeam: state.playerTeam }) : state;
   return gameReducer(state, action);
 });
 

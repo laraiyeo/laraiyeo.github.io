@@ -55,11 +55,17 @@ const week = (s) => step(s, (x) => h.playWeek(x).s, `week ${s.currentWeek}`);
   ok(s.ground.plots.length === 72 && s.ground.v === 2, "9×9 ground");
   ok(s.budgets && s.pitch && s.calendar && s.fans.followers > 0, "new club state seeded");
 
-  console.log("== third tier: the ground is short for the league above");
+  console.log("== third tier: a real club's ground is ready for the league above; a created one is short");
   let t = await h.worldCareer("ENG3", "");
   const g3 = GR.gradingStatus(t);
   ok(g3.stay.ok, `third-tier ground meets its own grading (${g3.stay.checks.filter((c) => !c.ok).map((c) => c.key)})`);
-  ok(g3.up && !g3.up.ok && g3.up.short >= 2, `short for the Championship (${g3.up?.short} short: ${g3.up?.checks.filter((c) => !c.ok).map((c) => c.key)})`);
+  ok(g3.up && g3.up.ok, `real club: ground already meets the Championship's grading (${g3.up?.checks.filter((c) => !c.ok).map((c) => c.key)})`);
+  // A club the manager created starts at its own level and has to build up
+  const CR = h.req("src/utils/clubReducer.js");
+  t = CR.ensureClub({ ...t, stadium: null, ground: null, teams: t.teams.map((x) => (x.id === t.playerTeam ? { ...x, isCustom: true } : x)) }, { fresh: true });
+  const g3c = GR.gradingStatus(t);
+  ok(g3c.stay.ok, "created club: meets its own league's grading");
+  ok(g3c.up && !g3c.up.ok && g3c.up.short >= 2, `created club: short for the Championship (${g3c.up?.short} short: ${g3c.up?.checks.filter((c) => !c.ok).map((c) => c.key)})`);
   const meter = GR.promotionMeter(t);
   ok(meter.filled >= 0 && meter.filled <= 5 && /short/.test(meter.label), `promotion meter: ${meter.filled}/5 "${meter.label}"`);
 
@@ -181,7 +187,7 @@ const week = (s) => step(s, (x) => h.playWeek(x).s, `week ${s.currentWeek}`);
   const kitState = LE.applyLetterEffect(s, { kit: "mower" }, (x, amt, type, d) => ({ ...x, teams: x.teams.map((t) => (t.id === x.playerTeam ? { ...t, budget: t.budget + amt } : t)) }));
   ok(kitState.state.pitch.kit.mower, "kit bought from a letter");
   const blocking = s.mailbox.filter((m) => m.requiresReply && !m.answered && m.season === s.currentSeason);
-  ok(blocking.length <= 1, "never more than one blocking letter");
+  ok(blocking.length <= 1, `never more than one blocking letter (${blocking.map((m) => `${m.subject} [w${m.week}]`).join(" | ")})`);
   for (const m of s.mailbox || []) if (m.answered && m.outcome) answeredSeen.set(m.id, m);
   const answered = [...answeredSeen.values()];
   ok(answered.length > 0, `answers record "what happened" (${answered.length})`);

@@ -303,8 +303,8 @@ export function FinanceContext({ state }) {
     <Section title="THE BOOKS" icon="wallet-outline" tone={theme.colors.success}>
       <View style={styles.factGrid}>
         <View style={styles.factCell}><Text style={styles.factLabel}>Balance</Text><Text style={styles.factVal}>{formatMoney(team?.budget || 0)}</Text></View>
-        <View style={styles.factCell}><Text style={styles.factLabel}>Usual week</Text><Text style={[styles.factVal, { color: u.net >= 0 ? theme.colors.win : theme.colors.loss }]}>{u.net >= 0 ? "+" : ""}{formatMoney(u.net)}</Text></View>
-        <View style={styles.factCell}><Text style={styles.factLabel}>In / out</Text><Text style={styles.factVal}>{formatMoney(u.in)} / {formatMoney(Math.abs(u.out))}</Text></View>
+        <View style={styles.factCell}><Text style={styles.factLabel}>Usual week</Text>{u.lines.length ? <Text style={[styles.factVal, { color: u.net >= 0 ? theme.colors.win : theme.colors.loss }]}>{u.net >= 0 ? "+" : ""}{formatMoney(u.net)}</Text> : <Text style={styles.factVal}>No data yet</Text>}</View>
+        <View style={styles.factCell}><Text style={styles.factLabel}>In / out</Text><Text style={styles.factVal}>{u.lines.length ? `${formatMoney(u.in)} / ${formatMoney(Math.abs(u.out))}` : "—"}</Text></View>
         <View style={styles.factCell}><Text style={styles.factLabel}>Owed to bank</Text><Text style={styles.factVal}>{owed ? formatMoney(owed) : "Nothing"}</Text></View>
       </View>
       {lines.map((l) => (
@@ -642,7 +642,14 @@ const MailboxScreen = ({ navigation, route }) => {
             let rich = null;
             if (liveMail.type === "match") {
               const rep = reportForMail(liveMail, state);
-              rich = rep ? <MatchContext rep={rep} state={state} /> : null;
+              // A home game's gate rides along in its match report (one mail per match)
+              const gate = liveMail.gate ? <MailDataView data={{ ...liveMail.gate, kind: "gate" }} state={state} dispatch={dispatch} nav={nav} mail={liveMail} /> : null;
+              rich = rep || gate ? (
+                <>
+                  {rep ? <MatchContext rep={rep} state={state} /> : null}
+                  {gate}
+                </>
+              ) : null;
             } else {
               const data = dataForMail(liveMail, state);
               if (data && MAIL_DATA_KINDS.has(data.kind)) {

@@ -1,3 +1,7 @@
+// First, before anything renders: @react-navigation/stack's card gestures
+// (react-native-gesture-handler) — its docs warn release builds can crash
+// without this entry-file import even when development works.
+import "react-native-gesture-handler";
 import React, { useMemo } from "react";
 import { View } from "react-native";
 import { NavigationContainer, createNavigationContainerRef, useIsFocused } from "@react-navigation/native";
@@ -27,6 +31,7 @@ import AwardsScreen from "./src/screens/AwardsScreen";
 import CupScreen from "./src/screens/CupScreen";
 import HeadToHeadScreen from "./src/screens/HeadToHeadScreen";
 import FriendliesScreen from "./src/screens/FriendliesScreen";
+import ScheduleScreen from "./src/screens/ScheduleScreen";
 import DynamicsScreen from "./src/screens/DynamicsScreen";
 import UltimateTeamScreen from "./src/ultimate/UltimateTeamScreen";
 import UTMatchScreen from "./src/ultimate/UTMatchScreen";
@@ -264,6 +269,11 @@ export default function App() {
           <Stack.Screen
             name="Friendlies"
             component={guard(FriendliesScreen)}
+            options={{ presentation: "card" }}
+          />
+          <Stack.Screen
+            name="Schedule"
+            component={guard(ScheduleScreen)}
             options={{ presentation: "card" }}
           />
           <Stack.Screen

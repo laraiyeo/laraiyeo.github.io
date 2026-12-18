@@ -59,7 +59,7 @@ export function isEssentialMail(mail) {
   if (mail.requiresReply || (Array.isArray(mail.choices) && mail.choices.length)) return true;
   if (mail.data?.essential || mail.data?.kind === "loanOffer") return true;
   if (mail.type === "welcome") return true;
-  return /^mail_(sacked|ultimatum|appeal|newjob)_/.test(String(mail.id || ""));
+  return /^mail_(sacked|ultimatum|appeal|newjob|review)_/.test(String(mail.id || ""));
 }
 
 export const DEFAULT_MAIL_SETTINGS = { toasts: "all", muted: {}, autoDelete: true };

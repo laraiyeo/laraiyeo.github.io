@@ -7,14 +7,19 @@
  *    (expenses); it is paid up front through the ledger.
  *  • Always at the manager's ground. The gate is small (friendly prices, a
  *    fraction of a normal crowd) but it is paid after the match.
- *  • The game counts weeks: league games are on Saturday (day 0), cup and
- *    European ties on Wednesday (day 4). A friendly takes any day 0–6 of a
- *    week where neither club plays that day or the day before/after
- *    (opponents outside the manager's league are assumed to play their own
- *    league on Saturdays, and European clubs midweek in European weeks;
- *    domestic cup rounds not drawn yet, and the manager's European dates,
- *    stay reserved while the club is still in those competitions).
- *  • At most FRIENDLY_MONTH_CAP friendlies per calendar month.
+ *  • The game counts weeks; every fixture has a day in its week (schedule.js:
+ *    league games Friday–Monday, European nights Tuesday/Wednesday, cup ties
+ *    midweek). A friendly takes any day 0–6 of a week where neither club
+ *    plays that day or the day before/after (opponents outside the manager's
+ *    league play their own league on one day of each weekend — Fri–Mon,
+ *    schedule.worldLeagueDay — and European clubs on their Tuesday or
+ *    Wednesday in European weeks; domestic cup rounds not drawn yet, and the
+ *    manager's European dates, stay reserved while the club is still in
+ *    those competitions).
+ *  • At most FRIENDLY_MONTH_CAP friendlies per calendar month, and one per
+ *    opponent per calendar month (a club booked for August can't be booked
+ *    again for another August date).
+ *  • Kick-off: 15:00 at the weekend, 19:30 in the week.
  *  • The fixture is a normal match in `state.matches` (`isCup` + `isFriendly`,
  *    competition "Friendly"): it shows in Fixtures and the calendar, is played
  *    on the match day screen (opponents from other leagues come in as guest
@@ -30,17 +35,21 @@ import { processAIMatchStats } from "./matchSimulation";
 import { buildMatchReport } from "./mailReport";
 import { getSeasonLength, fixtureDay } from "./weekFlow";
 import { matchDate, MONTHS } from "./matchContext";
+import { worldLeagueDay, euroDayFor, friendlyKickoff, dayShort } from "./schedule";
 import { euroWeeks } from "./europeFlow";
 import { squadRating } from "./world";
 import { simulateScore, seeded } from "./sim";
 import { hashStr } from "./fictional";
 import { computeAttendance } from "./fans";
 import { formatMoney } from "./clubSystems";
+import { aOrAn } from "./grammar";
 
 export const FRIENDLY_MONTH_CAP = 3;
 /** Weeks ahead (or more) for a full refund when cancelling. */
 export const FULL_REFUND_WEEKS = 3;
 export const DAY_NAMES = ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"];
+/** Short weekday of a schedule day (-1 Friday … 7 the next Saturday). */
+export const dayName = (day) => dayShort(day);
 
 const str = (v) => (v == null ? "" : String(v));
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -174,6 +183,29 @@ export function friendliesByMonth(state) {
   return out;
 }
 
+/**
+ * Months (monthKeyOf) the manager already has a friendly against each club
+ * this season: Map(clubId → Set(monthKey)). One booking per club per month.
+ */
+export function friendlyBookings(state) {
+  const me = str(state?.playerTeam);
+  const out = new Map();
+  seasonFriendlies(state).forEach((m) => {
+    const opp = str(str(m.homeTeam) === me ? m.awayTeam : m.homeTeam);
+    if (!out.has(opp)) out.set(opp, new Set());
+    out.get(opp).add(monthKeyOf(matchDate(m, state.currentSeason)));
+  });
+  return out;
+}
+
+/** "Already booked in August" (or "" when the club can still be booked that month). */
+export function rebookReason(state, oppId, monthKey, bookings = friendlyBookings(state)) {
+  const set = bookings.get(str(oppId));
+  if (!set || !set.has(monthKey)) return "";
+  const m = Number(String(monthKey).split("-")[1]);
+  return `Already booked in ${MONTHS[m] || "that month"}`;
+}
+
 /** Days a club is busy this season (absolute days, see absDay). */
 export function busyDays(state, id) {
   const sid = str(id);
@@ -186,8 +218,8 @@ export function busyDays(state, id) {
     busy.add(absDay(m.week || 1, fixtureDay(m)));
   }
   const sL = getSeasonLength(state);
-  // A club from another league plays its own league on Saturdays
-  if (!league && sid !== str(state?.playerTeam)) for (let w = 1; w <= sL; w++) busy.add(absDay(w, 0));
+  // A club from another league plays its own league once every weekend (Fri–Mon)
+  if (!league && sid !== str(state?.playerTeam)) for (let w = 1; w <= sL; w++) busy.add(absDay(w, worldLeagueDay(sid, state.currentSeason, w)));
   // Domestic cup rounds not drawn yet, while the club is still in it
   const cup = state?.cup;
   if (cup?.season === state.currentSeason && !cup.winner && (cup.alive || []).map(str).includes(sid) && !(sid in (cup.exitedIn || {}))) {
@@ -204,7 +236,7 @@ export function busyDays(state, id) {
     if (!(comp.order || []).map(str).includes(sid)) continue;
     try {
       const wk = euroWeeks(state, comp);
-      [...(wk.md || []), ...(wk.ko || []).flat()].forEach((w) => busy.add(absDay(w, 4)));
+      [...(wk.md || []), ...(wk.ko || []).flat()].forEach((w) => busy.add(absDay(w, euroDayFor(sid, state.currentSeason, w))));
     } catch (e) {
       // schedule unknown: leave it
     }
@@ -227,8 +259,10 @@ function earliestDay(state) {
 
 /**
  * Dates a friendly against `oppId` can be played on:
- * [{ week, day, abs, date, month, label, full }]. `full` marks dates in a
- * month that already has FRIENDLY_MONTH_CAP friendlies (still listed, not bookable).
+ * [{ week, day, abs, date, month, label, full, rebooked }]. `full` marks dates
+ * in a month that already has FRIENDLY_MONTH_CAP friendlies, `rebooked` (the
+ * reason text) dates in a month this club is already booked for — both still
+ * listed, not bookable.
  */
 export function friendlyDates(state, oppId) {
   if (!state?.playerTeam || oppId == null || str(oppId) === str(state.playerTeam)) return [];
@@ -236,6 +270,7 @@ export function friendlyDates(state, oppId) {
   const blocked = new Set();
   for (const id of [state.playerTeam, oppId]) busyDays(state, id).forEach((d) => [d - 1, d, d + 1].forEach((x) => blocked.add(x)));
   const counts = friendliesByMonth(state);
+  const bookings = friendlyBookings(state);
   const from = earliestDay(state);
   const out = [];
   // Not in the final week: the season (and any play-offs) wrap up then
@@ -245,7 +280,7 @@ export function friendlyDates(state, oppId) {
       if (abs < from || blocked.has(abs)) continue;
       const date = matchDate({ week, day, season: state.currentSeason }, state.currentSeason);
       const month = monthKeyOf(date);
-      out.push({ week, day, abs, date, month, label: `${DAY_NAMES[day]} ${date.getDate()} ${MONTHS[date.getMonth()].slice(0, 3)}`, full: (counts[month] || 0) >= FRIENDLY_MONTH_CAP });
+      out.push({ week, day, abs, date, month, label: `${DAY_NAMES[day]} ${date.getDate()} ${MONTHS[date.getMonth()].slice(0, 3)}`, full: (counts[month] || 0) >= FRIENDLY_MONTH_CAP, rebooked: rebookReason(state, oppId, month, bookings) });
     }
   }
   return out;
@@ -260,6 +295,7 @@ export function canSchedule(state, { oppId, week, day } = {}) {
   const slot = friendlyDates(state, oppId).find((d) => d.week === week && d.day === day);
   if (!slot) return { ok: false, reason: "Both clubs aren't free that day", fee: opp.fee, opp };
   if (slot.full) return { ok: false, reason: `${FRIENDLY_MONTH_CAP} friendlies already booked in ${MONTHS[slot.date.getMonth()]}`, fee: opp.fee, opp };
+  if (slot.rebooked) return { ok: false, reason: `${slot.rebooked} — one friendly per club a month`, fee: opp.fee, opp };
   if ((mine(state)?.budget ?? 0) < opp.fee) return { ok: false, reason: `Not enough funds (${formatMoney(opp.fee)})`, fee: opp.fee, opp };
   return { ok: true, reason: "", fee: opp.fee, opp, slot };
 }
@@ -279,6 +315,7 @@ export function scheduleFriendly(state, { oppId, week, day } = {}) {
     played: false,
     week,
     day,
+    kickoff: friendlyKickoff(day),
     season: state.currentSeason,
     events: [],
     isCup: true,
@@ -337,6 +374,53 @@ export function friendlyGate(state, match) {
   return { attendance: Math.round(crowd * (0.25 + 0.35 * draw)), gate: Math.round(takings * share) };
 }
 
+/** The match stat sheet every report expects (home, away pairs). */
+export const STAT_KEYS = ["possession", "shots", "shotsOnTarget", "corners", "fouls", "yellowCards", "redCards", "offsides", "saves", "xg"];
+export function emptyMatchStats() {
+  const out = Object.fromEntries(STAT_KEYS.map((k) => [k, [0, 0]]));
+  out.possession = [50, 50];
+  return out;
+}
+/** Fill in any pair a stat sheet is missing (a quick result, an old save). */
+export function withMatchStats(stats) {
+  const base = emptyMatchStats();
+  const s = stats && typeof stats === "object" ? stats : {};
+  const out = { ...base, ...s };
+  STAT_KEYS.forEach((k) => {
+    if (!Array.isArray(out[k]) || out[k].length < 2) out[k] = base[k];
+  });
+  return out;
+}
+/**
+ * A believable stat sheet for a friendly played out off-screen: possession
+ * leans to the stronger side, every goal came from a shot on target, and the
+ * keepers saved the rest. Deterministic for a given rng.
+ */
+export function quickFriendlyStats(homeGoals, awayGoals, homeOvr, awayOvr, r = Math.random) {
+  const int = (lo, hi) => lo + Math.floor(r() * (hi - lo + 1));
+  const lean = Math.max(-14, Math.min(14, ((homeOvr || 70) - (awayOvr || 70)) * 1.2));
+  const hp = Math.round(Math.max(30, Math.min(70, 50 + lean + int(-4, 4))));
+  const side = (goals, poss) => {
+    const shots = goals + int(4, 9) + Math.round((poss - 50) / 6);
+    const onT = Math.max(goals, Math.min(shots, Math.round(shots * (0.3 + r() * 0.15)) + Math.ceil(goals / 2)));
+    return { shots: Math.max(goals, shots), onT, xg: Math.round((goals * 0.55 + shots * 0.08) * 100) / 100 };
+  };
+  const h = side(homeGoals, hp);
+  const a = side(awayGoals, 100 - hp);
+  return {
+    possession: [hp, 100 - hp],
+    shots: [h.shots, a.shots],
+    shotsOnTarget: [h.onT, a.onT],
+    corners: [int(1, 7), int(1, 7)],
+    fouls: [int(6, 14), int(6, 14)],
+    yellowCards: [int(0, 2), int(0, 2)],
+    redCards: [0, 0],
+    offsides: [int(0, 3), int(0, 3)],
+    saves: [Math.max(0, a.onT - awayGoals), Math.max(0, h.onT - homeGoals)],
+    xg: [h.xg, a.xg],
+  };
+}
+
 const INJURY_TYPES = ["Hamstring strain", "Ankle sprain", "Groin strain", "Calf strain", "Thigh strain", "Back spasm"];
 
 /** Is this matchday result for a friendly? */
@@ -357,7 +441,7 @@ export function finalizeFriendly(state, result, helpers = {}) {
     homeScore: result.homeScore ?? 0,
     awayScore: result.awayScore ?? 0,
     events: result.events || [],
-    matchStats: result.matchStats || {},
+    matchStats: withMatchStats(result.matchStats),
     lineups: result.lineups,
     commentary: (result.commentary || []).slice(-120),
     momentum: result.momentum || [],
@@ -402,7 +486,7 @@ export function finalizeFriendly(state, result, helpers = {}) {
       .filter((i) => str(i.teamId) === str(state.playerTeam))
       .forEach((i) => {
         const p = mine(s)?.players.find((x) => x.id === i.playerId);
-        if (p) mails.push({ subject: `Injury: ${p.name}`, body: `${p.name} picked up a ${i.type.toLowerCase()} (${i.severity}) in the friendly and will miss ${i.gamesOut} match${i.gamesOut > 1 ? "es" : ""}.`, type: "injury", playerId: p.id });
+        if (p) mails.push({ subject: `Injury: ${p.name}`, body: `${p.name} picked up ${aOrAn(i.type.toLowerCase())} (${i.severity}) in the friendly and will miss ${i.gamesOut} match${i.gamesOut > 1 ? "es" : ""}.`, type: "injury", playerId: p.id });
       });
   }
 
@@ -443,7 +527,7 @@ export function finalizeFriendly(state, result, helpers = {}) {
     report: buildMatchReport(finalMatch, state.playerTeam, s.teams),
   });
   const now = Date.now();
-  const pos = (state.league || []).findIndex((e) => str(e.teamId) === str(state.playerTeam)) + 1;
+  const pos = require("./standings").standingPosition(state.league, state.playerTeam);
   return {
     ...s,
     mailbox: [
@@ -457,8 +541,10 @@ export function finalizeFriendly(state, result, helpers = {}) {
 /** Quick result for a friendly nobody played on the match day screen. */
 export function quickFriendlyResult(state, match) {
   const r = seeded(hashStr(`${match.id}|${state.currentSeason}`));
-  const [h, a] = simulateScore(clubOvr(state, match.homeTeam), clubOvr(state, match.awayTeam), r);
-  return { matchId: match.id, homeScore: h, awayScore: a, events: [], matchStats: {} };
+  const ho = clubOvr(state, match.homeTeam);
+  const ao = clubOvr(state, match.awayTeam);
+  const [h, a] = simulateScore(ho, ao, r);
+  return { matchId: match.id, homeScore: h, awayScore: a, events: [], matchStats: quickFriendlyStats(h, a, ho, ao, r) };
 }
 
 /**

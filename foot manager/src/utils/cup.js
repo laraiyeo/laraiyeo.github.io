@@ -24,6 +24,16 @@ import { teamById } from "./teamLookup";
 
 const findTeam = teamById;
 import { cupDrawData, cupResultData, cupFinalData } from "./mailReport";
+import { scheduleFixtures, matchWhen, matchDateOf, dateLabel, byMatchOrder } from "./schedule";
+
+/** "between Tue 23 Sep and Thu 25 Sep" / "on Wed 24 Sep": the dates a round's ties are played. */
+function roundDates(s, ids) {
+  const ms = (ids || []).map((id) => s.matches.find((m) => m.id === id)).filter(Boolean).sort(byMatchOrder);
+  if (!ms.length) return "midweek";
+  const a = dateLabel(matchDateOf(ms[0], s.currentSeason), true);
+  const b = dateLabel(matchDateOf(ms[ms.length - 1], s.currentSeason), true);
+  return a === b ? `on ${a}` : `between ${a} and ${b}`;
+}
 
 const CUP_NAMES = {
   england: "FA Cup",
@@ -351,9 +361,13 @@ export function progressCup(state) {
     if (!created) return s;
     const { cup, matches } = created;
     s = { ...s, cup, matches: [...s.matches.filter((m) => m.isFriendly || !(m.isCup && m.season === s.currentSeason)), ...matches] };
+    // Dates and kick-offs now, so the draw mail can name them (schedule.js)
+    s = scheduleFixtures(s);
     const r0 = cup.rounds[0];
-    const mine = matches.find((m) => m.homeTeam === s.playerTeam || m.awayTeam === s.playerTeam);
+    const mine0 = matches.find((m) => m.homeTeam === s.playerTeam || m.awayTeam === s.playerTeam);
+    const mine = mine0 && (s.matches.find((m) => m.id === mine0.id) || mine0);
     const opp = mine && findTeam(s, (mine.homeTeam === s.playerTeam ? mine.awayTeam : mine.homeTeam));
+    const roundWhen = roundDates(s, r0.matchIds);
     s = {
       ...s,
       mailbox: [
@@ -362,9 +376,9 @@ export function progressCup(state) {
           `mail_cupdraw_${cup.season}_0`,
           `${cup.name} draw — ${r0.name}`,
           mine
-            ? `You've been drawn ${mine.homeTeam === s.playerTeam ? "at home to" : "away to"} ${opp?.name} in the ${r0.name} (week ${r0.week}).${r0.tvMatchId === mine.id ? " The match has been picked for live TV!" : ""}`
-            : `Your club has a bye into the ${cup.rounds[1]?.name || "next round"} as one of the seeded sides. ${r0.matchIds.length} matches will be played in week ${r0.week}.`,
-          { data: cupDrawData(s, { cupName: cup.name, roundName: r0.name, week: r0.week, matches, byes: r0.byes || [], tvMatchId: r0.tvMatchId }) },
+            ? `You've been drawn ${mine.homeTeam === s.playerTeam ? "at home to" : "away to"} ${opp?.name} in the ${r0.name} (${matchWhen(mine, s.currentSeason)}).${r0.tvMatchId === mine.id ? " The match has been picked for live TV!" : ""}`
+            : `Your club has a bye into the ${cup.rounds[1]?.name || "next round"} as one of the seeded sides. ${r0.matchIds.length} matches will be played ${roundWhen}.`,
+          { data: { ...cupDrawData(s, { cupName: cup.name, roundName: r0.name, week: r0.week, matches, byes: r0.byes || [], tvMatchId: r0.tvMatchId }), when: mine ? matchWhen(mine, s.currentSeason) : null, matchId: mine?.id ?? null } },
         ),
         ...(s.mailbox || []),
       ],
@@ -450,17 +464,19 @@ export function progressCup(state) {
     nextRound.matchIds = newMatches.map((m) => m.id);
     nextRound.tvMatchId = pickTv(s, newMatches);
     cup = { ...cup, rounds: cup.rounds.map((x) => (x.index === ri + 1 ? nextRound : x)) };
-    s = { ...s, matches: [...s.matches, ...newMatches] };
+    // Dated now (schedule.js), so the draw mail names the day and kick-off
+    s = scheduleFixtures({ ...s, matches: [...s.matches, ...newMatches] });
 
-    const mine = newMatches.find((m) => m.homeTeam === s.playerTeam || m.awayTeam === s.playerTeam);
+    const mine0 = newMatches.find((m) => m.homeTeam === s.playerTeam || m.awayTeam === s.playerTeam);
+    const mine = mine0 && (s.matches.find((m) => m.id === mine0.id) || mine0);
     if (mine || notes.length) {
       const opp = mine && findTeam(s, (mine.homeTeam === s.playerTeam ? mine.awayTeam : mine.homeTeam));
       const drawText = mine
-        ? `${nextRound.name} draw: ${mine.homeTeam === s.playerTeam ? "home to" : "away at"} ${opp?.name} in week ${nextRound.week}.${nextRound.tvMatchId === mine.id ? " The match will be shown live on TV (broadcast fee on the day)." : ""}`
+        ? `${nextRound.name} draw: ${mine.homeTeam === s.playerTeam ? "home to" : "away at"} ${opp?.name} on ${matchWhen(mine, s.currentSeason)}.${nextRound.tvMatchId === mine.id ? " The match will be shown live on TV (broadcast fee on the day)." : ""}`
         : "";
       s = {
         ...s,
-        mailbox: [mail(s, `mail_cupdraw_${cup.season}_${ri + 1}`, `${cup.name} — ${mine ? `${nextRound.name} draw` : r.name}`, [notes.join(" "), drawText].filter(Boolean).join("\n\n"), { data: cupDrawData(s, { cupName: cup.name, roundName: nextRound.name, week: nextRound.week, matches: newMatches, byes: nextRound.byes || [], tvMatchId: nextRound.tvMatchId, notes, result: myResult && { ...myResult, round: r.name } }) }), ...(s.mailbox || [])],
+        mailbox: [mail(s, `mail_cupdraw_${cup.season}_${ri + 1}`, `${cup.name} — ${mine ? `${nextRound.name} draw` : r.name}`, [notes.join(" "), drawText].filter(Boolean).join("\n\n"), { data: { ...cupDrawData(s, { cupName: cup.name, roundName: nextRound.name, week: nextRound.week, matches: newMatches, byes: nextRound.byes || [], tvMatchId: nextRound.tvMatchId, notes, result: myResult && { ...myResult, round: r.name } }), when: mine ? matchWhen(mine, s.currentSeason) : null, matchId: mine?.id ?? null } }), ...(s.mailbox || [])],
       };
     }
   }

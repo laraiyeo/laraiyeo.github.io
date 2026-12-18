@@ -3,7 +3,8 @@
  * competition). Finished games show W/D/L with the score and opponent, like
  * the form guide; upcoming ones the opponent's crest and name. Swipe or use
  * the arrows to move between months; tap a result for its match report, an
- * upcoming fixture to jump to that week.
+ * upcoming fixture to jump to that week. Every fixture sits on its own date
+ * (schedule.js), with its kick-off time in the month's list.
  */
 import React, { useMemo, useState, useEffect } from "react";
 import { View, Text, StyleSheet, Modal, TouchableOpacity, ScrollView, PanResponder, useWindowDimensions } from "react-native";
@@ -13,6 +14,7 @@ import { theme } from "../styles/theme";
 import { TeamBadge } from "./UI";
 import { teamById } from "../utils/teamLookup";
 import { seasonCalendar, monthGrid, dateKey, MONTHS } from "../utils/matchContext";
+import { kickoffLabel } from "../utils/schedule";
 
 const RESULT_COLOR = { W: "#22C55E", D: "#F5B942", L: "#F0526B" };
 const DOW = ["M", "T", "W", "T", "F", "S", "S"];
@@ -196,7 +198,10 @@ export default function FixtureCalendar({ visible, onClose, state, onOpenMatch, 
                           </View>
                         </View>
                       ) : (
-                        <Text style={[styles.dim, nextEntry === e && { color: theme.colors.accent, fontWeight: "800" }]}>{nextEntry === e ? "NEXT" : `Wk ${e.match.week}`}</Text>
+                        <View style={{ alignItems: "flex-end" }}>
+                          <Text style={[styles.listScore, { fontSize: 12 }]}>{kickoffLabel(e.kickoff)}</Text>
+                          <Text style={[styles.dim, nextEntry === e && { color: theme.colors.accent, fontWeight: "800" }]}>{nextEntry === e ? "NEXT" : `Wk ${e.match.week}`}</Text>
+                        </View>
                       )}
                     </TouchableOpacity>
                   ))}

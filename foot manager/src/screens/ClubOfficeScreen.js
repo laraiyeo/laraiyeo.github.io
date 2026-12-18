@@ -37,9 +37,9 @@ import {
   severance,
   hireFee,
 } from "../utils/staffSystem";
-import { staffSentence, emptyChairs, budgetForecast } from "../utils/clubForecasts";
+import { staffSentence, emptyChairs, budgetForecast, treasurerLine } from "../utils/clubForecasts";
 import { staffLeagueName } from "../utils/staffRelativity";
-import { BUDGETS, BUDGET_KEYS, budgetIndex, presetAmount } from "../utils/budgets";
+import { BUDGETS, BUDGET_KEYS, budgetIndex, presetAmount, budgetChairEmpty } from "../utils/budgets";
 import { PITCH_KIT, kitPrice, pitchLabel } from "../utils/pitch";
 import {
   LOAN_PRODUCTS,
@@ -52,7 +52,6 @@ import {
   grantOdds,
   grantBlocked,
   usualWeek,
-  treasurerSentence,
 } from "../utils/finance";
 import { slotsFree } from "../utils/clubReducer";
 import { CHAIRMAN_SLOTS } from "../utils/events";
@@ -92,6 +91,8 @@ const hitText = (h) => [h?.fans ? `fan mood −${h.fans}` : null, h?.morale ? `s
 
 // Which staff chair spends each budget (win bonus belongs to the squad).
 const BUDGET_ROLE = Object.fromEntries(Object.entries(ROLE_BUDGET).filter(([, b]) => b !== "winBonus").map(([r, b]) => [b, r]));
+// "Hire … to set this budget" when that chair is empty
+const HIRE_WHO = { groundsman: "a head groundsman", mediaOfficer: "a media officer", commercialManager: "a commercial manager", welfareOfficer: "a community officer", pa: "a personal assistant", youthCoach: "a head of youth" };
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Small building blocks
@@ -276,7 +277,7 @@ export default function ClubOfficeScreen({ navigation, route }) {
         {tab === "Hiring" && (
           <HiringTab state={state} dispatch={dispatch} free={free} budget={budget} roleFilter={roleFilter} setRoleFilter={setRoleFilter} openId={openId} setOpenId={setOpenId} drafts={drafts} setDrafts={setDrafts} />
         )}
-        {tab === "Budgets" && <BudgetsTab state={state} dispatch={dispatch} budget={budget} />}
+        {tab === "Budgets" && <BudgetsTab state={state} dispatch={dispatch} budget={budget} onFind={findSomeone} />}
         {tab === "Money" && <MoneyTab state={state} dispatch={dispatch} budget={budget} free={free} navigation={navigation} />}
         <View style={{ height: 48 }} />
       </ScrollView>
@@ -832,7 +833,7 @@ function Fact({ label, value, sub }) {
 // Budgets
 // ─────────────────────────────────────────────────────────────────────────────
 
-function BudgetsTab({ state, dispatch, budget }) {
+function BudgetsTab({ state, dispatch, budget, onFind }) {
   const weekly = BUDGET_KEYS.filter((k) => !BUDGETS[k].perWin).reduce((s, k) => s + safe(() => presetAmount(state, k, budgetIndex(state, k)), 0), 0);
   const perWin = safe(() => presetAmount(state, "winBonus", budgetIndex(state, "winBonus")), 0);
 
@@ -854,17 +855,21 @@ function BudgetsTab({ state, dispatch, budget }) {
       </LinearGradient>
 
       {BUDGET_KEYS.map((key) => (
-        <BudgetCard key={key} k={key} state={state} dispatch={dispatch} budget={budget} />
+        <BudgetCard key={key} k={key} state={state} dispatch={dispatch} budget={budget} onFind={onFind} />
       ))}
     </View>
   );
 }
 
-function BudgetCard({ k, state, dispatch, budget }) {
+export function BudgetCard({ k, state, dispatch, budget, onFind }) {
   const def = BUDGETS[k];
   const idx = safe(() => budgetIndex(state, k), 0);
   const role = BUDGET_ROLE[k];
   const holder = role ? state.staff?.[role] : null;
+  // Nobody in the chair that spends it: the department runs on the minimum
+  // and the setting is locked until someone is hired (the reducer agrees).
+  const vacant = !!role && safe(() => budgetChairEmpty(state, k), false);
+  const who = HIRE_WHO[role] || `someone for ${def.who}`;
   const forecast = safe(() => budgetForecast(state, k, idx), def.desc);
   const promised = role && holder?.promise && !holder.promise.broken ? holder.promise : null;
   let promiseWarn = null;
@@ -893,13 +898,21 @@ function BudgetCard({ k, state, dispatch, budget }) {
           testID={`office-budget-${k}-preset`}
           value={idx}
           color={def.color}
-          onChange={(i) => dispatch({ type: "SET_BUDGET", payload: { key: k, preset: def.presets[i].id } })}
+          onChange={(i) => {
+            if (!vacant) dispatch({ type: "SET_BUDGET", payload: { key: k, preset: def.presets[i].id } });
+          }}
           options={def.presets.map((p, i) => {
             const amt = safe(() => presetAmount(state, k, i), 0);
-            return { value: i, label: p.label, sub: amt ? `${formatMoney(amt)}${def.perWin ? " per win" : "/wk"}` : "Nothing" };
+            return { value: i, label: p.label, sub: amt ? `${formatMoney(amt)}${def.perWin ? " per win" : "/wk"}` : "Nothing", disabled: vacant };
           })}
         />
       </View>
+      {vacant ? (
+        <View testID={`office-budget-${k}-vacant`}>
+          <Reason text={`Hire ${who} to set this budget. Until the chair's filled the department runs on ${def.presets[0].label.toLowerCase()}, and a new hire starts from there.`} />
+          {onFind ? <Btn label={`Find ${who}`} icon="person-add" color={def.color} onPress={() => onFind(role)} style={{ marginTop: 8 }} testID={`office-budget-${k}-find`} /> : null}
+        </View>
+      ) : null}
       <Sentence text={forecast} color={def.color} icon="sparkles" />
       {promiseWarn ? <Reason text={promiseWarn} /> : null}
 
@@ -994,11 +1007,11 @@ function MoneyTab({ state, dispatch, budget, free, navigation }) {
             <Text style={styles.memberName}>{fm ? fm.name : "Nobody in the chair"}</Text>
           </View>
         </View>
-        <Text style={[styles.sentenceText, { marginTop: 10 }]}>{safe(() => treasurerSentence(state), "")}</Text>
+        <Text style={[styles.sentenceText, { marginTop: 10 }]}>{safe(() => treasurerLine(state), "")}</Text>
       </LinearGradient>
 
       {/* A usual week */}
-      <Section title="A usual week" right={<Text style={styles.sectionCount}>last {plural(uw.weeks, "week")}</Text>}>
+      <Section title="A usual week" right={<Text style={styles.sectionCount}>{uw.lines.length ? `last ${plural(uw.weeks, "week")}` : "no data yet"}</Text>}>
         <View style={styles.card}>
           {!uw.lines.length ? (
             <Text style={styles.small}>Nothing on the books yet. Play a week or two and the treasurer will have a picture.</Text>
@@ -1024,12 +1037,14 @@ function MoneyTab({ state, dispatch, budget, free, navigation }) {
           <View style={styles.divider} />
           <View style={styles.row}>
             <Text style={[styles.small, { flex: 1 }]}>
-              In {formatMoney(uw.in)} · Out {formatMoney(Math.abs(uw.out))}
+              {uw.lines.length ? `In ${formatMoney(uw.in)} · Out ${formatMoney(Math.abs(uw.out))}` : "Not enough data yet"}
             </Text>
-            <Text style={[styles.weekNet, { color: uw.net >= 0 ? C.success : C.error }]}>
-              {uw.net >= 0 ? "+" : ""}
-              {formatMoney(uw.net)}/wk
-            </Text>
+            {uw.lines.length ? (
+              <Text style={[styles.weekNet, { color: uw.net >= 0 ? C.success : C.error }]}>
+                {uw.net >= 0 ? "+" : ""}
+                {formatMoney(uw.net)}/wk
+              </Text>
+            ) : null}
           </View>
           <Btn label="Open the full finances" icon="bar-chart-outline" color={C.sky} onPress={() => navigation.navigate("Finances")} style={{ marginTop: 12 }} testID="office-open-finances" />
         </View>

@@ -171,8 +171,13 @@ export function scoutedValue(player, state, value, key = "overall") {
  * club would really accept (hidden: some clubs are motivated sellers, others
  * hold out for more). The true value always lies inside [lo, hi].
  */
+/** A player released on a free (contracts.js) only wants a signing-on fee. */
+export const FREE_AGENT_FEE_SHARE = 0.2;
+/** What a club would want for him: his value, or a signing-on fee for a released free agent. */
+export const transferValue = (player) => Math.round((player?.value || 0) * (player?.released && player.teamId == null ? FREE_AGENT_FEE_SHARE : 1));
+
 export function valuationRange(player, state) {
-  const value = player?.value || 0;
+  const value = transferValue(player);
   const spread = feePct(readWidth(player, state));
   // Deterministic per player, so the range does not jump between renders
   const seedStr = String(player?.id || player?.name || "x");
@@ -211,7 +216,7 @@ export function widthsForEye(eye, network = 1) {
  */
 export function askingPrice(player, state) {
   const r = valuationRange(player, state);
-  return r.exact ? player?.value || 0 : r.hi;
+  return r.exact ? transferValue(player) : r.hi;
 }
 
 /**
