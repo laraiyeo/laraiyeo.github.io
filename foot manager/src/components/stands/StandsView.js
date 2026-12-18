@@ -17,7 +17,7 @@ import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
 import Svg, { Defs, LinearGradient, RadialGradient, Stop, Rect, Polygon, Polyline, Circle, Line } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
 import { legacyLookModel } from "../match/stadiumModel";
-import { availableSeats, cycleSeat, buildSeatCamera, buildBackdrop, followTarget, stepFollow, followTransform, projectFrame } from "./standsCamera";
+import { availableSeats, cycleSeat, buildSeatCamera, buildBackdrop, followTarget, stepFollow, followTransform, projectFrame, FIGURE_H } from "./standsCamera";
 
 /**
  * Viewing choice for the rest of the session (survives leaving the match):
@@ -103,7 +103,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 /** A player (or the referee) as a few Views: shadow, legs, shorts, shirt, head. */
 function figure(f, c, key, label) {
-  const h = clamp(1.8 * f.s, 3.5, 120);
+  const h = clamp(FIGURE_H * f.s, 6, 140);
   const w = h * 0.3;
   const els = [<View key={`${key}s`} pointerEvents="none" style={{ position: "absolute", left: f.x - w * 0.9, top: f.y - w * 0.22, width: w * 1.8, height: w * 0.44, borderRadius: w, backgroundColor: "rgba(0,0,0,0.35)" }} />];
   if (f.down) {
@@ -134,7 +134,7 @@ function figure(f, c, key, label) {
   );
   if (label) {
     els.push(
-      <View key={`${key}n`} pointerEvents="none" style={[styles.label, { left: f.x - 40, top: f.y - h - 16 }]}>
+      <View key={`${key}n`} pointerEvents="none" style={[styles.label, { left: f.x - 40, top: f.y - h - 15 }]}>
         <Text style={styles.labelText} numberOfLines={1}>
           {label}
         </Text>
@@ -207,7 +207,7 @@ function StandsView({ width, height, look, model: model0, homeColor, awayColor, 
   const b = frame.ball;
   let ballDone = !b;
   const pushBall = () => {
-    const r = Math.max(1.6, b.s * 0.2);
+    const r = Math.max(2, b.s * 0.26);
     nodes.push(
       <View key="bsh" pointerEvents="none" style={{ position: "absolute", left: b.gx - r * 1.2, top: b.gy - r * 0.4, width: r * 2.4, height: r * 0.8, borderRadius: r, backgroundColor: "rgba(0,0,0,0.4)" }} />,
       <View key="ball" testID="stands-ball" pointerEvents="none" style={{ position: "absolute", left: b.x - r, top: b.y - r, width: r * 2, height: r * 2, borderRadius: r, backgroundColor: "#FFFFFF", borderWidth: 0.6, borderColor: "#222" }} />,

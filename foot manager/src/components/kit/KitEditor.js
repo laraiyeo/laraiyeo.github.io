@@ -33,7 +33,7 @@ const SLOTS = [
   { id: "keeper", label: "Keeper", number: 1 },
 ];
 
-export default function KitEditor({ kits, onChange, crest, clubName = "", footer, topExtra }) {
+export default function KitEditor({ kits, onChange, crest, matchKits = null, clubName = "", footer, topExtra }) {
   const { width, height } = useWindowDimensions();
   const all = useMemo(() => normalizeKits(kits), [kits]);
   const [slot, setSlot] = useState("home");
@@ -112,6 +112,11 @@ export default function KitEditor({ kits, onChange, crest, clubName = "", footer
                     } else onChange?.(normalizeKits({ ...all, [slot]: k }));
                   }}
                 />
+              </View>
+            ) : matchKits?.[slot] ? (
+              // Clubs using their own image: reset to the kit built from the chosen club colours
+              <View style={styles.row}>
+                <IconBtn icon="color-palette-outline" label="Match club colours" onPress={() => onChange?.(normalizeKits({ ...all, [slot]: matchKits[slot] }))} />
               </View>
             ) : null}
             <Label>Shirt style</Label>

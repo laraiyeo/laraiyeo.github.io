@@ -245,6 +245,38 @@ const ids = (seats) => seats.map((s) => s.id).join(",");
     Object.assign(React, hooks);
   }
 
+  console.log("== players read at phone size; corners keep the shorter stand's height");
+  {
+    const tall = plain({ tiers: 2, rows: [20, 16] });
+    const low = plain({ rows: [12] });
+    const m = userModel({ north: tall, south: tall, east: low, west: low }, { nw: true, ne: true, se: true, sw: true });
+    const W = 400, Hh = 240;
+    ["south", "east"].forEach((seat) => {
+      const cam = SC.buildSeatCamera(m, seat, W, Hh);
+      const look = { init: false };
+      SC.stepFollow(look, SC.followTarget(cam, { x: 52.5, y: 34 }), 0);
+      const tf = SC.followTransform(cam, look, W, Hh);
+      const c = cam.P(52.5, 34, 0);
+      const px = SC.FIGURE_H * c.s * tf.scale;
+      ok(px >= 20, `${seat} seat: a player on the centre spot is ${px.toFixed(1)}px tall (>= 20)`);
+    });
+    // Corner polygons never rise above the shorter neighbour's top (plus its roof)
+    const cam = SC.buildSeatCamera(m, "south", W, Hh);
+    const sc = SC.buildBackdrop(m, cam, {});
+    const lowTop = SM.standProfile(m.stands.east, 1).zTop;
+    const tallTop = SM.standProfile(m.stands.north, 1).zTop;
+    ok(tallTop > lowTop + 1, `test ground has a taller side (${tallTop.toFixed(1)}) than end (${lowTop.toFixed(1)})`);
+    ok(sc.stands.includes("nw") && sc.stands.includes("ne"), "far corners drawn");
+    // Seen from the east end, the taller north stand shows its side wall above the lower NE corner
+    const camE = SC.buildSeatCamera(m, "east", W, Hh);
+    const scE = SC.buildBackdrop(m, camE, {});
+    ok(scE.back.some((o) => o.tag?.stand === "north" && o.tag?.part === "end"), "taller stand's side wall shows above a lower corner");
+    // ...but not where the corner is as tall as the stand
+    const even = userModel({ north: low, south: low, east: low, west: low }, { nw: true, ne: true, se: true, sw: true });
+    const scEven = SC.buildBackdrop(even, SC.buildSeatCamera(even, "east", W, Hh), {});
+    ok(!scEven.back.some((o) => o.tag?.part === "end"), "no side walls where corners match the stands");
+  }
+
   console.log(fails ? `stands_view: ${fails} FAILED` : "stands_view: all passed");
   process.exit(fails ? 1 : 0);
 })().catch((e) => {

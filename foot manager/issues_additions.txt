@@ -1,14 +1,2 @@
-- For the match sim, add a view to watch the game from the stands (camera view auto follows ball. Can switch where you're sitting with left and right arrows shown on the screen. Can watch from sides, behind goal, or corners depending on what's built). Stadium view should also match the actual stadium.
-- In the main screen when selecting a league, the filter butons are too close to the top banner that shows the selected league
-- When creating a team, it doesn't actually seem to be taking over the lowest rated team. For example, premier league, it say's I'll take over burnley who's showing as 73 ovr but the lowest rated is sunderland which is 71 ovr
-- Nationality for create a player should be alphabetically ordered. Flag as well should be showing
-- In building squad section of team creation, the filter buttons for positions don't have padding on the bottom. They seem to be cutoff. Same with the tab buttons when you're making changes to a stand in grounds screen
-- In market, goalkeepers stats are meant to show relevant goalkeeper stats as it does in the player screen
-- In team management screen, the text of the buttons in the quick links section go outside the buttons boundaries
-- When loaning out a player and they come back, mail should also say if they progressed in terms of overall and/or badges
-- For the seats, when a press box is present, the crest should appear on both sides of the press box (as it is currently, it gets shifted to show just on the left side)
-- For match sim, Ext, Full and Key all just seem to show the same thing. Change it to only be Full and Key. Full will show the full match. Key will only show actual key moments. When no key moment, then super advance (at like 16x speed. When this happens, the screen shouldn't show the pitch view as too much will be going on. It should instead just show like a simplified view or something like that) until key moment is soon to occur, then go down to user selected speed
-- As a created team, I shouldn't have that many fans and reputation as well shouldn't be high. I should essentially be starting from the lowest point (relative to the league) as I am a new team
-- Sponsor amount given should also be relative to league, team reputation and fans.
-- Add relativity to staff. Their rating is relative to the league (Like a 5 star league one staff would become like a 3 star staff if promoted to championship)
-- For tactics, there seems to be a logic issue. I have a player on the bench, ST, it shows his ovr as 84↓1 which is accurate because his ovr went down relative to his fitness. But when I put him on the pitch, he becomes 85. This shouldn't be happening. Also, under each player on the field, I want a bar that shows their fitness and vertically stretch the field as some players overlap others (only happens with defenders and goalkeeper area)
+- When I'm in stands view, the players look way too small, also, corner sections look skewed as well 
+- If I choose an image (as well, ask if you want to use all pictures, or select like it does for most apps), then it should skip badge creation and just ask for club colors instead.

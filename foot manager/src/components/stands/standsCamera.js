@@ -18,7 +18,7 @@
  */
 import { PITCH_L, PITCH_W } from "../../engine/choreographer";
 import { STAND_DEFS } from "../../utils/groundBuilder";
-import { standProfile, standRoof, standDeckZ, STAND_GAP as F, crestCentres, cornerBlend, mix } from "../match/stadiumModel";
+import { standProfile, standRoof, standDeckZ, STAND_GAP as F, crestCentres, mix } from "../match/stadiumModel";
 
 const SIDES = ["north", "east", "south", "west"];
 const CORNER_STANDS = { nw: ["north", "west"], ne: ["north", "east"], se: ["south", "east"], sw: ["south", "west"] };
@@ -86,12 +86,14 @@ function seatSpot(st) {
   return { d, z, pr };
 }
 
-/** The smaller neighbour's profile carries round a corner (as in the match view). */
+/** A corner copies its SHORTER neighbour (same tiers and height all the way
+ *  round), like the corners on the ground view; the taller stand's side wall
+ *  shows above it. */
 function cornerStand(model, ck) {
   const [a, b] = CORNER_STANDS[ck];
   const sa = model.stands[a];
   const sb = model.stands[b];
-  return standProfile(sa, 1).dBack <= standProfile(sb, 1).dBack ? sa : sb;
+  return standProfile(sa, 1).zTop <= standProfile(sb, 1).zTop ? sa : sb;
 }
 
 /** Eye position and where the seat looks (the centre spot). */
@@ -169,7 +171,13 @@ function framingPoints(model) {
  * holds the whole pitch and the stands' roofs; the viewport shows ~`fov`
  * radians of it at zoom 1.
  */
-export function buildSeatCamera(model, seatId, W, H, { fov = 1.15 } = {}) {
+/** Players are drawn a little larger than life (2.3 m) so they read at phone size, as in TV football games. */
+export const FIGURE_H = 2.3;
+/** Zoom range of the follow camera (1 = the canvas at its projected size). */
+export const ZOOM_MIN = 1.1;
+export const ZOOM_MAX = 2.4;
+
+export function buildSeatCamera(model, seatId, W, H, { fov = 0.8 } = {}) {
   const { eye, target } = seatEye(model, seatId);
   const f = Math.max(60, W / fov);
   const raw = makeSeatProjector(eye, target, { f });
@@ -200,7 +208,7 @@ export function buildSeatCamera(model, seatId, W, H, { fov = 1.15 } = {}) {
 export function followTarget(cam, ball) {
   const p = (ball && cam.P(ball.x, ball.y, 0)) || cam.P(CENTRE[0], CENTRE[1], 0) || { x: cam.cw / 2, y: cam.ch / 2, depth: cam.centreDepth };
   const ratio = p.depth / Math.max(1, cam.centreDepth);
-  return { x: p.x, y: p.y, zoom: clamp(1 + (ratio - 0.7) * 0.7, 1, 1.6) };
+  return { x: p.x, y: p.y, zoom: clamp(ZOOM_MIN + (ratio - 0.6) * 0.6, ZOOM_MIN, ZOOM_MAX) };
 }
 
 /** Ease `state` ({ x, y, zoom, init }) towards a follow target. Frame-rate independent. */
@@ -228,7 +236,7 @@ export const AIM_Y = 0.56; // the ball sits a touch below the middle of the shot
  * clamped so the canvas always covers the viewport.
  */
 export function followTransform(cam, look, W, H) {
-  const s = clamp(look.zoom || 1, 1, 2);
+  const s = clamp(look.zoom || 1, 1, ZOOM_MAX);
   const Cx = cam.cw / 2;
   const Cy = cam.ch / 2;
   let tx = W / 2 - Cx - s * (look.x - Cx);
@@ -493,11 +501,10 @@ export function buildBackdrop(model, cam, { homeColor = "#00B36E", awayColor = "
   Object.keys(CORNER_STANDS).forEach((ck) => {
     if (!cornerBuilt(model, ck)) return;
     const [a, b] = CORNER_STANDS[ck];
-    const st0 = profiles[a].dBack <= profiles[b].dBack ? stands[a] : stands[b];
+    const st0 = cornerStand(model, ck);
     const pr = standProfile(st0, 1);
-    const [e0, e1] = { nw: ["west", "north"], ne: ["north", "east"], se: ["east", "south"], sw: ["south", "west"] }[ck];
     const st = { ...st0, away: null, bigScreen: false, scoreboard: false, banners: 0, press: false, gantry: false, family: false, pattern: st0.pattern === "crest" ? "solid" : st0.pattern, roofLights: !!(stands[a].roofLights || stands[b].roofLights) };
-    items.push({ id: ck, st, pr, surf: cornerSurf(ck, cornerBlend(pr, profiles[e0], profiles[e1])), isCorner: true, own: ck === seat });
+    items.push({ id: ck, st, pr, surf: cornerSurf(ck, null), isCorner: true, own: ck === seat });
   });
   const dist = (it) => {
     const c = it.surf(0.5, it.pr.dBack * 0.5, it.pr.zTop * 0.5);
@@ -510,7 +517,13 @@ export function buildBackdrop(model, cam, { homeColor = "#00B36E", awayColor = "
       return;
     }
     drawn.push(it.id);
-    const faces = it.isCorner ? [] : [0, 1].filter((u) => !corners[endCorner(it.id, u)]);
+    const faces = it.isCorner
+      ? []
+      : [0, 1].filter((u) => {
+          const ck = endCorner(it.id, u);
+          if (!cornerBuilt(model, ck)) return true;
+          return it.pr.zTop > standProfile(cornerStand(model, ck), 1).zTop + 0.5; // taller than the corner: its side shows
+        });
     drawStand(back, it, Wr, cam, R, { homeColor, awayColor, model, faces });
   });
   return { back, fg, stands: drawn };
@@ -724,9 +737,10 @@ function ownRows(out, it, Wr, cam, R, homeColor) {
       const uu = u + (R() - 0.5) * du * 0.4;
       const sh = proj(surf(uu, d + 0.15, z + 0.55));
       const hd = proj(surf(uu, d + 0.12, z + 0.92));
-      if (!sh || !hd) continue;
-      out.push({ t: "circle", cx: sh.x, cy: sh.y, r: sh.s * 0.23, fill: R() < 0.55 ? mix(homeColor, "#0A0D14", 0.55) : "#11151D" });
-      out.push({ t: "circle", cx: hd.x, cy: hd.y, r: hd.s * 0.11, fill: R() < 0.5 ? "#1A1410" : "#2A2018" });
+      if (!sh || !hd || sh.depth < 2.5) continue;
+      const rMax = cam.H * 0.045;
+      out.push({ t: "circle", cx: sh.x, cy: sh.y, r: Math.min(rMax, sh.s * 0.23), fill: R() < 0.55 ? mix(homeColor, "#0A0D14", 0.55) : "#11151D" });
+      out.push({ t: "circle", cx: hd.x, cy: hd.y, r: Math.min(rMax * 0.5, hd.s * 0.11), fill: R() < 0.5 ? "#1A1410" : "#2A2018" });
     }
   }
 }
