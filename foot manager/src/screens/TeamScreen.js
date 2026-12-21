@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import {
   View,
   Text,
@@ -1552,7 +1553,7 @@ const TacticsScreen = ({ navigation }) => {
     }
 
     return (
-      <Modal
+      <Modal supportedOrientations={MODAL_ORIENTATIONS}
         visible={!!showPlayerSelection}
         transparent={true}
         animationType="slide"
@@ -1570,7 +1571,7 @@ const TacticsScreen = ({ navigation }) => {
               </TouchableOpacity>
             </View>
 
-            <ScrollView style={styles.playersScrollView}>
+            <ScrollView showsVerticalScrollIndicator={false} style={styles.playersScrollView}>
               {availablePlayers.map((player) => (
                 <TouchableOpacity
                   key={player.id}
@@ -1627,7 +1628,7 @@ const TacticsScreen = ({ navigation }) => {
   };
 
   const renderSaveLineupModal = () => (
-    <Modal
+    <Modal supportedOrientations={MODAL_ORIENTATIONS}
       visible={showSaveLineupModal}
       transparent={true}
       animationType="slide"
@@ -1689,7 +1690,7 @@ const TacticsScreen = ({ navigation }) => {
   );
 
   const renderSavedLineupsModal = () => (
-    <Modal
+    <Modal supportedOrientations={MODAL_ORIENTATIONS}
       visible={showSavedLineupsModal}
       transparent={true}
       animationType="slide"
@@ -1707,7 +1708,7 @@ const TacticsScreen = ({ navigation }) => {
             </TouchableOpacity>
           </View>
 
-          <ScrollView style={styles.savedLineupsContent}>
+          <ScrollView showsVerticalScrollIndicator={false} style={styles.savedLineupsContent}>
             {savedLineups.length === 0 ? (
               <View style={styles.noLineupsContainer}>
                 <Text style={styles.noLineupsText}>No saved lineups yet</Text>
@@ -1776,7 +1777,7 @@ const TacticsScreen = ({ navigation }) => {
   );
 
   const renderTriggerModal = () => (
-    <Modal
+    <Modal supportedOrientations={MODAL_ORIENTATIONS}
       visible={showTriggerModal}
       transparent={true}
       animationType="slide"
@@ -1802,7 +1803,7 @@ const TacticsScreen = ({ navigation }) => {
             </TouchableOpacity>
           </View>
 
-          <ScrollView style={{ padding: theme.spacing.lg }}>
+          <ScrollView showsVerticalScrollIndicator={false} style={{ padding: theme.spacing.lg }}>
             {/* Condition selector */}
             <Text style={[styles.inputLabel, { marginBottom: 8 }]}>
               When...
@@ -2364,7 +2365,7 @@ const TacticsScreen = ({ navigation }) => {
   };
 
   const renderFormationModal = () => (
-    <Modal
+    <Modal supportedOrientations={MODAL_ORIENTATIONS}
       visible={showFormationModal}
       transparent={true}
       animationType="slide"
@@ -2382,7 +2383,7 @@ const TacticsScreen = ({ navigation }) => {
             </TouchableOpacity>
           </View>
 
-          <ScrollView style={styles.formationsContainer}>
+          <ScrollView showsVerticalScrollIndicator={false} style={styles.formationsContainer}>
             {["Offensive", "Balanced", "Defensive"].map((type) => (
               <View key={type} style={styles.formationCategory}>
                 <Text style={styles.formationCategoryTitle}>{type}</Text>
@@ -2441,7 +2442,7 @@ const TacticsScreen = ({ navigation }) => {
           <Text style={styles.substitutesTitle}>
             Substitutes ({substitutes.length})
           </Text>
-          <ScrollView
+          <ScrollView showsVerticalScrollIndicator={false}
             horizontal
             showsHorizontalScrollIndicator={false}
             style={styles.substitutesScroll}
@@ -2688,7 +2689,7 @@ const TacticsScreen = ({ navigation }) => {
             })()}
             )
           </Text>
-          <ScrollView
+          <ScrollView showsVerticalScrollIndicator={false}
             horizontal
             showsHorizontalScrollIndicator={false}
             style={styles.reservesScroll}

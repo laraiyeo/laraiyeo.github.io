@@ -42,6 +42,7 @@ import {
   DISCOUNT_PCT,
 } from "../../utils/customSquad";
 import { lookSeed, lookOf, SKIN, HAIR } from "./lookSeed";
+import { useHeaderEdge } from "../../utils/useScreenSize";
 
 const LEVELS = [null, "bronze", "silver", "gold", "diamond"];
 const LEVEL_COLOR = { bronze: theme.colors.bronze, silver: theme.colors.silver, gold: theme.colors.gold, diamond: theme.colors.diamond };
@@ -103,6 +104,7 @@ function Stars({ label, value, onChange }) {
 }
 
 export default function PlayerCreator({ budgetLeft = 0, squadFull = false, initial = null, onSave, onCancel, bottomInset = 16 }) {
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const [spec, setSpec] = useState(() => normSpec(initial?.creatorSpec || DEFAULT_SPEC));
   const [salt, setSalt] = useState(() => newCreateSalt());
   const set = (patch) => setSpec((s) => normSpec({ ...s, ...patch }));
@@ -153,7 +155,7 @@ export default function PlayerCreator({ budgetLeft = 0, squadFull = false, initi
 
   return (
     <View style={{ flex: 1 }}>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {/* Preview */}
         <View style={[styles.preview, { borderColor: roleColor + "66" }]}>
           <PlayerFace playerId={seed} name={spec.name || "New Player"} size={72} />
@@ -198,7 +200,7 @@ export default function PlayerCreator({ budgetLeft = 0, squadFull = false, initi
             {nationFlag(spec.nationality)} {spec.nationality}
           </Text>
         </Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chipScrollRow}>
+        <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chipScrollRow}>
           {NATIONS.map((n) => (
             <TouchableOpacity key={n} onPress={() => set({ nationality: n })} style={[styles.chip, styles.nationChip, spec.nationality === n && styles.chipOn]} testID={`pc-nation-${n}`}>
               <Text style={styles.flag}>{nationFlag(n)}</Text>
@@ -316,7 +318,7 @@ export default function PlayerCreator({ budgetLeft = 0, squadFull = false, initi
       </ScrollView>
 
       {/* Price + add */}
-      <View style={[styles.footer, { paddingBottom: 10 + bottomInset }]}>
+      <View style={[styles.footer, { paddingBottom: 10 + bottomInset }, headerEdge]}>
         <View style={{ flex: 1 }}>
           <Text style={styles.footerLabel}>Cost ({100 - DISCOUNT_PCT}% of value)</Text>
           <Text style={[styles.footerPrice, pricing.price > budgetLeft && { color: theme.colors.error }]}>{formatMoney(pricing.price)}</Text>

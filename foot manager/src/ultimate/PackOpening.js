@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import { View, Text, StyleSheet, TouchableOpacity, Modal, Animated, Easing, ScrollView, Platform, useWindowDimensions } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -59,7 +60,7 @@ function CardBack({ width, height, colors }) {
  * marked to quick sell — or "Decide in Club" leaves the overflow in the
  * unassigned pile (it blocks new cards until it's dealt with there).
  */
-export default function PackOpening({ visible, pack, cards, ownedPids, onFinish, room = null, clubBefore = null }) {
+export default function PackOpening({ visible, pack, cards, ownedPids, onFinish, room = null, clubBefore = null, clubLogo = null }) {
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
   const [phase, setPhase] = useState("pack");
@@ -239,7 +240,7 @@ export default function PackOpening({ visible, pack, cards, ownedPids, onFinish,
   };
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={() => onFinish(cards, new Set())}>
+    <Modal supportedOrientations={MODAL_ORIENTATIONS} visible transparent animationType="fade" onRequestClose={() => onFinish(cards, new Set())}>
       <LinearGradient colors={["#050A14", "#0B1630", "#050A14"]} style={[styles.wrap, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 }]}>
         {phase === "pack" && (
           <TouchableOpacity testID="pack-open" activeOpacity={0.9} onPress={open} style={{ alignItems: "center" }}>
@@ -314,7 +315,7 @@ export default function PackOpening({ visible, pack, cards, ownedPids, onFinish,
               )}
             </View>
 
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.strip} contentContainerStyle={{ gap: 6, paddingHorizontal: 4 }}>
+            <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} style={styles.strip} contentContainerStyle={{ gap: 6, paddingHorizontal: 4 }}>
               {order.map((c, i) => (
                 <View key={c.uid} style={{ opacity: i < revealed.length ? 1 : 0.35 }}>
                   {i < revealed.length ? <UTCard card={c} size="xs" width={38} /> : <CardBack width={38} height={52} colors={pack?.color} />}
@@ -325,7 +326,7 @@ export default function PackOpening({ visible, pack, cards, ownedPids, onFinish,
         )}
 
         {phase === "walkout" && walk?.card && (
-          <Walkout key={walk.card.uid} card={walk.card} onDone={walkDone} counter={walkTotal > 1 ? `${walkIndex}/${walkTotal}` : null} />
+          <Walkout key={walk.card.uid} card={walk.card} logoUrl={clubLogo ? clubLogo(walk.card.clubId) : null} onDone={walkDone} counter={walkTotal > 1 ? `${walkIndex}/${walkTotal}` : null} />
         )}
 
         {phase === "grid" && (
@@ -338,7 +339,7 @@ export default function PackOpening({ visible, pack, cards, ownedPids, onFinish,
                 {over > 0 ? ` · ${over} card${over > 1 ? "s" : ""} over the limit` : ` · ${Math.max(0, room - kept.length)} free after this pack`}
               </Text>
             )}
-            <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.grid} testID="pack-grid">
+            <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={styles.grid} testID="pack-grid">
               {cards.map((c) => (
                 <TouchableOpacity key={c.uid} testID="pack-card" onPress={() => toggleSell(c.uid)} style={{ alignItems: "center" }}>
                   <UTCard card={c} size="md" dim={sellSet.has(c.uid)} />

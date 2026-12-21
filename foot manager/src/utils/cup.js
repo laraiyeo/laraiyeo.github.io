@@ -25,6 +25,7 @@ import { teamById } from "./teamLookup";
 const findTeam = teamById;
 import { cupDrawData, cupResultData, cupFinalData } from "./mailReport";
 import { scheduleFixtures, matchWhen, matchDateOf, dateLabel, byMatchOrder } from "./schedule";
+import { attachDraw } from "./draws";
 
 /** "between Tue 23 Sep and Thu 25 Sep" / "on Wed 24 Sep": the dates a round's ties are played. */
 function roundDates(s, ids) {
@@ -273,6 +274,10 @@ export function winnerOf(m) {
  */
 export function resolveShootout(match, teams) {
   if (!match?.isCup || match.shootout || match.noShootout) return match;
+  // Played live: the engine already took the shootout kick by kick (engine/shootout.js)
+  // and the live view showed it — keep that one, never roll another
+  const live = (match.events || []).find((e) => e && e.type === "penalty_shootout" && Number.isFinite(e.home) && Number.isFinite(e.away) && e.home !== e.away);
+  if (live) return { ...match, shootout: { home: live.home, away: live.away, ...(live.first ? { first: live.first } : {}), ...(Array.isArray(live.kicks) ? { kicks: live.kicks } : {}) } };
   // Second legs (European ties) are decided on aggregate
   const leg1 = match.firstLeg;
   const level = leg1
@@ -371,7 +376,8 @@ export function progressCup(state) {
     s = {
       ...s,
       mailbox: [
-        mail(
+        // Drawn into the first round: an invitation to the draw (draws.js), results inside
+        (mine ? (m) => attachDraw(s, m, { source: "cup", season: cup.season, round: 0 }, { title: `${cup.name} ${r0.name} draw` }) : (m) => m)(mail(
           s,
           `mail_cupdraw_${cup.season}_0`,
           `${cup.name} draw — ${r0.name}`,
@@ -379,7 +385,7 @@ export function progressCup(state) {
             ? `You've been drawn ${mine.homeTeam === s.playerTeam ? "at home to" : "away to"} ${opp?.name} in the ${r0.name} (${matchWhen(mine, s.currentSeason)}).${r0.tvMatchId === mine.id ? " The match has been picked for live TV!" : ""}`
             : `Your club has a bye into the ${cup.rounds[1]?.name || "next round"} as one of the seeded sides. ${r0.matchIds.length} matches will be played ${roundWhen}.`,
           { data: { ...cupDrawData(s, { cupName: cup.name, roundName: r0.name, week: r0.week, matches, byes: r0.byes || [], tvMatchId: r0.tvMatchId }), when: mine ? matchWhen(mine, s.currentSeason) : null, matchId: mine?.id ?? null } },
-        ),
+        )),
         ...(s.mailbox || []),
       ],
     };
@@ -437,6 +443,9 @@ export function progressCup(state) {
         const bonus = winnerBonus(wealth);
         s = pay(s, bonus, `${cup.name} winners' bonus`);
         notes.push(`Winners' bonus from the board: +${formatBonus(bonus)}.`);
+        // Europa League place and a super cup spot next season (superCups.js)
+        const perks = require("./superCups").cupWinnerNote(s.world?.meta?.[s.world?.userLeague]?.country, s.realNames !== false && s.world?.realNames !== false);
+        if (perks) notes.push(perks);
         s = {
           ...s,
           managerTrust: Math.min(100, (s.managerTrust ?? 65) + 12),
@@ -476,7 +485,7 @@ export function progressCup(state) {
         : "";
       s = {
         ...s,
-        mailbox: [mail(s, `mail_cupdraw_${cup.season}_${ri + 1}`, `${cup.name} — ${mine ? `${nextRound.name} draw` : r.name}`, [notes.join(" "), drawText].filter(Boolean).join("\n\n"), { data: { ...cupDrawData(s, { cupName: cup.name, roundName: nextRound.name, week: nextRound.week, matches: newMatches, byes: nextRound.byes || [], tvMatchId: nextRound.tvMatchId, notes, result: myResult && { ...myResult, round: r.name } }), when: mine ? matchWhen(mine, s.currentSeason) : null, matchId: mine?.id ?? null } }), ...(s.mailbox || [])],
+        mailbox: [(mine ? (m) => attachDraw(s, m, { source: "cup", season: cup.season, round: ri + 1 }, { preface: notes.join(" "), title: `${cup.name} ${nextRound.name} draw` }) : (m) => m)(mail(s, `mail_cupdraw_${cup.season}_${ri + 1}`, `${cup.name} — ${mine ? `${nextRound.name} draw` : r.name}`, [notes.join(" "), drawText].filter(Boolean).join("\n\n"), { data: { ...cupDrawData(s, { cupName: cup.name, roundName: nextRound.name, week: nextRound.week, matches: newMatches, byes: nextRound.byes || [], tvMatchId: nextRound.tvMatchId, notes, result: myResult && { ...myResult, round: r.name } }), when: mine ? matchWhen(mine, s.currentSeason) : null, matchId: mine?.id ?? null } })), ...(s.mailbox || [])],
       };
     }
   }

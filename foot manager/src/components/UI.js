@@ -16,6 +16,7 @@ import {
 } from "../utils/imageCache";
 import GeneratedFace from "./GeneratedFace";
 import GeneratedCrest from "./GeneratedCrest";
+import { flagEmoji } from "../utils/flags";
 
 // ─── Bubble Section Header (top5 style) ───
 export const SectionBubble = ({ title, style }) => (
@@ -349,7 +350,11 @@ export const TeamBadge = memo(function TeamBadge({
   size = 40,
   style,
   children,
+  nation,
 }) {
+  // A national side (summer tournaments) shows its flag, not a generated
+  // crest: `nation` when given, else a team named after a country with no logo
+  const flag = nation ? flagEmoji(nation) : !logoUrl ? flagEmoji(teamName) : "";
   // Initialize from memory cache so already-cached logos render immediately (no initials flash)
   const [localUri, setLocalUri] = useState(() => {
     if (!logoUrl || !teamName) return null;
@@ -396,7 +401,21 @@ export const TeamBadge = memo(function TeamBadge({
         style,
       ]}
     >
-      {localUri ? (
+      {flag ? (
+        <View
+          testID="team-flag"
+          style={{
+            width: size,
+            height: size,
+            borderRadius: size / 2,
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: teamColor ? teamColor + "22" : theme.colors.surface,
+          }}
+        >
+          <Text style={{ fontSize: Math.round(size * 0.62), lineHeight: Math.round(size * 0.8), textAlign: "center" }}>{flag}</Text>
+        </View>
+      ) : localUri ? (
         <Image
           source={{ uri: localUri }}
           style={{

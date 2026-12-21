@@ -483,11 +483,14 @@ function gkShirt(teamColor) {
  * utils/kits.js resolveMatchKits: players wear them (shirt pattern, shorts,
  * socks, number colour). Without them (Ultimate Team) homeColor/awayColor.
  *
+ * onCue(cue) is called when a frame with a `cue` starts (the shootout
+ * scoreboard in MatchDayScreen).
+ *
  * active=false (Key mode fast-forward, the pitch hidden behind a simplified
  * view) stops the animation/render loop altogether; state is kept.
  */
 const MatchPitch = forwardRef(function MatchPitch(
-  { width, height, look, homeColor, awayColor, homeKit = null, awayKit = null, paused, speed = 1, camera = "wide", onGoalShown, active = true, standNames = null },
+  { width, height, look, homeColor, awayColor, homeKit = null, awayKit = null, paused, speed = 1, camera = "wide", onGoalShown, onCue = null, active = true, standNames = null },
   ref,
 ) {
   const top = camera === "top";
@@ -514,6 +517,7 @@ const MatchPitch = forwardRef(function MatchPitch(
   const hiddenRef = useRef(new Set());
   const ghostRef = useRef([]);
   const onGoalRef = useRef(onGoalShown);
+  const onCueRef = useRef(onCue);
   const lastTs = useRef(0);
   const holderRef = useRef(null);
   const anchorRef = useRef({ x: PITCH_L / 2, y: PITCH_W / 2 });
@@ -525,11 +529,12 @@ const MatchPitch = forwardRef(function MatchPitch(
   pausedRef.current = paused;
   speedRef.current = speed;
   onGoalRef.current = onGoalShown;
+  onCueRef.current = onCue;
 
   // All motion lives in engine/playback.js (headless-testable); this component
   // owns the state boxes and renders them.
   const S = useMemo(
-    () => ({ posRef, ballRef, refPos, ctxRef, slotsRef, playRef, ovRef, hiddenRef, ghostRef, holderRef, anchorRef, onGoalRef, logRef: { current: null }, clockRef: { current: 0 }, idleRef: { current: true } }),
+    () => ({ posRef, ballRef, refPos, ctxRef, slotsRef, playRef, ovRef, hiddenRef, ghostRef, holderRef, anchorRef, onGoalRef, onCueRef, logRef: { current: null }, clockRef: { current: 0 }, idleRef: { current: true } }),
     [],
   );
 

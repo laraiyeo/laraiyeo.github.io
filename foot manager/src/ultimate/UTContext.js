@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { getCardPool } from "../utils/database";
+import { getCardPool, getTeamBrandingRows } from "../utils/database";
 import { indexPool, starterCards, todayKey, makeMarket, cardRating, marketRefreshInfo, mapUTCards, fictionalizeCard, realNameCard, careerPrizeAmount, divisionLabel, ordinal } from "./utCore";
 import { reducer } from "./utReducer";
 import { useGame } from "../context/GameContext";
@@ -13,6 +13,8 @@ const KEY = "fm_ultimate_team_v1";
 const UTContext = createContext(null);
 
 let poolCache = null;
+// Real club crests (team_id → logo url) for licensed careers, loaded once
+let logoCache = null;
 
 export function UTProvider({ children }) {
   const [state, dispatch] = useReducer(reducer, null);
@@ -136,7 +138,32 @@ export function UTProvider({ children }) {
   }, [pending, careerReady]);
   const shown = useMemo(() => (realNames && state ? mapUTCards(state, realNameCard) : state), [state, realNames]);
 
-  const value = useMemo(() => ({ ut: shown, dispatch, loaded, pool, loadPool, createClub, refreshMarket }), [shown, loaded, pool, loadPool, createClub, refreshMarket]);
+  // Licensed careers see the real club crests too (walkouts)
+  const [logos, setLogos] = useState(logoCache);
+  useEffect(() => {
+    if (!realNames || logoCache) return;
+    let live = true;
+    (async () => {
+      try {
+        const rows = (await getTeamBrandingRows()) || [];
+        logoCache = Object.fromEntries(rows.filter((r) => r?.team_logo_url).map((r) => [String(r.team_id), r.team_logo_url]));
+        if (live) setLogos(logoCache);
+      } catch (e) {
+        console.warn("UT logos failed", e);
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [realNames]);
+  const clubLogo = useCallback((clubId) => (realNames && logos && clubId != null ? logos[String(clubId)] || null : null), [realNames, logos]);
+  // Fresh cards (pack openings) in the names the manager sees everywhere else
+  const showCard = useCallback((c) => (realNames ? realNameCard(c) : c), [realNames]);
+
+  const value = useMemo(
+    () => ({ ut: shown, dispatch, loaded, pool, loadPool, createClub, refreshMarket, realNames, clubLogo, showCard }),
+    [shown, loaded, pool, loadPool, createClub, refreshMarket, realNames, clubLogo, showCard],
+  );
   return <UTContext.Provider value={value}>{children}</UTContext.Provider>;
 }
 

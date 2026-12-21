@@ -75,7 +75,7 @@ export function SortControl({ options, sortKey, dir, onSort, color = C.accent, l
       </View>
     );
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[s.row, style]} testID={testID}>
+    <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[s.row, style]} testID={testID}>
       {head}
       {chips}
     </ScrollView>

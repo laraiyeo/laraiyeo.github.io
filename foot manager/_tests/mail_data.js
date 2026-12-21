@@ -10,6 +10,7 @@ const stubDir = path.join(__dirname, "_stubs");
 const origResolve = Module._resolveFilename;
 Module._resolveFilename = function (req, parent, ...rest) {
   if (req === "react-native") return path.join(stubDir, "react-native.js");
+  if (req === "react-native-safe-area-context") return path.join(stubDir, "safe-area.js");
   if (req === "@expo/vector-icons") return path.join(stubDir, "icons.js");
   if (/components[\\/]UI$/.test(req) || req === "./UI") return path.join(stubDir, "ui.js");
   return origResolve.call(this, req, parent, ...rest);
@@ -143,10 +144,11 @@ const renders = (data, state, label) => {
   ok(MS.getMailSettings(t).toasts === "all" && !Object.keys(MS.getMailSettings(t).muted).length, "defaults: everything on");
   t = gs.gameReducer(t, { type: MS.settingsActions.UPDATE_MAIL_SETTINGS, payload: { toasts: "important", muted: { match: true, training: true, totw: true } } });
   ok(MS.getMailSettings(t).toasts === "important" && MS.getMailSettings(t).muted.match, "settings stored");
-  const before = t.mailbox.length;
+  // Count arrivals, not the inbox size: three-week-old mail is auto-deleted
+  const before = new Set(t.mailbox.map((m) => m.id));
   for (let i = 0; i < 4; i++) t = h.playWeek(t).s;
   ok(!t.mailbox.some((m) => ["match", "training", "totw"].includes(m.type)), "muted categories never reach the inbox");
-  ok(t.mailbox.length >= before, "other mail still arrives");
+  ok(t.mailbox.some((m) => !before.has(m.id)), "other mail still arrives");
   const blocking = { id: "mail_must_x", type: "training", requiresReply: true, choices: [{ label: "OK" }] };
   ok(MS.isMailDelivered(blocking, MS.getMailSettings(t)), "mail needing a reply is never muted");
   ok(MS.isMailDelivered({ id: "x", type: "loan", data: { kind: "loanOffer" } }, { muted: { transfer: true } }), "loan offers are never muted");

@@ -382,3 +382,20 @@ export function fictionalizePlayerRow(row, teamNameById) {
     player_face_url: "",
   };
 }
+
+/** Database rows under the career's fictional names when real names are off (clubs by their world name). */
+export function renameRows(state, rows) {
+  if (state?.realNames !== false) return rows || [];
+  const world = state.world?.teams || {};
+  const club = new Map();
+  return (rows || []).map((r) => {
+    const id = r.team_id == null ? "" : String(r.team_id);
+    let tn = club.get(id);
+    if (tn === undefined) {
+      const w = Object.values(world).find((c) => String(c.dbId ?? "") === id);
+      tn = w?.name || fakeTeamName(r.team_name);
+      club.set(id, tn);
+    }
+    return fictionalizePlayerRow(r, { [id]: tn });
+  });
+}

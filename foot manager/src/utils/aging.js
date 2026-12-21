@@ -84,6 +84,39 @@ export function ageCurve(age) {
   return [-6, -3];
 }
 
+/**
+ * Extra yearly growth for a young player with room to grow: the further his
+ * potential is above him, the faster he closes the gap — and only if he plays.
+ * A 60/99 18-year-old who starts every week gains about 3 on top of the age
+ * curve; a 60/65 one hardly anything; a reserve who never plays half as much.
+ * @param playShare share of his club's minutes he played this season (0..1)
+ * @returns expected extra overall (fractional; see roundRandom)
+ */
+export function potentialGrowth(age, headroom, playShare = PLAY_SHARE_UNKNOWN) {
+  const a = Number(age) || 25;
+  // (from 25 the age curve's flat peak takes over: what's left of the potential comes slowly, by training)
+  const k = a <= 21 ? 0.06 : a <= 24 ? 0.04 : 0;
+  const share = Math.max(0, Math.min(1, Number.isFinite(playShare) ? playShare : PLAY_SHARE_UNKNOWN));
+  return Math.max(0, headroom || 0) * k * (0.4 + 0.8 * share);
+}
+/** A squad player's share when nobody counted (world rows, before a ball is kicked). */
+export const PLAY_SHARE_UNKNOWN = 0.7;
+/** 2.6 → 2 or 3 (3 six times in ten). */
+export const roundRandom = (x, rng = Math.random) => {
+  const f = Math.floor(x);
+  return f + (rng() < x - f ? 1 : 0);
+};
+
+/**
+ * His share of the club's minutes this season: minutes played (statistics of
+ * `season`) over 90 × the club's matches played. null when nothing's played yet.
+ */
+export function playShareOf(player, season, clubMatches) {
+  if (!(clubMatches > 0)) return null;
+  const mins = player?.statistics?.[season]?.minutesPlayed || 0;
+  return Math.max(0, Math.min(1, mins / (clubMatches * 90)));
+}
+
 /** Value after a change of `delta` overall at `newAge` (the formula the season rollover used). */
 export function valueAfterAging(value, delta, newAge) {
   const ageFactor = newAge >= 33 ? 0.75 : newAge >= 30 ? 0.88 : newAge <= 23 ? 1.08 : 1;
@@ -98,7 +131,7 @@ export function wageAfterAging(wage, delta) {
  * One player one year older: +1 age, development by the age curve (growth
  * capped by potential), attributes, value and wage. Records yearDelta.
  */
-export function agePlayerOneYear(player, { year, rng = Math.random } = {}) {
+export function agePlayerOneYear(player, { year, rng = Math.random, playShare = null } = {}) {
   if (!player) return player;
   const age = player.age || 25;
   const newAge = age + 1;
@@ -106,6 +139,8 @@ export function agePlayerOneYear(player, { year, rng = Math.random } = {}) {
   const pot = Math.max(player.potential || ovr, ovr);
   const [lo, hi] = ageCurve(age);
   let delta = rndInt(rng, lo, hi);
+  // Room to grow and minutes on the pitch (potentialGrowth): young players only
+  if (age <= 24 && pot > ovr) delta += roundRandom(potentialGrowth(age, pot - ovr, playShare ?? PLAY_SHARE_UNKNOWN), rng);
   if (delta > 0) delta = Math.min(delta, Math.max(0, pot - ovr));
   const overall = Math.max(30, Math.min(99, ovr + delta));
   delta = overall - ovr;
@@ -136,12 +171,19 @@ const ageAcademy = (list) => (list || []).map((p) => ({ ...p, age: (p.age || 15)
  * the free-agent pool for `year`. Pure apart from `rng`.
  */
 export function ageWorld(state, { year, rng = Math.random } = {}) {
+  // Each club's matches played this season, for the players' share of the minutes
+  const season = state.currentSeason;
+  const played = new Map();
+  for (const m of state.matches || []) {
+    if (!m.played || (m.season != null && m.season !== season)) continue;
+    for (const id of [m.homeTeam, m.awayTeam]) played.set(String(id), (played.get(String(id)) || 0) + 1);
+  }
   const teams = (state.teams || []).map((t) =>
     t.guest
       ? t
       : {
           ...t,
-          players: (t.players || []).map((p) => agePlayerOneYear(p, { year, rng })),
+          players: (t.players || []).map((p) => agePlayerOneYear(p, { year, rng, playShare: playShareOf(p, season, played.get(String(t.id))) })),
           ...(t.academyPlayers ? { academyPlayers: ageAcademy(t.academyPlayers) } : {}),
         },
   );

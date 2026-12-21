@@ -12,6 +12,8 @@ import React, { useMemo, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Alert } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import SplitPanes from "../components/SplitPanes";
 import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
 import { theme } from "../styles/theme";
@@ -28,6 +30,10 @@ import { formatMoney } from "../utils/clubSystems";
 export default function ClubLookScreen({ navigation }) {
   const { state, dispatch } = useGame();
   const insets = useSafeAreaInsets();
+  // compact: a phone on its side (slim header and save bar); split: the club's
+  // look on the left, the design and rebrand desk on the right
+  const { compact, split } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const team = state.teams?.find((t) => t.id === state.playerTeam);
   const [mode, setMode] = useState("overview"); // overview | badge | kits
   const [draft, setDraft] = useState(() => ({
@@ -123,12 +129,10 @@ export default function ClubLookScreen({ navigation }) {
   }
 
   const showCrest = draft.useOriginalLogo ? null : draft.crest;
-  return (
-    <View style={styles.container}>
-      <SubHeader insets={insets} title="Club Look" onBack={() => navigation.goBack()} />
-      <ScrollView contentContainerStyle={[styles.body, { paddingBottom: 110 + insets.bottom }]} keyboardShouldPersistTaps="handled">
-        {/* Hero */}
-        <View style={styles.hero}>
+  // The club's look (badge, kits) and the design / rebrand desk: one column,
+  // or side by side in split screen (a phone on its side, a tablet)
+  const hero = (
+        <View style={[styles.hero]}>
           <View style={[styles.heroGlow, { backgroundColor: kits.home.primary }]} />
           {showCrest ? (
             <CrestBadge spec={showCrest} size={118} />
@@ -152,9 +156,12 @@ export default function ClubLookScreen({ navigation }) {
             ))}
           </View>
         </View>
+  );
 
+  const desk = (
+      <>
         {/* Design (free) */}
-        <Text style={styles.section}>Design · free</Text>
+        <Text style={[styles.section, split && { marginTop: 0 }]}>Design · free</Text>
         <View style={styles.card}>
           <Row icon="shield-half-outline" title="Edit badge" sub={draft.crest ? "Designed badge" : team.teamLogoUrl ? "Using the club's logo — a designed badge replaces it" : "Generated badge"} onPress={() => setMode("badge")} testID="cl-edit-badge" />
           <Row icon="shirt-outline" title="Edit kits" sub="Patterns, sleeves, collars, shorts, socks, numbers" onPress={() => setMode("kits")} testID="cl-edit-kits" />
@@ -212,10 +219,34 @@ export default function ClubLookScreen({ navigation }) {
           <Ionicons name="arrow-undo-outline" size={14} color={theme.colors.textSecondary} />
           <Text style={styles.resetText}>Discard changes</Text>
         </TouchableOpacity>
-      </ScrollView>
+      </>
+  );
+
+  const bottomPad = (compact ? 80 : 110) + insets.bottom;
+  return (
+    <View style={styles.container}>
+      <SubHeader insets={insets} title="Club Look" onBack={() => navigation.goBack()} />
+      {split ? (
+        <SplitPanes
+          testID="cl-split"
+          leftFlex={0.9}
+          left={<ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.body, { paddingBottom: bottomPad }]}>{hero}</ScrollView>}
+          right={
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.body, { paddingBottom: bottomPad }]} keyboardShouldPersistTaps="handled">
+              {desk}
+            </ScrollView>
+          }
+        />
+      ) : (
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.body, { paddingBottom: 110 + insets.bottom }]} keyboardShouldPersistTaps="handled">
+          {/* Hero */}
+          {hero}
+          {desk}
+        </ScrollView>
+      )}
 
       {/* Save bar */}
-      <View style={[styles.saveBar, { paddingBottom: 12 + insets.bottom }]}>
+      <View style={[styles.saveBar, compact && styles.barCompact, { paddingBottom: (compact ? 6 : 12) + insets.bottom }, headerEdge]}>
         <View style={{ flex: 1 }}>
           <Text style={styles.saveTitle}>{!changed ? "No changes" : quote.fee > 0 ? `Rebrand: ${formatMoney(quote.fee)}` : "Free changes"}</Text>
           <Text style={[styles.saveSub, (quote?.blocked && changed) || keeperBad ? { color: theme.colors.rose } : null]} numberOfLines={2}>
@@ -242,9 +273,11 @@ export default function ClubLookScreen({ navigation }) {
 }
 
 function SubHeader({ insets, title, onBack }) {
+  const { compact, headerTop } = useScreenSize(); // a phone on its side: a slim bar
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   return (
-    <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-      <TouchableOpacity onPress={onBack} style={styles.backBtn}>
+    <View style={[styles.header, compact && styles.headerCompact, { paddingTop: compact ? headerTop : insets.top + 8 }, headerEdge]}>
+      <TouchableOpacity onPress={onBack} style={[styles.backBtn, compact && styles.backBtnCompact]}>
         <Ionicons name="chevron-back" size={24} color={theme.colors.textPrimary} />
       </TouchableOpacity>
       <Text style={styles.headerTitle}>{title}</Text>
@@ -254,8 +287,10 @@ function SubHeader({ insets, title, onBack }) {
 }
 
 function DoneBar({ insets, onPress, label, note }) {
+  const { compact } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   return (
-    <View style={[styles.saveBar, { position: "relative", paddingBottom: 12 + insets.bottom }]}>
+    <View style={[styles.saveBar, compact && styles.barCompact, { position: "relative", paddingBottom: (compact ? 6 : 12) + insets.bottom }, headerEdge]}>
       <Text style={[styles.saveSub, { flex: 1 }]}>{note}</Text>
       <TouchableOpacity style={styles.saveBtn} onPress={onPress}>
         <Text style={styles.saveBtnText}>{label}</Text>
@@ -295,6 +330,9 @@ const styles = StyleSheet.create({
     borderBottomColor: theme.colors.cardBorder,
   },
   backBtn: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
+  headerCompact: { paddingBottom: 4 },
+  backBtnCompact: { width: 34, height: 34 },
+  barCompact: { paddingTop: 6 },
   headerTitle: { fontSize: 17, fontWeight: "800", color: theme.colors.textPrimary },
   body: { padding: 16 },
   hero: {

@@ -93,7 +93,7 @@ export function ColorPicker({ label, value, onChange, palette = PALETTE, testID 
           placeholderTextColor={theme.colors.textTertiary}
         />
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={ui.swatches}>
+      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={ui.swatches}>
         {palette.map((c) => {
           const on = current === normHex(c);
           return (
@@ -133,7 +133,7 @@ export function Chips({ options, value, onChange, renderItem, columns }) {
 /** Category tabs under the preview. tabs = [{ id, label, icon }] */
 export function Tabs({ tabs, active, onChange }) {
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={ui.tabs} style={ui.tabsBar}>
+    <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={ui.tabs} style={ui.tabsBar}>
       {tabs.map((t) => {
         const on = t.id === active;
         return (

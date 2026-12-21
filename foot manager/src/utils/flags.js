@@ -26,6 +26,9 @@ const ISO = {
   Tajikistan: "tj", Tanzania: "tz", Thailand: "th", Togo: "tg", "Trinidad and Tobago": "tt", Tunisia: "tn", Turkey: "tr", "Türkiye": "tr",
   Uganda: "ug", Ukraine: "ua", "United Arab Emirates": "ae", "United States": "us", USA: "us", Uruguay: "uy", Uzbekistan: "uz", Vanuatu: "vu",
   Venezuela: "ve", Wales: "gb-wls", Yemen: "ye", Zambia: "zm", Zimbabwe: "zw",
+  // International tournaments (data/tournamentData.js)
+  Bahrain: "bh", Fiji: "fj", Kuwait: "kw", Kyrgyzstan: "kg", Nicaragua: "ni", Oman: "om", "Papua New Guinea": "pg",
+  "Solomon Islands": "sb", Tahiti: "pf", Vietnam: "vn",
 };
 
 export const nationalityIso = (nat) => ISO[nat] || null;

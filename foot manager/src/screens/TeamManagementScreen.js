@@ -1,4 +1,7 @@
 import React, { useState, useMemo } from "react";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import SplitPanes from "../components/SplitPanes";
+import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import {
   View,
   Text,
@@ -39,7 +42,8 @@ import {
   sortSquad,
   SQUAD_SORTS,
 } from "../utils/teamInsights";
-import { renewalTerms, RENEW_CONTRACT } from "../utils/contracts";
+import { renewalTerms, RENEW_CONTRACT, SET_ASSISTANT_CONTRACTS, contractAssistant, assistantHandlesContracts, ASSISTANT_RENEW_WEEKS_LEFT } from "../utils/contracts";
+import ModalSides from "../components/ModalSides";
 
 const money = (n) => (Math.abs(n || 0) >= 1e9 ? `${((n || 0) / 1e9).toFixed(2)}B` : Math.abs(n || 0) >= 1e6 ? `${((n || 0) / 1e6).toFixed(1)}M` : `${Math.round((n || 0) / 1000)}K`);
 const C = theme.colors;
@@ -109,6 +113,8 @@ const confirmAction = (title, message, okLabel, onOk) => {
 };
 
 export default function TeamManagementScreen({ navigation, route }) {
+  const { headerTop, compact, split } = useScreenSize(); // headerTop: status bar / notch + 12 (6 on a phone on its side)
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const { state, dispatch } = useGame();
   const playerTeam = state.teams.find((t) => t.id === state.playerTeam);
   const [sellPlayer, setSellPlayer] = useState(null);
@@ -447,7 +453,7 @@ export default function TeamManagementScreen({ navigation, route }) {
   const rankSub = (k) => (size > 1 ? `${ordinal(overview.rank[k])} of ${size}` : null);
   const renderOverview = () => (
     <>
-      <LinearGradient colors={theme.gradients.hero} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero}>
+      <LinearGradient colors={theme.gradients.hero} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.hero]}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
           <TeamBadge teamName={playerTeam?.name} teamColor={playerTeam?.teamColor} logoUrl={playerTeam?.teamLogoUrl} size={44} />
           <View style={{ flex: 1 }}>
@@ -708,8 +714,32 @@ export default function TeamManagementScreen({ navigation, route }) {
     const keyIds = new Set(contracts.expiringKey.map((p) => p.id));
     const maxCount = Math.max(1, ...contracts.buckets.map((b) => b.players.length));
     const bucketColor = { now: C.rose, next: C.amber, y3: C.sky, later: C.accent };
+    const assistant = contractAssistant(state);
+    const delegated = assistantHandlesContracts(state);
+    const wantDelegate = !!state.settings?.assistantContracts;
     return (
       <>
+        <Section icon="people" iconColor={C.sky} title="Renewals" testID="contracts-assistant">
+          <TouchableOpacity
+            testID="contracts-assistant-toggle"
+            activeOpacity={0.8}
+            disabled={!assistant}
+            onPress={() => dispatch({ type: SET_ASSISTANT_CONTRACTS, payload: { on: !wantDelegate } })}
+            style={[styles.contractRow, { opacity: assistant ? 1 : 0.6 }]}
+          >
+            <Ionicons name={delegated ? "checkbox" : "square-outline"} size={20} color={delegated ? C.accent : C.textSecondary} />
+            <View style={{ flex: 1, marginLeft: 10 }}>
+              <Text style={styles.miniName}>Assistant handles contracts</Text>
+              <Text style={styles.playerMeta}>
+                {assistant
+                  ? delegated
+                    ? `${assistant.name} renews ${ASSISTANT_RENEW_WEEKS_LEFT} weeks before the season ends: best players and modest wages first. You get a mail naming anyone skipped, to renew or let go.`
+                    : `Let ${assistant.name} renew expiring deals for you, ${ASSISTANT_RENEW_WEEKS_LEFT} weeks before the season ends.`
+                  : "Hire an assistant manager in the Club Office to hand renewals over."}
+              </Text>
+            </View>
+          </TouchableOpacity>
+        </Section>
         <Section icon="calendar" iconColor={C.amber} title="Contract expiry" right={`${contracts.total} contracts`}>
           <View style={{ flexDirection: "row", gap: 6 }}>
             {contracts.buckets.map((b) => (
@@ -798,191 +828,249 @@ export default function TeamManagementScreen({ navigation, route }) {
     );
   };
 
+  // The sell and loan panels: a pop-up on a phone; on a wide screen the
+  // Sell & Loan tab docks them beside the list (like an open mail)
+  const sellBody = sellPlayer ? (
+    <>
+      <TouchableOpacity style={styles.modalClose} onPress={() => setSellPlayer(null)}>
+        <Ionicons name="close" size={22} color={theme.colors.textSecondary} />
+      </TouchableOpacity>
+
+      {sellStep === 0 ? (
+        <>
+          <Text style={styles.modalTitle}>Set Asking Price</Text>
+          <Text style={styles.modalSubtitle}>
+            {sellPlayer.name} • {sellPlayer.overall} OVR • Current value: ${(sellPlayer.value / 1000000).toFixed(1)}M
+          </Text>
+          <View style={styles.priceInputRow}>
+            <Text style={styles.dollarSign}>$</Text>
+            <TextInput
+              style={styles.priceInput}
+              value={askingPrice}
+              onChangeText={setAskingPrice}
+              keyboardType="numeric"
+              placeholder="0.0"
+              placeholderTextColor={theme.colors.textTertiary}
+            />
+            <Text style={styles.priceSuffix}>M</Text>
+          </View>
+          <TouchableOpacity style={styles.modalBtn} onPress={generateBuyerOffers}>
+            <Text style={styles.modalBtnText}>Find Buyers</Text>
+          </TouchableOpacity>
+        </>
+      ) : (
+        <>
+          <Text style={styles.modalTitle}>Offers for {sellPlayer.name}</Text>
+          <Text style={styles.modalSubtitle}>
+            Asking: ${(parseFloat(askingPrice) || 0).toFixed(1)}M
+          </Text>
+          <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 300 }}>
+            {buyerOffers.map((offer, i) => (
+              <TouchableOpacity
+                key={i}
+                style={styles.offerRow}
+                onPress={() => acceptSellOffer(offer)}
+              >
+                <View style={styles.offerInfo}>
+                  <TeamBadge
+                    teamName={offer.teamName}
+                    teamColor={offer.teamColor}
+                    logoUrl={offer.teamLogoUrl}
+                    size={32}
+                  />
+                  <Text style={styles.offerTeamName} numberOfLines={1}>{offer.teamName}</Text>
+                </View>
+                <Text style={styles.offerAmount}>
+                  ${(offer.amount / 1000000).toFixed(1)}M
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+          <TouchableOpacity
+            style={[styles.modalBtn, { backgroundColor: "transparent", borderWidth: 1, borderColor: theme.colors.cardBorder, marginTop: 8 }]}
+            onPress={() => setSellStep(0)}
+          >
+            <Text style={[styles.modalBtnText, { color: theme.colors.textSecondary }]}>Change Price</Text>
+          </TouchableOpacity>
+        </>
+      )}
+    </>
+  ) : null;
+  const loanBody = sheetPlayer && sheetListing ? (
+    <>
+      <TouchableOpacity style={styles.modalClose} onPress={() => setLoanSheetId(null)}>
+        <Ionicons name="close" size={22} color={theme.colors.textSecondary} />
+      </TouchableOpacity>
+      <Text style={styles.modalTitle}>{sheetOffers.length ? "Loan offers" : "On the loan list"}</Text>
+      <Text style={styles.modalSubtitle}>
+        {sheetPlayer.name} • {sheetPlayer.position} • {sheetPlayer.overall} OVR •{" "}
+        {listingWeeksLeft(state, sheetListing) > 0
+          ? `listing closes in ${listingWeeksLeft(state, sheetListing)} week${listingWeeksLeft(state, sheetListing) === 1 ? "" : "s"}`
+          : "listing closes after this week"}
+      </Text>
+      {sheetOffers.length ? (
+        <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 340 }}>
+          {sheetOffers.map((offer) => (
+            <View key={offer.id} style={styles.loanOfferCard}>
+              <View style={styles.offerInfo}>
+                <TeamBadge teamName={offer.teamName} teamColor={offer.teamColor} logoUrl={offer.teamLogoUrl} size={34} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.offerTeamName} numberOfLines={1}>{offer.teamName}</Text>
+                  <Text style={styles.offerTerms}>
+                    {offer.length === "half" && offer.endWeek ? `Until week ${offer.endWeek}` : "Until end of season"} • pays {Math.round(offer.wageShare * 100)}% of wages
+                  </Text>
+                </View>
+                <Text style={styles.offerAmount}>{money(offer.fee)}</Text>
+              </View>
+              <View style={styles.offerBtns}>
+                <TouchableOpacity style={[styles.offerBtn, styles.offerBtnGhost]} onPress={() => respond(offer, false)}>
+                  <Text style={[styles.offerBtnText, { color: theme.colors.textSecondary }]}>Reject</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[styles.offerBtn, { backgroundColor: theme.colors.accent }]} onPress={() => respond(offer, true)}>
+                  <Text style={[styles.offerBtnText, { color: "#04140C" }]}>Accept</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ))}
+        </ScrollView>
+      ) : (
+        <View style={styles.waitBox}>
+          <Ionicons name="hourglass-outline" size={18} color={theme.colors.textTertiary} />
+          <Text style={styles.waitText}>
+            {(sheetListing.offers || []).length
+              ? "You've answered every offer so far. More may still arrive in your mail before the listing closes."
+              : "No offers yet. Clubs that could use him will write in over the coming weeks; offers arrive in your mail."}
+          </Text>
+        </View>
+      )}
+      <TouchableOpacity
+        style={[styles.modalBtn, { backgroundColor: "transparent", borderWidth: 1, borderColor: theme.colors.cardBorder, marginTop: 12 }]}
+        onPress={withdraw}
+      >
+        <Text style={[styles.modalBtnText, { color: theme.colors.error }]}>Take off the loan list</Text>
+      </TouchableOpacity>
+    </>
+  ) : null;
+  const docked = split && tab === "market";
+
+  // A wide screen: a tab's sections in two columns (first half | second half)
+  const columns = (el) => {
+    const kids = React.Children.toArray(el?.props?.children);
+    const half = Math.ceil(kids.length / 2);
+    return [kids.slice(0, half), kids.slice(half)];
+  };
+  const tabEl = tab === "market" ? null : tab === "overview" ? renderOverview() : tab === "depth" ? renderDepth() : renderContracts();
+  const tabCols = split && tabEl ? columns(tabEl) : null;
+
+  const tabsEl = (
+    <PillTabs
+      tabs={TABS.map((t) => (t.key === "market" && pendingOffers ? { ...t, badge: pendingOffers } : t))}
+      active={tab}
+      onChange={setTab}
+      style={compact ? styles.tabsInline : { paddingTop: 0 }}
+    />
+  );
+
+  const marketListEl = (
+    <FlatList
+      data={marketList}
+      renderItem={renderPlayerItem}
+      keyExtractor={(item) => String(item.id)}
+      ListHeaderComponent={
+        <View>
+          <View style={{ gap: 6, marginBottom: 4 }}>
+            <ChipRow items={GROUP_CHIPS} active={group} onChange={setGroup} label="SHOW" />
+            <SortControl options={SORT_CHIPS} sortKey={sortKey} dir={sortDir} onSort={onSort} color={C.sky} label="SORT" testID="sell-sort" />
+          </View>
+          {docked ? null : outHeader}
+        </View>
+      }
+      contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 40 }}
+      showsVerticalScrollIndicator={false}
+      initialNumToRender={12}
+      windowSize={7}
+    />
+  );
+
   return (
     <View style={styles.container}>
-      {/* Sticky top: header + tabs */}
-      <View style={styles.stickyTop}>
-        <View style={styles.header}>
+      {/* Sticky top: header + tabs (a phone on its side: one row) */}
+      <View style={[styles.stickyTop, compact && styles.stickyTopCompact, headerEdge]}>
+        <View style={[styles.header, compact && styles.headerCompact, { paddingTop: headerTop }]}>
           <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
             <Ionicons name="chevron-back" size={24} color={theme.colors.textPrimary} />
           </TouchableOpacity>
-          <View style={{ alignItems: "center" }}>
-            <Text style={styles.headerTitle}>Team Management</Text>
-            <Text style={styles.headerSub}>
+          <View style={compact ? styles.titleWrapCompact : { alignItems: "center" }}>
+            <Text style={[styles.headerTitle, compact && styles.headerTitleCompact]} numberOfLines={1}>Team Management</Text>
+            <Text style={styles.headerSub} numberOfLines={1}>
               {players.length} players · {listedCount} listed · {outOnLoan.length}/{MAX_LOANS_OUT} out on loan
             </Text>
           </View>
-          <View style={{ width: 40 }} />
+          {compact ? tabsEl : <View style={{ width: 40 }} />}
         </View>
-        <PillTabs
-          tabs={TABS.map((t) => (t.key === "market" && pendingOffers ? { ...t, badge: pendingOffers } : t))}
-          active={tab}
-          onChange={setTab}
-          style={{ paddingTop: 0 }}
-        />
+        {!compact && tabsEl}
       </View>
 
       {tab === "market" ? (
-        <FlatList
-          data={marketList}
-          renderItem={renderPlayerItem}
-          keyExtractor={(item) => String(item.id)}
-          ListHeaderComponent={
-            <View>
-              <View style={{ gap: 6, marginBottom: 4 }}>
-                <ChipRow items={GROUP_CHIPS} active={group} onChange={setGroup} label="SHOW" />
-                <SortControl options={SORT_CHIPS} sortKey={sortKey} dir={sortDir} onSort={onSort} color={C.sky} label="SORT" testID="sell-sort" />
-              </View>
-              {outHeader}
-            </View>
+        docked ? (
+          <SplitPanes
+            testID="tm-split"
+            leftFlex={1.15}
+            left={marketListEl}
+            right={
+              <ScrollView contentContainerStyle={styles.paneBody} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                {sellBody ? <View style={styles.paneCard} testID="tm-sell-pane">{sellBody}</View> : null}
+                {loanBody ? <View style={styles.paneCard} testID="tm-loan-pane">{loanBody}</View> : null}
+                {!sellBody && !loanBody ? (
+                  <View style={styles.paneEmpty} testID="tm-pane-empty">
+                    <Ionicons name="swap-horizontal" size={34} color={theme.colors.textTertiary} />
+                    <Text style={styles.paneEmptyText}>Tap Sell, or a player's loan offers, to deal with him here.</Text>
+                  </View>
+                ) : null}
+                {outHeader}
+              </ScrollView>
+            }
+          />
+        ) : (
+          marketListEl
+        )
+      ) : tabCols ? (
+        <SplitPanes
+          testID="tm-split"
+          left={
+            <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+              {tabCols[0]}
+            </ScrollView>
           }
-          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: 40 }}
-          showsVerticalScrollIndicator={false}
-          initialNumToRender={12}
-          windowSize={7}
+          right={
+            <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+              {tabCols[1]}
+            </ScrollView>
+          }
         />
       ) : (
         <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
-          {tab === "overview" ? renderOverview() : tab === "depth" ? renderDepth() : renderContracts()}
+          {tabEl}
         </ScrollView>
       )}
 
       {/* Sell Modal */}
-      <Modal visible={!!sellPlayer} transparent animationType="fade" onRequestClose={() => setSellPlayer(null)}>
+      <Modal supportedOrientations={MODAL_ORIENTATIONS} visible={!docked && !!sellPlayer} transparent animationType="fade" onRequestClose={() => setSellPlayer(null)}><ModalSides>
         <Pressable style={styles.modalOverlay} onPress={() => setSellPlayer(null)}>
           <Pressable style={styles.modalContainer} onPress={(e) => e.stopPropagation()}>
-            {sellPlayer && (
-              <>
-                <TouchableOpacity style={styles.modalClose} onPress={() => setSellPlayer(null)}>
-                  <Ionicons name="close" size={22} color={theme.colors.textSecondary} />
-                </TouchableOpacity>
-
-                {sellStep === 0 ? (
-                  <>
-                    <Text style={styles.modalTitle}>Set Asking Price</Text>
-                    <Text style={styles.modalSubtitle}>
-                      {sellPlayer.name} • {sellPlayer.overall} OVR • Current value: ${(sellPlayer.value / 1000000).toFixed(1)}M
-                    </Text>
-                    <View style={styles.priceInputRow}>
-                      <Text style={styles.dollarSign}>$</Text>
-                      <TextInput
-                        style={styles.priceInput}
-                        value={askingPrice}
-                        onChangeText={setAskingPrice}
-                        keyboardType="numeric"
-                        placeholder="0.0"
-                        placeholderTextColor={theme.colors.textTertiary}
-                      />
-                      <Text style={styles.priceSuffix}>M</Text>
-                    </View>
-                    <TouchableOpacity style={styles.modalBtn} onPress={generateBuyerOffers}>
-                      <Text style={styles.modalBtnText}>Find Buyers</Text>
-                    </TouchableOpacity>
-                  </>
-                ) : (
-                  <>
-                    <Text style={styles.modalTitle}>Offers for {sellPlayer.name}</Text>
-                    <Text style={styles.modalSubtitle}>
-                      Asking: ${(parseFloat(askingPrice) || 0).toFixed(1)}M
-                    </Text>
-                    <ScrollView style={{ maxHeight: 300 }}>
-                      {buyerOffers.map((offer, i) => (
-                        <TouchableOpacity
-                          key={i}
-                          style={styles.offerRow}
-                          onPress={() => acceptSellOffer(offer)}
-                        >
-                          <View style={styles.offerInfo}>
-                            <TeamBadge
-                              teamName={offer.teamName}
-                              teamColor={offer.teamColor}
-                              logoUrl={offer.teamLogoUrl}
-                              size={32}
-                            />
-                            <Text style={styles.offerTeamName} numberOfLines={1}>{offer.teamName}</Text>
-                          </View>
-                          <Text style={styles.offerAmount}>
-                            ${(offer.amount / 1000000).toFixed(1)}M
-                          </Text>
-                        </TouchableOpacity>
-                      ))}
-                    </ScrollView>
-                    <TouchableOpacity
-                      style={[styles.modalBtn, { backgroundColor: "transparent", borderWidth: 1, borderColor: theme.colors.cardBorder, marginTop: 8 }]}
-                      onPress={() => setSellStep(0)}
-                    >
-                      <Text style={[styles.modalBtnText, { color: theme.colors.textSecondary }]}>Change Price</Text>
-                    </TouchableOpacity>
-                  </>
-                )}
-              </>
-            )}
+            {sellBody}
           </Pressable>
         </Pressable>
-      </Modal>
+      </ModalSides></Modal>
 
       {/* Loan listing / offers */}
-      <Modal visible={!!sheetPlayer && !!sheetListing} transparent animationType="fade" onRequestClose={() => setLoanSheetId(null)}>
+      <Modal supportedOrientations={MODAL_ORIENTATIONS} visible={!docked && !!sheetPlayer && !!sheetListing} transparent animationType="fade" onRequestClose={() => setLoanSheetId(null)}><ModalSides>
         <Pressable style={styles.modalOverlay} onPress={() => setLoanSheetId(null)}>
           <Pressable style={styles.modalContainer} onPress={(e) => e.stopPropagation()}>
-            {sheetPlayer && sheetListing && (
-              <>
-                <TouchableOpacity style={styles.modalClose} onPress={() => setLoanSheetId(null)}>
-                  <Ionicons name="close" size={22} color={theme.colors.textSecondary} />
-                </TouchableOpacity>
-                <Text style={styles.modalTitle}>{sheetOffers.length ? "Loan offers" : "On the loan list"}</Text>
-                <Text style={styles.modalSubtitle}>
-                  {sheetPlayer.name} • {sheetPlayer.position} • {sheetPlayer.overall} OVR •{" "}
-                  {listingWeeksLeft(state, sheetListing) > 0
-                    ? `listing closes in ${listingWeeksLeft(state, sheetListing)} week${listingWeeksLeft(state, sheetListing) === 1 ? "" : "s"}`
-                    : "listing closes after this week"}
-                </Text>
-                {sheetOffers.length ? (
-                  <ScrollView style={{ maxHeight: 340 }}>
-                    {sheetOffers.map((offer) => (
-                      <View key={offer.id} style={styles.loanOfferCard}>
-                        <View style={styles.offerInfo}>
-                          <TeamBadge teamName={offer.teamName} teamColor={offer.teamColor} logoUrl={offer.teamLogoUrl} size={34} />
-                          <View style={{ flex: 1 }}>
-                            <Text style={styles.offerTeamName} numberOfLines={1}>{offer.teamName}</Text>
-                            <Text style={styles.offerTerms}>
-                              {offer.length === "half" && offer.endWeek ? `Until week ${offer.endWeek}` : "Until end of season"} • pays {Math.round(offer.wageShare * 100)}% of wages
-                            </Text>
-                          </View>
-                          <Text style={styles.offerAmount}>{money(offer.fee)}</Text>
-                        </View>
-                        <View style={styles.offerBtns}>
-                          <TouchableOpacity style={[styles.offerBtn, styles.offerBtnGhost]} onPress={() => respond(offer, false)}>
-                            <Text style={[styles.offerBtnText, { color: theme.colors.textSecondary }]}>Reject</Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity style={[styles.offerBtn, { backgroundColor: theme.colors.accent }]} onPress={() => respond(offer, true)}>
-                            <Text style={[styles.offerBtnText, { color: "#04140C" }]}>Accept</Text>
-                          </TouchableOpacity>
-                        </View>
-                      </View>
-                    ))}
-                  </ScrollView>
-                ) : (
-                  <View style={styles.waitBox}>
-                    <Ionicons name="hourglass-outline" size={18} color={theme.colors.textTertiary} />
-                    <Text style={styles.waitText}>
-                      {(sheetListing.offers || []).length
-                        ? "You've answered every offer so far. More may still arrive in your mail before the listing closes."
-                        : "No offers yet. Clubs that could use him will write in over the coming weeks; offers arrive in your mail."}
-                    </Text>
-                  </View>
-                )}
-                <TouchableOpacity
-                  style={[styles.modalBtn, { backgroundColor: "transparent", borderWidth: 1, borderColor: theme.colors.cardBorder, marginTop: 12 }]}
-                  onPress={withdraw}
-                >
-                  <Text style={[styles.modalBtnText, { color: theme.colors.error }]}>Take off the loan list</Text>
-                </TouchableOpacity>
-              </>
-            )}
+            {loanBody}
           </Pressable>
         </Pressable>
-      </Modal>
+      </ModalSides></Modal>
     </View>
   );
 }
@@ -999,13 +1087,23 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingTop: 60,
     paddingBottom: 8,
     paddingHorizontal: 16,
   },
   backBtn: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
   headerTitle: { fontSize: 18, fontWeight: "700", color: theme.colors.textPrimary },
   headerSub: { fontSize: 10.5, color: theme.colors.textTertiary, marginTop: 1 },
+  // A phone on its side: back · title · tabs in one slim row
+  stickyTopCompact: { paddingBottom: 6 },
+  headerCompact: { paddingBottom: 0, justifyContent: "flex-start", gap: 8 },
+  titleWrapCompact: { maxWidth: 210, flexShrink: 1 },
+  headerTitleCompact: { fontSize: 16 },
+  tabsInline: { flex: 1, paddingTop: 0, paddingHorizontal: 0 },
+  // A wide screen: the sell / loan panel docked beside the list
+  paneBody: { padding: 14, paddingBottom: 40, gap: 12 },
+  paneCard: { backgroundColor: theme.colors.secondary, borderRadius: 16, padding: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
+  paneEmpty: { alignItems: "center", gap: 8, paddingVertical: 28, paddingHorizontal: 20 },
+  paneEmptyText: { fontSize: 12, color: theme.colors.textTertiary, textAlign: "center", lineHeight: 17 },
   body: { paddingHorizontal: 14, paddingTop: 12, paddingBottom: 40, gap: 10, width: "100%", maxWidth: 820, alignSelf: "center" },
   hero: { borderRadius: 16, padding: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: C.cardBorder },
   heroKicker: { fontSize: 10, fontWeight: "800", letterSpacing: 1.1, color: C.textTertiary },

@@ -171,8 +171,8 @@ export function selectionPenalty(fitness, overall = 80) {
  *   • one balanced 90' (≈ −27) → ~87% by the next weekend, ~95% a week later;
  *   • the same XI every week settles in the high 70s (playable, never fresh);
  *   • all-out every week sinks to the 50s-60s, two games a week likewise;
- *   • a light/recovery rest week brings an exhausted XI back to the 80s,
- *     two weeks to ~95%.
+ *   • a recovery week brings an exhausted XI back to the high 70s, two
+ *     weeks to ~90% (a recovery week sets its own pace: RECOVERY_FOCUS).
  * (Previously BASE 1.5 / SHARE 0.18 / ceiling 0.5 per fatigue: one week of
  * normal training restored a 90-minute player to ~97-99%.)
  */
@@ -190,20 +190,31 @@ export const TRAINING_FITNESS = {
 };
 
 /**
+ * A recovery week (training focus "recovery") is its own programme — pool
+ * sessions, massages, no load — so it sets the pace on its own: the intensity
+ * setting doesn't apply on top of it (it used to: light × recovery made a
+ * squad that went all out every week practically tireless).
+ */
+export const RECOVERY_FOCUS = { recovery: 1.3, load: 0, fade: 1.3 };
+
+/** The intensity a focus allows choosing (null: the focus sets it). */
+export const focusSetsIntensity = (focus) => focus === "recovery";
+
+/**
  * @param opts { intensity, focus, fitnessCoachRating, medicalLevel }
  */
 export function recoveryOptions(opts = {}) {
-  const tr = TRAINING_FITNESS[opts.intensity] || TRAINING_FITNESS.normal;
-  const restFocus = opts.focus === "recovery";
+  const restFocus = focusSetsIntensity(opts.focus);
+  const tr = restFocus ? RECOVERY_FOCUS : TRAINING_FITNESS[opts.intensity] || TRAINING_FITNESS.normal;
   const fitFocus = opts.focus === "fitness";
   // Staff and facilities help, but even the best set-up (fitness coach 90,
   // Medical Centre Lv 10) speeds recovery up by only ~25%.
   const staff = 1 + clamp(opts.fitnessCoachRating || 0, 0, 100) * 0.0012 + clamp((opts.medicalLevel || 1) - 1, 0, 9) * 0.015;
   return {
-    recovery: tr.recovery * (restFocus ? 1.3 : 1) * staff,
-    // a recovery week is mostly pool sessions and massages; fitness work adds load
-    load: restFocus ? 0 : tr.load + (fitFocus ? 1.5 : 0),
-    fade: tr.fade * (restFocus ? 1.35 : 1) * (1 + (opts.fitnessCoachRating || 0) * 0.002),
+    recovery: tr.recovery * staff,
+    // fitness work adds load
+    load: tr.load + (fitFocus ? 1.5 : 0),
+    fade: tr.fade * (1 + (opts.fitnessCoachRating || 0) * 0.002),
   };
 }
 

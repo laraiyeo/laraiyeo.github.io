@@ -114,9 +114,10 @@ const ok = (c, msg) => {
   ok(gb.some((e) => e.league && !["Premier League", "English First Division"].includes(e.league)), `pool spans other leagues: ${gb.map((e) => `${e.name} (${e.league})`).join(", ")}`);
   let s2 = await worldCareer("ENG2", "");
   const gb2 = A.computeSeasonAwards({ ...s2, world: W.advanceWorld(s2.world, 30, 46) }).goldenBall;
-  // Every European league (all divisions) is in the pool now, the manager's Championship included
+  // Only European top flights are in the pool: the manager's Championship players are not
   const euroNames = new Set(A.GOLDEN_BALL_LEAGUES.flatMap((k) => [s2.world.meta?.[k]?.name, req("src/data/worldLeagues.js").TIER_BY_KEY[k]?.name]).filter(Boolean));
   ok(gb2.length === 3 && gb2.every((e) => euroNames.has(e.league)), `Championship save: Golden Ball podium from European leagues (${gb2.map((e) => e.league).join(", ")})`);
+  ok(gb2.every((e) => e.teamId == null || !(s2.world.leagues.ENG2?.teams || []).includes(e.teamId)), "no Championship club on the Golden Ball podium");
   const partial = { ...s, world: { ...half, leagues: { ENG1: half.leagues.ENG1, ESP1: half.leagues.ESP1 } } };
   ok(A.computeSeasonAwards(partial).goldenBall.length > 0, "save missing some leagues still produces a Golden Ball list");
   ok(A.computeSeasonAwards({ ...s, world: null }).goldenBall !== undefined, "no world: falls back to the manager's league");
@@ -126,7 +127,10 @@ const ok = (c, msg) => {
   s = { ...s, grading: { season: s.currentSeason, passedUp: true } };
   const len = WF.getSeasonLength(s);
   let guard = 0;
-  while (s.currentWeek < len && guard++ < 80) s = playWeek(s).s;
+  // This checks the play-offs, not job security: keep the board happy so a bad
+  // run can't get the manager sacked before the season ends (it did now and then)
+  const calm = (x) => ({ ...x, managerTrust: Math.max(x.managerTrust ?? 65, 75) });
+  while (s.currentWeek < len && guard++ < 80) s = playWeek(calm(s)).s;
   // Put the club 4th going into the last round, with clear gaps either side
   const me = String(s.playerTeam);
   const order = [...s.league].sort((a, b) => b.points - a.points).map((e) => String(e.teamId)).filter((id) => id !== me);
@@ -135,7 +139,7 @@ const ok = (c, msg) => {
   let ended = false;
   guard = 0;
   while (!ended && guard++ < 6) {
-    const r = playWeek(s);
+    const r = playWeek(calm(s));
     s = r.s;
     ended = r.ended;
   }

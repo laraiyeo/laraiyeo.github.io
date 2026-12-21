@@ -20,6 +20,9 @@ async function career(leagueName = "Premier League", teamName = "Tottenham") {
 }
 // Play the current week: user match through the live engine, then advance.
 function playWeek(s, opts = {}) {
+  // opts.keepJob: a test about something else (Europe, cups, play-offs, saves) keeps the
+  // board happy, so a random bad run can't get the manager sacked mid-season
+  if (opts.keepJob) s = { ...s, managerTrust: Math.max(s.managerTrust ?? 65, 75) };
   const gs = req("src/utils/gameState.js"); const E = req("src/engine/liveMatchEngine.js"); const W = req("src/utils/weekFlow.js");
   const GUARD = 14;
   for (let guard = 0; guard < GUARD; guard++) {

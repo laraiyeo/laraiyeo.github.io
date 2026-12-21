@@ -6,7 +6,7 @@
  * facility and staff upgrades have a visible effect on the squad.
  */
 
-import { recoverPlayer, recoveryOptions, injuryRiskMult } from "./fitness";
+import { recoverPlayer, recoveryOptions, injuryRiskMult, focusSetsIntensity } from "./fitness";
 
 export const TRAINING_FOCUS = {
   balanced: { name: "Balanced", icon: "options", color: "#4DA3FF", attrs: ["pace", "shooting", "passing", "defending", "dribbling", "physical"], desc: "All-round development" },
@@ -14,9 +14,28 @@ export const TRAINING_FOCUS = {
   defending: { name: "Defending", icon: "shield", color: "#4DA3FF", attrs: ["defending", "physical"], desc: "Marking, tackling and shape" },
   possession: { name: "Possession", icon: "git-network", color: "#00E08A", attrs: ["passing", "dribbling"], desc: "Passing patterns and control" },
   fitness: { name: "Fitness", icon: "barbell", color: "#FFA53D", attrs: ["physical", "pace"], desc: "Strength, stamina and speed" },
-  tactical: { name: "Tactical", icon: "clipboard", color: "#A78BFA", attrs: [], desc: "+Match sharpness (team strength)" },
-  recovery: { name: "Recovery", icon: "bed", color: "#00C7BE", attrs: [], desc: "Maximum fitness recovery" },
+  tactical: { name: "Tactical", icon: "clipboard", color: "#A78BFA", attrs: [], desc: "+Match sharpness (team strength), half-pace development" },
+  recovery: { name: "Recovery", icon: "bed", color: "#00C7BE", attrs: [], desc: "Maximum fitness recovery, slow development" },
 };
+
+/**
+ * Weeks without a skills focus still develop players, more slowly: shape work
+ * (Tactical) at half the pace, a recovery week (gym, video, light ball work)
+ * at a third, all-round.
+ */
+const SIDE_GROWTH = { tactical: 0.5, recovery: 0.33 };
+/** Development pace of a focus: 1 for a skills focus, less for tactical/recovery weeks. */
+export const focusGrowthShare = (focusId) => ((TRAINING_FOCUS[focusId] || TRAINING_FOCUS.balanced).attrs.length ? 1 : SIDE_GROWTH[focusId] || 0);
+const ALL_ROUND = TRAINING_FOCUS.balanced.attrs;
+
+/** Room to grow speeds the weekly gains up a little (a 60/99 kid ×1.2, a player at his ceiling ×0.7). */
+export const headroomMult = (overall, potential) => clamp(0.7 + Math.max(0, (potential || overall) - overall) / 80, 0.7, 1.25);
+/**
+ * The last few points are the hardest: from 80 up each overall point slows
+ * the weekly gains (85 → ×0.75, 90 → ×0.5, 94+ → ×0.3), so even a 99-potential
+ * talent tops out in his mid-to-high 90s late in his twenties, if ever.
+ */
+export const eliteMult = (overall) => clamp(1 - Math.max(0, (Number(overall) || 0) - 80) * 0.05, 0.3, 1);
 
 // `recovery` is kept for old callers; the real recovery model lives in
 // fitness.js (TRAINING_FITNESS: recovery speed, weekly load, fatigue fade).
@@ -34,8 +53,8 @@ function ageFactor(age) {
   if (age <= 19) return 1.5;
   if (age <= 21) return 1.25;
   if (age <= 23) return 1;
-  if (age <= 26) return 0.55;
-  if (age <= 29) return 0.25;
+  if (age <= 26) return 0.4;
+  if (age <= 29) return 0.15;
   return 0;
 }
 
@@ -51,7 +70,8 @@ export function getTrainingMatchBoost(training) {
 export function applyWeeklyTraining(teams, { playerTeamId, training, facilityLevel = 1, coachRating = 0, fitnessCoachRating = 0, medicalLevel = 1, restDays = null, rng = Math.random }) {
   const t = training || defaultTraining();
   const focus = TRAINING_FOCUS[t.focus] || TRAINING_FOCUS.balanced;
-  const inten = TRAINING_INTENSITY[t.intensity] || TRAINING_INTENSITY.normal;
+  // A recovery week sets its own (gentle) pace: the intensity setting doesn't apply
+  const inten = focusSetsIntensity(t.focus) ? TRAINING_INTENSITY.light : TRAINING_INTENSITY[t.intensity] || TRAINING_INTENSITY.normal;
   const facilityMult = 1 + (facilityLevel - 1) * 0.07;
   const coachMult = 1 + coachRating / 220;
   const report = { improved: [], injured: [] };
@@ -75,10 +95,12 @@ export function applyWeeklyTraining(teams, { playerTeamId, training, facilityLev
 
         // Development
         const pot = p.potential || p.overall;
-        if (focus.attrs.length && p.overall < pot) {
-          const chance = 0.11 * inten.growth * facilityMult * coachMult * ageFactor(p.age || 25);
+        const side = focusGrowthShare(t.focus);
+        const attrs = focus.attrs.length ? focus.attrs : ALL_ROUND;
+        if (side > 0 && p.overall < pot) {
+          const chance = 0.11 * side * inten.growth * facilityMult * coachMult * ageFactor(p.age || 25) * headroomMult(p.overall, pot) * eliteMult(p.overall);
           if (rng() < chance) {
-            const attr = focus.attrs[Math.floor(rng() * focus.attrs.length)];
+            const attr = attrs[Math.floor(rng() * attrs.length)];
             const from = p[attr] || 50;
             next[attr] = Math.min(99, from + 1);
             // Record how far the attribute (and overall) moved so the

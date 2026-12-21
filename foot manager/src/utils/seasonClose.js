@@ -8,6 +8,7 @@ import { applySeasonAwards, AWARD_DEFS } from "./awards";
 import { awardsData, objectivesData } from "./mailReport";
 import { simulateLeagueTo } from "./world";
 import { worldTablesSnapshot } from "./careerStats";
+import { compArchive, foldCompGames } from "./cupSim";
 import { newYearOf, lastAgedYear, runYearlyAging, tickContracts } from "./aging";
 import { rollRetirements, retireAtSeasonEnd } from "./retirement";
 import { expireContracts } from "./contracts";
@@ -30,6 +31,13 @@ export function archiveWorldTables(state) {
       leagues[key] = key === world.userLeague ? lg : simulateLeagueTo(lg, world.teams, Infinity, world.season);
     }
     const snap = worldTablesSnapshot({ ...world, leagues });
+    // Each league's fixture order and season seed, so worldSim.js can replay
+    // the season's matches (players' stats at those clubs)
+    snap._lg = Object.fromEntries(Object.entries(leagues).filter(([k]) => k !== world.userLeague).map(([k, lg]) => [k, { t: lg.teams, rr: lg.rr || 1, ws: world.season, ...(lg.fx ? { fx: lg.fx, res: lg.res } : {}) }]));
+    // The season's European draws and nations' cups with their results, so
+    // cupSim.js can play a player's ties there out again
+    const comps = compArchive(world);
+    if (comps) snap._comps = comps;
     const kept = Object.entries(state.worldTables || {})
       .filter(([s]) => Number(s) !== Number(season))
       .sort((a, b) => Number(b[0]) - Number(a[0]))
@@ -153,6 +161,12 @@ export function closeSeason(state) {
     data: awardsData(gala.record, gala.lines, gala.bonus, state.playerTeam),
   });
 
+  // League rivals keep their simulated cup / European games (cupSim.js)
+  try {
+    s = foldCompGames(s);
+  } catch (e) {
+    console.warn("Folding cup games failed:", e);
+  }
   s = archiveWorldTables(s);
   s = {
     ...s,

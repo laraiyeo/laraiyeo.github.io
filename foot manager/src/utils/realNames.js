@@ -25,6 +25,7 @@
 import { fictionalizePlayerRow, fakeTeamName } from "./fictional";
 import { ALL_TIERS, TIER_BY_KEY, fictionalLeagueName, fictionalLeagueShort, fictionalCupName } from "../data/worldLeagues";
 import { EURO_COMPS, NATION_CUP_NAMES } from "./competitions";
+import { SUPER_CUP_DEFS, superCupName } from "./superCups";
 import { cupName } from "./cup";
 
 // Database player ids; generated squads start at 9,000,000 (world.js)
@@ -224,6 +225,8 @@ export function applyRealNames(state, { teams: teamRows = [], players: playerRow
   for (const [country, name] of Object.entries(NATION_CUP_NAMES)) if (country !== userCountry) leaguePairs.push([fictionalCupName(country), name]);
   for (const c of Object.values(state.world?.cups?.list || {})) if (c?.country && c.country !== userCountry) leaguePairs.push([fictionalCupName(c.country), NATION_CUP_NAMES[c.country] || `${c.country} Cup`]);
   leaguePairs.push(["Qualify for the Champions Cup", "Qualify for the Champions League"]);
+  // Super cups (superCups.js): fixtures, trophies and mails carry the name
+  for (const k of [...Object.keys(SUPER_CUP_DEFS), "UEFA"]) leaguePairs.push([superCupName(k, false), superCupName(k, true)]);
   const leagueStr = stringMap(leaguePairs, []);
 
   const mapString = (s) => teamStr.get(s) ?? playerStr.get(s) ?? leagueStr.get(s) ?? s;
@@ -354,6 +357,9 @@ export function applyRealNames(state, { teams: teamRows = [], players: playerRow
         ...w.cups,
         list: Object.fromEntries(Object.entries(w.cups.list).map(([k, c]) => [k, c?.country ? { ...c, name: NATION_CUP_NAMES[c.country] || `${c.country} Cup` } : c])),
       };
+    }
+    if (w.superCups?.list) {
+      w.superCups = { ...w.superCups, list: Object.fromEntries(Object.entries(w.superCups.list).map(([k, c]) => [k, c ? { ...c, name: superCupName(k, true) } : c])) };
     }
     s = { ...s, world: w };
   }

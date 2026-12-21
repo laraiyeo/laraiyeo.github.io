@@ -81,6 +81,8 @@ function playMatch(s, m) {
     ok(playedCount === 2 * wkMs.filter((m) => m.played && !m.isCup).length, `table counts only the games played (${playedCount})`);
 
     // Advance: the rest of the round, then the Team of the Week
+    // No physio: a physio may heal an injury a week early at random (staffSystem.applyStaffWeek)
+    s = { ...s, staff: { ...(s.staff || {}), physio: null } };
     const before = s;
     s = R(s, { type: A.ADVANCE_WEEK });
     ok(s.currentWeek === wk + 1, "week advanced");

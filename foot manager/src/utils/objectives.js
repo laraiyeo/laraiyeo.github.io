@@ -6,7 +6,7 @@
  * Before the first league match the manager may swap the secondary
  * objectives for alternatives the board has offered.
  */
-import { getBoardObjective, getSeasonLength } from "./weekFlow";
+import { getBoardObjective, getSeasonLength, groundFailedThisSeason } from "./weekFlow";
 
 const ord = (n) => {
   const s = ["th", "st", "nd", "rd"];
@@ -137,6 +137,8 @@ export function generateSeasonObjectives(state) {
     {
       type: "league_position",
       target: board.target,
+      // Promotion places: the ground must pass the inspection too (grading.js)
+      promotion: !!board.promotion,
       bonus: round(wealth * 2 * difficulty, 50000),
       label: () => (board.target === 1 ? "Win the league" : `${board.label} (${ord(board.target)} or better)`),
     },
@@ -215,6 +217,11 @@ export function evaluateObjective(state, obj, facts = seasonFacts(state)) {
   const pctOf = (cur, tgt) => Math.max(0, Math.min(1, tgt ? cur / tgt : 0));
   switch (obj.type) {
     case "league_position": {
+      // A promotion ask can't be met once the ground has failed its inspection: the club can't go up
+      if ((obj.promotion ?? /promotion|play-offs/i.test(String(obj.label || ""))) && groundFailedThisSeason(state)) {
+        const up = state.grading?.upName || "the division above";
+        return { current: f.pos, display: `${f.seasonOver ? "Finished" : "Currently"} ${ord(f.pos)}, but the ground failed the inspection for ${up}`, pct: 0, achieved: false, failed: true, settled: true, payout: 0, groundBlocked: true };
+      }
       const achieved = f.played > 0 && f.pos > 0 && f.pos <= obj.target;
       return { current: f.pos, display: f.played ? `${f.seasonOver ? "Finished" : "Currently"} ${ord(f.pos)}` : "Season not started", pct: f.pos ? pctOf(obj.target, f.pos) : 0, achieved, failed: f.seasonOver && !achieved, settled: f.seasonOver, payout: achieved ? obj.bonus : 0 };
     }

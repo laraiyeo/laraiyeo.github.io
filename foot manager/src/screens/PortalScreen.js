@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState, useCallback } from "react";
-import { View, Text, StyleSheet, TouchableOpacity, useWindowDimensions, Animated } from "react-native";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import { View, Text, StyleSheet, TouchableOpacity, Animated } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -192,9 +193,10 @@ function SeasonProgressCard({ state, team, navigation, width }) {
   );
 }
 function TitleScreen({ navigation }) {
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const insets = useSafeAreaInsets();
   return (
-    <LinearGradient colors={["#0B1A2E", "#050A14"]} style={[styles.title, { paddingTop: insets.top + 40 }]}>
+    <LinearGradient colors={["#0B1A2E", "#050A14"]} style={[styles.title, { paddingTop: insets.top + 40 }, headerEdge]}>
       <View style={styles.logoRing}>
         <Ionicons name="football" size={54} color={theme.colors.accent} />
       </View>
@@ -230,7 +232,9 @@ function TitleScreen({ navigation }) {
 export default function PortalScreen({ navigation }) {
   const { state } = useGame();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, split } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
+  const colW = split ? Math.floor((width - 28 - 12) / 2) : width; // each column on a wide landscape screen
   const team = state.teams.find((t) => t.id === state.playerTeam);
 
   // Sticky compact header: fades/slides in once the hero has scrolled away
@@ -326,14 +330,14 @@ export default function PortalScreen({ navigation }) {
 
   return (
     <View style={styles.container}>
-    <Animated.ScrollView
+    <Animated.ScrollView showsVerticalScrollIndicator={false}
       style={styles.container}
       contentContainerStyle={{ paddingBottom: 24 }}
       testID="portal"
       onScroll={onScroll}
       scrollEventThrottle={16}
     >
-      <LinearGradient onLayout={onHeroLayout} colors={[theme.alpha(team.teamColor || "#00E08A", 0.35), theme.colors.primary]} style={[styles.hero, { paddingTop: insets.top + 14 }]}>
+      <LinearGradient onLayout={onHeroLayout} colors={[theme.alpha(team.teamColor || "#00E08A", 0.35), theme.colors.primary]} style={[styles.hero, { paddingTop: insets.top + 14 }, headerEdge]}>
         <View style={styles.heroRow}>
           <TeamBadge teamName={team.name} teamColor={team.teamColor} logoUrl={team.teamLogoUrl} size={56} />
           <View style={{ flex: 1 }}>
@@ -349,7 +353,9 @@ export default function PortalScreen({ navigation }) {
         </View>
       </LinearGradient>
 
-      <View style={styles.body}>
+      <View style={[styles.body, split && styles.bodySplit]}>
+        {/* Wide landscape (split): the cards in two columns */}
+        <View style={split ? [styles.col, { width: colW }] : styles.stack} testID={split ? "portal-col-left" : undefined}>
         <GroundRiskBanner state={state} navigation={navigation} />
         {next && opp && (
           <TouchableOpacity testID="next-match-card" style={[styles.nextCard, next.isCup && { borderColor: theme.alpha(theme.colors.amber, 0.6) }]} activeOpacity={0.85} onPress={() => navigation.navigate("MatchDay", { matchId: next.id })}>
@@ -383,7 +389,7 @@ export default function PortalScreen({ navigation }) {
                   {standMe.secondary ? <Text style={styles.dim} numberOfLines={1}>{standMe.secondary}</Text> : null}
                 </View>
                 <View style={styles.stripMid}>
-                  <Text style={styles.stripComp} numberOfLines={1}>{!next.isCup ? "TABLE" : next.isFriendly ? "FRIENDLIES" : next.isEuro ? competitionTag(next, state) : next.isPlayoff ? "PLAY-OFFS" : "CUP RUN"}</Text>
+                  <Text style={styles.stripComp} numberOfLines={1}>{!next.isCup ? "TABLE" : next.isFriendly ? "FRIENDLIES" : next.isEuro ? competitionTag(next, state) : next.isPlayoff ? "PLAY-OFFS" : next.isSuperCup ? "SUPER CUP" : "CUP RUN"}</Text>
                 </View>
                 <View style={{ flex: 1, alignItems: "flex-end" }}>
                   <Text style={[styles.stripLabel, { textAlign: "right" }]} numberOfLines={1}>{opp.shortName || opp.name}</Text>
@@ -459,7 +465,9 @@ export default function PortalScreen({ navigation }) {
           </View>
         </TouchableOpacity>
         
-        <SeasonProgressCard state={state} team={team} navigation={navigation} width={width} />
+        <SeasonProgressCard state={state} team={team} navigation={navigation} width={colW} />
+        </View>
+        <View style={split ? [styles.col, { width: colW }] : styles.stack} testID={split ? "portal-col-right" : undefined}>
 
         <View style={styles.card}>
           <View style={styles.cardHead}>
@@ -618,6 +626,7 @@ export default function PortalScreen({ navigation }) {
             </TouchableOpacity>
           ))}
         </View>
+        </View>
       </View>
     </Animated.ScrollView>
 
@@ -625,7 +634,7 @@ export default function PortalScreen({ navigation }) {
       <Animated.View
         testID="portal-sticky-header"
         pointerEvents={stickyOn ? "auto" : "none"}
-        style={[styles.sticky, { paddingTop: insets.top + 6, opacity: stickyOpacity, transform: [{ translateY: stickyShift }] }]}
+        style={[styles.sticky, { paddingTop: insets.top + 6, opacity: stickyOpacity, transform: [{ translateY: stickyShift }] }, headerEdge]}
       >
         <TeamBadge teamName={team.name} teamColor={team.teamColor} logoUrl={team.teamLogoUrl} size={30} />
         <View style={{ flex: 1 }}>
@@ -663,6 +672,10 @@ const styles = StyleSheet.create({
   heroMeta: { fontSize: 12, color: theme.colors.textSecondary, marginTop: 2 },
   iconBtn: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.08)" },
   body: { paddingHorizontal: 14, gap: 10 },
+  bodySplit: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+  // exact widths (colW): flex columns in a ScrollView sized to their content on a phone and ran off the screen
+  col: { gap: 10 },
+  stack: { gap: 10 },
   nextCard: { padding: 14, borderRadius: theme.borderRadius.lg, backgroundColor: theme.colors.surface, borderWidth: 1, borderColor: theme.alpha(theme.colors.gold, 0.45) },
   nextHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   haPill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999 },

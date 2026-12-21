@@ -1,4 +1,6 @@
 import React, { useState } from "react";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import SplitPanes from "../components/SplitPanes";
 import {
   View,
   Text,
@@ -26,6 +28,8 @@ import { aOrAn } from "../utils/grammar";
 const TABS = ["My Staff", "Market"];
 
 export default function StaffScreen({ navigation }) {
+  const { headerTop, compact, split } = useScreenSize(); // headerTop: status bar / notch + 12 (6 on a phone on its side)
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const { state, dispatch } = useGame();
   const [tab, setTab] = useState("My Staff");
   const [renewing, setRenewing] = useState(null);
@@ -185,37 +189,27 @@ export default function StaffScreen({ navigation }) {
     );
   };
 
-  return (
-    <View style={styles.container}>
-      <View style={styles.header}>
+  // A phone on its side: the tabs sit in the header row. A wide screen shows
+  // My Staff and the Market side by side, so no tabs at all.
+  const tabsInline = compact && !split;
+  const tabsEl = (
+    <View style={[styles.tabBar, tabsInline && styles.tabBarInline]}>
+      {TABS.map((t) => (
         <TouchableOpacity
-          style={styles.iconBtn}
-          onPress={() => navigation.goBack()}
+          key={t}
+          style={[styles.tab, tabsInline && styles.tabCompact, tab === t && styles.tabActive]}
+          onPress={() => setTab(t)}
         >
-          <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
+          <Text style={[styles.tabText, tab === t && styles.tabTextActive]}>
+            {t}
+          </Text>
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Staff</Text>
-        <View style={{ width: 40 }} />
-      </View>
+      ))}
+    </View>
+  );
 
-      <View style={styles.tabBar}>
-        {TABS.map((t) => (
-          <TouchableOpacity
-            key={t}
-            style={[styles.tab, tab === t && styles.tabActive]}
-            onPress={() => setTab(t)}
-          >
-            <Text style={[styles.tabText, tab === t && styles.tabTextActive]}>
-              {t}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-
-      <ScrollView
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-      >
+  const heroEl = (
+    <>
         <LinearGradient
           colors={theme.gradients.hero}
           start={{ x: 0, y: 0 }}
@@ -238,13 +232,10 @@ export default function StaffScreen({ navigation }) {
         <Text style={styles.leagueNote} testID="staff-league-note">
           Ratings and stars are relative to the {staffLeagueName(state)}: the same person rates lower in a stronger league.
         </Text>
-
-        {tab === "My Staff" &&
-          Object.keys(STAFF_ROLES).map((role) =>
-            renderStaffCard(role, staff[role]),
-          )}
-
-        {tab === "Market" && (
+    </>
+  );
+  const myStaffEl = Object.keys(STAFF_ROLES).map((role) => renderStaffCard(role, staff[role]));
+  const marketEl = (
           <>
             <TouchableOpacity
               style={styles.refreshBtn}
@@ -311,10 +302,53 @@ export default function StaffScreen({ navigation }) {
               );
             })}
           </>
-        )}
+  );
 
-        <View style={{ height: 40 }} />
-      </ScrollView>
+  return (
+    <View style={styles.container}>
+      <View style={[styles.header, compact && styles.headerCompact, { paddingTop: headerTop }, headerEdge]}>
+        <TouchableOpacity
+          style={[styles.iconBtn, compact && styles.iconBtnCompact]}
+          onPress={() => navigation.goBack()}
+        >
+          <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
+        </TouchableOpacity>
+        <Text style={[styles.headerTitle, compact && styles.headerTitleCompact]}>Staff</Text>
+        {tabsInline ? tabsEl : <View style={{ width: compact ? 34 : 40 }} />}
+      </View>
+
+      {!compact && !split && tabsEl}
+
+      {split ? (
+        <SplitPanes
+          testID="staff-split"
+          left={
+            <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+              {heroEl}
+              <Text style={styles.paneHead}>MY STAFF</Text>
+              {myStaffEl}
+              <View style={{ height: 40 }} />
+            </ScrollView>
+          }
+          right={
+            <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+              <Text style={styles.paneHead}>MARKET</Text>
+              {marketEl}
+              <View style={{ height: 40 }} />
+            </ScrollView>
+          }
+        />
+      ) : (
+        <ScrollView
+          contentContainerStyle={styles.content}
+          showsVerticalScrollIndicator={false}
+        >
+          {heroEl}
+          {tab === "My Staff" && myStaffEl}
+          {tab === "Market" && marketEl}
+          <View style={{ height: 40 }} />
+        </ScrollView>
+      )}
     </View>
   );
 }
@@ -326,7 +360,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingTop: 56,
     paddingBottom: 14,
     paddingHorizontal: 16,
     backgroundColor: theme.colors.secondary,
@@ -372,6 +405,13 @@ const styles = StyleSheet.create({
     color: theme.colors.textSecondary,
   },
   tabTextActive: { color: theme.colors.accent },
+  // A phone on its side: a slim header with the tabs in it
+  headerCompact: { paddingBottom: 6 },
+  iconBtnCompact: { width: 34, height: 34, borderRadius: 17 },
+  headerTitleCompact: { fontSize: 17, marginHorizontal: 12 },
+  tabBarInline: { flex: 1, paddingTop: 0, paddingHorizontal: 0 },
+  tabCompact: { paddingVertical: 6 },
+  paneHead: { fontSize: 11, fontWeight: "800", letterSpacing: 1.1, color: theme.colors.textTertiary, marginBottom: 8 },
   content: { padding: 16 },
   heroCard: {
     flexDirection: "row",

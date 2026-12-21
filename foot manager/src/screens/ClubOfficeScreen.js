@@ -11,6 +11,8 @@
  * route.params.role pre-filters the Hiring shortlist to one job.
  */
 import React, { useEffect, useRef, useState } from "react";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import SplitPanes, { Columns } from "../components/SplitPanes";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
@@ -54,7 +56,8 @@ import {
   usualWeek,
 } from "../utils/finance";
 import { slotsFree } from "../utils/clubReducer";
-import { CHAIRMAN_SLOTS } from "../utils/events";
+import { slotCapacity } from "../utils/events";
+import SlotsButton from "../components/SlotsExplainer";
 import { absWeek } from "../utils/clubScale";
 
 const TABS = ["Staff", "Hiring", "Budgets", "Money"];
@@ -199,22 +202,19 @@ function Sentence({ text, color = C.accent, icon = "chatbubble-ellipses" }) {
 
 const Reason = ({ text }) => (text ? <Text style={styles.reason}>{text}</Text> : null);
 
-function SlotDots({ free }) {
-  return (
-    <View style={styles.slotDots}>
-      {Array.from({ length: CHAIRMAN_SLOTS }).map((_, i) => (
-        <View key={i} style={[styles.slotDot, i < free ? { backgroundColor: C.accent } : { backgroundColor: C.surfaceTertiary, borderColor: C.borderStrong }]} />
-      ))}
-      <Text style={styles.slotDotsText}>{free} free</Text>
-    </View>
-  );
-}
+// The week's slots: tap for what is using them (components/SlotsExplainer)
+const SlotDots = ({ state, testID = "office-slots" }) => <SlotsButton state={state} testID={testID} />;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Screen
 // ─────────────────────────────────────────────────────────────────────────────
 
 export default function ClubOfficeScreen({ navigation, route }) {
+  // headerTop: status bar / notch + 12 (6 on a phone on its side); compact: a
+  // phone on its side (header and tabs share one row); split: the shortlist
+  // with the open candidate beside it, the staff in two columns
+  const { headerTop, compact, split } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const { state, dispatch } = useGame();
   const initialTab = TABS.includes(route?.params?.tab) ? route.params.tab : route?.params?.candidateId ? "Hiring" : "Staff";
   const [tab, setTab] = useState(initialTab);
@@ -250,37 +250,46 @@ export default function ClubOfficeScreen({ navigation, route }) {
     go("Hiring");
   };
 
-  return (
-    <View style={styles.container} testID="office-screen">
-      <View style={styles.header}>
-        <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()} testID="office-back">
-          <Ionicons name="chevron-back" size={22} color={C.textPrimary} />
-        </TouchableOpacity>
-        <View style={{ flex: 1, alignItems: "center" }}>
-          <Text style={styles.headerTitle}>Club Office</Text>
-          <Text style={styles.headerSub}>{formatMoney(budget)} in the bank</Text>
-        </View>
-        <SlotDots free={free} />
-      </View>
-
-      <View style={styles.tabBar}>
+  const tabs = (
+      <View style={[styles.tabBar, compact && styles.tabBarInline]}>
         {TABS.map((t) => (
-          <TouchableOpacity key={t} testID={`office-tab-${t}`} style={[styles.tab, tab === t && styles.tabActive]} onPress={() => go(t)}>
+          <TouchableOpacity key={t} testID={`office-tab-${t}`} style={[styles.tab, compact && styles.tabCompact, tab === t && styles.tabActive]} onPress={() => go(t)}>
             <Ionicons name={TAB_ICONS[t]} size={13} color={tab === t ? C.accent : C.textSecondary} style={{ marginRight: 4 }} />
             <Text style={[styles.tabText, tab === t && styles.tabTextActive]}>{t}</Text>
           </TouchableOpacity>
         ))}
       </View>
+  );
+  const hiringProps = { state, dispatch, free, budget, roleFilter, setRoleFilter, openId, setOpenId, drafts, setDrafts };
 
+  return (
+    <View style={styles.container} testID="office-screen">
+      <View style={[styles.header, compact && styles.headerCompact, { paddingTop: headerTop }, headerEdge]}>
+        <TouchableOpacity style={[styles.iconBtn, compact && styles.iconBtnCompact]} onPress={() => navigation.goBack()} testID="office-back">
+          <Ionicons name="chevron-back" size={22} color={C.textPrimary} />
+        </TouchableOpacity>
+        <View style={compact ? styles.headerTextCompact : { flex: 1, alignItems: "center" }}>
+          <Text style={[styles.headerTitle, compact && styles.headerTitleCompact]} numberOfLines={1}>Club Office</Text>
+          <Text style={styles.headerSub} numberOfLines={1}>{formatMoney(budget)} in the bank</Text>
+        </View>
+        {compact ? tabs : null}
+        <SlotDots state={state} />
+      </View>
+
+      {compact ? null : tabs}
+
+      {tab === "Hiring" && split ? (
+        // Split screen: the shortlist on the left, the open candidate on the right
+        <HiringTab {...hiringProps} docked />
+      ) : (
       <ScrollView ref={scrollRef} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-        {tab === "Staff" && <StaffTab state={state} dispatch={dispatch} budget={budget} onFind={findSomeone} />}
-        {tab === "Hiring" && (
-          <HiringTab state={state} dispatch={dispatch} free={free} budget={budget} roleFilter={roleFilter} setRoleFilter={setRoleFilter} openId={openId} setOpenId={setOpenId} drafts={drafts} setDrafts={setDrafts} />
-        )}
+        {tab === "Staff" && <StaffTab state={state} dispatch={dispatch} budget={budget} onFind={findSomeone} split={split} />}
+        {tab === "Hiring" && <HiringTab {...hiringProps} />}
         {tab === "Budgets" && <BudgetsTab state={state} dispatch={dispatch} budget={budget} onFind={findSomeone} />}
         {tab === "Money" && <MoneyTab state={state} dispatch={dispatch} budget={budget} free={free} navigation={navigation} />}
         <View style={{ height: 48 }} />
       </ScrollView>
+      )}
     </View>
   );
 }
@@ -289,7 +298,8 @@ export default function ClubOfficeScreen({ navigation, route }) {
 // Staff
 // ─────────────────────────────────────────────────────────────────────────────
 
-function StaffTab({ state, dispatch, budget, onFind }) {
+function StaffTab({ state, dispatch, budget, onFind, split = false }) {
+  const { width } = useScreenSize();
   const staff = state.staff || {};
   const roles = Object.keys(STAFF_ROLES);
   const filled = roles.filter((r) => staff[r]).length;
@@ -298,7 +308,7 @@ function StaffTab({ state, dispatch, budget, onFind }) {
 
   return (
     <View testID="office-staff">
-      <LinearGradient colors={theme.gradients.hero} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero}>
+      <LinearGradient colors={theme.gradients.hero} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.hero]}>
         <View style={{ flexDirection: "row", alignItems: "center" }}>
           <View style={[styles.heroIcon, { backgroundColor: theme.alpha(C.accent, 0.14) }]}>
             <Ionicons name="people" size={20} color={C.accent} />
@@ -316,15 +326,25 @@ function StaffTab({ state, dispatch, budget, onFind }) {
         <Bar value={filled / roles.length} style={{ marginTop: 12 }} />
       </LinearGradient>
 
-      {STAFF_GROUPS.map((g) => (
+      {columns(
+        split,
+        Math.min(width, 820) - 32, // the content's 820 cap less its 16 padding
+        STAFF_GROUPS.map((g) => (
         <Section key={g.title} title={g.title} right={<Text style={styles.sectionCount}>{g.roles.filter((r) => staff[r]).length}/{g.roles.length}</Text>}>
           {g.roles.filter((r) => STAFF_ROLES[r]).map((role) => (
             <StaffCard key={role} role={role} m={staff[role]} state={state} dispatch={dispatch} budget={budget} onFind={onFind} onMarket={market.filter((c) => c.role === role).length} />
           ))}
         </Section>
-      ))}
+        )),
+      )}
     </View>
   );
+}
+
+/** Split screen: a list of sections in two columns (otherwise as it is). */
+function columns(on, width, items) {
+  if (!on || items.length < 2) return items;
+  return <Columns width={width} left={items.filter((_, i) => i % 2 === 0)} right={items.filter((_, i) => i % 2 === 1)} />;
 }
 
 function StaffCard({ role, m, state, dispatch, budget, onFind, onMarket }) {
@@ -495,7 +515,7 @@ function suitedNote(state, c, view) {
   return { text: "They're used to bigger clubs than this: expect to pay or promise more.", color: C.amber };
 }
 
-function HiringTab({ state, dispatch, free, budget, roleFilter, setRoleFilter, openId, setOpenId, drafts, setDrafts }) {
+function HiringTab({ state, dispatch, free, budget, roleFilter, setRoleFilter, openId, setOpenId, drafts, setDrafts, docked = false }) {
   const market = (state.staffMarket || []).filter((c) => c && STAFF_ROLES[c.role]);
   const staff = state.staff || {};
 
@@ -508,7 +528,8 @@ function HiringTab({ state, dispatch, free, budget, roleFilter, setRoleFilter, o
     .filter((c) => (roleFilter === "all" ? true : roleFilter === "empty" ? !staff[c.role] : c.role === roleFilter))
     .map((c) => ({ c, mid: ((c.shownRange?.[0] ?? 0) + (c.shownRange?.[1] ?? 0)) / 2 }))
     .sort((a, b) => {
-      const rank = (c) => (c.id === openId ? 0 : c.offer ? 1 : c.interviewing ? 2 : c.interviewed ? 3 : 4);
+      // (docked: the open one shows beside the list, so it keeps its place)
+      const rank = (c) => (c.id === openId && !docked ? 0 : c.offer ? 1 : c.interviewing ? 2 : c.interviewed ? 3 : 4);
       return rank(a.c) - rank(b.c) || (b.c.interviewed ? b.c.stars : b.mid) - (a.c.interviewed ? a.c.stars : a.mid);
     })
     .map((x) => x.c);
@@ -519,19 +540,20 @@ function HiringTab({ state, dispatch, free, budget, roleFilter, setRoleFilter, o
     ...orderedRoles.map((r) => ({ key: r, label: `${STAFF_ROLES[r].name} · ${counts[r] || 0}`, color: STAFF_ROLES[r].color, dot: !staff[r] })),
   ];
 
-  return (
+  const setDraftFor = (id) => (d) => setDrafts((x) => ({ ...x, [id]: { ...(x[id] || {}), ...d } }));
+  const list = (
     <View testID="office-hiring">
       <View style={styles.infoCard}>
         <Ionicons name="calendar-outline" size={18} color={C.sky} />
         <View style={{ flex: 1, marginLeft: 10 }}>
           <Text style={styles.infoTitle}>
-            {free} of {CHAIRMAN_SLOTS} event slots free this week
+            {free} of {safe(() => slotCapacity(state), 2)} event slots free this week
           </Text>
           <Text style={styles.small}>Interviews and grant applications each use a slot. Interview answers arrive as a letter next week; until then you only see a rough range.</Text>
         </View>
       </View>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chipScrollContent}>
+      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chipScrollContent}>
         {chips.map((ch) => {
           const on = roleFilter === ch.key;
           const col = ch.color || C.accent;
@@ -572,17 +594,58 @@ function HiringTab({ state, dispatch, free, budget, roleFilter, setRoleFilter, o
             free={free}
             budget={budget}
             open={openId === c.id}
+            inline={!docked}
             onToggle={() => setOpenId(openId === c.id ? null : c.id)}
             draft={drafts[c.id]}
-            setDraft={(d) => setDrafts((x) => ({ ...x, [c.id]: { ...(x[c.id] || {}), ...d } }))}
+            setDraft={setDraftFor(c.id)}
           />
         ))
       )}
     </View>
   );
+  if (!docked) return list;
+
+  // Split screen: the open candidate (interview, terms, offer) beside the shortlist
+  const openC = market.find((c) => c.id === openId);
+  return (
+    <SplitPanes
+      testID="office-hiring-split"
+      leftFlex={1}
+      rightFlex={1.1}
+      left={
+        <ScrollView contentContainerStyle={[styles.content, { paddingBottom: 48 }]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+          {list}
+        </ScrollView>
+      }
+      right={
+        openC ? (
+          <ScrollView contentContainerStyle={[styles.content, { paddingBottom: 48 }]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" testID="office-candidate-pane">
+            <CandidateCard
+              key={openC.id}
+              c={openC}
+              state={state}
+              dispatch={dispatch}
+              free={free}
+              budget={budget}
+              open
+              onToggle={() => setOpenId(null)}
+              draft={drafts[openC.id]}
+              setDraft={setDraftFor(openC.id)}
+              testID={`office-candidate-open-${openC.id}`}
+            />
+          </ScrollView>
+        ) : (
+          <View style={styles.paneEmpty} testID="office-candidate-pane-empty">
+            <Ionicons name="person-outline" size={36} color={C.textTertiary} />
+            <Text style={styles.emptyText}>Tap a candidate to see their interview, terms and offer.</Text>
+          </View>
+        )
+      }
+    />
+  );
 }
 
-function CandidateCard({ c, state, dispatch, free, budget, open, onToggle, draft, setDraft }) {
+function CandidateCard({ c, state, dispatch, free, budget, open, onToggle, draft, setDraft, inline = true, testID }) {
   const def = STAFF_ROLES[c.role];
   const view = safe(() => candidateView(c), { stars: [0, 0], subs: [], known: false });
   const [lo, hi] = view.stars || [0, 0];
@@ -598,7 +661,7 @@ function CandidateCard({ c, state, dispatch, free, budget, open, onToggle, draft
   return (
     <View
       style={[styles.card, open && { borderColor: theme.alpha(def.color, 0.5) }, edge && { borderLeftWidth: 3, borderLeftColor: edge }]}
-      testID={`office-candidate-${c.id}`}
+      testID={testID || `office-candidate-${c.id}`}
     >
       <TouchableOpacity activeOpacity={0.85} onPress={onToggle}>
         <View style={styles.row}>
@@ -632,11 +695,11 @@ function CandidateCard({ c, state, dispatch, free, budget, open, onToggle, draft
           ) : null}
           {status ? <Pill icon={status.icon} label={status.label} color={status.color} /> : null}
           <View style={{ flex: 1 }} />
-          <Ionicons name={open ? "chevron-up" : "chevron-down"} size={16} color={C.textTertiary} />
+          <Ionicons name={!inline ? "chevron-forward" : open ? "chevron-up" : "chevron-down"} size={16} color={C.textTertiary} />
         </View>
       </TouchableOpacity>
 
-      {open ? <CandidateDetail c={c} view={view} state={state} dispatch={dispatch} free={free} budget={budget} current={current} draft={draft} setDraft={setDraft} /> : null}
+      {open && inline ? <CandidateDetail c={c} view={view} state={state} dispatch={dispatch} free={free} budget={budget} current={current} draft={draft} setDraft={setDraft} /> : null}
     </View>
   );
 }
@@ -661,7 +724,7 @@ function CandidateDetail({ c, view, state, dispatch, free, budget, current, draf
     : c.interviewing
     ? "Interview booked: their answers come next week"
     : free <= 0
-    ? "Both your slots this week are taken"
+    ? "Every slot this week is taken"
     : null;
 
   const book = () => dispatch({ type: "BOOK_INTERVIEW", payload: { candidateId: c.id } });
@@ -734,7 +797,7 @@ function CandidateDetail({ c, view, state, dispatch, free, budget, current, draf
               onPress={book}
               testID={`office-interview-${c.id}`}
             />
-            <Text style={[styles.small, { marginTop: 6 }]}>{interviewBlock || "Uses one of your 2 slots this week; their answers come next week."}</Text>
+            <Text style={[styles.small, { marginTop: 6 }]}>{interviewBlock || "Uses one of this week's slots; their answers come next week."}</Text>
           </>
         )}
       </View>
@@ -839,7 +902,7 @@ function BudgetsTab({ state, dispatch, budget, onFind }) {
 
   return (
     <View testID="office-budgets">
-      <LinearGradient colors={theme.gradients.hero} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero}>
+      <LinearGradient colors={theme.gradients.hero} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.hero]}>
         <Text style={styles.heroKicker}>WHAT THEY GET TO SPEND</Text>
         <View style={[styles.row, { marginTop: 6, alignItems: "flex-end" }]}>
           <View style={{ flex: 1 }}>
@@ -997,7 +1060,7 @@ function MoneyTab({ state, dispatch, budget, free, navigation }) {
   return (
     <View testID="office-money">
       {/* Treasurer */}
-      <LinearGradient colors={theme.gradients.hero} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero}>
+      <LinearGradient colors={theme.gradients.hero} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.hero]}>
         <View style={styles.row}>
           <View style={[styles.heroIcon, { backgroundColor: theme.alpha(C.gold, 0.14) }]}>
             <Ionicons name="cash" size={20} color={C.gold} />
@@ -1124,13 +1187,13 @@ function MoneyTab({ state, dispatch, budget, free, navigation }) {
       </Section>
 
       {/* Grants */}
-      <Section title="Grants" right={<SlotDots free={free} />}>
+      <Section title="Grants" right={<SlotDots state={state} testID="office-slots-grants" />}>
         {GRANTS.map((g) => {
           const odds = safe(() => grantOdds(state, g.id), { chance: 0, lo: 0, hi: 0, reasons: [] });
           const blocked = safe(() => grantBlocked(state, g.id), null);
           const pending = (state.grants?.pending || []).find((x) => x.id === g.id);
           const last = [...(state.grants?.history || [])].reverse().find((x) => x.id === g.id);
-          const block = blocked || (free <= 0 ? "Both your slots this week are taken" : null);
+          const block = blocked || (free <= 0 ? "Every slot this week is taken" : null);
           const apply = () =>
             Alert.alert(`Apply for the ${g.name.toLowerCase()}?`, `Uses one of your slots this week. About ${pct(odds.chance)} chance, worth ${formatMoney(odds.lo)} to ${formatMoney(odds.hi)}. The answer comes in ${g.resultWeeks} weeks.`, [
               { text: "Cancel", style: "cancel" },
@@ -1195,7 +1258,6 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: "row",
     alignItems: "center",
-    paddingTop: 56,
     paddingBottom: 12,
     paddingHorizontal: 16,
     backgroundColor: C.secondary,
@@ -1203,6 +1265,13 @@ const styles = StyleSheet.create({
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: C.surfaceSecondary },
   headerTitle: { fontSize: 19, fontWeight: "800", color: C.textPrimary, letterSpacing: -0.3 },
   headerSub: { fontSize: 11, color: C.textTertiary, marginTop: 1 },
+  headerCompact: { paddingBottom: 6, gap: 8, paddingHorizontal: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.cardBorder },
+  iconBtnCompact: { width: 34, height: 34, borderRadius: 17 },
+  headerTextCompact: { flexShrink: 1, maxWidth: 160 },
+  headerTitleCompact: { fontSize: 17 },
+  tabBarInline: { flex: 1, paddingHorizontal: 0, paddingBottom: 0, borderBottomWidth: 0 },
+  tabCompact: { paddingVertical: 7 },
+  paneEmpty: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, padding: 24 },
   slotDots: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, height: 28, borderRadius: 14, backgroundColor: C.surfaceSecondary },
   slotDot: { width: 8, height: 8, borderRadius: 4, marginRight: 3, borderWidth: StyleSheet.hairlineWidth, borderColor: "transparent" },
   slotDotsText: { fontSize: 10, fontWeight: "700", color: C.textSecondary, marginLeft: 3 },

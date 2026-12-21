@@ -143,8 +143,10 @@ const r1 = (v) => Math.round(v * 10) / 10;
     const rested2 = rested.map(restOne);
     const restedNormal = A.xi.map((id) => F.recoverPlayer(team.players.find((p) => p.id === id), 7, F.recoveryOptions()));
     console.log(`  XI ${r1(A.fitOf())} → 1 rest week (light/recovery) ${r1(avg(rested.map((p) => p.fitness)))} (normal training ${r1(avg(restedNormal.map((p) => p.fitness)))}), 2 weeks ${r1(avg(rested2.map((p) => p.fitness)))}; fatigue ${r1(A.fatOf())} → ${r1(avg(rested2.map((p) => p.fatigue)))}`);
-    ok(avg(rested.map((p) => p.fitness)) >= 80, "one light/recovery week brings the XI most of the way back (80s)");
-    ok(avg(rested2.map((p) => p.fitness)) >= 93, "two rest weeks restore it (93+)");
+    // (a recovery week no longer stacks with light intensity — round 20)
+    ok(avg(rested.map((p) => p.fitness)) >= 77, "one recovery week brings the XI most of the way back (high 70s)");
+    ok(avg(rested2.map((p) => p.fitness)) >= 89, "two rest weeks restore it (around 90)");
+    ok(F.recoveryOptions({ intensity: "light", focus: "recovery" }).recovery === F.recoveryOptions({ intensity: "hard", focus: "recovery" }).recovery, "a recovery week ignores the intensity setting");
   }
 
   console.log("== AI clubs carry fatigue too");

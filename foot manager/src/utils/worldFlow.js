@@ -7,6 +7,7 @@ import { goldenBallLeagues, starsPerClub, awardStarsStale, AWARD_STARS_VERSION }
 import { fictionalizePlayerRow } from "./fictional";
 import { euroSquadsNeeded } from "./europeFlow";
 import { getAllTeams, getPlayersForTeams } from "./database";
+import { setWorldContext } from "./worldPlayers";
 
 /**
  * Best players of every club in the Golden Ball leagues (other than the
@@ -16,6 +17,7 @@ import { getAllTeams, getPlayersForTeams } from "./database";
 export async function ensureAwardStars(state, dispatch) {
   const world = state?.world;
   if (!world || !awardStarsStale(world)) return world?.stars || null;
+  setWorldContext(state);
   try {
     const perClub = {};
     const clubs = goldenBallLeagues(world)
@@ -57,13 +59,17 @@ export async function ensureAwardStars(state, dispatch) {
  */
 export async function startNextSeason(state, dispatch) {
   let incomingPlayers = [];
+  setWorldContext(state);
   if (state.world) {
     // The Golden Ball gala needs the other leagues' stars
     await ensureAwardStars(state, dispatch);
     try {
       const plan = planRollover(state);
       const dbIds = plan.incoming.map((id) => plan.world.teams[id]).filter((c) => c && c.dbId != null).map((c) => c.dbId);
+      // Their squads as next season starts: the world's loans back home, this season's retirees gone
+      setWorldContext({ ...state, currentSeason: (state.currentSeason || 1) + 1, currentWeek: 1 });
       if (dbIds.length) incomingPlayers = (await getPlayersForTeams(dbIds)) || [];
+      setWorldContext(state);
     } catch (e) {
       console.warn("Could not preload promoted/relegated squads:", e);
     }
@@ -75,6 +81,7 @@ export async function startNextSeason(state, dispatch) {
 export async function ensureEuroSquads(state, dispatch) {
   const ids = euroSquadsNeeded(state);
   if (!ids.length) return;
+  setWorldContext(state);
   let rows = [];
   try {
     const dbIds = ids.map((id) => state.world.teams[id]?.dbId).filter((x) => x != null);

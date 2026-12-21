@@ -14,6 +14,8 @@ const ok = (c, m) => {
   if (!c) fails++;
 };
 const mine = (s) => s.teams.find((t) => t.id === s.playerTeam);
+// The Golden Ball line without its honours bonus (" · +X honours")
+const play = (d) => String(d || "").replace(/ · \+[\d.]+ honours$/, "");
 
 // ── A small world: the manager in a non-big-five league, a French top flight
 const row = (p, pts, ga) => ({ p, w: 0, d: 0, l: 0, gf: 0, ga, pts, form: "" });
@@ -56,7 +58,7 @@ console.log("== world season line = the Golden Ball race's line");
   const star = gb.find((e) => e.playerId === "star9");
   ok(!!star && star.teamId === "psg", `world star in the race at his club (${star && star.teamId})`);
   const w = C.worldSeasonLine({ season: 2, key: "FRA1", playerId: "star9", overall: 88, position: "FWD", row: s.world.leagues.FRA1.table.psg, star: true });
-  ok(star.display === `${w.avg.toFixed(2)} avg · ${w.goals}G ${w.assists}A`, `same figures (${star.display})`);
+  ok(play(star.display) === `${w.avg.toFixed(2)} avg · ${w.goals}G ${w.assists}A`, `same figures (${star.display})`);
 }
 
 console.log("== buying a star from another league brings his seasons there");
@@ -104,7 +106,7 @@ console.log("== Golden Ball: one entry per club spell; frozen old-club spell");
   const his = gb.filter((e) => e.playerId === "star9");
   const line = mine(s).players.find((x) => x.id === "star9").compStats[2].find((l) => l.t === "psg");
   ok(his.length === 1 && his[0].teamId === "psg", `frozen spell at the old club (${his.map((e) => e.teamId).join(",")})`);
-  ok(his[0] && his[0].display.endsWith(`${line.g}G ${line.a || 0}A`), `figures frozen at the move (${his[0] && his[0].display})`);
+  ok(his[0] && play(his[0].display).endsWith(`${line.g}G ${line.a || 0}A`), `figures frozen at the move (${his[0] && his[0].display})`);
   // A few games short of 45% of his old club's games now: out of the race
   const short = { ...s, world: { ...s.world, leagues: { ...s.world.leagues, FRA1: { ...s.world.leagues.FRA1, table: { ...s.world.leagues.FRA1.table, psg: row(Math.ceil(line.ap / 0.45) + 6, 90, 20) } } } } };
   ok(!A.computeSeasonAwards(short).goldenBall.some((e) => e.playerId === "star9"), "spell needs 45% of his old club's games");
@@ -127,7 +129,7 @@ console.log("== league awards aggregate across clubs of the league; Golden Ball 
   ok(boot[0].playerId === "mv" && boot[0].display === "16 goals" && boot[0].teamId === "me", `Golden Boot: whole league season, current club (${boot[0].display} @ ${boot[0].teamId})`);
   ok(boot.filter((e) => e.playerId === "mv").length === 1, "league award lists him once");
   const gbm = aw.goldenBall.filter((e) => e.playerId === "mv");
-  ok(gbm.length === 2 && gbm.some((e) => e.teamId === "r1" && e.display.endsWith("4G 1A")) && gbm.some((e) => e.teamId === "me" && e.display.endsWith("12G 2A")), `Golden Ball: one entry per club with that club's stats (${gbm.map((e) => e.teamId + " " + e.display).join(" | ")})`);
+  ok(gbm.length === 2 && gbm.some((e) => e.teamId === "r1" && play(e.display).endsWith("4G 1A")) && gbm.some((e) => e.teamId === "me" && play(e.display).endsWith("12G 2A")), `Golden Ball: one entry per club with that club's stats (${gbm.map((e) => e.teamId + " " + e.display).join(" | ")})`);
   ok(gbm.find((e) => e.teamId === "r1").teamName === "Rival", "spell entry carries the old club's name");
   // A spell under the appearance bar drops out on its own
   const s3 = { ...s, teams: [{ ...s.teams[0], players: [{ ...mover, compStats: { 2: [{ ...mover.compStats[2][0], ap: 3, rc: 3, rs: 210 }, { ...mover.compStats[2][1], ap: 21, rc: 21, rs: 1575 }] } }] }, s.teams[1]] };
@@ -214,6 +216,7 @@ console.log("== game log opponents from the whole world");
   for (let i = 0; i < 14; i++) s = h.playWeek(s).s;
   const gb = A.computeSeasonAwards(s).goldenBall;
   const target = gb.find((e) => byTeam[e.teamId]);
+  if (!target) console.log("  race:", gb.slice(0, 12).map((e) => `${e.name}@${e.teamId} ${e.value} ${e.display}`).join(" | "), "stars at", Object.keys(byTeam).join(","));
   ok(!!target, `a Ligue 1 star in the Golden Ball race (${target && target.name} ${target && target.display})`);
   const dbp = rows.find((p) => String(p.player_id) === String(target.playerId));
   const copy = { id: String(dbp.player_id), name: target.name, position: dbp.position || "MID", age: dbp.age, overall: dbp.overall, value: 5e7, wage: 1e5, contract: 3,

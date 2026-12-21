@@ -15,7 +15,8 @@ import { poolFor } from "../data/namePools";
 import { compareStandings } from "./standings";
 import { uniqueTeamName, fakeShortName, hashStr } from "./fictional";
 import { seeded, simulateScore, simulatePens, doubleRoundRobin } from "./sim";
-import { buildEurope, advanceEurope, buildNationsCups, advanceNationsCups, euroDestinations } from "./competitions";
+import { buildEurope, advanceEurope, buildNationsCups, advanceNationsCups, euroDestinations, cupAdjustedDestinations, nationCupName } from "./competitions";
+import { buildSuperCups, advanceSuperCups, superCupRecord, cupFinalists } from "./superCups";
 
 export { seeded, simulateScore, doubleRoundRobin };
 
@@ -200,6 +201,19 @@ function legacyRoundPairs(n, r) {
   return out;
 }
 
+/**
+ * The [homeIdx, awayIdx] pairs a league plays in round r (its own pairing
+ * scheme). A league the manager left mid-season keeps the fixture order it
+ * was playing (`fx`, foreignJob.js).
+ */
+export const leaguePairs = (league, r) => (Array.isArray(league?.fx) ? league.fx[r] || [] : (league?.rr === 2 ? roundPairs : legacyRoundPairs)((league?.teams || []).length, r));
+
+/** A result already decided for match i of round r (the manager's former league: its real results). */
+export const fixedResult = (league, r, i) => league?.res?.[`${r}|${i}`] || null;
+
+/** The seed of match i of round r (playRound; worldSim replays with it). */
+export const worldMatchSeed = (season, key, round, i) => hashStr(`${season}|${key}|${round}|${i}`);
+
 const emptyRow = () => ({ p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0, form: "" });
 
 function playRound(league, teams, season) {
@@ -207,11 +221,11 @@ function playRound(league, teams, season) {
   const round = league.played;
   const results = [];
   const table = { ...league.table };
-  (league.rr === 2 ? roundPairs(n, round) : legacyRoundPairs(n, round)).forEach(([hi, ai], i) => {
+  leaguePairs(league, round).forEach(([hi, ai], i) => {
     const h = league.teams[hi];
     const a = league.teams[ai];
-    const r = seeded(hashStr(`${season}|${league.key}|${round}|${i}`));
-    const [hg, ag] = simulateScore(teams[h]?.rating, teams[a]?.rating, r);
+    const r = seeded(worldMatchSeed(season, league.key, round, i));
+    const [hg, ag] = fixedResult(league, round, i) || simulateScore(teams[h]?.rating, teams[a]?.rating, r);
     results.push({ h, a, hg, ag });
     const upd = (id, gf, ga) => {
       const row = { ...(table[id] || emptyRow()) };
@@ -233,6 +247,21 @@ function playRound(league, teams, season) {
     upd(a, ag, hg);
   });
   return { ...league, table, played: round + 1, results };
+}
+
+/**
+ * A simulated league's rounds played again from the start, up to `upto`:
+ * { rounds: [[{ h, a, hg, ag }]], table } (deterministic: the same seeds).
+ */
+export function replayLeague(league, teams, season, upto = league?.played || 0) {
+  let l = { ...league, played: 0, results: [], table: Object.fromEntries((league?.teams || []).map((id) => [id, emptyRow()])) };
+  const rounds = [];
+  const max = Math.min(upto, totalRounds((league?.teams || []).length));
+  while (l.played < max) {
+    l = playRound(l, teams, season);
+    rounds.push(l.results);
+  }
+  return { rounds, table: l.table };
 }
 
 /** Bring a simulated league up to `targetRound` rounds played. */
@@ -400,9 +429,14 @@ export function withCompetitions(world, { tables, userDest, dbTeams, destOverrid
           .map((k) => [k, ratingOrder(world, k)]),
       );
     const destOf = (key, n) => destOverride?.[key] || tierDestinations(key, key === world.userLeague ? userDest : [], n);
-    const { europe, teams } = buildEurope(world, { tables: order, destOf, dbTeams, realNames: world.realNames !== false });
+    // Last season's domestic cup winners earn a Europa League place (competitions.applyCupPlace)
+    const last = world.history?.[0];
+    const cupWinners = last && Number(last.season) === Number(world.season) - 1 ? last.cups || {} : {};
+    const { europe, teams } = buildEurope(world, { tables: order, destOf, dbTeams, realNames: world.realNames !== false, cupWinners });
     const w = { ...world, teams, europe };
-    return { ...w, cups: buildNationsCups(w, world.meta?.[world.userLeague]?.country) };
+    const withCups = { ...w, cups: buildNationsCups(w, world.meta?.[world.userLeague]?.country) };
+    // Super cups between last season's winners (superCups.js)
+    return { ...withCups, superCups: buildSuperCups(withCups) };
   } catch (e) {
     console.warn("Competitions build failed:", e);
     return world;
@@ -412,10 +446,13 @@ export function withCompetitions(world, { tables, userDest, dbTeams, destOverrid
 function advanceCompetitions(world, frac) {
   let w = world;
   if (!w.europe || w.europe.season !== w.season || !w.cups || w.cups.season !== w.season) w = withCompetitions(w);
+  // Saves from before the super cups: this season's are built on the fly
+  if (!w.superCups || w.superCups.season !== w.season) w = { ...w, superCups: buildSuperCups(w) };
   try {
     const europe = advanceEurope(w.europe, w.teams, frac);
     const cups = advanceNationsCups(w.cups, w.teams, frac);
-    if (europe !== w.europe || cups !== w.cups) w = { ...w, europe, cups };
+    const superCups = advanceSuperCups(w.superCups, w.teams, frac);
+    if (europe !== w.europe || cups !== w.cups || superCups !== w.superCups) w = { ...w, europe, cups, superCups };
   } catch (e) {
     console.warn("Competitions update failed:", e);
   }
@@ -578,7 +615,11 @@ export function planRollover(state) {
   const incoming = lists[newUserLeague].filter((id) => !current.has(id));
   const outgoing = [...current].filter((id) => !lists[newUserLeague].includes(id));
   const userMove = newUserLeague === world.userLeague ? null : (world.meta[newUserLeague]?.level || 1) < (world.meta[world.userLeague]?.level || 1) ? "promoted" : "relegated";
-  return { world, lists, champions, moves, newUserLeague, incoming, outgoing, userMove, blocked, playoffs, finalOrder, euroDest };
+  // The manager's own domestic cup (cup.js) — the other nations' cups are in world.cups
+  const uc = state.cup;
+  const userCountry = world.meta?.[world.userLeague]?.country;
+  const userCup = uc && uc.season === state.currentSeason && uc.winner != null && userCountry ? { country: userCountry, winner: String(uc.winner), runnerUp: uc.runnerUp != null ? String(uc.runnerUp) : null } : null;
+  return { world, lists, champions, moves, newUserLeague, incoming, outgoing, userMove, blocked, playoffs, finalOrder, euroDest, userCup };
 }
 
 /** Apply a rollover plan: new rosters, reset tables, small strength drift. */
@@ -597,6 +638,13 @@ export function applyRollover(plan, updatedRatings = {}) {
   const leagues = Object.fromEntries(Object.entries(plan.lists).map(([k, ids]) => [k, newLeague(k, ids)]));
   const europe = Object.fromEntries(Object.entries(w.europe?.comps || {}).map(([k, c]) => [k, c.winner || null]));
   const cups = Object.fromEntries(Object.entries(w.cups?.list || {}).map(([k, c]) => [k, c.winner || null]));
+  const cupRunnersUp = Object.fromEntries(Object.entries(w.cups?.list || {}).map(([k, c]) => [k, cupFinalists(c).runnerUp]));
+  if (plan.userCup) {
+    cups[plan.userCup.country] = plan.userCup.winner;
+    cupRunnersUp[plan.userCup.country] = plan.userCup.runnerUp;
+  }
+  // Top of every top flight (super cup entrants and replacements)
+  const top = Object.fromEntries(Object.entries(plan.finalOrder || {}).map(([k, ids]) => [k, ids.slice(0, 6)]));
   const history = [
     {
       season: w.season,
@@ -605,6 +653,9 @@ export function applyRollover(plan, updatedRatings = {}) {
       playoffs: plan.playoffs || {},
       europe,
       cups,
+      cupRunnersUp,
+      top,
+      superCups: superCupRecord(w.superCups),
     },
     ...(w.history || []),
   ].slice(0, 15);
@@ -643,6 +694,39 @@ export function userDestinations(state) {
   const n = (state.league || []).length || 20;
   if (key && TIER_BY_KEY[key]) return tierDestinations(key, state.leagueData?.destinations, n);
   return state.leagueData?.destinations || [];
+}
+
+/** This season's domestic cup winner of a country (the manager's own cup or a simulated one), or null. */
+export function domesticCupWinner(state, country) {
+  const world = state?.world;
+  if (!world || !country) return null;
+  if (country === world.meta?.[world.userLeague]?.country) {
+    const c = state.cup;
+    return c && c.season === state.currentSeason && c.winner != null ? String(c.winner) : null;
+  }
+  const c = world.cups?.list?.[country];
+  return c && c.season === world.season && c.winner != null ? String(c.winner) : null;
+}
+
+/**
+ * Table zones of any division, with the domestic cup winner's Europa League
+ * place applied once the cup final has been played (top flights of countries
+ * with European places — competitions.applyCupPlace).
+ */
+export function leagueDestinations(state, key) {
+  const world = state?.world;
+  const isUser = key === world?.userLeague;
+  const rows = leagueTable(state, key);
+  const base = isUser ? userDestinations(state) : tierDestinations(key, [], rows.length);
+  const meta = world?.meta?.[key];
+  if (!meta || meta.level !== 1 || meta.custom) return base;
+  const winner = domesticCupWinner(state, meta.country);
+  if (!winner) return base;
+  try {
+    return cupAdjustedDestinations(base, rows.map((r) => String(r.id)), winner, nationCupName(meta.country, world.realNames !== false && state.realNames !== false));
+  } catch (e) {
+    return base;
+  }
 }
 
 /** Division name for display: unlicensed saves show "English First Division" style names. */

@@ -1,4 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import SplitPanes, { paneWidths } from "../components/SplitPanes";
+import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import {
   View,
   Text,
@@ -7,7 +10,6 @@ import {
   TouchableOpacity,
   Alert,
   TextInput,
-  Dimensions,
   FlatList,
   Animated,
   Image,
@@ -19,6 +21,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { useGame } from "../context/GameContext";
 import { generateRandomPlayer } from "../utils/gameState";
 import { marketFreeAgents, retiredIdSet } from "../utils/retirement";
+import { setWorldContext, worldRegens, dbTeamName, worldYearsOf } from "../utils/worldPlayers";
+import { BASE_YEAR } from "../utils/schedule";
 import { theme } from "../styles/theme";
 import {
   getTransferMarketPlayers,
@@ -64,8 +68,9 @@ import RangeSlider from "../components/RangeSlider";
 import { faceAttributes } from "../utils/careerStats";
 import { formatMoney } from "../utils/clubSystems";
 import { flagEmoji } from "../utils/flags";
+import useAfterTransition from "../utils/useAfterTransition";
+import ModalSides from "../components/ModalSides";
 
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get("window");
 
 // Scouting bands and market order live in utils/scouting.js (pure, tested)
 export { valuationRange, ratingRange, marketLoanTerms, sortMarket };
@@ -291,12 +296,26 @@ const ITEM_HEIGHT = 72;
 const FOCUS_HEIGHT = 200;
 const FOCUS_INDEX = 0;
 const PAGE_SIZE = 50;
-const GRID_CARD_WIDTH = (SCREEN_WIDTH - 36) / 2;
 const GRID_FACE = 48;
 const REFRESH_RESET_MATCHES = 3;
 const REFRESH_STEP = 500;
 
-const TransferScreen = ({ navigation, route }) => {
+const MARKET_PANES = { leftFlex: 1.35, rightFlex: 1 };
+
+const TransferMarket = ({ navigation, route }) => {
+  const { headerTop, compact, split } = useScreenSize(); // status bar / notch + 12 (6 on a phone on its side)
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
+  // Re-measured on rotation (was read once at load)
+  const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = useScreenSize();
+  // Wide landscape (split): the market as a grid on the left, the tapped
+  // player's scout report (and the offer button) docked on the right
+  const marketSplit = split;
+  const GRID_W = marketSplit ? Math.floor(paneWidths(SCREEN_WIDTH, MARKET_PANES).left) : SCREEN_WIDTH;
+  // Two cards a row on a phone, three or four on a wide (landscape / tablet) screen
+  const GRID_COLS = marketSplit
+    ? Math.max(2, Math.min(4, Math.floor((GRID_W - 24 + 8) / 150)))
+    : SCREEN_WIDTH >= 1000 ? 4 : SCREEN_WIDTH >= 700 ? 3 : 2;
+  const GRID_CARD_WIDTH = (GRID_W - 28 - 8 * (GRID_COLS - 1)) / GRID_COLS;
   const { state, dispatch } = useGame();
   // Unlicensed saves (no licence code) show look-alike names and crests
   const realNames = state.realNames !== false;
@@ -313,6 +332,7 @@ const TransferScreen = ({ navigation, route }) => {
   const [rangeDraft, setRangeDraft] = useState(null); // non-null while the sheet is open
   const [focusedIndex, setFocusedIndex] = useState(FOCUS_INDEX);
   const [viewMode, setViewMode] = useState("list"); // 'list' | 'grid'
+  const effViewMode = marketSplit ? "grid" : viewMode; // split: always the grid
   const [page, setPage] = useState(0);
   const [teamLogoMap, setTeamLogoMap] = useState({});
   const flatListRef = useRef(null);
@@ -373,12 +393,15 @@ const TransferScreen = ({ navigation, route }) => {
         const currentTeamId = state.playerTeam
           ? parseInt(state.playerTeam, 10)
           : null;
-        // Get ALL available players (not just 50)
+        // Get ALL available players (not just 50), aged for this career
+        // (utils/worldPlayers.js); the world's retirees come too, for their regens
+        setWorldContext(state);
         const dbPlayers = await getTransferMarketPlayers({
           count: 20000,
           minOverall: 40,
           maxOverall: 99,
           excludeTeamId: currentTeamId,
+          keepRetired: true,
         });
         // Load team data for logos and colors
         const teamDataMap = await getTeamLogoMap();
@@ -446,6 +469,8 @@ const TransferScreen = ({ navigation, route }) => {
               }
             })(),
             jerseyNumber: p.jersey_number || 0,
+            // Announced in January that this season is his last: he still plays it out
+            ...(p.retired_season != null ? { worldRetired: p.retired_season, ...(p.retired_season >= (state.currentSeason || 1) ? { retiring: { year: BASE_YEAR + p.retired_season, season: p.retired_season } } : {}) } : {}),
             teamId: tid,
             teamName: teamData.teamName,
             teamColor: teamData.teamColor || "",
@@ -481,13 +506,35 @@ const TransferScreen = ({ navigation, route }) => {
       // Retired players leave the database-built market; their regens join
       // it as free agents (retirement.js)
       const retired = retiredIdSet(state);
-      const listed = retired.size ? players.filter((p) => !retired.has(String(p.id))) : players;
+      // The rest of the world retires too (worldPlayers.js): gone from the
+      // market after his last season, back as a regen a season later
+      const season = state.currentSeason || 1;
+      const goneWorld = players.filter((p) => p.worldRetired != null && season > p.worldRetired);
+      const active = goneWorld.length ? players.filter((p) => !(p.worldRetired != null && season > p.worldRetired)) : players;
+      const listed = retired.size ? active.filter((p) => !retired.has(String(p.id))) : active;
+      const taken = new Set([...(state.teams || []).flatMap((t) => (t.players || []).map((p) => String(p.id))), ...(state.freeAgents || []).map((p) => String(p.id)), ...(state.retiredIds || []).map(String)]);
+      const regens = worldRegens(goneWorld, { season, taken });
+      // Players of the career's other clubs the database doesn't have (academy
+      // graduates, regens, signings of generated players) — the old club's too
+      // after a change of job
+      const have = new Set([...listed, ...regens].map((p) => String(p.id)));
+      const mine = String(state.playerTeam);
+      const liveOnly = [];
+      for (const t of state.teams || []) {
+        if (t.guest || String(t.id) === mine) continue;
+        for (const p of t.players || []) {
+          if (have.has(String(p.id)) || retired.has(String(p.id))) continue;
+          liveOnly.push({ ...p, id: String(p.id), teamId: t.id, teamName: t.name || t.displayName, teamColor: t.teamColor || "", teamLogoUrl: t.teamLogoUrl || "", teamHistory: p.teamHistory || [] });
+        }
+      }
       // A fresh list from the database: sync it with the live squads again
       teamSignatureRef.current = "";
-      setTransferMarket([...marketFreeAgents(state), ...listed]);
+      setTransferMarket([...marketFreeAgents(state), ...regens, ...liveOnly, ...listed]);
       setIsLoading(false);
     });
-  }, [state.currentSeason, realNames]);
+    // (a new job: the market is rebuilt without the new club, and with the old
+    // one; a New Year: the world's players a year older, worldPlayers.js)
+  }, [state.currentSeason, realNames, state.playerTeam, worldYearsOf(state)]);
 
   // Sync transferMarket with live team data — runs on market load and team changes.
   // Guarded by a cheap signature so the 18k-player scan only happens when the
@@ -502,7 +549,8 @@ const TransferScreen = ({ navigation, route }) => {
       .join("|");
     const historyLen = (state.transferHistory || []).length;
     // Seasons and birthdays change ratings without changing squad sizes
-    const fullSignature = `${signature}#${historyLen}#${state.currentSeason}#${state.agedAt?.season || 0}.${state.agedAt?.week || 0}`;
+    const worldMoves = state.world?.moves || [];
+    const fullSignature = `${signature}#${historyLen}#${state.currentSeason}#${state.agedAt?.season || 0}.${state.agedAt?.week || 0}#${worldMoves.length}.${state.currentWeek}`;
     if (fullSignature === teamSignatureRef.current) return;
     teamSignatureRef.current = fullSignature;
 
@@ -526,12 +574,38 @@ const TransferScreen = ({ navigation, route }) => {
         transferFeeMap.set(t.playerId, t.amount);
       }
     }
+    // The rest of the world's deals (worldMarket.js): a player sold or loaned
+    // between other leagues' clubs is listed at his club now, crest and all
+    const worldNow = setWorldContext(state).moved || new Map();
+    const worldTeams = state.world?.teams || {};
+    const worldClub = (club) => {
+      const wt = worldTeams[club];
+      if (!wt) return null;
+      return {
+        teamId: club,
+        teamName: realNames ? dbTeamName(club) || wt.name : wt.name,
+        teamColor: wt.color || "",
+        teamLogoUrl: realNames ? teamLogoMap?.[club]?.logoUrl || wt.logo || "" : "",
+      };
+    };
     const userTeamId = state.playerTeam;
     setTransferMarket((prev) => {
       let changed = false;
       const updated = prev
         .map((mp) => {
-          const teamData = playerTeamMap.get(mp.id);
+          let teamData = playerTeamMap.get(mp.id);
+          if (!teamData && worldNow.size) {
+            const club = worldNow.get(String(mp.id));
+            const wc = club != null && String(mp.teamId) !== club ? worldClub(club) : null;
+            if (wc) {
+              changed = true;
+              const hist = [...(mp.teamHistory || [])];
+              const lastH = hist[hist.length - 1];
+              if (lastH && !lastH.endSeason) hist[hist.length - 1] = { ...lastH, endSeason: state.currentSeason, endWeek: state.currentWeek };
+              hist.push({ teamId: wc.teamId, teamName: wc.teamName, teamColor: wc.teamColor, teamLogoUrl: wc.teamLogoUrl, startSeason: state.currentSeason, startWeek: state.currentWeek });
+              return { ...mp, ...wc, teamHistory: hist };
+            }
+          }
           // Remove player if they're now on the user's team
           if (teamData && teamData.teamId === userTeamId) {
             changed = true;
@@ -590,7 +664,7 @@ const TransferScreen = ({ navigation, route }) => {
         .filter(Boolean);
       return changed ? updated : prev;
     });
-  }, [transferMarket.length > 0, state.teams, state.transferHistory]);
+  }, [transferMarket.length > 0, state.teams, state.transferHistory, state.world?.moves, teamLogoMap]);
 
   useEffect(() => {
     let filtered = [...transferMarket];
@@ -986,7 +1060,7 @@ const TransferScreen = ({ navigation, route }) => {
   const isRecent = transferMode === "recent";
   const recentRows = useMemo(
     () => (isRecent ? recentTransferRows(state, { filter: recentFilter, query: searchQuery, sort: recentSort, dir: recentDir }) : []),
-    [isRecent, state.transferHistory, state.teams, state.playerTeam, state.currentSeason, recentFilter, recentSort, recentDir, searchQuery],
+    [isRecent, state.transferHistory, state.teams, state.playerTeam, state.currentSeason, state.world?.moves, recentFilter, recentSort, recentDir, searchQuery],
   );
 
   // ── Range filters (OVR / price / age) ──
@@ -1068,7 +1142,7 @@ const TransferScreen = ({ navigation, route }) => {
         ]
       : [];
     return (
-      <Modal visible={sheetOpen} transparent animationType="fade" onRequestClose={() => setRangeDraft(null)}>
+      <Modal supportedOrientations={MODAL_ORIENTATIONS} visible={sheetOpen} transparent animationType="fade" onRequestClose={() => setRangeDraft(null)}><ModalSides>
         <Pressable style={styles.sheetOverlay} onPress={() => setRangeDraft(null)}>
           <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()} testID="transfer-range-sheet">
             <View style={styles.sheetHead}>
@@ -1112,7 +1186,7 @@ const TransferScreen = ({ navigation, route }) => {
             </TouchableOpacity>
           </Pressable>
         </Pressable>
-      </Modal>
+      </ModalSides></Modal>
     );
   };
 
@@ -1162,6 +1236,7 @@ const TransferScreen = ({ navigation, route }) => {
     in: { label: "IN", color: theme.colors.success },
     out: { label: "OUT", color: theme.colors.rose },
     league: { label: "LEAGUE", color: theme.colors.sky },
+    world: { label: "WORLD", color: theme.colors.gold || theme.colors.warning || theme.colors.sky },
   };
   const kindTag = (r) => (r.loan ? { label: r.loanReturn ? "LOAN END" : `LOAN ${KIND_STYLE[r.kind].label}`, color: theme.colors.violet } : KIND_STYLE[r.kind]);
   const wageText = (w) => (w == null ? "—" : wageLabel(w));
@@ -1275,9 +1350,11 @@ const TransferScreen = ({ navigation, route }) => {
       const posColor = theme.getPositionColor(player.position);
       return (
         <TouchableOpacity
-          style={[styles.gridItem, { width: GRID_CARD_WIDTH }]}
-          onPress={() => buyPlayer(player)}
+          style={[styles.gridItem, { width: GRID_CARD_WIDTH }, marketSplit && inspectPlayer?.id === player.id && styles.gridItemOn]}
+          // The player's card first (offer button on it), as the list view does
+          onPress={() => setInspectPlayer(player)}
           activeOpacity={0.7}
+          testID={`market-grid-${player.id}`}
         >
           {/* Picture with the flag (bottom-left) and crest (bottom-right) on its corners */}
           <View style={styles.gridFaceWrap}>
@@ -1344,13 +1421,13 @@ const TransferScreen = ({ navigation, route }) => {
         </TouchableOpacity>
       );
     },
-    [buyPlayer, transferMode, state],
+    [buyPlayer, transferMode, state, GRID_CARD_WIDTH, marketSplit, inspectPlayer?.id],
   );
 
   // Pagination controls
   const renderPagination = () => {
     return (
-      <View style={styles.bottomBar}>
+      <View style={[styles.bottomBar, headerEdge]}>
         {/* Left: Recent transfers view (and back to the market) */}
         <TouchableOpacity
           style={[styles.bottomBarBtn, isRecent && styles.bottomBarBtnOn]}
@@ -1616,21 +1693,193 @@ const TransferScreen = ({ navigation, route }) => {
     );
   }
 
+  // The market's lists (recent transfers / loading / players): full width, or the left pane when split
+  const marketBody = (
+    <>
+      {/* Recent transfers: the market's list/grid, with contract details */}
+      {isRecent ? (
+        effViewMode === "list" ? (
+          <FlatList
+            key="recent-list"
+            data={pagedRecent}
+            renderItem={renderRecentItem}
+            keyExtractor={(r) => r.key}
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator={false}
+            ListEmptyComponent={<RecentEmpty filtered={recentFilter !== "all" || !!searchQuery} />}
+          />
+        ) : (
+          <FlatList
+            key={`recent-grid-${GRID_COLS}`}
+            data={pagedRecent}
+            renderItem={renderRecentGridItem}
+            keyExtractor={(r) => r.key}
+            numColumns={GRID_COLS}
+            columnWrapperStyle={{ gap: 8, paddingHorizontal: 12 }}
+            contentContainerStyle={{ paddingTop: 8, paddingBottom: 20, gap: 8 }}
+            showsVerticalScrollIndicator={false}
+            ListEmptyComponent={<RecentEmpty filtered={recentFilter !== "all" || !!searchQuery} />}
+          />
+        )
+      ) : null}
+
+      {/* Loading indicator in body */}
+      {!isRecent && isLoading && (
+        <View style={{ paddingVertical: 30, alignItems: "center" }}>
+          <ActivityIndicator size="large" color={theme.colors.accent} />
+          <Text
+            style={{
+              color: theme.colors.textTertiary,
+              fontSize: 13,
+              fontWeight: "600",
+              marginTop: 10,
+            }}
+          >
+            Loading players...
+          </Text>
+        </View>
+      )}
+
+      {/* Player list/grid with pagination */}
+      {isRecent ? null : effViewMode === "list" ? (
+        <FlatList
+          key="list"
+          ref={flatListRef}
+          data={pagedPlayers}
+          renderItem={renderPlayerItem}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.listContent}
+          showsVerticalScrollIndicator={false}
+          onScroll={handleScroll}
+          scrollEventThrottle={16}
+          onLayout={(e) => setListHeight(e.nativeEvent.layout.height)}
+          ListEmptyComponent={marketEmpty}
+          // Room for the last rows to reach the focus slot at the top and show
+          // their in-depth stats above the bottom bar.
+          ListFooterComponent={
+            <View
+              style={{
+                height: Math.max(
+                  FOCUS_HEIGHT,
+                  (listHeight || SCREEN_HEIGHT * 0.6) - ITEM_HEIGHT,
+                ),
+              }}
+            />
+          }
+        />
+      ) : (
+        <FlatList
+          key={`grid-${GRID_COLS}`}
+          data={pagedPlayers}
+          renderItem={renderGridItem}
+          keyExtractor={(item) => item.id}
+          numColumns={GRID_COLS}
+          columnWrapperStyle={{ gap: 8, paddingHorizontal: 12 }}
+          contentContainerStyle={{ paddingTop: 8, paddingBottom: 20, gap: 8 }}
+          showsVerticalScrollIndicator={false}
+          ListEmptyComponent={marketEmpty}
+        />
+      )}
+
+    </>
+  );
+
+  // The player's scout report: a pop-up on a phone, docked beside the grid when split
+  const renderInspect = (p, docked) => {
+    const r = valuationRange(p, state);
+    const posColor = theme.getPositionColor(p.position);
+    return (
+      <>
+        <TouchableOpacity style={styles.modalClose} onPress={() => setInspectPlayer(null)} testID={docked ? "inspect-pane-close" : undefined}>
+          <Ionicons name="close" size={22} color={theme.colors.textSecondary} />
+        </TouchableOpacity>
+        <View style={styles.inspectHead}>
+          <View style={styles.inspectFaceWrap}>
+            <PlayerFace name={p.name} playerId={p.id} size={64} color={posColor + "22"} />
+            {p.nationality ? <Text style={styles.inspectFlag}>{getCountryFlag(p.nationality)}</Text> : null}
+            <MarketCrest player={p} logoUrl={teamLogoMap[p.teamId]?.logoUrl} realNames={realNames} size={20} style={styles.inspectLogo} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.modalPlayerName} numberOfLines={1}>{p.name}</Text>
+            <Text style={styles.modalPlayerInfo}>
+              {p.position} · {p.age} yrs · {ratingRange(p, state).label} OVR · POT {ratingRange({ ...p, potential: p.potential || p.overall }, state, "potential").label}
+            </Text>
+            <Text style={styles.inspectTeam} numberOfLines={1}>{p.teamName || "Free agent"}</Text>
+            <View style={[styles.inspectPriceRow]}>
+              <Text style={styles.inspectPrice}>{priceLabel(p, true)}</Text>
+              <Text style={styles.inspectAsk}>
+                {transferMode === "loan"
+                  ? `+ ${wageLabel(p.wage)} wages`
+                  : `asking $${(askingPrice(p, state) / 1000000).toFixed(1)}M`}
+              </Text>
+            </View>
+          </View>
+        </View>
+
+        <View style={styles.inspectStats}>
+          {faceStats(p).map(([l, k, v]) => (
+            <ScoutedStat key={k} player={p} state={state} label={l} statKey={k} value={v} style={styles.inspectStat} />
+          ))}
+        </View>
+
+        <View style={styles.inspectMeta}>
+          {[
+            ["Preferred foot", p.preferredFoot || "Right"],
+            ["Height", `${p.heightCm || 180} cm`],
+            ["Weak foot", `${p.weakFoot ?? 3}★`],
+            ["Skill moves", `${p.skillMoves ?? 2}★`],
+            ["Wage", `$${((p.wage || 0) / 1000).toFixed(0)}K/wk`],
+            ["Contract", `${p.contract || 1} yr`],
+          ].map(([l, v]) => (
+            <View key={l} style={styles.inspectMetaRow}>
+              <Text style={styles.inspectMetaLabel}>{l}</Text>
+              <Text style={styles.inspectMetaValue}>{v}</Text>
+            </View>
+          ))}
+        </View>
+
+        {p.teamName ? (
+          <Text style={styles.inspectFootnote}>Playing for {p.teamName}. Scout reports update as your scouting network improves.</Text>
+        ) : null}
+
+        <View style={styles.inspectActions}>
+          <TouchableOpacity
+            testID="inspect-offer"
+            style={[styles.modalActionBtn, styles.modalActionBtnPrimary]}
+            onPress={() => { if (!docked) setInspectPlayer(null); buyPlayer(p); }}
+            activeOpacity={0.8}
+          >
+            <Ionicons
+              name={transferMode === "loan" ? "swap-horizontal" : "cash-outline"}
+              size={17}
+              color={theme.colors.primary}
+            />
+            <Text style={styles.modalActionTextPrimary}>
+              {transferMode === "loan" ? "Make a loan offer" : "Make an offer"}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </>
+    );
+  };
+
   return (
     <View style={styles.container}>
       {/* Sticky Header */}
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Transfer Market</Text>
-        <Text style={styles.headerSubtitle}>
+      <View style={[styles.header, { paddingTop: headerTop }, compact && { paddingBottom: 6 }, headerEdge]}>
+        {/* A phone on its side: title, Buy/Loan/Recent and search share one row */}
+        <View style={compact ? styles.compactTop : null}>
+        <Text style={[styles.headerTitle, compact && { fontSize: 18 }]}>{compact ? "Transfers" : "Transfer Market"}</Text>
+        {compact ? null : <Text style={styles.headerSubtitle}>
           {transferMode === "buy"
             ? `${filteredPlayers.length.toLocaleString("en-US")} player${filteredPlayers.length === 1 ? "" : "s"} available`
             : transferMode === "loan"
               ? "Loan players from other teams"
               : "Every deal on record, with the contract terms"}
-        </Text>
+        </Text>}
 
         {/* Buy / Loan / Recent toggle */}
-        <View style={{ flexDirection: "row", marginTop: 10, gap: 8 }}>
+        <View style={compact ? { flexDirection: "row", gap: 6, flex: 1.2 } : { flexDirection: "row", marginTop: 10, gap: 8 }}>
           {[
             ["buy", "Buy Players"],
             ["loan", "Loan Players"],
@@ -1653,7 +1902,7 @@ const TransferScreen = ({ navigation, route }) => {
         </View>
 
         {/* Search */}
-        <View style={styles.searchContainer}>
+        <View style={[styles.searchContainer, compact && styles.searchCompact]}>
           <Ionicons name="search" size={18} color={theme.colors.textTertiary} />
           <TextInput
             style={styles.searchInput}
@@ -1673,9 +1922,11 @@ const TransferScreen = ({ navigation, route }) => {
           )}
         </View>
 
+        </View>
+
         {/* Filters */}
-        <View style={styles.filtersRow}>
-          <ScrollView
+        <View style={[styles.filtersRow, compact && { marginTop: 6 }]}>
+          <ScrollView showsVerticalScrollIndicator={false}
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.filtersContent}
@@ -1801,7 +2052,7 @@ const TransferScreen = ({ navigation, route }) => {
         </View>
 
         {/* Budget */}
-        <View style={styles.budgetRow}>
+        <View style={[styles.budgetRow, compact && { marginTop: 4 }]}>
           <Text style={styles.budgetLabel}>Budget </Text>
           <Text style={styles.budgetValue}>
             ${(currentTeam.budget / 1000000).toFixed(1)}M
@@ -1809,198 +2060,82 @@ const TransferScreen = ({ navigation, route }) => {
           <Text style={[styles.budgetLabel, { marginLeft: "auto" }]}>
             {isRecent ? `${recentRows.length} transfer${recentRows.length === 1 ? "" : "s"}` : `${filteredPlayers.length.toLocaleString("en-US")} player${filteredPlayers.length === 1 ? "" : "s"}`}
           </Text>
+          {/* Split view has no bottom bar: the page controls sit at the end of this line */}
+          {marketSplit && totalPages > 1 ? (
+            <View style={[styles.pageInline, { marginLeft: 12 }]} testID="transfer-page-inline">
+              <TouchableOpacity
+                testID="transfer-page-prev"
+                disabled={page === 0}
+                onPress={() => setPage((p) => Math.max(0, p - 1))}
+                style={[styles.pageBtnSmall, { opacity: page === 0 ? 0.3 : 1 }]}
+              >
+                <Ionicons name="chevron-back" size={15} color={theme.colors.accent} />
+              </TouchableOpacity>
+              <Text style={[styles.budgetLabel, { color: theme.colors.textSecondary }]}>
+                {page + 1} / {totalPages}
+              </Text>
+              <TouchableOpacity
+                testID="transfer-page-next"
+                disabled={page >= totalPages - 1}
+                onPress={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                style={[styles.pageBtnSmall, { opacity: page >= totalPages - 1 ? 0.3 : 1 }]}
+              >
+                <Ionicons name="chevron-forward" size={15} color={theme.colors.accent} />
+              </TouchableOpacity>
+            </View>
+          ) : null}
         </View>
       </View>
 
-      {/* Recent transfers: the market's list/grid, with contract details */}
-      {isRecent ? (
-        viewMode === "list" ? (
-          <FlatList
-            key="recent-list"
-            data={pagedRecent}
-            renderItem={renderRecentItem}
-            keyExtractor={(r) => r.key}
-            contentContainerStyle={styles.listContent}
-            showsVerticalScrollIndicator={false}
-            ListEmptyComponent={<RecentEmpty filtered={recentFilter !== "all" || !!searchQuery} />}
-          />
-        ) : (
-          <FlatList
-            key="recent-grid"
-            data={pagedRecent}
-            renderItem={renderRecentGridItem}
-            keyExtractor={(r) => r.key}
-            numColumns={2}
-            columnWrapperStyle={{ gap: 8, paddingHorizontal: 12 }}
-            contentContainerStyle={{ paddingTop: 8, paddingBottom: 20, gap: 8 }}
-            showsVerticalScrollIndicator={false}
-            ListEmptyComponent={<RecentEmpty filtered={recentFilter !== "all" || !!searchQuery} />}
-          />
-        )
-      ) : null}
-
-      {/* Loading indicator in body */}
-      {!isRecent && isLoading && (
-        <View style={{ paddingVertical: 30, alignItems: "center" }}>
-          <ActivityIndicator size="large" color={theme.colors.accent} />
-          <Text
-            style={{
-              color: theme.colors.textTertiary,
-              fontSize: 13,
-              fontWeight: "600",
-              marginTop: 10,
-            }}
-          >
-            Loading players...
-          </Text>
-        </View>
-      )}
-
-      {/* Player list/grid with pagination */}
-      {isRecent ? null : viewMode === "list" ? (
-        <FlatList
-          key="list"
-          ref={flatListRef}
-          data={pagedPlayers}
-          renderItem={renderPlayerItem}
-          keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
-          onScroll={handleScroll}
-          scrollEventThrottle={16}
-          onLayout={(e) => setListHeight(e.nativeEvent.layout.height)}
-          ListEmptyComponent={marketEmpty}
-          // Room for the last rows to reach the focus slot at the top and show
-          // their in-depth stats above the bottom bar.
-          ListFooterComponent={
-            <View
-              style={{
-                height: Math.max(
-                  FOCUS_HEIGHT,
-                  (listHeight || SCREEN_HEIGHT * 0.6) - ITEM_HEIGHT,
-                ),
-              }}
-            />
+      {marketSplit ? (
+        <SplitPanes
+          testID="transfer-split"
+          {...MARKET_PANES}
+          left={<View style={{ flex: 1 }}>{marketBody}</View>}
+          right={
+            inspectPlayer ? (
+              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.inspectPane} testID="inspect-pane">
+                {renderInspect(inspectPlayer, true)}
+              </ScrollView>
+            ) : (
+              <View style={styles.paneEmpty} testID="inspect-pane-empty">
+                <Ionicons name="person-circle-outline" size={40} color={theme.colors.textTertiary} />
+                <Text style={styles.paneEmptyText}>Tap a player to see their scout report and make an offer.</Text>
+              </View>
+            )
           }
         />
       ) : (
-        <FlatList
-          key="grid"
-          data={pagedPlayers}
-          renderItem={renderGridItem}
-          keyExtractor={(item) => item.id}
-          numColumns={2}
-          columnWrapperStyle={{ gap: 8, paddingHorizontal: 12 }}
-          contentContainerStyle={{ paddingTop: 8, paddingBottom: 20, gap: 8 }}
-          showsVerticalScrollIndicator={false}
-          ListEmptyComponent={marketEmpty}
-        />
+        marketBody
       )}
 
-      {/* Pagination */}
-      {renderPagination()}
+      {/* Pagination (split: it sits in the budget line under the filters) */}
+      {marketSplit ? null : renderPagination()}
 
       {/* OVR / price / age range filters */}
       {renderRangeSheet()}
 
       {/* Player detail modal — full card info, like the club view */}
-      <Modal
-        visible={!!inspectPlayer}
+      <Modal supportedOrientations={MODAL_ORIENTATIONS}
+        visible={!marketSplit && !!inspectPlayer}
         animationType="fade"
         transparent
         onRequestClose={() => setInspectPlayer(null)}
-      >
+      ><ModalSides>
         <Pressable style={styles.modalOverlay} onPress={() => setInspectPlayer(null)}>
           <Pressable style={styles.modalContainer} onPress={(e) => e.stopPropagation()}>
-            {inspectPlayer && (() => {
-              const p = inspectPlayer;
-              const r = valuationRange(p, state);
-              const posColor = theme.getPositionColor(p.position);
-              return (
-                <>
-                  <TouchableOpacity style={styles.modalClose} onPress={() => setInspectPlayer(null)}>
-                    <Ionicons name="close" size={22} color={theme.colors.textSecondary} />
-                  </TouchableOpacity>
-                  <View style={styles.inspectHead}>
-                    <View style={styles.inspectFaceWrap}>
-                      <PlayerFace name={p.name} playerId={p.id} size={64} color={posColor + "22"} />
-                      {p.nationality ? <Text style={styles.inspectFlag}>{getCountryFlag(p.nationality)}</Text> : null}
-                      <MarketCrest player={p} logoUrl={teamLogoMap[p.teamId]?.logoUrl} realNames={realNames} size={20} style={styles.inspectLogo} />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.modalPlayerName} numberOfLines={1}>{p.name}</Text>
-                      <Text style={styles.modalPlayerInfo}>
-                        {p.position} · {p.age} yrs · {ratingRange(p, state).label} OVR · POT {ratingRange({ ...p, potential: p.potential || p.overall }, state, "potential").label}
-                      </Text>
-                      <Text style={styles.inspectTeam} numberOfLines={1}>{p.teamName || "Free agent"}</Text>
-                      <View style={[styles.inspectPriceRow]}>
-                        <Text style={styles.inspectPrice}>{priceLabel(p, true)}</Text>
-                        <Text style={styles.inspectAsk}>
-                          {transferMode === "loan"
-                            ? `+ ${wageLabel(p.wage)} wages`
-                            : `asking $${(askingPrice(p, state) / 1000000).toFixed(1)}M`}
-                        </Text>
-                      </View>
-                    </View>
-                  </View>
-
-                  <View style={styles.inspectStats}>
-                    {faceStats(p).map(([l, k, v]) => (
-                      <ScoutedStat key={k} player={p} state={state} label={l} statKey={k} value={v} style={styles.inspectStat} />
-                    ))}
-                  </View>
-
-                  <View style={styles.inspectMeta}>
-                    {[
-                      ["Preferred foot", p.preferredFoot || "Right"],
-                      ["Height", `${p.heightCm || 180} cm`],
-                      ["Weak foot", `${p.weakFoot ?? 3}★`],
-                      ["Skill moves", `${p.skillMoves ?? 2}★`],
-                      ["Wage", `$${((p.wage || 0) / 1000).toFixed(0)}K/wk`],
-                      ["Contract", `${p.contract || 1} yr`],
-                    ].map(([l, v]) => (
-                      <View key={l} style={styles.inspectMetaRow}>
-                        <Text style={styles.inspectMetaLabel}>{l}</Text>
-                        <Text style={styles.inspectMetaValue}>{v}</Text>
-                      </View>
-                    ))}
-                  </View>
-
-                  {p.teamName ? (
-                    <Text style={styles.inspectFootnote}>Playing for {p.teamName}. Scout reports update as your scouting network improves.</Text>
-                  ) : null}
-
-                  <View style={styles.inspectActions}>
-                    <TouchableOpacity
-                      testID="inspect-offer"
-                      style={[styles.modalActionBtn, styles.modalActionBtnPrimary]}
-                      onPress={() => { setInspectPlayer(null); buyPlayer(p); }}
-                      activeOpacity={0.8}
-                    >
-                      <Ionicons
-                        name={transferMode === "loan" ? "swap-horizontal" : "cash-outline"}
-                        size={17}
-                        color={theme.colors.primary}
-                      />
-                      <Text style={styles.modalActionTextPrimary}>
-                        {transferMode === "loan" ? "Make a loan offer" : "Make an offer"}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                </>
-              );
-            })()}
+            {inspectPlayer && !marketSplit ? renderInspect(inspectPlayer, false) : null}
           </Pressable>
         </Pressable>
-      </Modal>
+      </ModalSides></Modal>
 
       {/* Negotiation Modal */}
-      <Modal
+      <Modal supportedOrientations={MODAL_ORIENTATIONS}
         visible={!!negotiationPlayer}
         animationType="slide"
         transparent
         onRequestClose={() => setNegotiationPlayer(null)}
-      >
+      ><ModalSides>
         <Pressable
           style={styles.modalOverlay}
           onPress={() => setNegotiationPlayer(null)}
@@ -2282,7 +2417,7 @@ const TransferScreen = ({ navigation, route }) => {
             )}
           </Pressable>
         </Pressable>
-      </Modal>
+      </ModalSides></Modal>
     </View>
   );
 };
@@ -2292,7 +2427,6 @@ const styles = StyleSheet.create({
 
   // Header
   header: {
-    paddingTop: 60,
     paddingBottom: 12,
     paddingHorizontal: 16,
     backgroundColor: theme.colors.secondary,
@@ -2355,6 +2489,8 @@ const styles = StyleSheet.create({
 
   // Filters
   filtersRow: { marginTop: 10 },
+  compactTop: { flexDirection: "row", alignItems: "center", gap: 10 },
+  searchCompact: { flex: 1, marginTop: 0, paddingVertical: 5 },
   filtersContent: { gap: 6, alignItems: "center", paddingVertical: 1 },
   filterChip: {
     paddingHorizontal: 14,
@@ -2601,6 +2737,12 @@ const styles = StyleSheet.create({
   },
 
   // Grid view
+  gridItemOn: { borderColor: theme.colors.accent, borderWidth: 1.5, backgroundColor: theme.colors.accentSoft },
+  pageInline: { flexDirection: "row", alignItems: "center", gap: 10 },
+  pageBtnSmall: { width: 28, height: 28, borderRadius: 14, borderWidth: 1.5, borderColor: theme.colors.accent, alignItems: "center", justifyContent: "center" },
+  paneEmpty: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24, gap: 10 },
+  paneEmptyText: { fontSize: 13, color: theme.colors.textTertiary, textAlign: "center" },
+  inspectPane: { padding: 16, paddingBottom: 32 },
   gridItem: {
     backgroundColor: theme.colors.surface,
     borderRadius: 12,
@@ -2907,5 +3049,25 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
 });
+
+// The market is the heaviest tab to build: show its frame on the tap and
+// fill it in straight after, so the tab switch lands at once and a quick tap
+// on another tab is never queued behind the market's first render.
+const TransferScreen = (props) => {
+  const { headerTop } = useScreenSize(); // status bar / notch + 12 (6 on a phone on its side)
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
+  const ready = useAfterTransition();
+  if (ready) return <TransferMarket {...props} />;
+  return (
+    <View style={styles.container} testID="transfers-loading">
+      <View style={[styles.header, { paddingTop: headerTop }, headerEdge]}>
+        <Text style={styles.headerTitle}>Transfer Market</Text>
+      </View>
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+        <ActivityIndicator color={theme.colors.accent} />
+      </View>
+    </View>
+  );
+};
 
 export default TransferScreen;

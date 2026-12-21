@@ -10,6 +10,7 @@ const stubDir = path.join(__dirname, "_stubs");
 const origResolve = Module._resolveFilename;
 Module._resolveFilename = function (req, parent, ...rest) {
   if (req === "react-native") return path.join(stubDir, "react-native.js");
+  if (req === "react-native-safe-area-context") return path.join(stubDir, "safe-area.js");
   if (req === "@expo/vector-icons") return path.join(stubDir, "icons.js");
   return origResolve.call(this, req, parent, ...rest);
 };
@@ -151,7 +152,7 @@ const idsOf = (l) => l.map((x) => x.id).join(",");
       { playerName: "C", playerId: "c", amount: 5e6, season: 2, week: 5, type: "IN", fromTeamName: "X", toTeamId: 1 },
     ],
   };
-  const names = (o) => RT.recentTransferRows(st2, o).map((r) => r.playerName).join("");
+  const names = (o) => RT.recentTransferRows(st2, { weeks: Infinity, ...o }).map((r) => r.playerName).join("");
   ok(names({}) === "CBA", "date newest first by default");
   ok(names({ dir: "asc" }) === "ABC", "date oldest first");
   ok(names({ sort: "fee" }) === "BCA", "fee biggest first (tie newest first)");

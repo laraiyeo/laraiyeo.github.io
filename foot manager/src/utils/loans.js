@@ -347,6 +347,13 @@ const STARTERS = { GK: 1, DEF: 4, MID: 4, FWD: 2 };
 const playerMine = (state, id) => state.teams?.find((t) => t.id === state.playerTeam)?.players?.find((p) => String(p.id) === String(id)) || null;
 const isLive = (l) => l && l.active && !l.onLoan && (l.status == null || l.status === "listed");
 
+/** He is the club's only available goalkeeper: letting him go would leave nobody in goal. */
+export function isLastKeeper(state, player) {
+  if (!player || player.position !== "GK") return false;
+  const me = state?.teams?.find((t) => t.id === state.playerTeam);
+  return !(me?.players || []).some((p) => p.position === "GK" && !p.loanedOut && String(p.id) !== String(player.id));
+}
+
 /** Every player of the manager's club currently out on loan, with his borrowing club. */
 export function loanedOut(state) {
   const out = [];
@@ -389,6 +396,7 @@ export function canListForLoan(state, player) {
   if (!player) return { ok: false, reason: "Player not found." };
   if (player.isLoan) return { ok: false, reason: "He is on loan to you from another club." };
   if (loanListing(state, player.id)) return { ok: false, reason: "Already listed." };
+  if (isLastKeeper(state, player)) return { ok: false, reason: "He's your only goalkeeper: sign or promote another keeper before loaning him out." };
   if (loanedOut(state).length >= MAX_LOANS_OUT) return { ok: false, reason: `You can only have ${MAX_LOANS_OUT} players out on loan.` };
   const left = getSeasonLength(state) - (state.currentWeek || 1);
   if (left < 3) return { ok: false, reason: "Too late in the season: clubs won't take a loan for the last couple of weeks." };
@@ -581,7 +589,7 @@ function respondLoanOffer(state, { playerId, offerId, accept }) {
   const p = playerMine(state, playerId);
   const me = state.teams.find((t) => t.id === state.playerTeam);
   const borrower = state.teams.find((t) => String(t.id) === String(offer.teamId));
-  if (!p || !me || !borrower || loanedOut(state).length >= MAX_LOANS_OUT) return state;
+  if (!p || !me || !borrower || loanedOut(state).length >= MAX_LOANS_OUT || isLastKeeper(state, p)) return state;
   const len = getSeasonLength(state);
   const endWeek = offer.length === "half" && offer.endWeek && offer.endWeek < len ? offer.endWeek : null;
   const loanee = {

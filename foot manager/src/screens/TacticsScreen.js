@@ -9,8 +9,10 @@ import {
 } from 'react-native';
 import { useGame } from '../context/GameContext';
 import { gameActions } from '../utils/gameState';
+import { useHeaderEdge } from "../utils/useScreenSize";
 
 const TacticsScreen = ({ navigation }) => {
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const { state, dispatch } = useGame();
   const [selectedFormation, setSelectedFormation] = useState('4-4-2');
 
@@ -100,8 +102,8 @@ const TacticsScreen = ({ navigation }) => {
   }
 
   return (
-    <ScrollView style={styles.container}>
-      <View style={styles.header}>
+    <ScrollView showsVerticalScrollIndicator={false} style={styles.container}>
+      <View style={[styles.header, headerEdge]}>
         <Text style={styles.title}>Team Tactics</Text>
         <Text style={styles.subtitle}>{currentTeam.name}</Text>
       </View>

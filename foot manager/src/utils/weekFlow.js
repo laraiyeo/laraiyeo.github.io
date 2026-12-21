@@ -9,6 +9,7 @@
 import { scheduleOf, byMatchOrder, matchWhen } from "./schedule";
 import { standingPosition } from "./standings";
 import { TIER_BY_KEY } from "../data/worldLeagues";
+import { tournamentContinueAction } from "./tournamentMode";
 
 /**
  * Day of the week a fixture is played, as an offset from the week's
@@ -65,6 +66,10 @@ export function getContinueAction(state) {
     };
   }
 
+  // A summer tournament comes before the club's new season (tournaments.js)
+  const inTournament = tournamentContinueAction(state);
+  if (inTournament) return inTournament;
+
   const seasonLength = getSeasonLength(state);
   const userMatch = getUserMatchForWeek(state);
   const teamName = (id) => state.teams.find((t) => t.id === id)?.name || state.world?.teams?.[id]?.name || "Opponent";
@@ -114,7 +119,11 @@ export function mustReadInfo(state) {
   return { count: list.length, mail: list[0] || null };
 }
 
-/** Expected finishing position from squad strength rank in the league. */export function getBoardObjective(state) {
+/** This season's ground inspection failed for the division above (grading.js result). */
+export const groundFailedThisSeason = (state) => state?.grading?.season === state?.currentSeason && state.grading.passedUp === false;
+
+/** Expected finishing position from squad strength rank in the league. */
+export function getBoardObjective(state) {
   const teams = state.teams || [];
   if (!teams.length || !state.playerTeam) return null;
   const strength = (t) => {
@@ -128,6 +137,8 @@ export function mustReadInfo(state) {
   let label;
   // Below the top flight the ambitions are promotion (top two up, 3rd–6th play off)
   const level = Number(state.leagueData?.level) || TIER_BY_KEY[state.world?.userLeague]?.level || 1;
+  // The bottom division has no drop: the ask there is to stay out of the bottom three
+  const SURVIVE = TIER_BY_KEY[state.world?.userLeague]?.lowest ? "Stay out of the bottom three" : "Avoid relegation";
   if (level > 1 && n >= 12) {
     if (rank <= 2) {
       target = 2;
@@ -140,7 +151,7 @@ export function mustReadInfo(state) {
       label = "Finish in the top half";
     } else {
       target = n - 3;
-      label = "Avoid relegation";
+      label = SURVIVE;
     }
   } else if (rank <= 2) {
     target = 1;
@@ -156,17 +167,20 @@ export function mustReadInfo(state) {
     label = "Finish in the top half";
   } else {
     target = n - 3;
-    label = "Avoid relegation";
+    label = SURVIVE;
   }
   // A club founded for this career starts at the bottom: its first season's ask is survival
   const mine = teams.find((t) => t.id === state.playerTeam);
   if (mine?.isCustom && (state.currentSeason || 1) <= 1 && target < n - 3) {
     target = n - 3;
-    label = "Avoid relegation";
+    label = SURVIVE;
   }
   const pos = standingPosition(state.league, state.playerTeam);
   const played = (state.league || []).find((e) => e.teamId === state.playerTeam)?.played || 0;
-  let status = "neutral";
-  if (played > 0) status = pos <= target ? "on_track" : pos <= target + 3 ? "behind" : "failing";
-  return { target, label, rank, pos, status };
+  // Promotion needs the ground too (grading.js): failed this season's inspection → can't go up
+  const promotion = level > 1 && target <= 6;
+  const groundBlocked = promotion && groundFailedThisSeason(state);
+  let status = groundBlocked ? "failing" : "neutral";
+  if (played > 0 && !groundBlocked) status = pos <= target ? "on_track" : pos <= target + 3 ? "behind" : "failing";
+  return { target, label, rank, pos, status, promotion, groundBlocked };
 }

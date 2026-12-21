@@ -18,6 +18,13 @@
  *     Players never warned (an old save, a club taken over late in the
  *     season) sign a one-year extension instead of walking out unannounced.
  *   • AI clubs renew automatically (one to four years by age).
+ *   • With an assistant manager the manager can hand renewals over
+ *     (settings.assistantContracts): there is no eight-week mail; two weeks
+ *     before the end of the season the assistant renews the players worth
+ *     keeping, best players and modest wages first (a good assistant talks
+ *     the asks down a little), skips the rest and sends an important mail
+ *     naming who he renewed and who he skipped, so the manager can still
+ *     renew the skipped ones or let them go.
  *
  * Wages: a player asks for at least what he earns and at least the going
  * rate in his league for his level (median wage of league players within a
@@ -27,6 +34,7 @@
  */
 import { getSeasonLength } from "./weekFlow";
 import { FREE_AGENT_CAP, RETIRED_IDS_CAP } from "./retirement";
+import { staffMember } from "./staffRelativity";
 
 export const CONTRACT_MAIL_WEEKS_LEFT = 8;
 export const MIN_SQUAD = 18;
@@ -34,6 +42,9 @@ export const MIN_KEEPERS = 2;
 export const MAX_CONTRACT = 6;
 export const REFUSE_MORALE = 35;
 export const RENEW_CONTRACT = "RENEW_CONTRACT";
+export const SET_ASSISTANT_CONTRACTS = "SET_ASSISTANT_CONTRACTS";
+/** Weeks before the end of the season the assistant does the renewals. */
+export const ASSISTANT_RENEW_WEEKS_LEFT = 2;
 
 const sid = (x) => String(x);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -82,8 +93,8 @@ const withPlayer = (s, teamId, playerId, fn) => ({
   teams: s.teams.map((t) => (t.id !== teamId ? t : { ...t, players: t.players.map((p) => (sid(p.id) === sid(playerId) ? fn(p) : p)) })),
 });
 
-/** Renew one of the manager's players (terms default to what he asks). */
-export function renewContract(state, playerId, { years, wage } = {}) {
+/** Renew one of the manager's players (terms default to what he asks; `negotiated` lets the wage sit below his ask, never below what he earns). */
+export function renewContract(state, playerId, { years, wage, negotiated = false } = {}) {
   const team = myTeam(state);
   const p = team?.players.find((x) => sid(x.id) === sid(playerId));
   if (!p || p.isLoan || p.retiring) return state;
@@ -93,8 +104,8 @@ export function renewContract(state, playerId, { years, wage } = {}) {
   // Deals only ever get longer; a player with years left doesn't take a pay cut to extend
   const contract = Math.min(MAX_CONTRACT, Math.max(yearsLeft(p), 1 + y));
   if (contract <= yearsLeft(p)) return state;
-  const newWage = Math.max(Number(wage) || 0, t.wage);
-  return withPlayer(state, team.id, p.id, (x) => ({ ...x, contract, wage: newWage, contractTalk: { season: state.currentSeason, outcome: "renewed", week: state.currentWeek } }));
+  const newWage = negotiated ? Math.max(Number(wage) || 0, Number(p.wage) || 0, 500) : Math.max(Number(wage) || 0, t.wage);
+  return withPlayer(state, team.id, p.id, (x) => ({ ...x, contract, wage: newWage, contractTalk: { season: state.currentSeason, outcome: "renewed", week: state.currentWeek, ...(negotiated ? { by: "assistant" } : {}) } }));
 }
 
 /** The players a "key players" renewal keeps: the best 18 and the promising young. */
@@ -109,6 +120,125 @@ export function keyPlayerIds(team) {
 
 const money = (n) => `$${n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1000)}K`}`;
 
+// ── The assistant manager handles renewals ──────────────────────────────────
+
+/** The club's assistant manager (null when the chair is empty). */
+export const contractAssistant = (state) => staffMember(state, "assistantManager");
+
+/** Has the manager handed renewals to his assistant (and is there one)? */
+export const assistantHandlesContracts = (state) => !!state?.settings?.assistantContracts && !!contractAssistant(state);
+
+/** SET_ASSISTANT_CONTRACTS: { on } */
+export function setAssistantContracts(state, on) {
+  return { ...state, settings: { ...(state.settings || {}), assistantContracts: !!on } };
+}
+
+// 1-5 stars from a 40-99 rating (clubSystems.staffStars, without importing it here)
+const starsOf = (m) => {
+  const r = Number(m?.rating) || 0;
+  return r >= 90 ? 5 : r >= 80 ? 4 : r >= 70 ? 3 : r >= 58 ? 2 : r > 0 ? 1 : 0;
+};
+
+/**
+ * The assistant's call on each expiring deal: { renew, wage, reason }.
+ * Best players and modest asks first; fringe players, ageing squad men and
+ * big raises for players outside the first team are skipped.
+ */
+export function assistantVerdicts(state, team = myTeam(state)) {
+  const a = contractAssistant(state);
+  const stars = starsOf(a);
+  const own = (team?.players || []).filter((p) => !p.isLoan);
+  const byOvr = [...own].sort((x, y) => (y.overall || 0) - (x.overall || 0));
+  const rank = new Map(byOvr.map((p, i) => [sid(p.id), i]));
+  const wages = own.map((p) => p.wage || 0).filter((w) => w > 0).sort((x, y) => x - y);
+  const median = wages.length ? wages[Math.floor(wages.length / 2)] : 0;
+  const keys = keyPlayerIds(team);
+  return own
+    .filter((p) => isExpiring(p) && !p.retiring)
+    .sort((x, y) => (y.overall || 0) - (x.overall || 0))
+    .map((p) => {
+      const t = renewalTerms(state, p, team);
+      const r = rank.get(sid(p.id)) ?? 99;
+      const cur = p.wage || 0;
+      // A better assistant talks the ask down (never below what he earns now)
+      const talked = Math.max(cur, Math.round((t.wage * (1 - stars * 0.015)) / 100) * 100);
+      const raise = cur > 0 ? talked / cur : 1;
+      const young = (p.age || 30) <= 21 && (p.potential || 0) >= (p.overall || 0) + 6;
+      const row = { id: p.id, name: p.name, position: p.position, age: p.age, overall: p.overall, wage: cur, ask: t.wage, deal: talked, years: t.years, willing: t.willing, key: keys.has(sid(p.id)) };
+      if (!t.willing) return { ...row, renew: false, reason: t.reason };
+      if (r < 3) return { ...row, renew: true, reason: "One of the best in the squad" };
+      if (r < 11 && raise <= 1.45) return { ...row, renew: true, reason: "First-team player on a fair raise" };
+      if (r < 11) return { ...row, renew: false, reason: `Asks a ${Math.round((raise - 1) * 100)}% raise` };
+      if (young) return { ...row, renew: talked <= Math.max(median * 1.3, cur * 1.4), reason: talked <= Math.max(median * 1.3, cur * 1.4) ? "Young and improving" : "Asks too much for a prospect" };
+      if (keys.has(sid(p.id)) && (p.age || 30) <= 31 && talked <= median * 1.2) return { ...row, renew: true, reason: "Squad player on a modest wage" };
+      if ((p.age || 30) >= 32) return { ...row, renew: false, reason: "Getting on and not a regular" };
+      return { ...row, renew: false, reason: talked > median * 1.2 ? "Too dear for a squad player" : "Not needed: a fringe player" };
+    });
+}
+
+/**
+ * Two weeks before the end: the assistant renews who he'd keep and writes to
+ * the manager about everyone, the skipped players with a choice. Every
+ * expiring player is told (contractTalk.warned) so the skipped ones leave on
+ * a free unless the manager renews them.
+ */
+export function assistantRenewals(state) {
+  const team = myTeam(state);
+  const a = contractAssistant(state);
+  if (!team || !a) return state;
+  const season = state.currentSeason;
+  const verdicts = assistantVerdicts(state, team);
+  let s = { ...state, contractsMailSeason: season };
+  if (!verdicts.length) return s;
+  const ids = new Set(verdicts.map((v) => sid(v.id)));
+  s = { ...s, teams: s.teams.map((t) => (t.id !== team.id ? t : { ...t, players: t.players.map((p) => (ids.has(sid(p.id)) ? { ...p, contractTalk: { season, warned: true } } : p)) })) };
+  const renewed = [];
+  const skipped = [];
+  for (const v of verdicts) {
+    if (v.renew) {
+      const before = s;
+      s = renewContract(s, v.id, { years: v.years, wage: v.deal, negotiated: true });
+      if (s !== before) {
+        renewed.push(v);
+        continue;
+      }
+    }
+    skipped.push(v.renew ? { ...v, renew: false, reason: "Couldn't agree terms" } : v);
+  }
+  const first = (a.name || "Your assistant").split(" ")[0];
+  const line = (v) => `${v.name} (${v.position}, ${v.age}, ${v.overall} OVR)`;
+  const renewedTxt = renewed.length
+    ? `Renewed:\n${renewed.map((v) => `${line(v)}: ${money(v.deal)}/wk for ${v.years} year${v.years > 1 ? "s" : ""}${v.deal < v.ask ? ` (asked ${money(v.ask)})` : ""}`).join("\n")}`
+    : "I didn't renew anyone.";
+  const skippedTxt = skipped.length
+    ? `\n\nSkipped, they leave on a free this summer unless you renew them:\n${skipped.map((v) => `${line(v)}: ${v.willing ? `asks ${money(v.ask)}/wk for ${v.years} year${v.years > 1 ? "s" : ""}` : "won't sign"} · ${v.reason.toLowerCase()}`).join("\n")}`
+    : "";
+  const extra = skipped.filter((v) => v.willing).reduce((n, v) => n + Math.max(0, v.ask - v.wage), 0);
+  const willingSkipped = skipped.filter((v) => v.willing).length;
+  const mail = {
+    id: `mail_contracts_${season}`,
+    subject: skipped.length ? `${first} renewed ${renewed.length}, skipped ${skipped.length}: your call` : `${first} renewed ${renewed.length} contract${renewed.length === 1 ? "" : "s"}`,
+    // The players themselves are cards in the mail (MailDetail ContractsReport); the full list stays in Details
+    body: `Boss, as agreed I've handled the contracts ending this summer, keeping the best players and the wage bill down. ${renewed.length ? `I renewed ${renewed.length}` : "I didn't renew anyone"}${skipped.length ? `; ${skipped.length} I left for you — they go on a free unless you renew them` : ""}.\n\n${renewedTxt}${skippedTxt}\n\n${a.name}, Assistant Manager`,
+    summary: `${renewed.length ? `I renewed ${renewed.length}` : "I didn't renew anyone"}${skipped.length ? `; ${skipped.length} I left for you — they go on a free unless you renew them` : ""}.`,
+    type: "transfer",
+    read: false,
+    week: state.currentWeek,
+    season,
+    timestamp: Date.now(),
+    link: { screen: "TeamManagement", params: { tab: "contracts" } },
+    data: { kind: "contracts", by: "assistant", assistant: a.name, essential: true, season, players: skipped, renewed },
+  };
+  if (willingSkipped) {
+    mail.requiresReply = true;
+    mail.choices = [
+      { label: "Renew the players he skipped", hint: `${willingSkipped} new deal${willingSkipped === 1 ? "" : "s"} · wages +${money(extra)}/wk`, primary: true, effect: { renew: "all" } },
+      { label: "Let them go", hint: "They leave on a free in the summer", effect: { renew: "none" } },
+    ];
+  }
+  return { ...s, mailbox: [mail, ...(s.mailbox || [])].slice(0, 200) };
+}
+
 /**
  * ADVANCE_WEEK: eight weeks before the end, the contracts mail (once a season).
  */
@@ -119,6 +249,11 @@ export function contractsWeek(state) {
   const sL = getSeasonLength(state);
   if ((state.currentWeek || 1) < sL - CONTRACT_MAIL_WEEKS_LEFT) return state;
   if ((state.contractsMailSeason ?? 0) >= season) return state;
+  // Handed to the assistant: no mail now, he renews two weeks before the end
+  if (assistantHandlesContracts(state)) {
+    if ((state.currentWeek || 1) < sL - ASSISTANT_RENEW_WEEKS_LEFT) return state;
+    return assistantRenewals(state);
+  }
   // One decision at a time: wait while another must-reply mail is open (the
   // window is several weeks; the last two weeks it goes out regardless)
   const blocked = (state.mailbox || []).some((m) => m.requiresReply && !m.answered && m.season === season);
@@ -142,6 +277,7 @@ export function contractsWeek(state) {
   const mail = {
     id: `mail_contracts_${season}`,
     subject: `${rows.length} contract${rows.length > 1 ? "s" : ""} end this summer`,
+    summary: "These deals run out at the end of the season. Anyone you don't renew leaves on a free transfer.",
     body: `These deals run out at the end of the season. Anyone you don't renew leaves on a free transfer.\n\n${rows.map(line).join("\n")}\n\nYou can also renew players one at a time from the squad's contracts tab.`,
     type: "transfer",
     read: false,

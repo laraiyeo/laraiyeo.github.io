@@ -1121,7 +1121,10 @@ const aiComputeMatchRating = (tally, position) => {
  * generate pass/dribble/tackle stats, compute match ratings.
  * Returns { statActions: array of dispatch payloads, allRatings: array for TOTW }.
  */
-export const processAIMatchStats = (aiMatches, teams, season) => {
+// opts.creditScorers: a scorer / assister / booked player the quick sim picked
+// from outside the XI counts as a substitute who came on before it (summer
+// tournaments: every goal on the scorers' board belongs to someone who played)
+export const processAIMatchStats = (aiMatches, teams, season, opts = {}) => {
   const statActions = [];
   const allRatings = [];
   const updatedMatches = [];
@@ -1189,6 +1192,25 @@ export const processAIMatchStats = (aiMatches, teams, season) => {
             }
           }
         });
+
+      if (opts.creditScorers) {
+        const inXI = new Set(allParticipants.map((p) => p.id));
+        const involved = [];
+        for (const e of events) {
+          if ((e.team ?? e.teamId) !== team.id) continue;
+          if (e.type === "goal" && !e.ownGoal) involved.push([e.playerId, e.minute], [e.assistId, e.minute]);
+          else if (e.type === "yellow_card" || e.type === "red_card") involved.push([e.playerId, e.minute]);
+        }
+        for (const [pid, minute] of involved) {
+          if (!pid || inXI.has(pid)) continue;
+          const sub = team.players.find((p) => p.id === pid);
+          if (!sub) continue;
+          inXI.add(pid);
+          allParticipants.push(sub);
+          subbedInIds.add(pid);
+          subbedInMinute[pid] = Math.max(1, Math.min(80, (minute || 60) - 8));
+        }
+      }
 
       allParticipants.forEach((p) => {
         allParticipantIds.add(p.id);
@@ -1300,6 +1322,7 @@ export const processAIMatchStats = (aiMatches, teams, season) => {
 
     // Initialize tallies for all participants
     allParticipantObjs.forEach(({ player }) => ensure(player.id));
+    const minsOf = {};
 
     // Generate stats for actual participants only
     allParticipantObjs.forEach(({ player: p, team, isSubIn, outMinute, inMinute }) => {
@@ -1313,6 +1336,7 @@ export const processAIMatchStats = (aiMatches, teams, season) => {
           mp = 90;
         }
         mp = Math.max(1, mp);
+        minsOf[p.id] = mp;
 
         push(p.id, "appearance", 0);
         push(p.id, "minutes_played", mp, { minutes: mp });
@@ -1419,6 +1443,7 @@ export const processAIMatchStats = (aiMatches, teams, season) => {
           player: p.name,
           playerId: p.id,
           rating,
+          mins: minsOf[p.id] ?? 90,
         });
       });
     });

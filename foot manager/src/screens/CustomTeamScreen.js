@@ -22,6 +22,9 @@
  * team as team.crest / team.kits (utils/crest.js, utils/kits.js).
  */
 import React, { useDeferredValue, useMemo, useState } from "react";
+import { MODAL_ORIENTATIONS } from "../utils/orientation";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import SplitPanes from "../components/SplitPanes";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Alert, Image, ActivityIndicator, Modal, Platform } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -38,6 +41,7 @@ import KitEditor from "../components/kit/KitEditor";
 import KitView from "../components/kit/KitView";
 import SquadBuilder from "./customTeam/SquadBuilder";
 import { squadAverageOverall, lowestRatedTeam, teamLevelOf, shownTeamOvr } from "../utils/customSquad";
+import ModalSides from "../components/ModalSides";
 
 // Copy a picked image into permanent app storage so the logo survives
 // cache eviction and app restarts (picker URIs are temporary).
@@ -131,6 +135,11 @@ export default function CustomTeamScreen({ navigation, route }) {
     () => (replaced ? { name: replaced.display_name || replaced.team_name, ovr: shownTeamOvr(replaced), level: teamLevelOf(replaced, dbPlayers || []) } : null),
     [replaced, dbPlayers],
   );
+  // compact: a phone on its side (header and steps in one slim row); split: the
+  // club preview beside the form on the name / colours steps. (After the
+  // screen's own state, so their order stays put.)
+  const { compact, split, headerTop } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
 
   // The logo source changed: kits nobody designed by hand follow the new source
   const logoChanged = (uri) => {
@@ -275,7 +284,7 @@ export default function CustomTeamScreen({ navigation, route }) {
   if (step === 3) {
     return (
       <View style={[styles.container, { paddingTop: insets.top }]}>
-        <StepBar step={step} steps={steps} />
+        <StepBar step={step} steps={steps} compact={compact} />
         <View style={{ flex: 1 }}>
           <SquadBuilder
             leagueId={leagueId}
@@ -292,8 +301,8 @@ export default function CustomTeamScreen({ navigation, route }) {
   }
 
   const nextBar = (label, onPress, disabled, testID) => (
-    <View style={[styles.footer, { paddingBottom: 12 + insets.bottom }]}>
-      <TouchableOpacity style={[styles.nextBtn, disabled && styles.nextBtnOff]} onPress={onPress} testID={testID} activeOpacity={0.85}>
+    <View style={[styles.footer, compact && styles.footerCompact, { paddingBottom: (compact ? 6 : 12) + insets.bottom }, headerEdge]}>
+      <TouchableOpacity style={[styles.nextBtn, compact && styles.nextBtnCompact, disabled && styles.nextBtnOff]} onPress={onPress} testID={testID} activeOpacity={0.85}>
         <Text style={styles.nextText}>{label}</Text>
         <Ionicons name="chevron-forward" size={18} color="#04120C" />
       </TouchableOpacity>
@@ -305,9 +314,42 @@ export default function CustomTeamScreen({ navigation, route }) {
   const previewKits = normalizeKits(kitsForClub({ usingImage: true, colours: shownColours, name }));
   const logo = usingImage ? <Image source={{ uri: customLogoUri }} style={styles.heroImage} /> : <CrestBadge spec={shownCrest} size={120} />;
 
+  // The name / colours steps: the club preview and the form, one column or
+  // side by side (split screen)
+  const formStep = (hero, form) =>
+    split ? (
+      <SplitPanes
+        testID="ct-split"
+        leftFlex={0.85}
+        left={<ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.clubBody}>{hero}</ScrollView>}
+        right={
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.clubBody, { paddingTop: 0 }]} keyboardShouldPersistTaps="handled">
+            {form}
+          </ScrollView>
+        }
+      />
+    ) : (
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.clubBody} keyboardShouldPersistTaps="handled">
+        {hero}
+        {form}
+      </ScrollView>
+    );
+
   return (
     <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+      {compact ? (
+        // A phone on its side: back, title and the steps in one slim row
+        <View style={[styles.header, styles.headerCompact, { paddingTop: headerTop }, headerEdge]}>
+          <TouchableOpacity onPress={() => (step === 0 ? navigation.goBack() : setStep(step - 1))} style={[styles.backBtn, styles.backBtnCompact]} testID="ct-back">
+            <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
+          </TouchableOpacity>
+          <Text style={[styles.headerTitle, { flexShrink: 1 }]} numberOfLines={1}>{title}</Text>
+          <View style={{ flex: 1 }} />
+          <StepBar step={step} steps={steps} compact inline />
+        </View>
+      ) : (
+        <>
+      <View style={[styles.header, { paddingTop: insets.top + 8 }, headerEdge]}>
         <TouchableOpacity onPress={() => (step === 0 ? navigation.goBack() : setStep(step - 1))} style={styles.backBtn} testID="ct-back">
           <Ionicons name="chevron-back" size={24} color={theme.colors.textPrimary} />
         </TouchableOpacity>
@@ -318,10 +360,12 @@ export default function CustomTeamScreen({ navigation, route }) {
         <View style={{ width: 40 }} />
       </View>
       <StepBar step={step} steps={steps} />
+        </>
+      )}
 
       {step === 0 && (
         <View style={{ flex: 1 }}>
-          <ScrollView contentContainerStyle={styles.clubBody} keyboardShouldPersistTaps="handled">
+          {formStep(
             <View style={styles.heroCard}>
               <View style={[styles.heroGlow, { backgroundColor: accent }]} />
               {logo}
@@ -335,9 +379,9 @@ export default function CustomTeamScreen({ navigation, route }) {
                   <KitView kit={normalizeKits(kits).away} size={36} number={null} />
                 </View>
               ) : null}
-            </View>
-
-            <Text style={styles.sectionLabel}>Club name</Text>
+            </View>,
+            <>
+            <Text style={[styles.sectionLabel, split && { marginTop: 16 }]}>Club name</Text>
             <TextInput
               style={styles.input}
               placeholder="e.g. Harbour Town"
@@ -384,14 +428,15 @@ export default function CustomTeamScreen({ navigation, route }) {
                 Your club will take the place of {replacing.name}{replacing.ovr ? ` (OVR ${replacing.ovr})` : ""}, the lowest-rated side in {leagueName || "the league"}.
               </Text>
             ) : null}
-          </ScrollView>
+            </>,
+          )}
           {nextBar(usingImage ? "Pick club colours" : "Design badge", () => goTo(1), !name, "ct-next-0")}
         </View>
       )}
 
       {step === 1 && usingImage && (
         <View style={{ flex: 1 }}>
-          <ScrollView contentContainerStyle={styles.clubBody} keyboardShouldPersistTaps="handled">
+          {formStep(
             <View style={styles.heroCard}>
               <View style={[styles.heroGlow, { backgroundColor: shownColours.primary }]} />
               {logo}
@@ -402,8 +447,9 @@ export default function CustomTeamScreen({ navigation, route }) {
                 <KitView kit={previewKits.home} size={44} number={null} />
                 <KitView kit={previewKits.away} size={44} number={null} />
               </View>
-            </View>
-            <Text style={[styles.help, { marginTop: 14 }]}>Your club colours set the home and away kits. You can fine-tune the kits next.</Text>
+            </View>,
+            <>
+            <Text style={[styles.help, { marginTop: split ? 16 : 14 }]}>Your club colours set the home and away kits. You can fine-tune the kits next.</Text>
             <ColorPicker
               label="Primary colour"
               value={shownColours.primary}
@@ -436,7 +482,8 @@ export default function CustomTeamScreen({ navigation, route }) {
               </TouchableOpacity>
             </View>
             {coloursTooClose(shownColours) ? <Text style={[styles.help, { marginTop: 10, color: theme.colors.gold || theme.colors.textSecondary }]}>These two colours are very close, so the kits will use a contrasting trim instead.</Text> : null}
-          </ScrollView>
+            </>,
+          )}
           {nextBar("Design kits", () => goTo(2), false, "ct-next-1")}
         </View>
       )}
@@ -487,7 +534,7 @@ function PhotoAccessSheet({ visible, onChoose }) {
     </TouchableOpacity>
   );
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={() => onChoose("cancel")}>
+    <Modal supportedOrientations={MODAL_ORIENTATIONS} visible transparent animationType="fade" onRequestClose={() => onChoose("cancel")}><ModalSides>
       <TouchableOpacity style={styles.sheetBackdrop} activeOpacity={1} onPress={() => onChoose("cancel")} />
       <View style={[styles.sheet, { paddingBottom: 16 + insets.bottom }]}>
         <Ionicons name="images-outline" size={28} color={theme.colors.accent} style={{ alignSelf: "center" }} />
@@ -497,13 +544,13 @@ function PhotoAccessSheet({ visible, onChoose }) {
         <Opt icon="albums-outline" title="Allow Access to All Photos" sub="Browse your whole library — you won't be asked again" mode="all" />
         <Opt icon="close" title="Cancel" mode="cancel" />
       </View>
-    </Modal>
+    </ModalSides></Modal>
   );
 }
 
-function StepBar({ step, steps = STEPS }) {
+function StepBar({ step, steps = STEPS, compact = false, inline = false }) {
   return (
-    <View style={styles.stepBar}>
+    <View style={[styles.stepBar, compact && styles.stepBarCompact, inline && styles.stepBarInline]}>
       {steps.map((s, i) => {
         const done = i < step;
         const on = i === step;
@@ -533,6 +580,12 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.secondary,
   },
   backBtn: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
+  headerCompact: { gap: 6, paddingBottom: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder },
+  backBtnCompact: { width: 34, height: 34 },
+  stepBarCompact: { paddingTop: 2, paddingBottom: 6 },
+  stepBarInline: { paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0, borderBottomWidth: 0 },
+  footerCompact: { paddingTop: 6 },
+  nextBtnCompact: { paddingVertical: 10 },
   headerTitle: { fontSize: 17, fontWeight: "800", color: theme.colors.textPrimary },
   headerSub: { fontSize: 11, fontWeight: "600", color: theme.colors.textTertiary, marginTop: 1 },
   stepBar: {

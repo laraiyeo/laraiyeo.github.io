@@ -6,6 +6,8 @@
  * Kit pays weekly; everything else pays at home games, scaled by the crowd.
  */
 import React, { useEffect, useState } from "react";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import SplitPanes from "../components/SplitPanes";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
@@ -23,6 +25,7 @@ import {
   migrateSponsor,
   traitWeekly,
   sponsorBasis,
+  sponsorBreakCost,
 } from "../utils/sponsors";
 
 const C = theme.colors;
@@ -38,7 +41,8 @@ const safe = (fn, fallback) => {
 };
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const cadence = (pay) => (pay === "weekly" ? "/wk" : "/home game");
-const penaltyFor = (d) => (d.upfront ? Math.round((d.upfrontTotal || 0) * 0.3) : Math.round((d.amount || 0) * (d.pay === "home" ? 3 : 6)));
+// A little more than what is left on the deal: less the nearer it is to its end
+const penaltyFor = (state, d) => sponsorBreakCost(state, d);
 
 function Pill({ label, color = C.textSecondary, icon }) {
   return (
@@ -105,6 +109,8 @@ function Stat({ label, value, sub, color = C.textPrimary }) {
 }
 
 export default function SponsorsScreen({ navigation }) {
+  const { headerTop, compact, split } = useScreenSize(); // headerTop: status bar / notch + 12 (6 on a phone on its side)
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const { state, dispatch } = useGame();
   const [openSlots, setOpenSlots] = useState({});
 
@@ -146,10 +152,12 @@ export default function SponsorsScreen({ navigation }) {
     );
 
   const end = (d, slot) => {
-    const pen = penaltyFor(d);
+    const b = penaltyFor(state, d);
+    const pen = b.cost;
+    const pct = Math.round((b.premium - 1) * 100);
     Alert.alert(
       `End the ${d.name} deal?`,
-      `${slot?.name || "This space"} goes back on the market. Breaking the contract costs ${formatMoney(pen)}${d.upfront ? " (30% of what they paid up front)" : d.pay === "home" ? " (three home games' worth)" : " (six weeks' worth)"}.`,
+      `${slot?.name || "This space"} goes back on the market. Breaking the contract costs ${formatMoney(pen)}: ${d.upfront ? `the ${formatMoney(b.remaining)} of their up-front payment you haven't earned yet` : `the ${formatMoney(b.remaining)} still due on the deal`}, plus ${pct}%. The cost falls as the deal runs down.`,
       [
         { text: "Keep it", style: "cancel" },
         { text: `End it (${formatMoney(pen)})`, style: "destructive", onPress: () => dispatch({ type: "END_SPONSOR", payload: { slot: d.slot } }) },
@@ -159,25 +167,11 @@ export default function SponsorsScreen({ navigation }) {
 
   const sold = slots.filter((sl) => dealFor(sl.id)).length;
 
-  return (
-    <View style={styles.container} testID="sponsors-screen">
-      <View style={styles.header}>
-        <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()} testID="sponsors-back">
-          <Ionicons name="chevron-back" size={22} color={C.textPrimary} />
-        </TouchableOpacity>
-        <View style={{ alignItems: "center" }}>
-          <Text style={styles.headerTitle}>Sponsors</Text>
-          <Text style={styles.headerSub}>
-            {sold} of {slots.length} spaces sold
-          </Text>
-        </View>
-        <TouchableOpacity style={styles.iconBtn} onPress={howOffers} testID="sponsors-info">
-          <Ionicons name="information-circle-outline" size={20} color={C.textSecondary} />
-        </TouchableOpacity>
-      </View>
-
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <LinearGradient colors={theme.gradients.gold} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero}>
+  // The overview (hero + how it works) and the spaces: one scroll on a phone,
+  // side by side on a wide screen
+  const overviewEl = (
+    <>
+        <LinearGradient colors={theme.gradients.gold} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.hero]}>
           <Text style={styles.heroLabel}>SPONSORSHIP, A USUAL WEEK</Text>
           <Text style={styles.heroValue}>{formatMoney(summary.weeklyEquivalent)}</Text>
           <Text style={styles.heroSub}>a week on average, counting a home game every other week</Text>
@@ -224,7 +218,10 @@ export default function SponsorsScreen({ navigation }) {
             <Text style={[styles.infoText, { color: C.textPrimary }]}>Shirt, kit and sleeve pay every week; everything else pays only at home games, more when the crowd grows.</Text>
           </View>
         </View>
-
+    </>
+  );
+  const groupsEl = (
+    <>
         {SPONSOR_GROUPS.map((group) => {
           const gSlots = slots.filter((sl) => sl.group === group);
           const gSold = gSlots.filter((sl) => dealFor(sl.id)).length;
@@ -253,7 +250,7 @@ export default function SponsorsScreen({ navigation }) {
               {gSlots.map((sl) => {
                 const d = dealFor(sl.id);
                 return d ? (
-                  <DealCard key={sl.id} slot={sl} d={d} onEnd={() => end(d, sl)} />
+                  <DealCard key={sl.id} slot={sl} d={d} cost={penaltyFor(state, d).cost} onEnd={() => end(d, sl)} />
                 ) : (
                   <EmptySlot
                     key={sl.id}
@@ -271,8 +268,53 @@ export default function SponsorsScreen({ navigation }) {
           );
         })}
 
-        <View style={{ height: 48 }} />
-      </ScrollView>
+    </>
+  );
+
+  return (
+    <View style={styles.container} testID="sponsors-screen">
+      <View style={[styles.header, compact && styles.headerCompact, { paddingTop: headerTop }, headerEdge]}>
+        <TouchableOpacity style={[styles.iconBtn, compact && styles.iconBtnCompact]} onPress={() => navigation.goBack()} testID="sponsors-back">
+          <Ionicons name="chevron-back" size={22} color={C.textPrimary} />
+        </TouchableOpacity>
+        {/* A phone on its side: the count sits beside the title */}
+        <View style={compact ? styles.titleRow : { alignItems: "center" }}>
+          <Text style={[styles.headerTitle, compact && styles.headerTitleCompact]}>Sponsors</Text>
+          <Text style={[styles.headerSub, compact && styles.headerSubInline]}>
+            {sold} of {slots.length} spaces sold
+          </Text>
+        </View>
+        <TouchableOpacity style={[styles.iconBtn, compact && styles.iconBtnCompact]} onPress={howOffers} testID="sponsors-info">
+          <Ionicons name="information-circle-outline" size={20} color={C.textSecondary} />
+        </TouchableOpacity>
+      </View>
+
+      {split ? (
+        // A wide screen: the overview beside the spaces
+        <SplitPanes
+          testID="sponsors-split"
+          leftFlex={1}
+          rightFlex={1.3}
+          left={
+            <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+              {overviewEl}
+              <View style={{ height: 48 }} />
+            </ScrollView>
+          }
+          right={
+            <ScrollView contentContainerStyle={[styles.content, styles.contentSplit]} showsVerticalScrollIndicator={false}>
+              {groupsEl}
+              <View style={{ height: 48 }} />
+            </ScrollView>
+          }
+        />
+      ) : (
+        <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+          {overviewEl}
+          {groupsEl}
+          <View style={{ height: 48 }} />
+        </ScrollView>
+      )}
     </View>
   );
 }
@@ -295,7 +337,7 @@ function SlotHead({ slot, right }) {
   );
 }
 
-function DealCard({ slot, d, onEnd }) {
+function DealCard({ slot, d, cost, onEnd }) {
   const pers = PERSONALITIES[d.personality];
   const struct = STRUCTURES[d.structure];
   const left = d.seasonsLeft ?? d.seasons ?? 1;
@@ -336,7 +378,7 @@ function DealCard({ slot, d, onEnd }) {
       <TraitNote d={d} signed />
       <TouchableOpacity style={styles.endBtn} onPress={onEnd} testID={`sponsors-end-${slot.id}`}>
         <Ionicons name="close-circle-outline" size={14} color={C.error} />
-        <Text style={styles.endText}>End deal · costs {formatMoney(penaltyFor(d))}</Text>
+        <Text style={styles.endText}>End deal · costs {formatMoney(cost)}</Text>
       </TouchableOpacity>
     </View>
   );
@@ -426,7 +468,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingTop: 56,
     paddingBottom: 14,
     paddingHorizontal: 16,
     backgroundColor: C.secondary,
@@ -436,6 +477,13 @@ const styles = StyleSheet.create({
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: C.surfaceSecondary },
   headerTitle: { fontSize: 19, fontWeight: "800", color: C.textPrimary, letterSpacing: -0.3 },
   headerSub: { fontSize: 11, color: C.textTertiary, marginTop: 1 },
+  // A phone on its side: a slim header, the count beside the title
+  headerCompact: { paddingBottom: 6 },
+  iconBtnCompact: { width: 34, height: 34, borderRadius: 17 },
+  titleRow: { flexDirection: "row", alignItems: "baseline", gap: 8 },
+  headerTitleCompact: { fontSize: 17 },
+  headerSubInline: { marginTop: 0 },
+  contentSplit: { paddingTop: 0 },
   content: { padding: 16, width: "100%", maxWidth: 820, alignSelf: "center" },
 
   hero: { borderRadius: theme.borderRadius.lg, padding: 18 },

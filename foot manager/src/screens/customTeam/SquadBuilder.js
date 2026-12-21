@@ -5,8 +5,10 @@
  * (customSquad.leagueBudget). Sign players from the league, the country or
  * the whole world for 75% of their transfer value (SQUAD_DISCOUNT), and/or
  * create your own (PlayerCreator; adding one returns to the Market). 15–22
- * players; confirm is disabled outside that or over budget. Auto-fill aims at
- * the league's usual squad level with players aged 19–28.
+ * players; confirm is disabled outside that, over budget, or with a weekly
+ * wage bill above the league's richest club's (wageBudget: the league's
+ * income couldn't carry more). Auto-fill aims at the league's usual squad
+ * level with players aged 19–28, inside both budgets.
  *
  * Contract: SquadBuilder({ leagueId, onBack, onComplete })
  *   onComplete({ players, spent, budgetLeft, budget, startingBudget })
@@ -18,6 +20,12 @@
  * (inferred from dbTeams when not given), initialPlayers (to come back to a
  * squad already built), initialTab ("market" | "create" | "squad"),
  * replacing ({ name, ovr, level }: the club the new side takes the place of; ovr = the OVR the team list shows).
+ *
+ * Selection mode (tournament squads, screens/tournament/TournamentSquadPicker.js):
+ *   selection = { pool, size, title, subtitle?, mineLabel?, allLabel?, note?, autoPick(pool, squad) }
+ * pick exactly `size` players from a given pool — no budget, prices or
+ * created players; a "My club" filter shows the pool's players from the
+ * manager's club (items with `mine`). onComplete({ players }) gets the items.
  */
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useState, memo } from "react";
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, FlatList, ActivityIndicator, Alert, ScrollView } from "react-native";
@@ -41,6 +49,7 @@ import {
   finalizeSquad,
   carriedOver,
   squadSpent,
+  squadWages,
   leagueSquadLevel,
   DISCOUNT_PCT,
 } from "../../utils/customSquad";
@@ -62,7 +71,7 @@ const MARKET_SORTS = {
 const OVR_STEPS = intSteps([40, 99]);
 const LIST_CAP = 300; // rows rendered at once; narrow the filters to see others
 
-const MarketRow = memo(function MarketRow({ item, picked, onToggle }) {
+const MarketRow = memo(function MarketRow({ item, picked, onToggle, noPrice }) {
   return (
     <TouchableOpacity style={[styles.row, picked && styles.rowPicked]} onPress={() => onToggle(item)} activeOpacity={0.7}>
       <PlayerFace playerId={item.id} name={item.name} size={38} />
@@ -74,10 +83,14 @@ const MarketRow = memo(function MarketRow({ item, picked, onToggle }) {
           <Text style={{ color: POS_COLOR[item.position], fontWeight: "800" }}>{item.role || item.position}</Text> · {item.age} · {item.teamName}
         </Text>
       </View>
-      <View style={styles.rowRight}>
-        <Text style={styles.rowPrice}>{formatMoney(item.price)}</Text>
-        <Text style={styles.rowWas}>{formatMoney(item.value)}</Text>
-      </View>
+      {noPrice ? (
+        item.mine ? <Text style={styles.mineTag}>MY CLUB</Text> : item.generated ? <Text style={[styles.mineTag, { color: theme.colors.textTertiary }]}>NEW</Text> : null
+      ) : (
+        <View style={styles.rowRight}>
+          <Text style={styles.rowPrice}>{formatMoney(item.price)}</Text>
+          <Text style={styles.rowWas}>{formatMoney(item.value)}</Text>
+        </View>
+      )}
       <View style={[styles.ovr, { borderColor: theme.getOverallColor(item.overall) }]}>
         <Text style={[styles.ovrText, { color: theme.getOverallColor(item.overall) }]}>{item.overall}</Text>
       </View>
@@ -86,7 +99,26 @@ const MarketRow = memo(function MarketRow({ item, picked, onToggle }) {
   );
 });
 
-export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, dbPlayers, realNames: realNamesProp, initialPlayers, initialTab = "market", replacing }) {
+/** Pick-exactly-N summary (selection mode): count, positions, whether it can be confirmed. */
+function selectionSummary(squad, size) {
+  const positions = Object.fromEntries(POSITIONS.map((p) => [p, squad.filter((x) => x.position === p).length]));
+  const count = squad.length;
+  const warnings = [];
+  if (!positions.GK) warnings.push("No goalkeeper");
+  else if (positions.GK < 2) warnings.push("Only one goalkeeper");
+  return {
+    count,
+    spent: 0,
+    left: Infinity,
+    positions,
+    warnings,
+    canConfirm: count === size,
+    problems: [count < size ? `Pick ${size - count} more` : `${count - size} too many — remove some`],
+  };
+}
+
+export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, dbPlayers, realNames: realNamesProp, initialPlayers, initialTab = "market", replacing, selection }) {
+  const sel = selection || null;
   const realNames = inferRealNames(dbTeams, realNamesProp);
   const insets = useSafeAreaInsets();
   // Clear of the home indicator / navigation bar, with room to breathe
@@ -95,7 +127,7 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
   const [error, setError] = useState(null);
   const [money, setMoney] = useState({ budget: 0, clubBudget: 0 });
   const [pools, setPools] = useState({ league: [], country: null, world: null });
-  const [scope, setScope] = useState("league");
+  const [scope, setScope] = useState(sel ? "all" : "league");
   const [scopeLoading, setScopeLoading] = useState(false);
   const [squad, setSquad] = useState(() => initialPlayers || []);
   const [tab, setTab] = useState(initialTab);
@@ -111,6 +143,12 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
   // League pool + budget
   useEffect(() => {
     let live = true;
+    if (sel) {
+      // Selection mode: the pool is given
+      setPools((p) => ({ ...p, league: sel.pool || [] }));
+      setLoading(false);
+      return undefined;
+    }
     (async () => {
       setLoading(true);
       setError(null);
@@ -128,11 +166,11 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
     return () => {
       live = false;
     };
-  }, [leagueId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [leagueId, sel?.pool]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Country / world pools load the first time they are opened
   useEffect(() => {
-    if (scope === "league" || pools[scope]) return;
+    if (sel || scope === "league" || pools[scope]) return;
     let live = true;
     (async () => {
       setScopeLoading(true);
@@ -150,13 +188,14 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
     };
   }, [scope]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { budget, clubBudget } = money;
-  const summary = useMemo(() => squadSummary(squad, budget), [squad, budget]);
+  const { budget, clubBudget, wageBudget } = money;
+  const summary = useMemo(() => (sel ? selectionSummary(squad, sel.size) : squadSummary(squad, budget, wageBudget)), [squad, budget, wageBudget, sel?.size]);
   const pickedIds = useMemo(() => new Set(squad.map((p) => String(p.id))), [squad]);
   // The league's usual squad level (best-16 average) — what auto-fill aims at
   const leagueLevel = useMemo(() => leagueSquadLevel(pools.league), [pools.league]);
 
   const pool = useMemo(() => {
+    if (sel) return scope === "mine" ? pools.league.filter((it) => it.mine) : scope === "former" ? pools.league.filter((it) => it.former) : pools.league;
     if (scope === "league") return pools.league;
     if (scope === "country") return mergePools(pools.league, pools.country || []);
     return mergePools(pools.league, pools.country || [], pools.world || []);
@@ -184,15 +223,28 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
         setSquad((cur) => cur.filter((p) => String(p.id) !== item.id));
         return;
       }
-      const why = cannotAdd(squad, budget, item.price);
+      if (sel) {
+        if (squad.length >= sel.size) {
+          Alert.alert("Squad full", `You have picked ${sel.size}. Remove a player in My Squad to make room.`);
+          return;
+        }
+        setSquad((cur) => (cur.some((p) => String(p.id) === item.id) ? cur : [...cur, item]));
+        return;
+      }
+      const why = cannotAdd(squad, budget, item.price, item.wage, wageBudget);
       if (why) {
-        Alert.alert(why, why.startsWith("Squad") ? `A squad can have at most ${SQUAD_MAX} players.` : `${item.name} costs ${formatMoney(item.price)}; you have ${formatMoney(budget - squadSpent(squad))} left.`);
+        const msg = why.startsWith("Squad")
+          ? `A squad can have at most ${SQUAD_MAX} players.`
+          : why.startsWith("Wage")
+            ? `${item.name} earns ${formatMoney(item.wage)}/wk; your wage bill would be ${formatMoney(squadWages(squad) + (item.wage || 0))}/wk. No club in this league pays more than ${formatMoney(wageBudget)}/wk: the league's income can't carry it.`
+            : `${item.name} costs ${formatMoney(item.price)}; you have ${formatMoney(budget - squadSpent(squad))} left.`;
+        Alert.alert(why, msg);
         return;
       }
       const pick = toMarketPick(item);
       setSquad((cur) => (cur.some((p) => String(p.id) === item.id) ? cur : [...cur, pick]));
     },
-    [squad, budget],
+    [squad, budget, wageBudget, sel],
   );
 
   const removePlayer = (id) => setSquad((cur) => cur.filter((p) => String(p.id) !== String(id)));
@@ -211,14 +263,20 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
   };
 
   const runAutoFill = () => {
+    if (sel) {
+      // Best squad by position, keeping the players already picked
+      setSquad(sel.autoPick ? sel.autoPick(pools.league, squad) : squad);
+      setTab("squad");
+      return;
+    }
     const target = Math.max(SQUAD_MIN, Math.min(SQUAD_MAX, 18));
     if (squad.length >= target) {
       Alert.alert("Squad already has " + squad.length, `Auto-fill tops a squad up to ${target}.`);
       return;
     }
-    const adds = autoFill(pool, squad, budget, target, toMarketPick, { targetOvr: leagueLevel });
+    const adds = autoFill(pool, squad, budget, target, toMarketPick, { targetOvr: leagueLevel, wageBudget });
     if (!adds.length) {
-      Alert.alert("Nothing fits", "No players fit the budget that's left.");
+      Alert.alert("Nothing fits", "No players fit the budget (or the wage bill) that's left.");
       return;
     }
     setSquad((cur) => [...cur, ...adds]);
@@ -227,7 +285,7 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
 
   const confirm = () => {
     if (!summary.canConfirm) return;
-    const done = () => onComplete?.(finalizeSquad(squad, budget, clubBudget));
+    const done = () => onComplete?.(sel ? { players: squad } : finalizeSquad(squad, budget, clubBudget));
     if (!summary.positions.GK) {
       Alert.alert("No goalkeeper", "Your squad has no goalkeeper. An outfield player will have to go in goal. Continue anyway?", [
         { text: "Go back", style: "cancel" },
@@ -269,12 +327,35 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
         <TouchableOpacity onPress={onBack} style={styles.backBtn} hitSlop={8}>
           <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
         </TouchableOpacity>
-        <Text style={styles.title}>Build your squad</Text>
-        <TouchableOpacity onPress={runAutoFill} style={styles.autoBtn}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.title} numberOfLines={1}>{sel?.title || "Build your squad"}</Text>
+          {sel?.subtitle ? <Text style={styles.subTitle} numberOfLines={1}>{sel.subtitle}</Text> : null}
+        </View>
+        <TouchableOpacity onPress={runAutoFill} style={styles.autoBtn} testID="sb-autofill">
           <Ionicons name="flash" size={14} color={theme.colors.accent} />
-          <Text style={styles.autoText}>Auto-fill</Text>
+          <Text style={styles.autoText}>{sel ? "Auto-pick" : "Auto-fill"}</Text>
         </TouchableOpacity>
       </View>
+      {sel ? (
+        <View style={styles.moneyRow}>
+          <View style={styles.moneyCell}>
+            <Text style={styles.moneyLabel}>Picked</Text>
+            <Text style={[styles.moneyValue, { color: summary.canConfirm ? theme.colors.accent : theme.colors.textPrimary }]} testID="sb-picked">
+              {summary.count}
+              <Text style={styles.moneyOf}>/{sel.size}</Text>
+            </Text>
+          </View>
+          <View style={styles.moneyCell}>
+            <Text style={styles.moneyLabel}>Pool</Text>
+            <Text style={styles.moneyValue}>{pools.league.length}</Text>
+          </View>
+          <View style={[styles.moneyCell, { alignItems: "flex-end" }]}>
+            <Text style={styles.moneyLabel}>{sel.mineLabel || "My club"}</Text>
+            <Text style={styles.moneyValue}>{pools.league.filter((it) => it.mine).length}</Text>
+          </View>
+        </View>
+      ) : null}
+      {!sel && (
       <View style={styles.moneyRow}>
         <View style={styles.moneyCell}>
           <Text style={styles.moneyLabel}>Budget</Text>
@@ -296,9 +377,28 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
           </Text>
         </View>
       </View>
+      )}
       <View style={styles.bar}>
-        <View style={[styles.barFill, { width: `${pct * 100}%`, backgroundColor: over ? theme.colors.error : theme.colors.accent }]} />
+        <View style={[styles.barFill, { width: `${(sel ? Math.min(1, summary.count / sel.size) : pct) * 100}%`, backgroundColor: over ? theme.colors.error : theme.colors.accent }]} />
       </View>
+      {!sel && summary.wageBudget ? (
+        <View style={styles.moneyRow} testID="sb-wages">
+          <View style={styles.moneyCell}>
+            <Text style={styles.moneyLabel}>Wage bill</Text>
+            <Text style={[styles.moneyValue, { color: summary.wagesLeft < 0 ? theme.colors.error : theme.colors.textPrimary }]}>
+              {formatMoney(summary.wages)}
+              <Text style={styles.moneyOf}>/wk</Text>
+            </Text>
+          </View>
+          <View style={[styles.moneyCell, { flex: 3, alignItems: "flex-end" }]}>
+            <Text style={styles.moneyLabel}>League limit (richest club's bill)</Text>
+            <Text style={[styles.moneyValue, { color: summary.wagesLeft < 0 ? theme.colors.error : theme.colors.accent }]}>
+              {formatMoney(summary.wageBudget)}
+              <Text style={styles.moneyOf}>/wk · {summary.wagesLeft < 0 ? `${formatMoney(-summary.wagesLeft)} over` : `${formatMoney(summary.wagesLeft)} left`}</Text>
+            </Text>
+          </View>
+        </View>
+      ) : null}
       <View style={styles.posRow}>
         {POSITIONS.map((p) => (
           <View key={p} style={[styles.posPill, { borderColor: POS_COLOR[p] + "66" }, p === "GK" && !summary.positions.GK && styles.posPillWarn]}>
@@ -307,7 +407,7 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
           </View>
         ))}
         <Text style={styles.minText} numberOfLines={1}>
-          {summary.count < SQUAD_MIN ? `${SQUAD_MIN - summary.count} more needed` : `Min ${SQUAD_MIN} · max ${SQUAD_MAX}`}
+          {sel ? (summary.count < sel.size ? `${sel.size - summary.count} more needed` : summary.count === sel.size ? "Squad complete" : `${summary.count - sel.size} too many`) : summary.count < SQUAD_MIN ? `${SQUAD_MIN - summary.count} more needed` : `Min ${SQUAD_MIN} · max ${SQUAD_MAX}`}
         </Text>
       </View>
       {summary.warnings.length > 0 && (
@@ -319,8 +419,8 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
       {/* Segmented control */}
       <View style={styles.segment}>
         {[
-          { id: "market", label: "Market", icon: "cart" },
-          { id: "create", label: editing ? "Edit player" : "Create", icon: "person-add" },
+          { id: "market", label: sel ? "Pool" : "Market", icon: sel ? "list" : "cart" },
+          ...(sel ? [] : [{ id: "create", label: editing ? "Edit player" : "Create", icon: "person-add" }]),
           { id: "squad", label: `My Squad (${summary.count})`, icon: "people" },
         ].map((s) => (
           <TouchableOpacity key={s.id} onPress={() => setTab(s.id)} style={[styles.segBtn, tab === s.id && styles.segBtnOn]}>
@@ -339,8 +439,16 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
     <View style={{ flex: 1 }}>
       <View style={styles.filters}>
         <View style={styles.scopeRow}>
-          {SCOPES.map((s) => (
-            <TouchableOpacity key={s.id} onPress={() => setScope(s.id)} style={[styles.scopeBtn, scope === s.id && styles.scopeBtnOn]}>
+          {(sel
+            ? [
+                { id: "all", label: sel.allLabel || "All players" },
+                { id: "mine", label: sel.mineLabel || "My club" },
+                // Players of the clubs the manager had before (tournament squads)
+                ...((sel.pool || []).some((it) => it.former) ? [{ id: "former", label: sel.formerLabel || "Former clubs" }] : []),
+              ]
+            : SCOPES
+          ).map((s) => (
+            <TouchableOpacity key={s.id} testID={`sb-scope-${s.id}`} onPress={() => setScope(s.id)} style={[styles.scopeBtn, scope === s.id && styles.scopeBtnOn]}>
               <Text style={[styles.scopeText, scope === s.id && styles.scopeTextOn]}>{s.label}</Text>
             </TouchableOpacity>
           ))}
@@ -364,16 +472,18 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
             </TouchableOpacity>
           ) : null}
         </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chipRow} testID="sb-pos-chips">
+        <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll} contentContainerStyle={styles.chipRow} testID="sb-pos-chips">
           {["ALL", ...POSITIONS].map((p) => (
             <TouchableOpacity key={p} onPress={() => setPos(p)} style={[styles.chip, pos === p && styles.chipOn]}>
               <Text style={[styles.chipText, pos === p && styles.chipTextOn]}>{p === "ALL" ? "All" : p}</Text>
             </TouchableOpacity>
           ))}
-          <View style={styles.chipDivider} />
-          <TouchableOpacity onPress={() => setAffordable((v) => !v)} style={[styles.chip, affordable && styles.chipOn]}>
-            <Text style={[styles.chipText, affordable && styles.chipTextOn]}>Affordable</Text>
-          </TouchableOpacity>
+          {!sel && <View style={styles.chipDivider} />}
+          {!sel && (
+            <TouchableOpacity onPress={() => setAffordable((v) => !v)} style={[styles.chip, affordable && styles.chipOn]}>
+              <Text style={[styles.chipText, affordable && styles.chipTextOn]}>Affordable</Text>
+            </TouchableOpacity>
+          )}
         </ScrollView>
         {showFilters && (
           <View style={styles.moreFilters}>
@@ -410,10 +520,10 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
           <Text style={styles.dim}>Loading {scope === "world" ? "every club in the world" : "the country's other divisions"}…</Text>
         </View>
       ) : (
-        <FlatList
+        <FlatList showsVerticalScrollIndicator={false}
           data={shown}
           keyExtractor={(it) => it.id}
-          renderItem={({ item }) => <MarketRow item={item} picked={pickedIds.has(item.id)} onToggle={toggleMarket} />}
+          renderItem={({ item }) => <MarketRow item={item} picked={pickedIds.has(item.id)} onToggle={toggleMarket} noPrice={!!sel} />}
           extraData={pickedIds}
           initialNumToRender={14}
           maxToRenderPerBatch={20}
@@ -422,7 +532,7 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
           contentContainerStyle={[styles.listPad, { paddingBottom: 90 + bottomPad }]}
           ListHeaderComponent={
             <Text style={styles.listNote}>
-              {filtered.length.toLocaleString()} player{filtered.length === 1 ? "" : "s"} · {DISCOUNT_PCT}% off transfer value
+              {filtered.length.toLocaleString()} player{filtered.length === 1 ? "" : "s"} · {sel ? sel.note || `pick ${sel.size}` : `${DISCOUNT_PCT}% off transfer value`}
               {filtered.length > LIST_CAP ? ` · showing the top ${LIST_CAP}` : ""}
             </Text>
           }
@@ -435,12 +545,12 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
   // ── My squad ──
   const byPos = POSITIONS.map((p) => ({ p, list: squad.filter((x) => x.position === p).sort((a, b) => b.overall - a.overall) }));
   const mySquad = (
-    <ScrollView contentContainerStyle={[styles.listPad, { paddingBottom: 90 + bottomPad }]}>
+    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.listPad, { paddingBottom: 90 + bottomPad }]}>
       {!squad.length && (
         <View style={styles.empty}>
           <Ionicons name="people-outline" size={40} color={theme.colors.textTertiary} />
           <Text style={styles.emptyTitle}>No players yet</Text>
-          <Text style={styles.dim}>Sign players in the Market, create your own, or tap Auto-fill.</Text>
+          <Text style={styles.dim}>{sel ? "Pick players from the pool, or tap Auto-pick." : "Sign players in the Market, create your own, or tap Auto-fill."}</Text>
         </View>
       )}
       {byPos.map(({ p, list }) =>
@@ -461,10 +571,14 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
                     {String(pl.originalPositions || pl.position).split(",")[0]} · {pl.age} · {pl.isCreated ? pl.nationality : pl.squadFrom?.teamName || pl.teamName}
                   </Text>
                 </View>
-                <View style={styles.rowRight}>
-                  <Text style={styles.rowPrice}>{formatMoney(pl.squadPrice)}</Text>
-                  <Text style={styles.rowWas}>{formatMoney(pl.wage)}/wk</Text>
-                </View>
+                {sel ? (
+                  pl.mine ? <Text style={styles.mineTag}>MY CLUB</Text> : null
+                ) : (
+                  <View style={styles.rowRight}>
+                    <Text style={styles.rowPrice}>{formatMoney(pl.squadPrice)}</Text>
+                    <Text style={styles.rowWas}>{formatMoney(pl.wage)}/wk</Text>
+                  </View>
+                )}
                 <View style={[styles.ovr, { borderColor: theme.getOverallColor(pl.overall) }]}>
                   <Text style={[styles.ovrText, { color: theme.getOverallColor(pl.overall) }]}>{pl.overall}</Text>
                 </View>
@@ -487,7 +601,7 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
           </View>
         ) : null,
       )}
-      {squad.length > 0 && (
+      {squad.length > 0 && !sel && (
         <Text style={styles.carryNote}>
           A normal club here starts with {formatMoney(clubBudget)} in the bank. Up to {formatMoney(clubBudget)} of unspent squad budget is added to it
           {carry > 0 ? ` (currently ${formatMoney(carry)})` : ""}.
@@ -527,7 +641,7 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
       </View>
       {tab !== "create" && (
         <View style={[styles.confirmBar, { paddingBottom: bottomPad + 4 }]}>
-          <TouchableOpacity style={[styles.confirmBtn, !summary.canConfirm && styles.confirmOff]} onPress={confirm} disabled={!summary.canConfirm}>
+          <TouchableOpacity style={[styles.confirmBtn, !summary.canConfirm && styles.confirmOff]} onPress={confirm} disabled={!summary.canConfirm} testID="sb-confirm">
             <Ionicons name="checkmark" size={18} color={summary.canConfirm ? theme.colors.primary : theme.colors.textTertiary} />
             <Text style={[styles.confirmText, !summary.canConfirm && { color: theme.colors.textTertiary }]}>
               {summary.canConfirm ? `Confirm squad (${summary.count})` : summary.problems[0]}
@@ -554,6 +668,8 @@ const styles = StyleSheet.create({
   toolbar: { flexDirection: "row", alignItems: "center", marginBottom: 6 },
   backBtn: { width: 32, height: 32, alignItems: "center", justifyContent: "center", marginLeft: -6 },
   title: { flex: 1, fontSize: 17, fontWeight: "800", color: theme.colors.textPrimary },
+  subTitle: { fontSize: 11, fontWeight: "700", color: theme.colors.textTertiary, marginTop: 1 },
+  mineTag: { fontSize: 9, fontWeight: "900", letterSpacing: 0.5, color: theme.colors.accent },
   autoBtn: {
     flexDirection: "row",
     alignItems: "center",

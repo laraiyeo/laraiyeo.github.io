@@ -16,6 +16,7 @@
  *              P play-offs · F friendly) · n competition name · o opponent id
  *              h 1 at home · f/a goals for/against · ps shoot-out [for, against]
  *              t club the manager was in charge of · g our scorers [[name, n]]
+ *              r round of a cup / European / play-off tie (when known)
  *              bf 1 when rebuilt from an old save (may be incomplete)
  *   names:   { id: name } for every club in the list (latest name seen)
  *   seasons: [{ s, t, lg, lv, pos, pts, p, w, d, l, gf, ga, bf }] final league
@@ -116,6 +117,8 @@ export function recordFromMatch(state, m, club = state?.playerTeam) {
     t: me,
   };
   if (m.shootout) rec.ps = home ? [m.shootout.home, m.shootout.away] : [m.shootout.away, m.shootout.home];
+  // The round of a cup / European / play-off tie (career timeline: how far a run went)
+  if (k !== "L" && k !== "F" && m.round) rec.r = String(m.round);
   const goals = {};
   (m.events || []).forEach((e) => {
     if (e?.type === "goal" && str(e.teamId ?? e.team) === me && e.player && !e.ownGoal) goals[e.player] = (goals[e.player] || 0) + 1;

@@ -6,13 +6,13 @@ import React, {
   useEffect,
   useLayoutEffect,
 } from "react";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Dimensions,
   RefreshControl,
   InteractionManager,
 } from "react-native";
@@ -30,25 +30,33 @@ import { standingPosition } from "../utils/standings";
 import FixtureCalendar from "../components/FixtureCalendar";
 
 import { teamById } from "../utils/teamLookup";
+import { openJobCentre } from "../components/jobCentre";
 import { getMatchKickoff, earlyFixtures, SIM_EARLY_KICKOFFS, SIM_REST_OF_WEEK } from "../engine/earlyKickoffs";
 // Auto-sim tracing; flip to console.log when debugging (logging on every render slows native builds).
 const debugLog = () => {};
 
-/** Short badge for a cup-style fixture: UCL / UEL / UECL, PLAY-OFF, or CUP. */
+/** Short badge for a cup-style fixture: UCL / UEL / UECL, PLAY-OFF, SUPER CUP / UEFA SC, or CUP. */
 const compTag = (m) => {
   if (m.isFriendly) return "FRIENDLY";
   if (m.isEuro) return /conference/i.test(m.competition || "") ? "UECL" : /europa/i.test(m.competition || "") ? "UEL" : "UCL";
   if (m.isPlayoff) return "PLAY-OFF";
+  if (m.isSuperCup) return m.superKey === "UEFA" ? "UEFA SC" : "SUPER CUP";
   return "CUP";
 };
 
-const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const WEEK_ITEM_W = 72;
 const WEEK_FADE_W = 40;
 const WEEK_BAR_H = 48;
 const GRID_GAP = 8;
 const GRID_PAD = 12;
-const CARD_WIDTH = (SCREEN_WIDTH - GRID_PAD * 2 - GRID_GAP) / 2;
+/** Cards a row, across the screen's width (re-measured on rotation) */
+// Two a row on a phone held upright, three on a wide portrait screen, and always three on its side
+export const gridColumns = (width, landscape = false) => (landscape || width >= 700 ? 3 : 2);
+const useCardWidth = () => {
+  const { width, landscape } = useScreenSize();
+  const cols = gridColumns(width, landscape);
+  return Math.floor((width - GRID_PAD * 2 - GRID_GAP * (cols - 1)) / cols);
+};
 
 // ─── Helpers ───
 function getOrdinal(n) {
@@ -134,7 +142,7 @@ function WeekPickerBar({ weeks, selectedWeek, onSelect, currentWeek, theme, onOp
           style={weekBarStyles.scrollArea}
           onLayout={(e) => setScrollW(e.nativeEvent.layout.width)}
         >
-          <ScrollView
+          <ScrollView showsVerticalScrollIndicator={false}
             ref={scrollRef}
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -293,6 +301,7 @@ function WeekPickerBar({ weeks, selectedWeek, onSelect, currentWeek, theme, onOp
 
 // ─── Grid Card Gradient ───
 function CardGradient({ gradId, homeColor, awayColor, cardHeight }) {
+  const CARD_WIDTH = useCardWidth();
   const safeH = Math.max(cardHeight || 1, 1);
   return (
     <Svg
@@ -349,6 +358,7 @@ function MatchGridCard({
   isCurrentWeek,
   isNext,
 }) {
+  const CARD_WIDTH = useCardWidth();
   const [cardH, setCardH] = useState(0);
   const homeTeam = teams.find((t) => t.id === match.homeTeam) || teamById(lookup, match.homeTeam);
   const awayTeam = teams.find((t) => t.id === match.awayTeam) || teamById(lookup, match.awayTeam);
@@ -658,6 +668,8 @@ function MatchGridCard({
 
 // ─── Main Match Screen ───
 const MatchScreen = ({ navigation, route }) => {
+  const { headerTop, compact } = useScreenSize(); // status bar / notch + 12 (6 on a phone on its side)
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const { state, dispatch } = useGame();
   const [selectedWeek, setSelectedWeek] = useState(route?.params?.week || state.currentWeek);
   // Date sections the manager opened (key → true); collapsed ones show their first two games
@@ -775,7 +787,11 @@ const MatchScreen = ({ navigation, route }) => {
       navigation.navigate("Mailbox", { mailId: gate.mailId });
       return;
     }
-    if (gate.type === "event" || gate.type === "sacked") return;
+    if (gate.type === "sacked") {
+      openJobCentre();
+      return;
+    }
+    if (gate.type === "event") return;
     // Clear early-match cache when advancing to new week
     earlyMatchCacheRef.current = { week: null, matches: null };
     debugLog(
@@ -841,9 +857,9 @@ const MatchScreen = ({ navigation, route }) => {
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.primary }}>
       {/* Header */}
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Match Hub</Text>
-        <Text style={styles.headerSubtitle}>
+      <View style={[styles.header, { paddingTop: headerTop }, compact && styles.headerCompact, headerEdge]}>
+        <Text style={[styles.headerTitle, compact && styles.headerTitleCompact]}>Match Hub</Text>
+        <Text style={[styles.headerSubtitle, compact && styles.headerSubtitleCompact]} numberOfLines={1}>
           {playerTeam?.name || "No Team"} • Season {state.currentSeason}
           {playerTeam
             ? ` • ${standingPosition(state.league, state.playerTeam)}${getOrdinal(standingPosition(state.league, state.playerTeam))}`
@@ -1023,7 +1039,6 @@ const MatchScreen = ({ navigation, route }) => {
 
 const styles = StyleSheet.create({
   header: {
-    paddingTop: 60,
     paddingBottom: 16,
     paddingHorizontal: 20,
     backgroundColor: theme.colors.secondary,
@@ -1040,6 +1055,10 @@ const styles = StyleSheet.create({
     color: theme.colors.textSecondary,
     marginTop: 4,
   },
+  // A phone on its side: title and subtitle on one slim line
+  headerCompact: { flexDirection: "row", alignItems: "baseline", gap: 10, paddingBottom: 6 },
+  headerTitleCompact: { fontSize: 18 },
+  headerSubtitleCompact: { flex: 1, marginTop: 0, fontSize: 12 },
   scrollContent: { paddingHorizontal: GRID_PAD, paddingTop: 12 },
   actionButton: {
     flexDirection: "row",

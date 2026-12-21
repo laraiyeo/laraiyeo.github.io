@@ -105,6 +105,9 @@ const ok = (c, m) => { console.log(`${c ? "ok  " : "FAIL"} ${m}`); if (!c) fails
   const mails = new Set();
   for (let i = 0; i < 80 && !ended; i++) {
     const wk = s.currentWeek;
+    // This checks the European campaign, not job security: keep the board happy
+    // so a bad run of results can't get the manager sacked mid-season (it did ~1 run in 3)
+    s = { ...s, managerTrust: Math.max(s.managerTrust ?? 65, 75) };
     ({ s, ended } = playWeek(s));
     const c = s.world.europe.comps[key];
     // Results feed the table: the manager's row is exactly its played European league games

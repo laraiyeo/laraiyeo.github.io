@@ -7,6 +7,7 @@
  * (schedule.js), with its kick-off time in the month's list.
  */
 import React, { useMemo, useState, useEffect } from "react";
+import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import { View, Text, StyleSheet, Modal, TouchableOpacity, ScrollView, PanResponder, useWindowDimensions } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -108,7 +109,7 @@ export default function FixtureCalendar({ visible, onClose, state, onOpenMatch, 
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal supportedOrientations={MODAL_ORIENTATIONS} visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.backdrop}>
         <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={onClose} />
         <View style={[styles.sheet, { width: sheetW, maxHeight: height - insets.top - 20, paddingBottom: insets.bottom + 12 }]} testID="fixture-calendar">

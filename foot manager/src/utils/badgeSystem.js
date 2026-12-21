@@ -405,9 +405,14 @@ export const calculateBadgeProgress = (player, badgeId, careerStats) => {
     });
 
     progress[level].completed = metRequirements === totalRequirements;
-    progress[level].progress = Math.round(
-      (metRequirements / totalRequirements) * 100
-    );
+    // How far along the tier is: the average of each requirement's own
+    // progress (32/50 → 64%), not just the share of requirements fully met.
+    // Never shown as 100% until it's actually complete.
+    const parts = Object.values(progress[level].detailedProgress);
+    const avg = parts.length
+      ? parts.reduce((sum, d) => sum + Math.min(1, d.required ? d.current / d.required : 1), 0) / parts.length
+      : 0;
+    progress[level].progress = progress[level].completed ? 100 : Math.min(99, Math.floor(avg * 100));
   });
 
   return progress;
@@ -509,6 +514,7 @@ export const getPlayerCareerStats = (player) => {
   };
 
   stats.clearances = 0;
+  stats.motm = 0;
   stats.aerialDuelsWon = 0;
   stats.foulsWon = 0;
   let ratingSum = 0;
@@ -548,9 +554,24 @@ export const getPlayerCareerStats = (player) => {
       stats.clearances += seasonStats.clearances || 0;
       stats.aerialDuelsWon += seasonStats.aerialDuelsWon || 0;
       stats.foulsWon += seasonStats.foulsWon || 0;
+      stats.motm += seasonStats.motm || 0;
       ratingSum += seasonStats.matchRating || 0;
       ratingCount += seasonStats.matchRatingCount || 0;
     });
+  }
+  // Country stats (summer tournaments, utils/intlStats.js) count towards the
+  // career. While a tournament is on, its stats already sit in statistics
+  // (tournamentView), and only finished tours are in player.intl.
+  for (const t of player.intl?.tours || []) {
+    stats.goals += t.g || 0;
+    stats.assists += t.a || 0;
+    stats.appearances += t.ap || 0;
+    stats.minutesPlayed += t.mp || 0;
+    stats.cleanSheets += t.cs || 0;
+    stats.goalsAgainst += t.gc || 0;
+    stats.motm += t.motm || 0;
+    ratingSum += t.rs || 0;
+    ratingCount += t.ap || 0;
   }
   stats.avgRating = ratingCount ? Math.round((ratingSum / ratingCount) * 100) / 100 : 0;
 

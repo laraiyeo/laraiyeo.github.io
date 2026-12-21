@@ -10,6 +10,7 @@ let fakeState = null;
 const origResolve = Module._resolveFilename;
 Module._resolveFilename = function (req, parent, ...rest) {
   if (req === "react-native") return path.join(stubDir, "react-native.js");
+  if (req === "react-native-safe-area-context") return path.join(stubDir, "safe-area.js");
   if (req === "@expo/vector-icons") return path.join(stubDir, "icons.js");
   if (/components[\\/]UI$/.test(req) || req === "./UI") return path.join(stubDir, "ui.js");
   if (req === "expo-linear-gradient") return "expo-linear-gradient";

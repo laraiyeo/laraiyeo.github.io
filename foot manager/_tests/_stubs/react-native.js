@@ -7,6 +7,7 @@ module.exports = {
   StyleSheet: { create: (o) => o, hairlineWidth: 1, absoluteFill: {}, absoluteFillObject: {}, flatten: (x) => x },
   Platform: { OS: "ios", select: (o) => o.ios ?? o.default },
   Dimensions: { get: () => ({ width: 390, height: 844 }) },
+  useWindowDimensions: () => ({ width: 390, height: 844 }),
   Alert: { alert: () => {} },
   Animated: { View: host("Animated.View"), Value: function () { this.setValue = () => {}; } },
 };

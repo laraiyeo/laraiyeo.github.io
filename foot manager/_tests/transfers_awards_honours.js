@@ -35,7 +35,8 @@ console.log("== recent transfers");
       null,
     ],
   };
-  const all = RT.recentTransferRows(state);
+  const ALL = { weeks: Infinity }; // the row logic over the whole history (the tab itself shows the last two weeks)
+  const all = RT.recentTransferRows(state, ALL);
   ok(all.length === 5, `one row per entry, nulls skipped (${all.length})`);
   ok(all[0].season === 2 && all[all.length - 1].season === 1, "newest first");
   ok(all[0].playerName === "Sold Guy", `ties on week broken by timestamp/index (${all[0].playerName}, ${all[1].playerName})`);
@@ -53,19 +54,27 @@ console.log("== recent transfers");
   ok(back.loanReturn && RT.rowFeeLabel(back) === "Loan ended" && back.live === null, "loan return, player not in a league squad");
   const ai = all.find((r) => r.playerId === "p4");
   ok(ai.kind === "league", "AI transfer between two other clubs");
-  ok(RT.recentTransferRows(state, { filter: "in" }).every((r) => r.kind === "in"), "filter: signed");
-  ok(RT.recentTransferRows(state, { filter: "out" }).length === 2, "filter: sold (incl. loan return)");
-  ok(RT.recentTransferRows(state, { filter: "loan" }).length === 2, "filter: loans");
-  ok(RT.recentTransferRows(state, { filter: "league" }).length === 1, "filter: league");
-  ok(RT.recentTransferRows(state, { query: "club c" }).length === 1, "search by club");
-  const byFee = RT.recentTransferRows(state, { sort: "fee" });
+  ok(RT.recentTransferRows(state, { ...ALL, filter: "in" }).every((r) => r.kind === "in"), "filter: signed");
+  ok(RT.recentTransferRows(state, { ...ALL, filter: "out" }).length === 2, "filter: sold (incl. loan return)");
+  ok(RT.recentTransferRows(state, { ...ALL, filter: "loan" }).length === 2, "filter: loans");
+  ok(RT.recentTransferRows(state, { ...ALL, filter: "league" }).length === 1, "filter: league");
+  ok(RT.recentTransferRows(state, { ...ALL, query: "club c" }).length === 1, "search by club");
+  const byFee = RT.recentTransferRows(state, { ...ALL, sort: "fee" });
   ok(byFee[0].playerId === "p1", "sort by fee");
   ok(RT.feeText(0) === "Free" && RT.feeText(12500000) === "$12.5M" && RT.feeText(750000) === "$750K", "fee text");
   // A player who moved on again since: contract is his current one, flagged
   const moved = { ...state, teams: [me, { ...b, players: [] }, { ...c, players: [...c.players, b.players[0]] }] };
-  const soldMoved = RT.recentTransferRows(moved).find((r) => r.playerId === "p2");
+  const soldMoved = RT.recentTransferRows(moved, ALL).find((r) => r.playerId === "p2");
   ok(soldMoved.now && soldMoved.now.name === "Club C", "player who moved on: 'now at' club");
   ok(RT.recentTransferRows({}).length === 0, "old save without history");
+  // The tab: only the last two weeks (this week and the two before it), across a season's turn too
+  const now = { ...state, currentWeek: 3 };
+  const recent = RT.recentTransferRows(now);
+  ok(RT.RECENT_WEEKS === 2 && recent.length === 3 && recent.every((r) => r.season === 2), `last two weeks only (${recent.map((r) => r.playerName).join(", ")})`);
+  ok(RT.recentTransferRows({ ...state, currentSeason: 2, currentWeek: 1 }).some((r) => r.playerId === "p9"), "week 1: last season's final weeks still count");
+  ok(RT.recentTransferRows({ ...now, currentWeek: 6 }).length === 0, "older deals drop off");
+  ok(recent[0].kind === "out" || recent[0].kind === "in", "the manager's own deals first within a week");
+  ok(RT.recentTransferRows(now, { filter: "world" }).length === 0 && RT.recentTransferRows({ ...state, currentWeek: 5 }, { filter: "world", weeks: Infinity }).some((r) => r.playerId === "p1"), "World: the manager's deals with clubs outside the league too");
 }
 
 // ── Honours ─────────────────────────────────────────────────────────────────
@@ -102,8 +111,9 @@ console.log("== honours");
 console.log("== awards");
 {
   const pts = A.goldenBallPoints({ avg: 7.2, goals: 12, assists: 6, apps: 30 });
-  ok(Math.abs(pts - (7.2 + (1.2 * (12 + 0.7 * 6)) / 30)) < 1e-9, `PTS formula (${pts.toFixed(3)})`);
-  ok(A.goldenBallPoints({ avg: 6.5, goals: 0, assists: 0, apps: 0 }) === 6.5, "no apps: no division by zero");
+  // League goal +1, assist +0.7, +1 per 0.1 above a 6.5 average (round 19)
+  ok(Math.abs(pts - (12 + 0.7 * 6 + 7)) < 1e-9, `PTS formula (${pts.toFixed(3)})`);
+  ok(A.goldenBallPoints({ avg: 6.5, goals: 0, assists: 0, apps: 0 }) === 0, "no apps: no points");
   const mk = (id, goals, assists, apps, rating) => ({
     id,
     name: id,
@@ -111,9 +121,10 @@ console.log("== awards");
     age: 25,
     statistics: { 2: { appearances: apps, goals, assists, matchRating: rating * apps, matchRatingCount: apps } },
   });
-  const base = { currentSeason: 2, playerTeam: "a", teams: [{ id: "a", name: "A", players: [mk("x", 10, 2, 10, 7.0), mk("y", 0, 0, 10, 7.6)] }] };
+  // (the league is over: its top scorer / assister honours are decided)
+  const base = { currentSeason: 2, playerTeam: "a", matches: [{ id: "m1", season: 2, played: true, homeTeam: "a", awayTeam: "b", homeScore: 1, awayScore: 0 }], teams: [{ id: "a", name: "A", players: [mk("x", 10, 2, 10, 7.0), mk("y", 0, 0, 10, 7.6)] }] };
   const aw = A.computeSeasonAwards(base);
-  ok(aw.goldenBall[0].playerId === "x" && aw.goldenBall[0].value === Math.round(A.goldenBallPoints({ avg: 7, goals: 10, assists: 2, apps: 10 }) * 100) / 100, "Golden Ball ranks by PTS and stores PTS as value");
+  ok(aw.goldenBall[0].playerId === "x" && aw.goldenBall[0].value === Math.round((A.goldenBallPoints({ avg: 7, goals: 10, assists: 2, apps: 10 }) + 20) * 100) / 100, "Golden Ball ranks by PTS (league top scorer and assister +10 each) and stores PTS as value");
   ok(A.defaultAwardsSeason({ ...base, awardsHistory: [] }) === "live", "no history: live race");
   ok(A.defaultAwardsSeason({ ...base, awardsHistory: [{ season: 1, awards: {} }] }) === "live", "season under way: the current race, not season 1");
   const fresh = { currentSeason: 3, teams: [{ id: "a", players: [] }], awardsHistory: [{ season: 2 }, { season: 1 }] };

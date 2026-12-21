@@ -9,11 +9,17 @@
  *   • At the season rollover (after the awards, once loans are back) every
  *     flagged player retires. The manager gets a mail for each of his. AI
  *     clubs sign a like-for-like replacement so squads don't erode.
- *   • A retired player "comes back": a regen with his name, nationality and
- *     position, aged 18-21, a much lower overall (45-62, from his peak) and a
- *     potential related to that peak, enters the free-agent pool
- *     (state.freeAgents) that the transfer market lists. His old id goes on
- *     state.retiredIds so the database-built market stops listing him.
+ *   • A retired player "comes back" after a season away: a regen with his
+ *     name, nationality and position, aged 18-21, a much lower overall
+ *     (45-62, from his peak) and a potential related to that peak, waits in
+ *     state.pendingRegens for one season and enters the free-agent pool
+ *     (state.freeAgents) that the transfer market lists at the rollover after
+ *     that (retired after season 5 → away in season 6 → back for season 7).
+ *     His old id goes on state.retiredIds so the database-built market stops
+ *     listing him. The manager hears when one of his old players is back.
+ *   • Free agents (released veterans in the pool) retire the same way.
+ *   • The rest of the world (database players) ages and retires through
+ *     worldPlayers.js on the same rules.
  *
  * Saves stay bounded: the pool keeps unsigned regens for two seasons (at most
  * FREE_AGENT_CAP), retiredIds the last RETIRED_IDS_CAP ids. Old saves have
@@ -25,6 +31,9 @@ export const FREE_AGENT_CAP = 80;
 export const RETIRED_IDS_CAP = 600;
 /** Seasons an unsigned regen stays in the pool before he signs abroad. */
 export const FREE_AGENT_SEASONS = 2;
+/** Seasons a retiree is away before his regen appears (1: he misses one full season). */
+export const REGEN_GAP_SEASONS = 1;
+export const PENDING_REGEN_CAP = 200;
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const rndInt = (rng, lo, hi) => lo + Math.floor(rng() * (hi - lo + 1));
@@ -223,26 +232,56 @@ export function retireAtSeasonEnd(state, { rng = Math.random, makePlayer } = {})
     }
     return next;
   });
-  if (!regens.length) return pruneFreeAgents(state, season);
+  // Veterans without a club (released players in the pool) can call it a day too
+  const keptFree = [];
+  for (const p of Array.isArray(state.freeAgents) ? state.freeAgents : []) {
+    if (p && !p.regen && (p.age || 0) >= RETIRE_FROM_AGE && rng() < retirementChance(p.age, p.overall)) {
+      regens.push(makeRegen(p, { year: year || season, season, club: p.released?.club || null, rng }));
+      retiredIds.push(String(p.id));
+    } else keptFree.push(p);
+  }
+  const returnSeason = season + 1 + REGEN_GAP_SEASONS;
   const now = Date.now();
   const mails = mineRetired.map(({ p, regen }, i) => ({
     id: `mail_retired_${p.id}_${season}`,
     subject: `${p.name} has retired`,
-    body: `${p.name} has played his last game and retired from professional football at ${p.age}. Thank you for everything.\n\nA ${regen.age}-year-old ${regen.name} (${regen.position}, ${regen.overall} OVR, potential ${regen.potential}) has since appeared on the transfer market as a free agent.`,
+    body: `${p.name} has played his last game and retired from professional football at ${p.age}. Thank you for everything.\n\nAfter a season away from the game, a young ${regen.name} (${regen.position}) is expected to turn up on the transfer market as a free agent in season ${returnSeason}.`,
     type: "dynamics",
     playerId: p.id,
-    data: { kind: "retirement", phase: "retired", player: snap(p), regen: snap(regen), regenId: regen.id },
+    data: { kind: "retirement", phase: "retired", player: snap(p), regen: snap(regen), regenId: regen.id, returnSeason },
     read: false,
     week: 1,
     season: season + 1,
     timestamp: now + i,
   }));
+  const mineIds = new Set(mineRetired.map(({ p }) => String(p.id)));
+  const waiting = regens.map((r) => ({ ...r, formerOf: { ...r.formerOf, returnSeason, mine: mineIds.has(String(r.formerOf?.id)) || undefined } }));
+  // Last time's retirees whose season away is over join the pool now
+  const pending = [...waiting, ...(Array.isArray(state.pendingRegens) ? state.pendingRegens : [])];
+  const back = pending.filter((r) => (r.formerOf?.returnSeason ?? 0) <= season + 1);
+  const still = pending.filter((r) => (r.formerOf?.returnSeason ?? 0) > season + 1).slice(0, PENDING_REGEN_CAP);
+  const backMails = back
+    .filter((r) => r.formerOf?.mine)
+    .map((r, i) => ({
+      id: `mail_regen_back_${r.id}`,
+      subject: `${r.name} is back`,
+      body: `Remember ${r.name}? A ${r.age}-year-old ${r.name} (${r.position}, ${r.overall} OVR, potential ${r.potential}) has turned up on the transfer market as a free agent, a season after ${r.formerOf.name} retired from the club.`,
+      type: "dynamics",
+      playerId: r.id,
+      data: { kind: "retirement", phase: "regen", regen: snap(r), regenId: r.id, formerId: r.formerOf.id },
+      read: false,
+      week: 1,
+      season: season + 1,
+      timestamp: now + mails.length + i,
+    }));
+  if (!regens.length && !back.length && keptFree.length === (state.freeAgents || []).length) return pruneFreeAgents(state.teams === teams ? state : { ...state, teams }, season);
   const s = {
     ...state,
     teams,
-    freeAgents: [...regens, ...(Array.isArray(state.freeAgents) ? state.freeAgents : [])],
+    freeAgents: [...back.map((r) => ({ ...r, formerOf: { ...r.formerOf, mine: undefined } })), ...keptFree],
+    pendingRegens: still,
     retiredIds: [...retiredIds, ...(Array.isArray(state.retiredIds) ? state.retiredIds : [])].slice(0, RETIRED_IDS_CAP),
-    mailbox: [...mails, ...(state.mailbox || [])],
+    mailbox: [...mails, ...backMails, ...(state.mailbox || [])],
   };
   return pruneFreeAgents(s, season);
 }
@@ -252,7 +291,8 @@ export function pruneFreeAgents(state, season = state.currentSeason) {
   if (!Array.isArray(state.freeAgents)) return state;
   const kept = state.freeAgents
     // Regens and released players (contracts.js) sign abroad after FREE_AGENT_SEASONS
-    .filter((p) => p && (p.formerOf?.retiredSeason == null || season - p.formerOf.retiredSeason < FREE_AGENT_SEASONS))
+    // (a regen's time counts from the season he's back for; older saves from his retirement)
+    .filter((p) => p && (p.formerOf?.retiredSeason == null || (p.formerOf.returnSeason != null ? season + 1 - p.formerOf.returnSeason : season - p.formerOf.retiredSeason) < FREE_AGENT_SEASONS))
     .filter((p) => p.released?.season == null || season - p.released.season < FREE_AGENT_SEASONS)
     .slice(0, FREE_AGENT_CAP);
   return kept.length === state.freeAgents.length ? state : { ...state, freeAgents: kept };

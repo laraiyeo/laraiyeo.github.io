@@ -200,7 +200,8 @@ const incomeFor = (s, team, pos = 10) =>
     const running = grew - prizes;
     console.log(`     ${me(s).name}: ${M(start)} → ${M(me(s).budget)} (wage bill ${M(wages * 38)} a season; ${M(prizes)} of it cup/European prize money)`);
     ok(running < wages * 38 * 0.5, `a season without transfers or sponsors grows running cash by ${M(running)} — under half the wage bill`);
-    ok(grew < wages * 38 * 0.9, `…${M(grew)} with the prizes`);
+    // A deep European run (40M+ in prizes) is the one honest way past it
+    ok(grew < wages * 38 * 0.9 + Math.max(0, prizes - 25e6), `…${M(grew)} with the prizes`);
     ok(running > -wages * 38 * 0.3, "…and doesn't bleed money either");
   }
 

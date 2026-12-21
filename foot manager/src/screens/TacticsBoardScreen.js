@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, PanResponder, Alert, TextInput } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
@@ -30,6 +31,7 @@ import {
   sanitizeRules,
   makeRule,
   describeRule,
+  ruleActions,
   RULE_WHEN,
   RULE_MINUTES,
   RULE_ACTIONS,
@@ -46,30 +48,39 @@ const lastName = (n) => String(n || "").trim().split(" ").pop();
 /** "84" or "84\u21931" — a rating today with its fitness drop (roleRatingToday / overallToday). */
 const fmtToday = (t) => `${t.eff}${t.drop > 0 ? `\u2193${t.drop}` : ""}`;
 
-/** Shared layout so rendering and hit-testing use the same rectangles. */
-function computeLayout(W, slots, benchCount, reserveCount) {
+/**
+ * Shared layout so rendering and hit-testing use the same rectangles.
+ * split (a wide screen: a phone on its side, a tablet): the pitch on the left
+ * and the substitutes / reserves grid in a column beside it, on the same
+ * board, so dragging between them works as before.
+ */
+export function computeLayout(W, slots, benchCount, reserveCount, split = false) {
   // Taller pitch, one row per line of the formation, never closer than a
   // marker's height/width (utils/pitchLayout.js) — the keeper and a back four
   // or five used to overlap.
-  const { pitchH, tokenW, tokenH, circleD, rects: pitch } = pitchSlotLayout(W, slots);
-  const cols = 5;
+  const pitchW = split ? Math.round(Math.max(260, Math.min(W * 0.56, 520))) : W;
+  const { pitchH, tokenW, tokenH, circleD, rects: pitch } = pitchSlotLayout(pitchW, slots);
+  const gridX = split ? pitchW + 16 : 0;
+  const gridW = W - gridX;
   const gap = 6;
-  const chipW = (W - gap * (cols - 1)) / cols;
+  const cols = split ? Math.max(3, Math.min(5, Math.floor((gridW + gap) / (66 + gap)))) : 5;
+  const chipW = (gridW - gap * (cols - 1)) / cols;
   const chipH = 76;
   const grid = (top, n) =>
     Array.from({ length: n }, (_, i) => ({
-      x: (i % cols) * (chipW + gap),
+      x: gridX + (i % cols) * (chipW + gap),
       y: top + Math.floor(i / cols) * (chipH + gap),
       w: chipW,
       h: chipH,
     }));
-  const benchTop = pitchH + 30;
+  const benchTop = split ? 22 : pitchH + 30;
   const benchRows = Math.ceil(BENCH_SIZE / cols);
   const bench = grid(benchTop, BENCH_SIZE);
   const resTop = benchTop + benchRows * (chipH + gap) + 30;
   const reserves = grid(resTop, reserveCount);
-  const height = resTop + Math.ceil(Math.max(1, reserveCount) / cols) * (chipH + gap) + 10;
-  return { pitchH, pitch, bench, reserves, benchTop, resTop, height, tokenW, tokenH, circleD, chipW, chipH };
+  const gridBottom = resTop + Math.ceil(Math.max(1, reserveCount) / cols) * (chipH + gap) + 10;
+  const height = split ? Math.max(pitchH + 10, gridBottom) : gridBottom;
+  return { pitchH, pitchW, gridX, pitch, bench, reserves, benchTop, resTop, height, tokenW, tokenH, circleD, chipW, chipH };
 }
 
 export default function TacticsBoardScreen({ navigation }) {
@@ -105,7 +116,9 @@ export default function TacticsBoardScreen({ navigation }) {
   const [customPresets, setCustomPresets] = useState(() => (Array.isArray(team?.customPresets) ? team.customPresets : []));
   const [rules, setRules] = useState(() => sanitizeRules(team?.matchTriggers));
   const [naming, setNaming] = useState(null); // text of the preset being saved, or null
-  const [draft, setDraft] = useState({ when: "losing1", fromMinute: 60, type: "preset", value: null });
+  // The condition being built: one pick per kind of action (preset, formation, mentality, auto subs)
+  const [draft, setDraft] = useState({ when: "losing1", fromMinute: 60, type: "preset", picks: {} });
+  const draftActions = ruleActions({ actions: Object.entries(draft.picks).map(([type, value]) => ({ type, value })) });
   const [autoSubOn, setAutoSubOn] = useState(() => team?.autoSub !== false);
 
   const slots = useMemo(() => getFormationSlots(formation), [formation]);
@@ -118,7 +131,9 @@ export default function TacticsBoardScreen({ navigation }) {
       .map((p) => p.id);
   }, [players, xi, bench]);
 
-  const layout = useMemo(() => computeLayout(W, slots, bench.length, reserves.length), [W, slots, bench.length, reserves.length]);
+  const { split, compact } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
+  const layout = useMemo(() => computeLayout(W, slots, bench.length, reserves.length, split), [W, slots, bench.length, reserves.length, split]);
 
   // ── Persist lineup & tactics ──
   const first = useRef(true);
@@ -246,16 +261,32 @@ export default function TacticsBoardScreen({ navigation }) {
   };
   const deleteCustomPreset = (id) => {
     // Conditions that switch to this preset would do nothing any more
-    const nextRules = rules.filter((r) => !(r.action?.type === "preset" && r.action.value === id));
+    // (a condition that also does something else keeps its other actions)
+    let changed = false;
+    const nextRules = rules
+      .map((r) => {
+        const acts = ruleActions(r);
+        const kept = acts.filter((a) => !(a.type === "preset" && a.value === id));
+        if (kept.length === acts.length) return r;
+        changed = true;
+        const { action, ...rest } = r; // eslint-disable-line no-unused-vars
+        return kept.length ? { ...rest, actions: kept } : null;
+      })
+      .filter(Boolean);
     saveCustomPresets(
       customPresets.filter((p) => p.id !== id),
-      nextRules.length !== rules.length ? nextRules : null,
+      changed ? nextRules : null,
     );
-    if (draft.type === "preset" && draft.value === id) setDraft((d) => ({ ...d, value: null }));
+    if (draft.picks.preset === id)
+      setDraft((d) => {
+        const { preset, ...picks } = d.picks; // eslint-disable-line no-unused-vars
+        return { ...d, picks };
+      });
   };
   const addRule = () => {
-    if (draft.value == null || rules.length >= MAX_RULES) return;
-    saveRules([...rules, makeRule(draft.when, draft.fromMinute, { type: draft.type, value: draft.value })]);
+    if (!draftActions.length || rules.length >= MAX_RULES) return;
+    saveRules([...rules, makeRule(draft.when, draft.fromMinute, draftActions)]);
+    setDraft((d) => ({ ...d, picks: {} }));
   };
 
   // ── Drag & drop ──
@@ -462,31 +493,41 @@ export default function TacticsBoardScreen({ navigation }) {
 
   return (
     <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+      <View style={[styles.header, { paddingTop: insets.top + (compact ? 6 : 8) }, compact && { paddingBottom: 4 }, headerEdge]}>
         <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()} testID="tactics-back">
           <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
         </TouchableOpacity>
-        <View style={{ flex: 1, alignItems: "center" }}>
+        <View style={compact ? { alignItems: "flex-start" } : { flex: 1, alignItems: "center" }}>
           <Text style={styles.title}>Tactics</Text>
           <Text style={styles.subtitle}>{formation} · {FORMATION_STYLE[formation] || ""}</Text>
         </View>
+        {/* A phone on its side: the tabs sit in the header row */}
+        {compact ? (
+          <View style={[styles.tabs, styles.tabsInline]}>
+            {TABS.map((t) => (
+              <TouchableOpacity key={t} testID={`tactics-tab-${t}`} style={[styles.tab, tab === t && styles.tabOn]} onPress={() => setTab(t)}>
+                <Text style={[styles.tabText, tab === t && { color: theme.colors.accent }]}>{t}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        ) : null}
         <View style={styles.ratingPill}>
           <Text style={styles.ratingPillVal}>{rating}</Text>
           <Text style={styles.ratingPillLabel}>{ratingFresh > rating ? `XI \u2193${ratingFresh - rating}` : "XI"}</Text>
         </View>
       </View>
-      <View style={styles.tabs}>
+      {compact ? null : <View style={styles.tabs}>
         {TABS.map((t) => (
           <TouchableOpacity key={t} testID={`tactics-tab-${t}`} style={[styles.tab, tab === t && styles.tabOn]} onPress={() => setTab(t)}>
             <Text style={[styles.tabText, tab === t && { color: theme.colors.accent }]}>{t}</Text>
           </TouchableOpacity>
         ))}
-      </View>
+      </View>}
 
-      <ScrollView scrollEnabled={scrollOn} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 14, paddingBottom: insets.bottom + 40 }} onScroll={measureBoard} scrollEventThrottle={64}>
+      <ScrollView showsVerticalScrollIndicator={false} scrollEnabled={scrollOn} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 14, paddingBottom: insets.bottom + 40 }} onScroll={measureBoard} scrollEventThrottle={64}>
         {tab === "Lineup" && (
           <>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingBottom: 10 }}>
+            <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingBottom: 10 }}>
               {FORMATION_LIST.map((f) => (
                 <TouchableOpacity key={f} testID={`formation-${f}`} style={[styles.fChip, formation === f && styles.fChipOn]} onPress={() => changeFormation(f)}>
                   <Text style={[styles.fChipText, formation === f && { color: theme.colors.accent }]}>{f}</Text>
@@ -524,20 +565,20 @@ export default function TacticsBoardScreen({ navigation }) {
               style={{ height: layout.height }}
               {...pan.panHandlers}
             >
-              <LinearGradient colors={["#2E8B4E", "#1F6B3B"]} style={[styles.pitch, { height: layout.pitchH }]} pointerEvents="none">
+              <LinearGradient colors={["#2E8B4E", "#1F6B3B"]} style={[styles.pitch, { width: layout.pitchW, height: layout.pitchH }]} pointerEvents="none">
                 {[...Array(8)].map((_, i) => (
                   <View key={i} style={[styles.stripe, { top: (layout.pitchH / 8) * i, height: layout.pitchH / 8, opacity: i % 2 ? 0.06 : 0 }]} />
                 ))}
                 <View style={styles.lineHalf} />
-                <View style={[styles.circle, { width: W * 0.3, height: W * 0.3, borderRadius: W, left: W * 0.35, top: layout.pitchH / 2 - W * 0.15 }]} />
-                <View style={[styles.box, { top: 0, left: W * 0.22, width: W * 0.56, height: layout.pitchH * 0.14, borderTopWidth: 0 }]} />
-                <View style={[styles.box, { bottom: 0, left: W * 0.22, width: W * 0.56, height: layout.pitchH * 0.14, borderBottomWidth: 0 }]} />
+                <View style={[styles.circle, { width: layout.pitchW * 0.3, height: layout.pitchW * 0.3, borderRadius: layout.pitchW, left: layout.pitchW * 0.35, top: layout.pitchH / 2 - layout.pitchW * 0.15 }]} />
+                <View style={[styles.box, { top: 0, left: layout.pitchW * 0.22, width: layout.pitchW * 0.56, height: layout.pitchH * 0.14, borderTopWidth: 0 }]} />
+                <View style={[styles.box, { bottom: 0, left: layout.pitchW * 0.22, width: layout.pitchW * 0.56, height: layout.pitchH * 0.14, borderBottomWidth: 0 }]} />
               </LinearGradient>
               {xiPlayers.map(renderPitchToken)}
 
-              <Text style={[styles.zoneTitle, { top: layout.benchTop - 22 }]}>SUBSTITUTES · {bench.length}/{BENCH_SIZE}</Text>
+              <Text style={[styles.zoneTitle, { left: layout.gridX, top: layout.benchTop - 22 }]}>SUBSTITUTES · {bench.length}/{BENCH_SIZE}</Text>
               {layout.bench.map((r, i) => renderChip("bench", bench[i], i, r))}
-              <Text style={[styles.zoneTitle, { top: layout.resTop - 22 }]}>RESERVES · {reserves.length}</Text>
+              <Text style={[styles.zoneTitle, { left: layout.gridX, top: layout.resTop - 22 }]}>RESERVES · {reserves.length}</Text>
               {layout.reserves.map((r, i) => renderChip("reserves", reserves[i], i, r))}
 
               {drag && dragPlayer && (
@@ -707,7 +748,7 @@ export default function TacticsBoardScreen({ navigation }) {
 
             <Text style={styles.section}>Match plan · {rules.length}/{MAX_RULES}</Text>
             {rules.length === 0 ? (
-              <Text style={styles.hint}>No conditions yet. Add one below — e.g. "If losing by 1 after 60' → use Gegenpress".</Text>
+              <Text style={styles.hint}>No conditions yet. Add one below — e.g. "If losing by 1 after 60' → use Gegenpress, switch to 3-4-3 and go All out".</Text>
             ) : (
               rules.map((r) => {
                 const on = r.enabled !== false;
@@ -751,18 +792,22 @@ export default function TacticsBoardScreen({ navigation }) {
                   </TouchableOpacity>
                 ))}
               </View>
-              <Text style={styles.builderLabel}>Then</Text>
+              <Text style={styles.builderLabel}>Then (one of each: a preset, a formation, a mentality, auto subs)</Text>
               <View style={styles.chipWrap}>
-                {RULE_ACTIONS.map((a) => (
-                  <TouchableOpacity
-                    key={a.id}
-                    testID={`rule-action-${a.id}`}
-                    style={[styles.fChip, draft.type === a.id && styles.fChipOn]}
-                    onPress={() => setDraft((d) => (d.type === a.id ? d : { ...d, type: a.id, value: a.id === "autoSub" ? false : null }))}
-                  >
-                    <Text style={[styles.fChipText, draft.type === a.id && { color: theme.colors.accent }]}>{a.label}</Text>
-                  </TouchableOpacity>
-                ))}
+                {RULE_ACTIONS.map((a) => {
+                  const picked = draft.picks[a.id] != null;
+                  return (
+                    <TouchableOpacity
+                      key={a.id}
+                      testID={`rule-action-${a.id}`}
+                      style={[styles.fChip, { flexDirection: "row", alignItems: "center" }, draft.type === a.id && styles.fChipOn]}
+                      onPress={() => setDraft((d) => (d.type === a.id ? d : { ...d, type: a.id }))}
+                    >
+                      {picked ? <Ionicons name="checkmark-circle" size={12} color={theme.colors.accent} style={{ marginRight: 4 }} testID={`rule-action-picked-${a.id}`} /> : null}
+                      <Text style={[styles.fChipText, draft.type === a.id && { color: theme.colors.accent }]}>{a.label}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
               <View style={[styles.chipWrap, { marginTop: 8 }]}>
                 {(draft.type === "preset"
@@ -773,23 +818,31 @@ export default function TacticsBoardScreen({ navigation }) {
                       ? FORMATION_LIST.map((f) => [f, f])
                       : [[false, "Turn off"], [true, "Turn on"]]
                 ).map(([val, label]) => {
-                  const on = draft.value === val;
+                  const on = draft.picks[draft.type] === val;
+                  // Tap to pick (replacing this kind's pick), tap again to drop it
+                  const toggle = () =>
+                    setDraft((d) => {
+                      const picks = { ...d.picks };
+                      if (picks[d.type] === val) delete picks[d.type];
+                      else picks[d.type] = val;
+                      return { ...d, picks };
+                    });
                   return (
-                    <TouchableOpacity key={String(val)} testID={`rule-value-${val}`} style={[styles.fChip, styles.valueChip, on && styles.fChipOn]} onPress={() => setDraft((d) => ({ ...d, value: val }))}>
+                    <TouchableOpacity key={String(val)} testID={`rule-value-${val}`} style={[styles.fChip, styles.valueChip, on && styles.fChipOn]} onPress={toggle}>
                       <Text style={[styles.fChipText, on && { color: theme.colors.accent }]}>{label}</Text>
                     </TouchableOpacity>
                   );
                 })}
               </View>
-              {draft.value != null && (
-                <Text style={[styles.hint, { color: theme.colors.textSecondary }]}>
-                  {describeRule({ when: draft.when, fromMinute: draft.fromMinute, action: { type: draft.type, value: draft.value } }, customPresets)}
+              {draftActions.length > 0 && (
+                <Text testID="rule-preview" style={[styles.hint, { color: theme.colors.textSecondary }]}>
+                  {describeRule({ when: draft.when, fromMinute: draft.fromMinute, actions: draftActions }, customPresets)}
                 </Text>
               )}
               <TouchableOpacity
                 testID="rule-add"
-                style={[styles.autoBtn, { alignSelf: "flex-start", marginTop: 6 }, (draft.value == null || rules.length >= MAX_RULES) && { opacity: 0.45 }]}
-                disabled={draft.value == null || rules.length >= MAX_RULES}
+                style={[styles.autoBtn, { alignSelf: "flex-start", marginTop: 6 }, (!draftActions.length || rules.length >= MAX_RULES) && { opacity: 0.45 }]}
+                disabled={!draftActions.length || rules.length >= MAX_RULES}
                 onPress={addRule}
               >
                 <Ionicons name="add" size={14} color="#04120C" />
@@ -864,6 +917,7 @@ const styles = StyleSheet.create({
   tabs: { flexDirection: "row", backgroundColor: theme.colors.secondary, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder },
   tab: { flex: 1, alignItems: "center", paddingVertical: 10, borderBottomWidth: 2, borderBottomColor: "transparent" },
   tabOn: { borderBottomColor: theme.colors.accent },
+  tabsInline: { flex: 1, borderBottomWidth: 0, marginHorizontal: 6 },
   tabText: { fontSize: 12, fontWeight: "800", color: theme.colors.textSecondary },
   fChip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.cardBorder },
   fChipOn: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accentSoft },
@@ -890,7 +944,7 @@ const styles = StyleSheet.create({
   autoBtn: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8, backgroundColor: theme.colors.accent },
   autoText: { fontSize: 11, fontWeight: "900", color: "#04120C" },
   hint: { fontSize: 11, color: theme.colors.textTertiary, lineHeight: 16, marginTop: 6, marginBottom: 6 },
-  pitch: { position: "absolute", left: 0, right: 0, top: 0, borderRadius: 14, overflow: "hidden", borderWidth: 2, borderColor: "rgba(255,255,255,0.35)" },
+  pitch: { position: "absolute", left: 0, top: 0, borderRadius: 14, overflow: "hidden", borderWidth: 2, borderColor: "rgba(255,255,255,0.35)" },
   stripe: { position: "absolute", left: 0, right: 0, backgroundColor: "#FFFFFF" },
   lineHalf: { position: "absolute", left: 0, right: 0, top: "50%", height: 1.5, backgroundColor: "rgba(255,255,255,0.5)" },
   circle: { position: "absolute", borderWidth: 1.5, borderColor: "rgba(255,255,255,0.5)" },

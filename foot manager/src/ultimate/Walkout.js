@@ -163,11 +163,13 @@ const SPARKS = Array.from({ length: 14 }, (_, i) => (i / 14) * Math.PI * 2);
  * light) and his card lands beside him. Tap moves on one beat; Skip jumps to
  * the card.
  */
-export default function Walkout({ card, onDone, counter = null }) {
+export default function Walkout({ card, onDone, counter = null, logoUrl = null }) {
   const { width: winW, height: winH } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [step, setStep] = useState(0);
   const [flagFailed, setFlagFailed] = useState(false);
+  const [logoFailed, setLogoFailed] = useState(false);
+  const showLogo = !!logoUrl && !logoFailed;
   const sweep = useRef(new Animated.Value(0)).current;
   const pulse = useRef(new Animated.Value(0)).current;
   const lights = useRef(new Animated.Value(0)).current;
@@ -432,7 +434,10 @@ export default function Walkout({ card, onDone, counter = null }) {
         {step === STEP.club && (
           <Animated.View style={[{ alignItems: "center" }, beatStyle]} testID="walkout-club">
             <LinearGradient colors={st.colors} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.crest}>
-              <View style={[styles.crestInner, { borderColor: st.text }]}>
+              <View style={[styles.crestInner, { borderColor: st.text }, showLogo && styles.crestLogoWrap]}>
+                {showLogo ? (
+                  <Image testID="walkout-crest-logo" source={{ uri: logoUrl }} style={styles.crestLogo} resizeMode="contain" onError={() => setLogoFailed(true)} />
+                ) : (
                 <Text
                   testID="walkout-crest-text"
                   style={[styles.crestText, { color: st.text, fontSize: crestSize, letterSpacing: crestSize * 0.03 }]}
@@ -442,6 +447,7 @@ export default function Walkout({ card, onDone, counter = null }) {
                 >
                   {crest}
                 </Text>
+                )}
               </View>
             </LinearGradient>
             <Text style={styles.walkBig} numberOfLines={2}>{card.club || "Free agent"}</Text>
@@ -533,6 +539,8 @@ const styles = StyleSheet.create({
   crest: { width: 130, height: 130, borderRadius: 65, alignItems: "center", justifyContent: "center", borderWidth: 3, borderColor: "rgba(255,255,255,0.7)" },
   crestInner: { width: CREST_INNER, height: CREST_INNER, borderRadius: CREST_INNER / 2, borderWidth: CREST_BORDER, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
   crestText: { fontWeight: "900", textAlign: "center", includeFontPadding: false },
+  crestLogoWrap: { backgroundColor: "#FFFFFF" },
+  crestLogo: { width: CREST_INNER - 22, height: CREST_INNER - 22 },
   tunnel: { position: "absolute" },
   flashRating: { fontSize: 64, fontWeight: "900", textShadowColor: "rgba(0,0,0,0.8)", textShadowRadius: 12 },
   finalRow: { flexDirection: "row", alignItems: "flex-end" },

@@ -4,8 +4,10 @@
  *
  * Stored on the manager's team:
  *   team.customPresets  [{ id, label, tactics }]
- *   team.matchTriggers  [{ id, when, fromMinute, action: { type, value }, enabled }]
- * Both default to [] so old saves load unchanged.
+ *   team.matchTriggers  [{ id, when, fromMinute, actions: [{ type, value }], enabled }]
+ * A condition can do several things at once — one of each kind (a preset, a
+ * formation, a mentality, auto subs). Old saves stored a single `action`;
+ * ruleActions() reads both. Both lists default to [] so old saves load unchanged.
  *
  * The live engine calls runMatchPlan() every minute; it is used for live and
  * instant results alike (both run on liveMatchEngine).
@@ -85,20 +87,41 @@ export function makeCustomPreset(label, tactics) {
   };
 }
 
-/** Old saves / bad data → a clean list of rules. */
-export function sanitizeRules(rules) {
-  if (!Array.isArray(rules)) return [];
-  return rules.filter(
-    (r) => r && r.id && RULE_WHEN_BY_ID[r.when] && r.action && RULE_ACTIONS.some((a) => a.id === r.action.type),
-  );
+// The order a rule's actions are applied in: a preset first, then the shape,
+// then a mentality (so a mentality picked with a preset wins over the preset's)
+const ACTION_ORDER = RULE_ACTIONS.reduce((o, a, i) => ({ ...o, [a.id]: i }), {});
+const APPLY_ORDER = { preset: 0, formation: 1, mentality: 2, autoSub: 3 };
+
+/**
+ * A rule's actions, one per kind (the last of a kind wins), in apply order.
+ * Reads the old single `action` too.
+ */
+export function ruleActions(rule) {
+  const list = Array.isArray(rule?.actions) ? rule.actions : rule?.action ? [rule.action] : [];
+  const byType = new Map();
+  for (const a of list) if (a && ACTION_ORDER[a.type] != null && a.value != null) byType.set(a.type, { type: a.type, value: a.value });
+  return [...byType.values()].sort((a, b) => APPLY_ORDER[a.type] - APPLY_ORDER[b.type]);
 }
 
-export function makeRule(when, fromMinute, action) {
+/** Old saves / bad data → a clean list of rules (each with `actions`). */
+export function sanitizeRules(rules) {
+  if (!Array.isArray(rules)) return [];
+  return rules
+    .filter((r) => r && r.id && RULE_WHEN_BY_ID[r.when] && ruleActions(r).length)
+    .map((r) => {
+      if (Array.isArray(r.actions) && !r.action) return r;
+      const { action, ...rest } = r; // eslint-disable-line no-unused-vars
+      return { ...rest, actions: ruleActions(r) };
+    });
+}
+
+/** A new condition: `actions` is one { type, value } or a list (one per kind). */
+export function makeRule(when, fromMinute, actions) {
   return {
     id: `rule_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e4)}`,
     when,
     fromMinute: Number(fromMinute) || 0,
-    action: { ...action },
+    actions: ruleActions({ actions: Array.isArray(actions) ? actions : [actions] }),
     enabled: true,
   };
 }
@@ -122,7 +145,9 @@ export function describeAction(action, customPresets) {
 export function describeRule(rule, customPresets) {
   const when = RULE_WHEN_BY_ID[rule?.when]?.label || "?";
   const from = rule?.fromMinute ? ` after ${rule.fromMinute}'` : "";
-  return `If ${when.toLowerCase()}${from} → ${describeAction(rule?.action, customPresets)}`;
+  const what = ruleActions(rule).map((a) => describeAction(a, customPresets)).filter(Boolean);
+  const list = what.length > 1 ? `${what.slice(0, -1).join(", ")} and ${what[what.length - 1]}` : what[0] || "";
+  return `If ${when.toLowerCase()}${from} → ${list}`;
 }
 
 /** Is the rule's condition true for `side` right now? */
@@ -172,18 +197,21 @@ export function runMatchPlan(m, api) {
       const was = !!plan.state[rule.id];
       plan.state[rule.id] = met;
       if (!met || was) continue;
-      if (applyRuleAction(m, side, rule, api)) fired.push(rule);
+      // Every action of the rule (preset, shape, mentality, subs)
+      let any = false;
+      for (const a of ruleActions(rule)) if (applyRuleAction(m, side, rule, a, api)) any = true;
+      if (any) fired.push(rule);
     }
   }
   return fired;
 }
 
-function applyRuleAction(m, side, rule, api) {
+function applyRuleAction(m, side, rule, action, api) {
   const s = m[side];
   const plan = s.matchPlan;
   const why = RULE_WHEN_BY_ID[rule.when]?.short || "";
   const say = (text) => api?.say?.(m, `Match plan (${why}): ${text}`, "tactic", side);
-  const a = rule.action || {};
+  const a = action || {};
   switch (a.type) {
     case "preset": {
       const preset = findPreset(a.value, plan.presets);

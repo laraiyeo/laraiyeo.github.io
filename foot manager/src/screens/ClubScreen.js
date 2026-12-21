@@ -1,5 +1,7 @@
 import React, { useMemo } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, useWindowDimensions } from "react-native";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import SplitPanes, { paneWidths } from "../components/SplitPanes";
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
@@ -46,6 +48,7 @@ const SECTIONS = [
       { id: "Dynamics", label: "Dressing Room", icon: "people", color: "#00E08A", desc: "Morale & promises" },
       { id: "HeadToHead", label: "Head to Head", icon: "git-compare", color: "#FF5C7A", desc: "Rivals & records" },
       { id: "Friendlies", label: "Friendlies", icon: "football-outline", color: "#4DA3FF", desc: "Book a friendly" },
+      { id: "TournamentHistory", label: "Tournaments", icon: "earth", color: "#FFC94A", desc: "World Cup & past winners" },
     ],
   },
   {
@@ -62,7 +65,8 @@ const SECTIONS = [
 export default function ClubScreen({ navigation }) {
   const { state } = useGame();
   const insets = useSafeAreaInsets();
-  const { width: winW } = useWindowDimensions();
+  const { width: winW, compact, split, headerTop } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const team = state.teams.find((t) => t.id === state.playerTeam);
   const capacity = getStadiumCapacity(state.stadium);
   const staffCount = Object.keys(state.staff || {}).length;
@@ -80,22 +84,26 @@ export default function ClubScreen({ navigation }) {
   // Stable props so the (memoised) ground preview skips re-rendering unless the ground itself changed
   const teamColors = useMemo(() => [team?.teamColor || "#C8102E", team?.teamAwayColor || "#FFFFFF"], [team?.teamColor, team?.teamAwayColor]);
   const lux = getFloodlightOption(state.stadium?.floodlights).lux;
-  const mapW = Math.min(winW, 820) - 28;
+  // Split screen (a phone on its side, a tablet): the ground and meters on the
+  // left, the club's rooms on the right, each scrolling on its own
+  const paneW = split ? paneWidths(winW).left : Math.min(winW, 820);
+  const mapW = paneW - 28;
 
-  return (
-    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 24 }} testID="club-screen">
-      <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
-        {team && <TeamBadge teamName={team.name} teamColor={team.teamColor} logoUrl={team.teamLogoUrl} size={40} />}
-        <View style={{ flex: 1 }}>
-          <Text style={styles.kicker}>CLUB HQ</Text>
-          <Text style={styles.title} numberOfLines={1}>{team?.name || "Club"}</Text>
-        </View>
-        <View style={styles.budget}>
-          <Text style={styles.budgetText}>{formatMoney(team?.budget || 0)}</Text>
-        </View>
+  const header = (
+    <View style={[styles.header, compact && styles.headerCompact, { paddingTop: compact ? headerTop : insets.top + 10 }, headerEdge]}>
+      {team && <TeamBadge teamName={team.name} teamColor={team.teamColor} logoUrl={team.teamLogoUrl} size={compact ? 28 : 40} />}
+      <View style={{ flex: 1 }}>
+        {!compact && <Text style={styles.kicker}>CLUB HQ</Text>}
+        <Text style={[styles.title, compact && styles.titleCompact]} numberOfLines={1}>{team?.name || "Club"}</Text>
       </View>
+      <View style={styles.budget}>
+        <Text style={styles.budgetText}>{formatMoney(team?.budget || 0)}</Text>
+      </View>
+    </View>
+  );
 
-      <View style={{ paddingHorizontal: 14, paddingTop: 12 }}>
+  const overview = (
+      <>
         <TouchableOpacity activeOpacity={0.9} onPress={() => navigation.navigate("Stadium")} testID="club-ground-preview">
           <View pointerEvents="none">
             <GroundMap
@@ -107,7 +115,7 @@ export default function ClubScreen({ navigation }) {
               clubName={team?.name}
               pitchCondition={state.pitch?.condition}
               lux={lux}
-              height={Math.round(Math.min(winW, 820) * 0.55)}
+              height={Math.round(paneW * 0.55)}
               width={mapW}
               interactive={false}
               initialZoom={1.25}
@@ -146,8 +154,10 @@ export default function ClubScreen({ navigation }) {
             </View>
           ))}
         </View>
+      </>
+  );
 
-        {SECTIONS.map((sec) => (
+  const rooms = SECTIONS.map((sec) => (
           <View key={sec.title}>
             <Text style={styles.section}>{sec.title}</Text>
             <View style={styles.grid}>
@@ -162,7 +172,35 @@ export default function ClubScreen({ navigation }) {
               ))}
             </View>
           </View>
-        ))}
+        ));
+
+  if (split) {
+    return (
+      <View style={styles.container} testID="club-screen">
+        {header}
+        <SplitPanes
+          testID="club-split"
+          left={
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 12, paddingBottom: 24 }}>
+              {overview}
+            </ScrollView>
+          }
+          right={
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 24 }}>
+              {rooms}
+            </ScrollView>
+          }
+        />
+      </View>
+    );
+  }
+
+  return (
+    <ScrollView showsVerticalScrollIndicator={false} style={styles.container} contentContainerStyle={{ paddingBottom: 24 }} testID="club-screen">
+      {header}
+      <View style={{ paddingHorizontal: 14, paddingTop: 12 }}>
+        {overview}
+        {rooms}
       </View>
     </ScrollView>
   );
@@ -173,6 +211,8 @@ const styles = StyleSheet.create({
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingBottom: 12, backgroundColor: theme.colors.secondary },
   kicker: { fontSize: 10, fontWeight: "800", letterSpacing: 1.2, color: theme.colors.textTertiary },
   title: { fontSize: 22, fontWeight: "900", color: theme.colors.textPrimary },
+  headerCompact: { paddingBottom: 6 },
+  titleCompact: { fontSize: 18 },
   budget: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: theme.colors.accentSoft, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.accent },
   budgetText: { fontSize: 12, fontWeight: "900", color: theme.colors.accent },
   stats: { flexDirection: "row", gap: 8, marginTop: 10 },

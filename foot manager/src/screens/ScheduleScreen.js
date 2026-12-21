@@ -11,6 +11,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
@@ -74,6 +75,9 @@ function pendingCupRounds(state) {
 export default function ScheduleScreen({ navigation }) {
   const { state } = useGame();
   const insets = useSafeAreaInsets();
+  // headerTop: status bar / notch + 12 (6 on a phone on its side)
+  const { headerTop, compact } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const [filter, setFilter] = useState("all");
   const scrollRef = useRef(null);
   const monthY = useRef({});
@@ -188,20 +192,32 @@ export default function ScheduleScreen({ navigation }) {
     else navigation.navigate("Main", { screen: "Fixtures", params: { week: m.week } });
   };
 
+  const filterChips = FILTERS.filter((f) => f.id === "all" || present.has(f.id)).map((f) => (
+    <TouchableOpacity key={f.id} testID={`schedule-filter-${f.id}`} style={[styles.chip, compact && styles.chipCompact, filter === f.id && styles.chipOn]} onPress={() => setFilter(f.id)}>
+      <Text style={[styles.chipText, filter === f.id && styles.chipTextOn]}>{f.label}</Text>
+    </TouchableOpacity>
+  ));
+
   return (
     <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()} testID="schedule-back">
-          <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
+      <View style={[styles.header, compact && styles.headerCompact, { paddingTop: compact ? headerTop : insets.top + 8 }, headerEdge]}>
+        <TouchableOpacity style={[styles.iconBtn, compact && styles.iconBtnCompact]} onPress={() => navigation.goBack()} testID="schedule-back">
+          <Ionicons name="chevron-back" size={compact ? 18 : 22} color={theme.colors.textPrimary} />
         </TouchableOpacity>
-        <View style={{ flex: 1, alignItems: "center" }}>
-          <Text style={styles.title}>Schedule</Text>
+        <View style={compact ? null : { flex: 1, alignItems: "center" }}>
+          <Text style={[styles.title, compact && styles.titleCompact]}>Schedule</Text>
           <Text style={styles.dim}>
             Season {state.currentSeason} · {rec.W}W {rec.D}D {rec.L}L · {toPlay} to play
           </Text>
         </View>
+        {/* On a phone on its side the filters sit in the header row */}
+        {compact ? (
+          <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={styles.filtersInline}>
+            {filterChips}
+          </ScrollView>
+        ) : null}
         <TouchableOpacity
-          style={[styles.iconBtn, !next && { opacity: 0.4 }]}
+          style={[styles.iconBtn, compact && styles.iconBtnCompact, !next && { opacity: 0.4 }]}
           onPress={jumpToNext}
           disabled={!next}
           testID="schedule-jump-next"
@@ -211,15 +227,9 @@ export default function ScheduleScreen({ navigation }) {
         </TouchableOpacity>
       </View>
 
-      <View style={styles.filters}>
-        {FILTERS.filter((f) => f.id === "all" || present.has(f.id)).map((f) => (
-          <TouchableOpacity key={f.id} testID={`schedule-filter-${f.id}`} style={[styles.chip, filter === f.id && styles.chipOn]} onPress={() => setFilter(f.id)}>
-            <Text style={[styles.chipText, filter === f.id && styles.chipTextOn]}>{f.label}</Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+      {compact ? null : <View style={styles.filters}>{filterChips}</View>}
 
-      <ScrollView
+      <ScrollView showsVerticalScrollIndicator={false}
         ref={scrollRef}
         contentContainerStyle={{ padding: 14, paddingBottom: insets.bottom + 30 }}
         testID="schedule-list"
@@ -338,6 +348,12 @@ const styles = StyleSheet.create({
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingBottom: 10, backgroundColor: theme.colors.secondary },
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
   title: { fontSize: 19, fontWeight: "800", color: theme.colors.textPrimary },
+  // A phone on its side: one slim header row (back · title · filters · next game)
+  headerCompact: { paddingBottom: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder },
+  iconBtnCompact: { width: 32, height: 32, borderRadius: 16 },
+  titleCompact: { fontSize: 17 },
+  filtersInline: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 4 },
+  chipCompact: { paddingVertical: 5 },
   dim: { fontSize: 11, color: theme.colors.textTertiary },
   filters: { flexDirection: "row", flexWrap: "wrap", gap: 6, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: theme.colors.secondary, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder },
   chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10, backgroundColor: theme.colors.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },

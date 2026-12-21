@@ -5,7 +5,13 @@
  * fee, when). The contract side (wage, years left, loan terms) lives on the
  * player, so each row is joined with the player's current record in the
  * league squads. Pure: no React, tested in _tests/recent_transfers.js.
+ *
+ * "World": the other leagues' deals (state.world.moves, worldMarket.js) of
+ * this season and the last, with the league clubs' signings from abroad.
  */
+import { worldPool } from "./worldSim";
+import { ageDbRow } from "./worldPlayers";
+import { fakePlayerName } from "./fictional";
 
 export const RECENT_FILTERS = [
   { key: "all", label: "All" },
@@ -13,6 +19,7 @@ export const RECENT_FILTERS = [
   { key: "out", label: "Sold" },
   { key: "loan", label: "Loans" },
   { key: "league", label: "League" },
+  { key: "world", label: "World" },
 ];
 
 // dir: natural direction (newest first, biggest fee first); tap again to reverse
@@ -70,13 +77,89 @@ export function moveKind(entry, playerTeam) {
  * @returns {Array<{ key, entry, kind, loan, loanReturn, playerId, playerName, position, age, overall,
  *   nationality, fee, from, to, season, week, live, now, wage, contractYears, expiry, loanTerms }>}
  */
-export function recentTransferRows(state, { filter = "all", query = "", sort = "date", dir = "desc" } = {}) {
-  const hist = Array.isArray(state?.transferHistory) ? state.transferHistory : [];
+/** Recent means the last RECENT_WEEKS weeks: this week and the two before it. */
+export const RECENT_WEEKS = 2;
+
+const seasonLengthOf = (state) => (state?.matches || []).reduce((mx, m) => (m && !m.isCup ? Math.max(mx, m.week || 0) : mx), 0) || 38;
+
+/** Weeks since a deal (null when it carries no date). */
+export function weeksAgo(state, e) {
+  if (e?.season == null || e?.week == null) return null;
+  return ((state.currentSeason || 1) - e.season) * seasonLengthOf(state) + ((state.currentWeek || 1) - e.week);
+}
+
+/** Did this deal happen in the last RECENT_WEEKS weeks? */
+export const isRecent = (state, e, weeks = RECENT_WEEKS) => {
+  const ago = weeksAgo(state, e);
+  return ago != null && ago <= weeks;
+};
+
+/** The world's deals of the last RECENT_WEEKS weeks as history-shaped entries (newest last). */
+export function worldMoveEntries(state, { weeks = RECENT_WEEKS, cap = 600 } = {}) {
+  const moves = state?.world?.moves || [];
+  const pool = worldPool();
+  if (!moves.length || !pool) return [];
+  const realNames = state.world?.realNames !== false && state.realNames !== false;
+  const teams = state.world?.teams || {};
+  const out = [];
+  for (let i = moves.length - 1; i >= 0 && out.length < cap; i--) {
+    const m = moves[i];
+    if (!isRecent(state, { season: m.s, week: m.w }, weeks)) {
+      if (m.s < (state.currentSeason || 1)) break; // moves are oldest first
+      continue;
+    }
+    const raw = pool.byId.get(String(m.id));
+    if (!raw) continue;
+    const row = ageDbRow(raw, Math.max(0, m.s - 1));
+    const real = raw.short_name || raw.long_name || "Unknown";
+    const from = teams[m.from];
+    const to = teams[m.to];
+    out.push({
+      type: "WORLD",
+      world: true,
+      playerName: realNames ? real : fakePlayerName(real, raw.nationality),
+      playerId: String(m.id),
+      fromTeam: from?.name || (realNames ? raw.team_name : "") || "Abroad",
+      fromTeamId: m.from,
+      fromTeamColor: from?.color || "",
+      fromTeamLogoUrl: realNames ? from?.logo || "" : "",
+      toTeam: to?.name || "Unknown",
+      toTeamId: m.to,
+      toTeamColor: to?.color || "",
+      toTeamLogoUrl: realNames ? to?.logo || "" : "",
+      amount: m.fee || 0,
+      loan: !!m.loan,
+      season: m.s,
+      week: m.w,
+      position: row.position,
+      overall: row.overall,
+      age: row.age,
+    });
+  }
+  return out.reverse();
+}
+
+/** A deal with a club outside the career's league (the World filter shows it too). */
+function withWorldClub(state, e) {
+  if (e?.world || e?.type === "WORLD") return true;
+  const league = new Set((state.teams || []).filter((t) => !t.guest).map((t) => String(t.id)));
+  const out = (id) => id != null && !league.has(String(id)) && !!state.world?.teams?.[String(id)];
+  return out(e?.fromTeamId) || out(e?.toTeamId);
+}
+
+/**
+ * Rows of the Recent view: every deal of the last RECENT_WEEKS weeks — the
+ * manager's, the league's and (All / Loans / World) the rest of the world's.
+ */
+export function recentTransferRows(state, { filter = "all", query = "", sort = "date", dir = "desc", weeks = RECENT_WEEKS } = {}) {
+  const own = (Array.isArray(state?.transferHistory) ? state.transferHistory : []).filter((e) => isRecent(state, e, weeks));
+  const world = ["all", "loan", "world"].includes(filter) ? worldMoveEntries(state, { weeks }) : [];
+  const hist = filter === "world" ? [...own.filter((e) => withWorldClub(state, e)), ...world] : [...own, ...world];
   const q = norm(query).trim();
   const rows = [];
   hist.forEach((e, i) => {
     if (!e || !e.playerName) return;
-    const kind = moveKind(e, state.playerTeam);
+    const kind = e.type === "WORLD" ? "world" : moveKind(e, state.playerTeam);
     const loan = !!e.loan;
     const loanReturn = loan && kind === "out" && !(e.amount > 0);
     if (filter === "in" && kind !== "in") return;
@@ -130,7 +213,9 @@ export function recentTransferRows(state, { filter = "all", query = "", sort = "
     });
   });
   const when = (r) => (r.season || 0) * 1000 + (r.week || 0);
-  const newest = (a, b) => when(b) - when(a) || b.timestamp - a.timestamp || b.index - a.index;
+  // Within a week the manager's own deals come first, then the newest
+  const mine = (r) => (r.kind === "in" || r.kind === "out" ? 1 : 0);
+  const newest = (a, b) => when(b) - when(a) || mine(b) - mine(a) || b.timestamp - a.timestamp || b.index - a.index;
   const s = dir === "asc" ? -1 : 1;
   // Fee: ties stay newest first whichever way; Date: ascending = oldest first
   rows.sort((a, b) => (sort === "fee" ? s * (b.fee - a.fee) || newest(a, b) : s * newest(a, b)));

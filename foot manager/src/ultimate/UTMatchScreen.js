@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, useWindowDimensions } from "react-native";
+import { landscapeMatchLayout } from "../utils/orientation";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -57,7 +59,8 @@ function StatBar({ label, home, away, color, fmtVal = (v) => v }) {
 
 export default function UTMatchScreen({ navigation }) {
   const insets = useSafeAreaInsets();
-  const { width: winW } = useWindowDimensions();
+  const { width: winW, height: winH, compact, edge } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const { ut, dispatch, pool } = useUT();
   const [seed] = useState(() => (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0);
   // Frozen at mount: the league moves on to the next round once the result is recorded
@@ -86,8 +89,10 @@ export default function UTMatchScreen({ navigation }) {
   useEffect(() => () => (mounted.current = false), []);
 
   const strength = ut ? teamStrength(ut) : null;
-  const width = Math.min(winW, 820);
-  const pitchH = Math.round(width * 0.6);
+  // A phone on its side: the pitch on the left, scoreboard, controls and feed beside it
+  const side = compact ? landscapeMatchLayout(winW, winH - (insets.top || 0) - (insets.bottom || 0), { reserve: 64 }) : null; // the header (~56) sits above the row
+  const width = side ? side.pitchW : Math.min(winW, 820);
+  const pitchH = side ? side.pitchH : Math.round(width * 0.6);
 
   const buildEngine = useCallback(() => {
     const xi = xiFromSquad(ut);
@@ -209,7 +214,7 @@ export default function UTMatchScreen({ navigation }) {
   if (!ut || !opp) return <View style={styles.container} />;
 
   const header = (
-    <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
+    <View style={[styles.header, { paddingTop: insets.top + 8 }, headerEdge]}>
       <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()} testID="utm-back">
         <Ionicons name="chevron-back" size={22} color="#FFFFFF" />
       </TouchableOpacity>
@@ -226,7 +231,7 @@ export default function UTMatchScreen({ navigation }) {
     return (
       <View style={styles.container}>
         {header}
-        <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
           <LinearGradient colors={["#1B2A4A", "#0B1220"]} style={styles.matchup}>
             <View style={styles.side}>
               <Text style={styles.sideName} numberOfLines={1}>{ut.clubName}</Text>
@@ -244,7 +249,7 @@ export default function UTMatchScreen({ navigation }) {
             </View>
           </LinearGradient>
           <Text style={styles.section}>Their key players</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
             {[...opp.cards].sort((a, b) => cardRating(b) - cardRating(a)).slice(0, 5).map((c) => (
               <UTCard key={c.uid} card={c} size="sm" />
             ))}
@@ -267,9 +272,8 @@ export default function UTMatchScreen({ navigation }) {
 
   if (stage === "live") {
     const eng = engineRef.current;
-    return (
-      <View style={styles.container}>
-        {header}
+    const scoreboardEl = (
+      <>
         <View style={styles.scoreboard}>
           <Text style={styles.sbTeam} numberOfLines={1}>{ut.clubName}</Text>
           <View style={styles.sbScore}>
@@ -278,20 +282,10 @@ export default function UTMatchScreen({ navigation }) {
           </View>
           <Text style={[styles.sbTeam, { textAlign: "right" }]} numberOfLines={1}>{opp.name}</Text>
         </View>
-        <View style={{ alignItems: "center" }}>
-          <MatchPitch
-            ref={pitchRef}
-            width={width}
-            height={pitchH}
-            look={{ seatColor: "#3A2A66", standHeight: 6, tiers: 2, roof: true, floodlights: 4, pitchQuality: 3 }}
-            homeColor="#00E08A"
-            awayColor={opp.color}
-            paused={false}
-            speed={speed}
-            camera={camera}
-            onGoalShown={(side) => setDisplay((d) => ({ ...d, [side]: d[side] + 1 }))}
-          />
-        </View>
+      </>
+    );
+    const panelEl = (
+      <>
         <View style={styles.controls}>
           {[1, 2, 4].map((s) => (
             <TouchableOpacity key={s} testID={`utm-speed-${s}`} style={[styles.ctrl, speed === s && styles.ctrlOn]} onPress={() => setSpeed(s)}>
@@ -313,13 +307,42 @@ export default function UTMatchScreen({ navigation }) {
             <Ionicons name="play-skip-forward" size={14} color={theme.colors.textSecondary} />
           </TouchableOpacity>
         </View>
-        <ScrollView contentContainerStyle={{ padding: 12 }}>
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 12 }}>
           {display.feed.map((c, i) => (
             <Text key={`${c.minute}-${i}`} style={[styles.feed, c.kind === "goal" && { color: theme.colors.accent, fontWeight: "800" }]}>
               {c.minute}' {c.text}
             </Text>
           ))}
         </ScrollView>
+      </>
+    );
+    return (
+      <View style={styles.container}>
+        {header}
+        {/* One tree for both orientations (turning the phone mid-match must not remount the pitch) */}
+        <View style={side ? { flex: 1, flexDirection: "row" } : { flex: 1 }} testID={side ? "utm-landscape" : "utm-portrait"}>
+          {side ? null : scoreboardEl}
+          <View style={side ? { width: side.pitchW, justifyContent: "center" } : null}>
+        <View style={{ alignItems: "center" }}>
+          <MatchPitch
+            ref={pitchRef}
+            width={width}
+            height={pitchH}
+            look={{ seatColor: "#3A2A66", standHeight: 6, tiers: 2, roof: true, floodlights: 4, pitchQuality: 3 }}
+            homeColor="#00E08A"
+            awayColor={opp.color}
+            paused={false}
+            speed={speed}
+            camera={camera}
+            onGoalShown={(side) => setDisplay((d) => ({ ...d, [side]: d[side] + 1 }))}
+          />
+        </View>
+          </View>
+          <View style={[{ flex: 1 }, side && edge.right ? { borderRightWidth: edge.right, borderRightColor: "transparent" } : null]}>
+            {side ? scoreboardEl : null}
+            {panelEl}
+          </View>
+        </View>
       </View>
     );
   }
@@ -357,7 +380,7 @@ export default function UTMatchScreen({ navigation }) {
   return (
     <View style={styles.container}>
       {header}
-      <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
         <LinearGradient colors={[won ? "#0E4D2C" : drew ? "#4D400E" : "#4D0E1C", "#0B1220"]} style={styles.result}>
           <Text style={styles.resultLabel} testID="utm-result">{won ? "VICTORY" : drew ? "DRAW" : "DEFEAT"}</Text>
           <View style={styles.scoreLine}>

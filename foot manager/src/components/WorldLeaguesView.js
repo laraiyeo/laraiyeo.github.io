@@ -1,14 +1,19 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "./UI";
 import BracketView from "./BracketView";
-import { leagueTable, tierDestinations, totalRounds, userLeagueRows, userDestinations, leaguePlayoff, hasPlayoffs, AUTO_UP, PLAYOFF_SIZE, tierName } from "../utils/world";
+import useDeferred from "./useDeferred";
+import { leagueTable, totalRounds, userLeagueRows, leagueDestinations, leaguePlayoff, hasPlayoffs, AUTO_UP, PLAYOFF_SIZE, tierName } from "../utils/world";
 import { EURO_COMPS, euroTable, euroBracketRounds, euroProjectedRounds, euroStatus, nationsCupBracketRounds, euroCompName, compDisplayName, competitionPlayerStats } from "../utils/competitions";
 import { teamById } from "../utils/teamLookup";
 import { cupBracketRounds } from "../utils/cup";
+import SuperCupCard from "./SuperCupCard";
 import { WORLD_COUNTRIES, SWAP } from "../data/worldLeagues";
+import { leagueLeaders, worldPoolVersion, onWorldPool } from "../utils/worldSim";
+import { fakePlayerName } from "../utils/fictional";
+import { competitionMatches, simTeamOf } from "../utils/cupSim";
 
 const SECTIONS = [
   { key: "leagues", label: "Leagues", icon: "list" },
@@ -80,7 +85,8 @@ function LeaguesSection({ state, initialKey, teamOf }) {
   const isUser = key === world.userLeague;
   const rows = leagueTable(state, key);
   const n = rows.length;
-  const dest = isUser ? userDestinations(state) : tierDestinations(key, [], n);
+  // Zones with the domestic cup winner's Europa League place once the final is played
+  const dest = leagueDestinations(state, key);
   const lg = world.leagues[key];
   const played = isUser ? Math.max(0, ...rows.map((r) => r.p)) : lg?.played || 0;
   const rounds = totalRounds(n);
@@ -91,7 +97,7 @@ function LeaguesSection({ state, initialKey, teamOf }) {
 
   return (
     <>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
         {countries.map((c) => (
           <TouchableOpacity
             key={c.country}
@@ -135,6 +141,8 @@ function LeaguesSection({ state, initialKey, teamOf }) {
 
       {playoff && <PlayoffCard po={playoff} teamOf={teamOf} me={state.playerTeam} />}
 
+      {!isUser && played > 0 && <WorldLeaders state={state} leagueKey={key} teamOf={teamOf} realNames={realNames} />}
+
       {results.length > 0 && (
         <>
           <Text style={styles.section}>Latest round</Text>
@@ -174,6 +182,60 @@ function LeaguesSection({ state, initialKey, teamOf }) {
         </>
       )}
     </>
+  );
+}
+
+// ── Another league's players: its season played out match by match (worldSim.js) ──
+const LEADER_TABS = [
+  { key: "g", label: "Goals", show: (x) => String(x.g), sub: (x) => `${x.a} ast · ${x.ap} app` },
+  { key: "a", label: "Assists", show: (x) => String(x.a), sub: (x) => `${x.g} gls · ${x.ap} app` },
+  { key: "avg", label: "Rating", show: (x) => x.avg.toFixed(2), sub: (x) => `${x.ap} app · ${x.g} gls` },
+  { key: "cs", label: "Clean sheets", show: (x) => String(x.cs), sub: (x) => `${x.ap} app` },
+];
+
+function WorldLeaders({ state, leagueKey, teamOf, realNames }) {
+  const [poolV, setPoolV] = useState(worldPoolVersion());
+  useEffect(() => onWorldPool(setPoolV), []);
+  const [by, setBy] = useState("g");
+  // Worked out just after the tap has painted (a league's season: a few dozen ms)
+  const [rows, pending] = useDeferred(() => leagueLeaders(state, leagueKey, { by, limit: 10 }) || [], [state.world, state.teams, leagueKey, by, poolV], []);
+  const tab = LEADER_TABS.find((t) => t.key === by) || LEADER_TABS[0];
+  if (!poolV) return null;
+  return (
+    <View testID="world-leaders">
+      <Text style={styles.section}>Top players</Text>
+      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.chipRow, { paddingVertical: 2 }]} style={{ flexGrow: 0, flexShrink: 0 }}>
+        {LEADER_TABS.map((t) => (
+          <TouchableOpacity key={t.key} testID={`world-leaders-${t.key}`} style={[styles.chip, by === t.key && styles.chipOn]} onPress={() => setBy(t.key)}>
+            <Text style={[styles.chipText, by === t.key && styles.chipTextOn]}>{t.label}</Text>
+          </TouchableOpacity>
+        ))}
+      </ScrollView>
+      <View style={styles.card}>
+        {rows.length === 0 && <Text style={styles.dim}>{pending ? "Working out the top players…" : "Nobody yet."}</Text>}
+        {rows.map((x, i) => {
+          const club = teamOf(x.club);
+          const raw = x.raw || {};
+          const real = raw.short_name || raw.long_name || "Player";
+          const name = realNames ? real : fakePlayerName(real, raw.nationality);
+          return (
+            <View key={x.id} style={{ flexDirection: "row", alignItems: "center", paddingVertical: 6, gap: 8 }} testID={`world-leader-${x.id}`}>
+              <Text style={[styles.dim, { width: 18, textAlign: "right" }]}>{i + 1}</Text>
+              <TeamBadge teamName={club.name} teamColor={club.color} logoUrl={realNames ? club.logo : ""} size={20} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={{ color: theme.colors.textPrimary, fontWeight: "700", fontSize: 13 }} numberOfLines={1}>
+                  {name}
+                </Text>
+                <Text style={styles.dim} numberOfLines={1}>
+                  {raw.position || x.position} · {club.name} · {tab.sub(x)}
+                </Text>
+              </View>
+              <Text style={{ color: theme.colors.accent, fontWeight: "900", fontSize: 15 }}>{tab.show(x)}</Text>
+            </View>
+          );
+        })}
+      </View>
+    </View>
   );
 }
 
@@ -396,7 +458,9 @@ function EuropeSection({ state, teamOf }) {
       </View>
     </>
   );
-  const statsMatches = (state.matches || []).filter((m) => m.isEuro && m.euroKey === key && m.season === comp.season);
+  const euroSource = { kind: "euro", key };
+  // Clubs in through a domestic cup (winners, or a place passed down)
+  const cupEntries = Object.entries(comp.entry || {}).filter(([, e]) => e && e.via !== "league");
   return (
     <>
       {chips}
@@ -415,7 +479,7 @@ function EuropeSection({ state, teamOf }) {
       <ViewToggle value={view} onChange={setView} testID="euro-view" />
 
       {view === "stats" ? (
-        <CompStats state={state} matches={statsMatches} teamOf={teamOf} testID="euro-stats" emptyText={comp.order.includes(me) ? "No matches played in this competition yet." : "Player stats are recorded for your club's matches — your club isn't in this competition."} />
+        <CompStats key={key} state={state} source={euroSource} teamOf={teamOf} testID="euro-stats" emptyText="No matches played in this competition yet." />
       ) : (
         <>
           {/* Knockouts under way: bracket first. Before them, the table leads and the projected bracket follows. */}
@@ -433,6 +497,19 @@ function EuropeSection({ state, teamOf }) {
             </>
           )}
 
+          {cupEntries.length > 0 && (
+            <>
+              <Text style={styles.section}>Places from domestic cups</Text>
+              <View style={styles.card} testID="euro-cup-places">
+                {cupEntries.map(([id, e]) => (
+                  <Text key={id} style={styles.histLine}>
+                    {teamOf(id).name} — {e.note}
+                  </Text>
+                ))}
+              </View>
+            </>
+          )}
+
           {winners.length > 0 && (
             <>
               <Text style={styles.section}>Roll of honour</Text>
@@ -445,6 +522,9 @@ function EuropeSection({ state, teamOf }) {
               </View>
             </>
           )}
+
+          {/* Champions League winners v Europa League winners (superCups.js) */}
+          <SuperCupCard state={state} cupKey="UEFA" teamOf={teamOf} testID="uefa-super-cup" />
         </>
       )}
     </>
@@ -478,14 +558,30 @@ const STAT_BOARDS = [
  * Competition leaderboards (top scorers, assists, average rating, clean
  * sheets) from the stored matches of one competition.
  */
-export function CompStats({ state, matches, teamOf, emptyText, testID }) {
+const NO_STATS = { matches: 0, minApps: 1, scorers: [], assists: [], ratings: [], cleanSheets: [] };
+
+export function CompStats({ state, matches, source, teamOf, emptyText, testID }) {
   const [board, setBoard] = useState("scorers");
-  const stats = useMemo(() => competitionPlayerStats(matches, (id) => teamById(state, id)), [matches, state.teams, state.euroTeams]);
+  const [poolV, setPoolV] = useState(worldPoolVersion());
+  useEffect(() => onWorldPool(setPoolV), []);
+  const direct = useMemo(() => (source ? null : competitionPlayerStats(matches, (id) => teamById(state, id))), [source, matches, state.teams, state.euroTeams]);
+  // Every tie of the competition, the unwatched ones played out over each
+  // club's squad (cupSim.js): worked out just after the tap has painted
+  const [simmed, pending] = useDeferred(
+    () => {
+      if (!source) return NO_STATS;
+      const { matches: all, squads } = competitionMatches(state, source);
+      return competitionPlayerStats(all, simTeamOf(state, squads, (id) => teamById(state, id)));
+    },
+    [source?.kind, source?.key, source?.country, state.matches, state.teams, state.euroTeams, state.world, state.realNames, poolV],
+    NO_STATS,
+  );
+  const stats = direct || simmed;
   const def = STAT_BOARDS.find((b) => b.key === board) || STAT_BOARDS[0];
   const list = (stats[board] || []).slice(0, 15);
   return (
     <View testID={testID}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
         {STAT_BOARDS.map((b) => (
           <TouchableOpacity key={b.key} testID={`compstats-${b.key}`} style={[styles.chip, board === b.key && styles.chipOn]} onPress={() => setBoard(b.key)}>
             <Text style={[styles.chipText, board === b.key && styles.chipTextOn]}>{b.label}</Text>
@@ -496,11 +592,11 @@ export function CompStats({ state, matches, teamOf, emptyText, testID }) {
         <View style={[styles.row, styles.headRow]}>
           <Text style={[styles.pos, styles.hText]}>#</Text>
           <Text style={[styles.club, styles.hText]}>Player</Text>
-          <Text style={[styles.num, styles.hText]}>Apps</Text>
+          <Text style={[styles.num, styles.hText, { width: 36 }]} numberOfLines={1}>Apps</Text>
           <Text style={[styles.pts, styles.hText, { width: 38 }]}>{def.head}</Text>
         </View>
         {list.length === 0 ? (
-          <Text style={[styles.dim, { padding: 12 }]}>{stats.matches ? "Nothing recorded yet." : emptyText || "No matches played yet."}</Text>
+          <Text style={[styles.dim, { padding: 12 }]}>{source && pending ? "Working out the player stats…" : stats.matches ? "Nothing recorded yet." : emptyText || "No matches played yet."}</Text>
         ) : (
           list.map((r, i) => {
             const t = teamOf(r.teamId);
@@ -520,7 +616,7 @@ export function CompStats({ state, matches, teamOf, emptyText, testID }) {
                     </Text>
                   </View>
                 </View>
-                <Text style={styles.num}>{r.apps || "–"}</Text>
+                <Text style={[styles.num, { width: 36 }]}>{r.apps || "–"}</Text>
                 <Text style={[styles.pts, { width: 38 }]}>{def.val(r)}</Text>
               </View>
             );
@@ -529,13 +625,15 @@ export function CompStats({ state, matches, teamOf, emptyText, testID }) {
       </View>
       <Text style={[styles.dim, { marginTop: 6 }]}>
         {stats.matches} match{stats.matches === 1 ? "" : "es"} with player data
-        {board === "ratings" ? ` · min ${stats.minApps} app${stats.minApps === 1 ? "" : "s"}` : ""}. Clubs simulated on ratings alone don't add player stats.
+        {board === "ratings" ? ` · min ${stats.minApps} app${stats.minApps === 1 ? "" : "s"}` : ""}.
+        {source ? " Ties you didn't play are played out over each club's squad that week." : " Clubs simulated on ratings alone don't add player stats."}
       </Text>
     </View>
   );
 }
 
 // ── Nations cups ────────────────────────────────────────────────────────────
+const DOMESTIC = { kind: "domestic" };
 function CupsSection({ state, teamOf }) {
   const world = state.world;
   const myCountry = world.meta?.[world.userLeague]?.country;
@@ -550,10 +648,9 @@ function CupsSection({ state, teamOf }) {
   const current = mine ? cup?.rounds?.find((r) => r.drawn && !r.done)?.name : cup?.rounds?.find((r) => !r.done)?.name;
   const winners = (world.history || []).filter((h) => h.cups?.[country]).slice(0, 6);
   const entrants = mine ? cup?.entrants || cup?.alive?.length : cup?.entrants;
-  const statsMatches = mine && cup ? (state.matches || []).filter((m) => m.isCup && !m.isEuro && !m.isFriendly && m.season === cup.season) : [];
   return (
     <>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
         {countries.map((c) => (
           <TouchableOpacity key={c.country} testID={`cup-country-${c.country}`} style={[styles.chip, c.country === country && styles.chipOn]} onPress={() => setCountry(c.country)}>
             <Text style={{ fontSize: 14 }}>{c.flag}</Text>
@@ -575,11 +672,7 @@ function CupsSection({ state, teamOf }) {
           </View>
           <ViewToggle value={view} onChange={setView} testID="cup-view" />
           {view === "stats" ? (
-            mine ? (
-              <CompStats state={state} matches={statsMatches} teamOf={teamOf} testID="cup-stats" emptyText="No cup matches played yet." />
-            ) : (
-              <Text style={[styles.dim, { padding: 12 }]}>This cup is simulated on club ratings, so no player stats are recorded for it.</Text>
-            )
+            <CompStats key={country} state={state} source={mine ? DOMESTIC : { kind: "nations", country }} teamOf={teamOf} testID="cup-stats" emptyText="No ties played yet." />
           ) : (
             <>
               <View style={[styles.card, { marginTop: 8 }]} testID="nations-cup-bracket">
@@ -601,6 +694,8 @@ function CupsSection({ state, teamOf }) {
           )}
         </>
       )}
+      {/* The country's super cup: last season's winners (superCups.js) */}
+      <SuperCupCard state={state} cupKey={country} teamOf={teamOf} testID="nation-super-cup" />
     </>
   );
 }

@@ -115,7 +115,7 @@ function CreatePlayer() {
 
   return (
     <View testID="mp-create">
-      <LinearGradient colors={["#3A2A0B", "#101A30"]} style={styles.hero}>
+      <LinearGradient colors={["#3A2A0B", "#101A30"]} style={[styles.hero]}>
         <Text style={styles.kicker}>CAREER MODE</Text>
         <Text style={styles.heroTitle}>Create your player</Text>
         <Text style={styles.heroDim}>
@@ -153,7 +153,7 @@ function CreatePlayer() {
       <Text style={styles.section}>Play style</Text>
       <Chips items={MP_STYLES.map((s) => ({ id: s.id, label: s.label, sub: s.desc }))} value={style} onPick={setStyle} testPrefix="mp-style" />
       <Text style={styles.section}>Nation</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
         {MP_NATIONS.map((n) => (
           <TouchableOpacity key={n} onPress={() => setNat(n)} style={[styles.chip, nat === n && styles.chipOn]}>
             <Text style={[styles.chipText, nat === n && { color: theme.colors.accent }]}>{n}</Text>
@@ -184,7 +184,7 @@ function EditPlayer({ mp, onDone }) {
       <Text style={styles.lookLabel}>NAME</Text>
       <TextInput value={name} onChangeText={setName} style={styles.input} maxLength={24} placeholderTextColor={theme.colors.textTertiary} />
       <Text style={[styles.lookLabel, { marginTop: 10 }]}>NATION</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 4 }}>
+      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 4 }}>
         {MP_NATIONS.map((n) => (
           <TouchableOpacity key={n} onPress={() => setNat(n)} style={[styles.chip, nat === n && styles.chipOn]}>
             <Text style={[styles.chipText, nat === n && { color: theme.colors.accent }]}>{n}</Text>

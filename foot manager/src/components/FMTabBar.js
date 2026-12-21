@@ -7,6 +7,10 @@ import { gameActions } from "../utils/gameState";
 import { theme } from "../styles/theme";
 import { getContinueAction } from "../utils/weekFlow";
 import { startNextSeason } from "../utils/worldFlow";
+import { tournamentActive } from "../utils/tournamentMode";
+import { openJobCentre } from "./jobCentre";
+import { useScreenSize } from "../utils/useScreenSize";
+import { edgeBorders } from "../utils/orientation";
 
 const ICONS = {
   Home: ["home", "home-outline"],
@@ -24,18 +28,38 @@ const ICONS = {
 export default function FMTabBar({ state: navState, descriptors, navigation }) {
   const { state, dispatch } = useGame();
   const insets = useSafeAreaInsets();
+  // A phone on its side is short: the dock and the tabs share one row
+  // edge: the Continue button / tabs keep clear of the rounded corner away from the notch
+  const { compact, edge } = useScreenSize();
+  const edgeStyle = edgeBorders(edge);
   const [busy, setBusy] = useState(false);
   const action = getContinueAction(state);
   const unread = (state.mailbox || []).filter((m) => !m.read).length;
   const hasTeam = !!state.playerTeam;
+  const inTournament = tournamentActive(state);
 
   const onContinue = () => {
     if (busy) return;
     if (action.type === "match") {
-      navigation.navigate("MatchDay", { matchId: action.matchId });
+      navigation.navigate("MatchDay", action.tournament ? { matchId: action.matchId, tournament: true } : { matchId: action.matchId });
       return;
     }
-    if (action.type === "event" || action.type === "sacked") return; // modal is already showing
+    if (action.type === "tournament") {
+      // Summer tournament (utils/tournamentMode): a step to dispatch and/or a screen to show
+      if (action.dispatch) {
+        setBusy(true);
+        dispatch(action.dispatch);
+        setTimeout(() => setBusy(false), 350);
+      }
+      if (action.navigate) navigation.navigate(action.navigate);
+      return;
+    }
+    if (action.type === "event") return; // modal is already showing
+    // Sacked: the Job Centre opens when the manager is ready to choose
+    if (action.type === "sacked") {
+      openJobCentre();
+      return;
+    }
     if (action.type === "mail") {
       navigation.navigate("Mailbox", { mailId: action.mailId });
       return;
@@ -67,61 +91,79 @@ export default function FMTabBar({ state: navState, descriptors, navigation }) {
 
   if (!hasTeam) return null;
 
-  return (
-    <View style={[styles.wrap, { paddingBottom: Math.max(insets.bottom, 8) }]}>
-      {hasTeam && (
-        <View style={styles.dock}>
-          <TouchableOpacity style={styles.inbox} onPress={() => navigation.navigate("Mailbox")} testID="dock-inbox">
-            <Ionicons name="mail" size={18} color={theme.colors.textPrimary} />
-            {unread > 0 && (
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>{unread > 99 ? "99+" : unread}</Text>
-              </View>
-            )}
-          </TouchableOpacity>
-          <View style={styles.dockText}>
-            <Text style={styles.dockDate} numberOfLines={1}>
-              Season {state.currentSeason} · Week {state.currentWeek}
-            </Text>
-            <Text style={styles.dockSub} numberOfLines={1}>
-              {action.sub}
-            </Text>
+  const inboxAndDate = (
+    <>
+      <TouchableOpacity style={styles.inbox} onPress={() => navigation.navigate("Mailbox")} testID="dock-inbox">
+        <Ionicons name="mail" size={18} color={theme.colors.textPrimary} />
+        {unread > 0 && (
+          <View style={styles.badge}>
+            <Text style={styles.badgeText}>{unread > 99 ? "99+" : unread}</Text>
           </View>
-          <TouchableOpacity
-            testID="continue-btn"
-            style={[styles.continueBtn, action.type === "match" && styles.continueMatch, busy && { opacity: 0.6 }]}
-            onPress={onContinue}
-            activeOpacity={0.85}
-          >
-            <Text style={styles.continueText}>{busy ? "…" : action.label}</Text>
-            <Ionicons name={action.type === "match" ? "football" : "play-forward"} size={15} color="#04120C" />
-          </TouchableOpacity>
-        </View>
-      )}
-      <View style={styles.tabs}>
-        {navState.routes.map((route, index) => {
-          const focused = navState.index === index;
-          const label = descriptors[route.key].options.tabBarLabel ?? route.name;
-          const [on, off] = ICONS[route.name] || ["ellipse", "ellipse-outline"];
-          return (
-            <TouchableOpacity
-              key={route.key}
-              testID={`tab-${route.name}`}
-              style={styles.tab}
-              onPress={() => {
-                const event = navigation.emit({ type: "tabPress", target: route.key, canPreventDefault: true });
-                if (!focused && !event.defaultPrevented) navigation.navigate(route.name);
-              }}
-              activeOpacity={0.7}
-            >
-              <View style={[styles.iconPill, focused && styles.iconPillActive]}>
-                <Ionicons name={focused ? on : off} size={20} color={focused ? theme.colors.accent : theme.colors.textTertiary} />
-              </View>
-              <Text style={[styles.tabLabel, focused && { color: theme.colors.accent }]}>{label}</Text>
-            </TouchableOpacity>
-          );
-        })}
+        )}
+      </TouchableOpacity>
+      <View style={styles.dockText}>
+        <Text style={styles.dockDate} numberOfLines={1}>
+          {action.title || `Season ${state.currentSeason} · Week ${state.currentWeek}`}
+        </Text>
+        <Text style={styles.dockSub} numberOfLines={1}>
+          {action.sub}
+        </Text>
       </View>
+    </>
+  );
+  const continueBtn = (
+    <TouchableOpacity
+      testID="continue-btn"
+      style={[styles.continueBtn, action.type === "match" && styles.continueMatch, busy && { opacity: 0.6 }]}
+      onPress={onContinue}
+      activeOpacity={0.85}
+    >
+      <Text style={styles.continueText}>{busy ? "…" : action.label}</Text>
+      <Ionicons name={action.type === "match" ? "football" : "play-forward"} size={15} color="#04120C" />
+    </TouchableOpacity>
+  );
+  const tabButtons = navState.routes.map((route, index) => {
+    // No transfer window during a summer tournament
+    if (route.name === "Transfers" && inTournament) return null;
+    const focused = navState.index === index;
+    const label = descriptors[route.key].options.tabBarLabel ?? route.name;
+    const [on, off] = ICONS[route.name] || ["ellipse", "ellipse-outline"];
+    return (
+      <TouchableOpacity
+        key={route.key}
+        testID={`tab-${route.name}`}
+        style={[styles.tab, compact && styles.tabCompact]}
+        onPress={() => {
+          const event = navigation.emit({ type: "tabPress", target: route.key, canPreventDefault: true });
+          if (!focused && !event.defaultPrevented) navigation.navigate(route.name);
+        }}
+        activeOpacity={0.7}
+      >
+        <View style={[styles.iconPill, compact && styles.iconPillCompact, focused && styles.iconPillActive]}>
+          <Ionicons name={focused ? on : off} size={compact ? 18 : 20} color={focused ? theme.colors.accent : theme.colors.textTertiary} />
+        </View>
+        <Text style={[styles.tabLabel, focused && { color: theme.colors.accent }]} numberOfLines={1}>{label}</Text>
+      </TouchableOpacity>
+    );
+  });
+
+  if (compact) {
+    return (
+      <View style={[styles.wrap, styles.wrapRow, { paddingBottom: Math.max(Math.round(insets.bottom * 0.5), 6) }, edgeStyle]} testID="tabbar-landscape">
+        {inboxAndDate}
+        <View style={styles.tabsRow}>{tabButtons}</View>
+        {continueBtn}
+      </View>
+    );
+  }
+
+  return (
+    <View style={[styles.wrap, { paddingBottom: Math.max(insets.bottom, 8) }, edgeStyle]}>
+      <View style={styles.dock}>
+        {inboxAndDate}
+        {continueBtn}
+      </View>
+      <View style={styles.tabs}>{tabButtons}</View>
     </View>
   );
 }
@@ -178,6 +220,11 @@ const styles = StyleSheet.create({
   continueMatch: { backgroundColor: theme.colors.gold },
   continueText: { fontSize: 13, fontWeight: "900", color: "#04120C" },
   tabs: { flexDirection: "row", paddingTop: 6 },
+  // Landscape on a phone: inbox · date · tabs · Continue in one row
+  wrapRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingTop: 6 },
+  tabsRow: { flexDirection: "row", flexShrink: 1 },
+  tabCompact: { flex: 0, width: 66 },
+  iconPillCompact: { width: 40, height: 24, borderRadius: 12 },
   tab: { flex: 1, alignItems: "center", gap: 2, paddingVertical: 2 },
   iconPill: { width: 48, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   iconPillActive: { backgroundColor: theme.colors.accentSoft },

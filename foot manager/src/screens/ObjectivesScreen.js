@@ -1,13 +1,14 @@
 import React, { useMemo, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import SplitPanes from "../components/SplitPanes";
 import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
 import { theme } from "../styles/theme";
 import { evaluateAllObjectives, objectivesLocked, objectiveRewardText, formatBonus } from "../utils/objectives";
 import { getBoardObjective } from "../utils/weekFlow";
-import { boardReviewStatus, REVIEW_THRESHOLD, REVIEW_MATCHES } from "../utils/jobSecurity";
+import { boardReviewStatus, patienceOf, REVIEW_MATCHES } from "../utils/jobSecurity";
 
 const TYPE_ICON = {
   league_position: "podium",
@@ -61,7 +62,8 @@ export function ObjectiveRow({ o, compact }) {
 
 export default function ObjectivesScreen({ navigation }) {
   const { state, dispatch } = useGame();
-  const insets = useSafeAreaInsets();
+  const { headerTop, compact, split } = useScreenSize(); // headerTop: status bar / notch + 12 (6 on a phone on its side)
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const [swapIndex, setSwapIndex] = useState(null);
   const objectives = useMemo(() => evaluateAllObjectives(state), [state]);
   const locked = objectivesLocked(state);
@@ -74,16 +76,8 @@ export default function ObjectivesScreen({ navigation }) {
   const review = state.lastSeasonReview;
   const jobReview = boardReviewStatus(state);
 
-  return (
-    <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()}>
-          <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
-        </TouchableOpacity>
-        <Text style={styles.title}>Board Objectives</Text>
-        <View style={{ width: 40 }} />
-      </View>
-      <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
+  const summaryEl = (
+    <>
         <View style={styles.summary}>
           <View style={styles.sumItem}>
             <Text style={[styles.sumVal, { color: trust >= 70 ? "#22C55E" : trust >= 45 ? "#F5B942" : "#F0526B" }]}>{trust}%</Text>
@@ -104,14 +98,23 @@ export default function ObjectivesScreen({ navigation }) {
             <Ionicons name="warning" size={16} color="#F0526B" />
             <Text style={styles.reviewText}>
               <Text style={{ fontWeight: "900", color: "#F0526B" }}>Your position is under review. </Text>
-              Get board confidence back to {jobReview.target}% (now {jobReview.trust}%) within {jobReview.matchesLeft} competitive match{jobReview.matchesLeft === 1 ? "" : "es"} or you will be dismissed. At 0% you are dismissed immediately.
+              Get board confidence back to {jobReview.target}% (now {jobReview.trust}%) within {jobReview.matchesLeft} competitive match{jobReview.matchesLeft === 1 ? "" : "es"} or you will be dismissed. At {jobReview.sackAt ?? 0}% you are dismissed immediately.
             </Text>
           </View>
         ) : (
-          <Text style={styles.dim}>If board confidence falls below {REVIEW_THRESHOLD}% your position goes under review: {REVIEW_MATCHES} competitive matches to recover or you are dismissed.</Text>
+          <Text style={styles.dim} testID="board-patience">
+            {(() => {
+              const P = patienceOf(state);
+              return `${P.label} board: if confidence falls below ${P.review}% your position goes under review (${REVIEW_MATCHES} competitive matches to recover or you are dismissed); at ${P.sackAt}% you are dismissed on the spot.`;
+            })()}
+          </Text>
         )}
+    </>
+  );
 
-        <Text style={styles.section}>Season {state.currentSeason} objectives</Text>
+  const objectivesEl = (
+    <>
+        <Text style={[styles.section, split && styles.sectionFirst]}>Season {state.currentSeason} objectives</Text>
         <View style={styles.card}>
           {objectives.map((o, i) => (
             <View key={o.id}>
@@ -148,7 +151,11 @@ export default function ObjectivesScreen({ navigation }) {
             : "You can renegotiate the two secondary objectives until your first league match."}{" "}
           Missing the main objective costs 15% board confidence; meeting it adds 10%.
         </Text>
+    </>
+  );
 
+  const reviewEl = (
+    <>
         {review && (
           <>
             <Text style={styles.section}>Last season (Season {review.season})</Text>
@@ -164,7 +171,38 @@ export default function ObjectivesScreen({ navigation }) {
             </View>
           </>
         )}
-      </ScrollView>
+    </>
+  );
+
+  return (
+    <View style={styles.container}>
+      <View style={[styles.header, compact && styles.headerCompact, { paddingTop: headerTop }, headerEdge]}>
+        <TouchableOpacity style={[styles.iconBtn, compact && styles.iconBtnCompact]} onPress={() => navigation.goBack()}>
+          <Ionicons name="chevron-back" size={compact ? 18 : 22} color={theme.colors.textPrimary} />
+        </TouchableOpacity>
+        <Text style={[styles.title, compact && styles.titleCompact]}>Board Objectives</Text>
+        <View style={{ width: compact ? 32 : 40 }} />
+      </View>
+      {split ? (
+        // Split screen (a phone on its side, a tablet): this season's objectives | the board and last season
+        <SplitPanes
+          testID="objectives-split"
+          leftFlex={1.15}
+          left={<ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>{objectivesEl}</ScrollView>}
+          right={
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
+              {summaryEl}
+              {reviewEl}
+            </ScrollView>
+          }
+        />
+      ) : (
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
+          {summaryEl}
+          {objectivesEl}
+          {reviewEl}
+        </ScrollView>
+      )}
     </View>
   );
 }
@@ -174,6 +212,12 @@ const styles = StyleSheet.create({
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingBottom: 12, backgroundColor: theme.colors.secondary },
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
   title: { fontSize: 19, fontWeight: "800", color: theme.colors.textPrimary },
+  // A phone on its side: a slim header
+  headerCompact: { paddingBottom: 6 },
+  iconBtnCompact: { width: 32, height: 32, borderRadius: 16 },
+  titleCompact: { fontSize: 17 },
+  content: { padding: 14, paddingBottom: 40 },
+  sectionFirst: { marginTop: 0 },
   summary: { flexDirection: "row", gap: 8 },
   reviewBox: { flexDirection: "row", alignItems: "flex-start", gap: 8, marginTop: 10, padding: 10, borderRadius: 12, backgroundColor: "rgba(240,82,107,0.1)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(240,82,107,0.4)" },
   reviewText: { flex: 1, fontSize: 12, lineHeight: 17, color: theme.colors.textSecondary },

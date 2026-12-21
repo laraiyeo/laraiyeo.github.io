@@ -1,4 +1,5 @@
 import React, { useMemo } from "react";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import {
   View,
   Text,
@@ -6,7 +7,6 @@ import {
   ScrollView,
   TouchableOpacity,
   Alert,
-  useWindowDimensions,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
@@ -20,6 +20,7 @@ import {
   formatMoney,
 } from "../utils/clubSystems";
 import GroundMap from "../components/ground/GroundMap";
+import SplitPanes, { paneWidths } from "../components/SplitPanes";
 import { getFloodlightOption } from "../utils/clubSystems";
 import { facilityStatus } from "../utils/construction";
 import { compactMoneyIn } from "../utils/groundBuilder";
@@ -42,8 +43,10 @@ function statusOf(state, key) {
 }
 
 export default function FacilitiesScreen({ navigation }) {
+  // headerTop: status bar / notch + 12 (6 on a phone on its side)
+  const { headerTop, compact, split, width: winW } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const { state, dispatch } = useGame();
-  const { width: winW } = useWindowDimensions();
   const playerTeam = state.teams.find((t) => t.id === state.playerTeam);
   // Stable props so the memoised ground preview doesn't rebuild on every render
   const teamColors = useMemo(() => [playerTeam?.teamColor || "#C8102E", playerTeam?.teamAwayColor || "#FFFFFF"], [playerTeam?.teamColor, playerTeam?.teamAwayColor]);
@@ -97,23 +100,11 @@ export default function FacilitiesScreen({ navigation }) {
     );
   };
 
-  return (
-    <View style={styles.container}>
-      <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.iconBtn}
-          onPress={() => navigation.goBack()}
-        >
-          <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Facilities</Text>
-        <View style={{ width: 40 }} />
-      </View>
+  // Split screen (a phone on its side, a tablet): the ground and the totals | the facility cards
+  const mapW = (split ? paneWidths(winW).left : Math.min(winW, 820)) - 32;
 
-      <ScrollView
-        contentContainerStyle={styles.content}
-        showsVerticalScrollIndicator={false}
-      >
+  const overviewEl = (
+    <>
         <TouchableOpacity activeOpacity={0.9} onPress={() => navigation.navigate("Stadium")}>
           <View pointerEvents="none">
             <GroundMap
@@ -125,8 +116,8 @@ export default function FacilitiesScreen({ navigation }) {
               clubName={playerTeam?.name}
               pitchCondition={state.pitch?.condition}
               lux={getFloodlightOption(state.stadium?.floodlights).lux}
-              width={Math.min(winW, 820) - 32}
-              height={Math.round((Math.min(winW, 820) - 32) * 0.6)}
+              width={mapW}
+              height={Math.round(mapW * 0.6)}
               interactive={false}
               initialZoom={1.3}
             />
@@ -159,8 +150,10 @@ export default function FacilitiesScreen({ navigation }) {
             </Text>
           </View>
         </LinearGradient>
+    </>
+  );
 
-        {FACILITY_KEYS.map((key) => {
+  const cardsEl = FACILITY_KEYS.map((key) => {
           const def = FACILITY_DEFS[key];
           const st = statuses[key];
           const level = st.level;
@@ -213,7 +206,9 @@ export default function FacilitiesScreen({ navigation }) {
                   <Text style={styles.effectText}>{level ? compactMoneyIn(def.effect(level)) : "Not built yet"}</Text>
                   {work ? (
                     <Text style={[styles.workText, { color: workColor }]}>
-                      {work.stalled
+                      {work.halted
+                        ? `The crew left: pay what's owed to resume (Stadium → Works)`
+                        : work.stalled
                         ? `Work stopped: ${work.builder || "the builders"} want paying`
                         : `Level ${work.toLevel} next: ${compactMoneyIn(def.effect(work.toLevel))}`}
                     </Text>
@@ -226,7 +221,7 @@ export default function FacilitiesScreen({ navigation }) {
                   >
                     <Ionicons name={work.stalled ? "pause-circle" : "construct"} size={13} color={workColor} />
                     <Text style={[styles.upgradeBtnText, { color: workColor }]}>
-                      {work.stalled ? "On hold" : `Upgrading… ${work.weeksLeft} wk${work.weeksLeft === 1 ? "" : "s"} left`}
+                      {work.halted ? "Crew gone" : work.stalled ? "On hold" : `Upgrading… ${work.weeksLeft} wk${work.weeksLeft === 1 ? "" : "s"} left`}
                     </Text>
                   </View>
                 ) : (
@@ -261,10 +256,46 @@ export default function FacilitiesScreen({ navigation }) {
               </View>
             </View>
           );
-        })}
+        });
 
-        <View style={{ height: 40 }} />
-      </ScrollView>
+  return (
+    <View style={styles.container}>
+      <View style={[styles.header, compact && styles.headerCompact, { paddingTop: headerTop }, headerEdge]}>
+        <TouchableOpacity
+          style={[styles.iconBtn, compact && styles.iconBtnCompact]}
+          onPress={() => navigation.goBack()}
+        >
+          <Ionicons name="chevron-back" size={compact ? 18 : 22} color={theme.colors.textPrimary} />
+        </TouchableOpacity>
+        <Text style={[styles.headerTitle, compact && styles.headerTitleCompact]}>Facilities</Text>
+        <View style={{ width: compact ? 32 : 40 }} />
+      </View>
+
+      {split ? (
+        <SplitPanes
+          testID="facilities-split"
+          left={
+            <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+              {overviewEl}
+            </ScrollView>
+          }
+          right={
+            <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+              {cardsEl}
+              <View style={{ height: 40 }} />
+            </ScrollView>
+          }
+        />
+      ) : (
+        <ScrollView
+          contentContainerStyle={styles.content}
+          showsVerticalScrollIndicator={false}
+        >
+          {overviewEl}
+          {cardsEl}
+          <View style={{ height: 40 }} />
+        </ScrollView>
+      )}
     </View>
   );
 }
@@ -275,7 +306,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingTop: 56,
     paddingBottom: 14,
     paddingHorizontal: 16,
     backgroundColor: theme.colors.secondary,
@@ -296,6 +326,10 @@ const styles = StyleSheet.create({
     color: theme.colors.textPrimary,
     letterSpacing: -0.3,
   },
+  // A phone on its side: a slim header
+  headerCompact: { paddingBottom: 6 },
+  iconBtnCompact: { width: 32, height: 32, borderRadius: 16 },
+  headerTitleCompact: { fontSize: 17 },
   content: { padding: 16 },
   heroCard: {
     borderRadius: theme.borderRadius.lg,

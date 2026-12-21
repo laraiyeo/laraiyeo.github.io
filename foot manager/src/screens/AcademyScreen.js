@@ -1,4 +1,7 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import { MODAL_ORIENTATIONS } from "../utils/orientation";
+import SplitPanes from "../components/SplitPanes";
 import {
   View,
   Text,
@@ -37,6 +40,8 @@ import {
   intakeMode,
   INTAKE_MODES,
   ACADEMY_LEAVE_AGE,
+  withAcademyIdentity,
+  academyCountry,
 } from "../utils/academy";
 import {
   potentialStars,
@@ -47,6 +52,7 @@ import {
   academyWidths,
   youthEyeStars,
   progressSeries,
+  careerSeries,
   positionMix,
   ageMix,
   facilityInfo,
@@ -57,6 +63,7 @@ import {
   sortProspects,
   PROSPECT_SORTS,
 } from "../utils/academyInsights";
+import ModalSides from "../components/ModalSides";
 
 const RT_CHART_H = 160;
 const RT_PAD = { top: 28, bottom: 28, left: 28, right: 10 };
@@ -490,6 +497,11 @@ const ProspectCard = React.memo(function ProspectCard({ p, season, hoy, onPress,
 });
 
 export default function AcademyScreen({ navigation, route }) {
+  // headerTop: status bar / notch + 12 (6 on a phone on its side); compact: a
+  // phone on its side (header and tabs in one row); split: the prospect list
+  // with the open prospect docked beside it
+  const { headerTop, compact, split } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const { state, dispatch } = useGame();
   const playerTeam = state.teams.find((t) => t.id === state.playerTeam);
   const academyPlayers = playerTeam?.academyPlayers || [];
@@ -585,8 +597,12 @@ export default function AcademyScreen({ navigation, route }) {
       {
         text: "Promote",
         onPress: () => {
+          // A specific position (with levels) and a country for kids from older saves;
+          // his professional ceiling now applies (academy.js)
+          const fixed = withAcademyIdentity(player, { nationality: academyCountry(state) });
           const seniorPlayer = {
-            ...player,
+            ...fixed,
+            potential: Math.max(fixed.potential || 0, fixed.proPotential || 0),
             isAcademy: false,
             locked: false,
             // Marks him as one of ours for the Graduates tab, wherever he plays later
@@ -671,7 +687,7 @@ export default function AcademyScreen({ navigation, route }) {
   // ── Academy tab ──
   const renderAcademy = () => (
     <>
-      <HeroGradient colors={theme.gradients.hero} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero} testID="academy-facility-card">
+      <HeroGradient colors={theme.gradients.hero} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.hero]} testID="academy-facility-card">
         <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
           <View style={styles.heroIcon}>
             <Ionicons name="school" size={22} color={C.violet} />
@@ -924,69 +940,9 @@ export default function AcademyScreen({ navigation, route }) {
     );
   };
 
-  return (
-    <View style={styles.container}>
-      <View style={styles.stickyTop}>
-        <View style={styles.header}>
-          <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
-            <Ionicons name="chevron-back" size={24} color={C.textPrimary} />
-          </TouchableOpacity>
-          <View style={{ alignItems: "center" }}>
-            <Text style={styles.headerTitle}>Youth Academy</Text>
-            <Text style={styles.headerSub}>
-              Lv {facility.level} · {academyPlayers.length}/{capacity} players · intake in {intake.weeksLeft} week{intake.weeksLeft === 1 ? "" : "s"}
-            </Text>
-          </View>
-          <View style={{ width: 40 }} />
-        </View>
-        <PillTabs tabs={TABS} active={tab} onChange={setTab} style={{ paddingTop: 0 }} />
-      </View>
-
-      {tab === "prospects" ? (
-        <FlatList
-          data={listed}
-          keyExtractor={(p) => String(p.id)}
-          renderItem={({ item }) => <ProspectCard p={item} season={state.currentSeason} hoy={hoyStars} onPress={openProspect} onToggleLock={handleToggleLock} />}
-          ListHeaderComponent={prospectsHeader}
-          ListEmptyComponent={
-            <View style={styles.emptyState}>
-              <Ionicons name="school-outline" size={44} color={C.textTertiary} />
-              <Text style={styles.emptyText}>{academyPlayers.length ? "No one matches this filter" : "No academy players yet"}</Text>
-              <Text style={styles.emptySubtext}>
-                {academyPlayers.length
-                  ? "Try another filter."
-                  : `New youth players join every summer: the next intake is in ${intake.weeksLeft} week${intake.weeksLeft === 1 ? "" : "s"}.`}
-              </Text>
-            </View>
-          }
-          contentContainerStyle={styles.playerList}
-          showsVerticalScrollIndicator={false}
-          initialNumToRender={10}
-          windowSize={7}
-        />
-      ) : (
-        <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
-          {tab === "academy" ? renderAcademy() : renderGraduates()}
-        </ScrollView>
-      )}
-
-      {/* Detail Modal */}
-      <Modal
-        visible={!!selectedPlayer}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setSelectedPlayer(null)}
-      >
-        <View style={styles.modalOverlay}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => setSelectedPlayer(null)}
-            accessibilityLabel="Close"
-            testID="academy-detail-backdrop"
-          />
-          <View style={styles.modalContainer} testID="academy-detail">
-            {selectedPlayer &&
-              (() => {
+  // The open prospect: in a modal, or docked beside the list in split screen
+  const detailBody = selectedPlayer
+    ? (() => {
                 // Live copy, so a lock toggle or a week's growth shows straight away
                 const p = academyPlayers.find((x) => x.id === selectedPlayer.id) || selectedPlayer;
                 const posColor = theme.getPositionColor(p.position);
@@ -994,11 +950,14 @@ export default function AcademyScreen({ navigation, route }) {
                 const proR = proPotentialRange(p, hoyStars);
                 const dev = devProgress(p, state.currentSeason, potR.mid);
                 const tier = prospectTier(p, hoyStars);
-                const career = (p.ovrHistory || []).length ? progressSeries(p, 16) : [];
+                // Start, S1, …, Current: his OVR season by season since he joined
+                const career = careerSeries(p, 12);
                 const canPromote =
                   p.age >= 17 && playerTeam.players.length < 30;
                 return (
                   <>
+                    {/* Detail Modal */}
+                    {/* (shown in the modal below, or docked beside the list in split screen) */}
                     <TouchableOpacity
                       style={styles.modalClose}
                       onPress={() => setSelectedPlayer(null)}
@@ -1312,18 +1271,124 @@ export default function AcademyScreen({ navigation, route }) {
                       ) : null}
                   </>
                 );
-              })()}
+      })()
+    : null;
+  const headerSub = `Lv ${facility.level} · ${academyPlayers.length}/${capacity} players · intake in ${intake.weeksLeft} week${intake.weeksLeft === 1 ? "" : "s"}`;
+  // Split screen: the open prospect sits beside the list instead of in a modal
+  const docked = split && tab === "prospects";
+
+  return (
+    <View style={styles.container}>
+      {compact ? (
+        // A phone on its side: back, title (and the summary) and the tabs in one slim row
+        <View style={[styles.stickyTop, styles.stickyTopCompact, { paddingTop: headerTop }, headerEdge]}>
+          <TouchableOpacity style={styles.backBtnCompact} onPress={() => navigation.goBack()}>
+            <Ionicons name="chevron-back" size={22} color={C.textPrimary} />
+          </TouchableOpacity>
+          <View style={{ flexShrink: 1, maxWidth: 220 }}>
+            <Text style={[styles.headerTitle, { fontSize: 17 }]} numberOfLines={1}>Youth Academy</Text>
+            <Text style={styles.headerSub} numberOfLines={1}>{headerSub}</Text>
+          </View>
+          <PillTabs tabs={TABS} active={tab} onChange={setTab} style={styles.tabsInline} />
+        </View>
+      ) : (
+      <View style={[styles.stickyTop, headerEdge]}>
+        <View style={[styles.header, { paddingTop: headerTop }]}>
+          <TouchableOpacity style={styles.backBtn} onPress={() => navigation.goBack()}>
+            <Ionicons name="chevron-back" size={24} color={C.textPrimary} />
+          </TouchableOpacity>
+          <View style={{ alignItems: "center" }}>
+            <Text style={styles.headerTitle}>Youth Academy</Text>
+            <Text style={styles.headerSub}>{headerSub}</Text>
+          </View>
+          <View style={{ width: 40 }} />
+        </View>
+        <PillTabs tabs={TABS} active={tab} onChange={setTab} style={{ paddingTop: 0 }} />
+      </View>
+      )}
+
+      {tab === "prospects" ? (
+        <SplitIf
+          on={docked}
+          right={
+            detailBody ? (
+              <View style={styles.detailPane} testID="academy-detail-pane">
+                {detailBody}
+              </View>
+            ) : (
+              <View style={styles.detailPaneEmpty} testID="academy-detail-pane-empty">
+                <Ionicons name="person-circle-outline" size={40} color={C.textTertiary} />
+                <Text style={styles.emptySubtext}>Tap a prospect to see his attributes, development and options.</Text>
+              </View>
+            )
+          }
+        >
+        <FlatList
+          data={listed}
+          keyExtractor={(p) => String(p.id)}
+          renderItem={({ item }) => <ProspectCard p={item} season={state.currentSeason} hoy={hoyStars} onPress={openProspect} onToggleLock={handleToggleLock} />}
+          ListHeaderComponent={prospectsHeader}
+          ListEmptyComponent={
+            <View style={styles.emptyState}>
+              <Ionicons name="school-outline" size={44} color={C.textTertiary} />
+              <Text style={styles.emptyText}>{academyPlayers.length ? "No one matches this filter" : "No academy players yet"}</Text>
+              <Text style={styles.emptySubtext}>
+                {academyPlayers.length
+                  ? "Try another filter."
+                  : `New youth players join every summer: the next intake is in ${intake.weeksLeft} week${intake.weeksLeft === 1 ? "" : "s"}.`}
+              </Text>
+            </View>
+          }
+          contentContainerStyle={styles.playerList}
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={10}
+          windowSize={7}
+        />
+        </SplitIf>
+      ) : (
+        <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+          {tab === "academy" ? renderAcademy() : renderGraduates()}
+        </ScrollView>
+      )}
+
+      {/* The prospect detail's modal (not used in split screen: docked instead) */}
+      <Modal supportedOrientations={MODAL_ORIENTATIONS}
+        visible={!!selectedPlayer && !split}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSelectedPlayer(null)}
+      ><ModalSides>
+        <View style={styles.modalOverlay}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setSelectedPlayer(null)}
+            accessibilityLabel="Close"
+            testID="academy-detail-backdrop"
+          />
+          <View style={styles.modalContainer} testID="academy-detail">
+            {split ? null : detailBody}
           </View>
         </View>
-      </Modal>
+      </ModalSides></Modal>
     </View>
   );
+}
+
+/** The list alone, or the list with a pane beside it (split screen). */
+function SplitIf({ on, right, children }) {
+  if (!on) return children;
+  return <SplitPanes testID="academy-split" leftFlex={1.1} left={children} right={right} />;
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   stickyTop: { backgroundColor: C.secondary, paddingBottom: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.cardBorder },
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: 60, paddingBottom: 8, paddingHorizontal: 16 },
+  stickyTopCompact: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingBottom: 6 },
+  backBtnCompact: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
+  tabsInline: { flex: 1, paddingTop: 0, paddingHorizontal: 0 },
+  detailPane: { flex: 1, padding: 16, paddingTop: 12 },
+  detailPaneEmpty: { flex: 1, alignItems: "center", justifyContent: "center", gap: 8, padding: 24 },
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingBottom: 8, paddingHorizontal: 16 },
   headerSub: { fontSize: 10.5, color: C.textTertiary, marginTop: 1 },
   body: { paddingHorizontal: 14, paddingTop: 12, paddingBottom: 40, gap: 10, width: "100%", maxWidth: 820, alignSelf: "center" },
   hero: { borderRadius: 16, padding: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.alpha(C.violet, 0.35) },

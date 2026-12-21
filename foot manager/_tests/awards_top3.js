@@ -42,17 +42,19 @@ function synthetic() {
   const old = { ...st, awardsHistory: [{ season: 0, awards: { goldenBoot: [1, 2, 3, 4, 5].map((n) => ({ playerId: `x${n}`, name: `X${n}`, teamId: "a" })) } }] };
   ok(A.defaultAwardsSeason(old) === "live", "old five-place records still load");
 
-  console.log("== Golden Ball leagues: every European league in the game");
+  console.log("== Golden Ball leagues: every European top flight in the game");
   const euro = new Set(A.GOLDEN_BALL_LEAGUES);
   ok(["ENG1", "ESP1", "ITA1", "GER1", "FRA1", "NED1", "POR1", "BEL1", "TUR1", "SCO1"].every((k) => euro.has(k)), "all European top flights");
-  ok(["ENG2", "ENG3", "ESP2", "GER3", "ITA2", "FRA3"].every((k) => euro.has(k)), "lower European divisions too");
+  ok(!["ENG2", "ENG3", "ESP2", "GER3", "ITA2", "FRA3", "SCO2"].some((k) => euro.has(k)), "no second tier or below");
+  ok(A.GOLDEN_BALL_LEAGUES.every((k) => D.TIER_BY_KEY[k].level === 1), "top flights only");
   ok(!["USA1", "BRA1", "ARG1", "JPN1", "KSA1", "KOR1"].some((k) => euro.has(k)), "no league outside Europe");
   ok(A.GOLDEN_BALL_LEAGUES.every((k) => A.EUROPEAN_COUNTRIES.includes(D.TIER_BY_KEY[k].country)), "derived from the world's countries");
   ok(A.starsPerClub("ENG1") === 4 && A.starsPerClub("ENG2") === 2, "4 stars per top-flight club, 2 below");
 
   console.log("== award stars pool version");
   ok(WF.awardStarsStale({ season: 2, stars: { season: 2, byTeam: {} } }), "a big-five-only pool (no version) is reloaded");
-  ok(!WF.awardStarsStale({ season: 2, stars: { season: 2, v: WF.AWARD_STARS_VERSION, byTeam: {} } }), "this season's v2 pool is kept");
+  ok(WF.awardStarsStale({ season: 2, stars: { season: 2, v: 2, byTeam: {} } }), "an all-divisions v2 pool is reloaded");
+  ok(!WF.awardStarsStale({ season: 2, stars: { season: 2, v: WF.AWARD_STARS_VERSION, byTeam: {} } }), "this season's current pool is kept");
   ok(WF.awardStarsStale({ season: 3, stars: { season: 2, v: WF.AWARD_STARS_VERSION, byTeam: {} } }), "a new season reloads");
 
   console.log("== a real world: stars of smaller European leagues can win it");
@@ -71,7 +73,7 @@ function synthetic() {
   const ms = Date.now() - t0;
   ok(gb.length === 3, `Golden Ball podium of three (${gb.map((e) => `${e.name} · ${e.league}`).join(" | ")})`);
   ok(gb.some((e) => e.playerId === "ned_star"), "an Eredivisie star is in the race");
-  ok(gb.some((e) => e.playerId === "eng3_star"), "a League One star is in the race (all divisions)");
+  ok(!gb.some((e) => e.playerId === "eng3_star"), "a League One star is not, however good (top flights only)");
   ok(!gb.some((e) => e.playerId === "usa_star"), "an MLS star is not (outside Europe)");
   const t1 = Date.now();
   A.computeSeasonAwards({ ...s, world: w });

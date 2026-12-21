@@ -143,10 +143,11 @@ function playMatchVisual(eng, { dt = 16, onScript } = {}) {
     pg.forEach((g) => { if (!g.penalty) flagMissing++; });
     awards.forEach((aw) => {
       const side = aw.teamId === m.home.teamId ? "home" : "away";
-      // Who was on the pitch when it was given: drop men already subbed off or sent off
-      const t = (e) => (e.minute || 0) * 100 + (e.added || 0);
-      const gone = new Set(m.events.filter((e) => (e.type === "substitution" ? e.teamId === aw.teamId : e.type === "red_card" && e.teamId === aw.teamId) && t(e) < t(aw)).map((e) => e.playerOutId || e.playerId));
-      const later = new Set(m.events.filter((e) => e.type === "substitution" && e.teamId === aw.teamId && t(e) >= t(aw)).map((e) => e.playerInId));
+      // Who was on the pitch when it was given: drop men already subbed off or
+      // sent off (by event order — a sub can come on and take one in the same minute)
+      const at = m.events.indexOf(aw);
+      const gone = new Set(m.events.filter((e, i) => (e.type === "substitution" ? e.teamId === aw.teamId : e.type === "red_card" && e.teamId === aw.teamId) && i < at).map((e) => e.playerOutId || e.playerId));
+      const later = new Set(m.events.filter((e, i) => e.type === "substitution" && e.teamId === aw.teamId && i > at).map((e) => e.playerInId));
       const pool = [...m[side].onPitch, ...m[side].used, ...m[side].sentOff].filter((p) => p.position !== "GK" && !gone.has(p.id) && !later.has(p.id));
       const best = X.penaltyTaker(pool, m[side].penaltyTaker);
       if (!pool.some((p) => p.id === aw.playerId)) wrongTaker++;

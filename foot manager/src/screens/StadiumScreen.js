@@ -11,7 +11,10 @@
  * discarded.
  */
 import React, { useEffect, useMemo, useState, useCallback } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, TextInput, Modal, KeyboardAvoidingView, Platform, useWindowDimensions } from "react-native";
+import { MODAL_ORIENTATIONS } from "../utils/orientation";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import SplitPanes, { paneWidths } from "../components/SplitPanes";
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, TextInput, Modal, KeyboardAvoidingView, Platform } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
@@ -23,7 +26,7 @@ import {
   floodlightPylons, pylonCorners, CORNER_LABELS,
 } from "../utils/groundBuilder";
 import { clubReducer, sandboxDesigns, MAX_SANDBOX_DESIGNS } from "../utils/clubReducer";
-import { activeContracts, weeksLeft, stageOf, PAYMENT_PLAN, jobOn } from "../utils/construction";
+import { activeContracts, weeksLeft, stageOf, PAYMENT_PLAN, jobOn, owedOn, crewWeeksLeft } from "../utils/construction";
 import { gradingStatus, promotionMeter, gradingChecks, groundStats, GRADING, projectedClub, cornerFloodlightNote } from "../utils/grading";
 import { PITCH_KIT, kitPrice, pitchLabel, groundsmanSentence, pitchModel } from "../utils/pitch";
 import { stadiumDisplayName, standDisplayName } from "../utils/sponsors";
@@ -31,6 +34,7 @@ import GroundMap from "../components/ground/GroundMap";
 import StandEditor from "../components/ground/StandEditor";
 import QuotePicker from "../components/ground/QuotePicker";
 import LineChart from "../components/Charts";
+import ModalSides from "../components/ModalSides";
 
 const PANELS = ["Build", "Stands", "Works", "Grading", "Pitch"];
 const CORNER_NAMES = { nw: "North-west corner", ne: "North-east corner", se: "South-east corner", sw: "South-west corner" };
@@ -57,7 +61,8 @@ function sandboxApply(s, a) {
 export default function StadiumScreen({ navigation, route }) {
   const { state: career, dispatch: careerDispatch } = useGame();
   const insets = useSafeAreaInsets();
-  const { width: winW, height: winH } = useWindowDimensions();
+  const { width: winW, height: winH, split, compact } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const [sandbox, setSandbox] = useState(null);
   const state = sandbox || career;
   const dispatch = useCallback((a) => (sandbox ? setSandbox((s) => sandboxApply(s, a)) : careerDispatch(a)), [sandbox, careerDispatch]);
@@ -97,7 +102,9 @@ export default function StadiumScreen({ navigation, route }) {
   const lastHome = useMemo(() => [...(state.fans?.attendance || [])].reverse()[0], [state.fans?.attendance]);
   const crowdFill = crowd ? Math.max(0.35, Math.min(1, lastHome ? lastHome.attendance / Math.max(1, lastHome.capacity) : 0.8)) : false;
   const works = activeContracts(state);
-  const mapH = Math.max(300, Math.min(560, Math.round(winH * 0.48)));
+  // Split screen (a phone on its side, a tablet): the map fills the left pane's height
+  const mapH = split ? Math.max(220, Math.min(560, winH - (insets.top || 0) - (insets.bottom || 0) - (compact ? 120 : 170))) : Math.max(300, Math.min(560, Math.round(winH * 0.48)));
+  const panes = paneWidths(winW, { leftFlex: 1.15, rightFlex: 1 });
 
   const pickPlot = (id) => state.ground?.plots.find((p) => p.id === id);
   const onPick = useCallback(
@@ -220,22 +227,8 @@ export default function StadiumScreen({ navigation, route }) {
 
   const sel = selected?.kind === "plot" ? pickPlot(selected.id) : null;
 
-  return (
-    <View style={styles.container} testID="stadium-screen">
-      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()}>
-          <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
-        </TouchableOpacity>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.kicker}>{sandbox ? "SANDBOX MODE" : "THE GROUND"}</Text>
-          <Text style={styles.title} numberOfLines={1}>{stadiumDisplayName(state)}</Text>
-        </View>
-        <View style={[styles.budget, sandbox && { borderColor: theme.colors.violet, backgroundColor: theme.colors.violetSoft }]}>
-          <Text style={[styles.budgetText, sandbox && { color: theme.colors.violet }]}>{sandbox ? "∞" : formatMoney(budget)}</Text>
-        </View>
-      </View>
-
-      <ScrollView contentContainerStyle={{ paddingBottom: 30 }} nestedScrollEnabled scrollEnabled={!mapBusy}>
+  const meterEl = (
+    <>
         <TouchableOpacity style={styles.meter} activeOpacity={0.85} onPress={() => setPanel("Grading")} testID="promotion-meter">
           <Text style={styles.meterLabel}>{meter.top ? "GRADING" : "PROMOTION"}</Text>
           <View style={styles.meterBars}>
@@ -245,7 +238,10 @@ export default function StadiumScreen({ navigation, route }) {
           </View>
           <Text style={styles.meterText} numberOfLines={1}>{meter.filled} of 5 · {meter.label}</Text>
         </TouchableOpacity>
-
+    </>
+  );
+  const mapEl = (
+    <>
         <View style={{ paddingHorizontal: 12 }}>
           <View>
             <GroundMap
@@ -326,7 +322,10 @@ export default function StadiumScreen({ navigation, route }) {
             </TouchableOpacity>
           ) : null}
         </View>
-
+    </>
+  );
+  const statsEl = (
+    <>
         <View style={styles.statsRow}>
           {[
             ["Capacity", getStadiumCapacity(state.stadium).toLocaleString()],
@@ -340,7 +339,10 @@ export default function StadiumScreen({ navigation, route }) {
             </View>
           ))}
         </View>
-
+    </>
+  );
+  const panelEl = (
+    <>
         <View style={styles.panelTabs}>
           {PANELS.map((p) => (
             <TouchableOpacity key={p} style={[styles.panelTab, panel === p && styles.panelTabOn]} onPress={() => setPanel(p)} testID={`stadium-tab-${p}`}>
@@ -373,9 +375,52 @@ export default function StadiumScreen({ navigation, route }) {
           )}
           {panel === "Works" && <WorksPanel state={state} dispatch={dispatch} />}
           {panel === "Grading" && <GradingPanel state={state} />}
-          {panel === "Pitch" && <PitchPanel state={state} dispatch={dispatch} width={Math.min(winW, 820) - 56} />}
+          {panel === "Pitch" && <PitchPanel state={state} dispatch={dispatch} width={(split ? panes.right : Math.min(winW, 820)) - 56} />}
         </View>
-      </ScrollView>
+    </>
+  );
+
+  return (
+    <View style={styles.container} testID="stadium-screen">
+      <View style={[styles.header, { paddingTop: insets.top + (compact ? 6 : 8) }, compact && { paddingBottom: 6 }, headerEdge]}>
+        <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()}>
+          <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
+        </TouchableOpacity>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.kicker, compact && { display: "none" }]}>{sandbox ? "SANDBOX MODE" : "THE GROUND"}</Text>
+          <Text style={styles.title} numberOfLines={1}>{stadiumDisplayName(state)}</Text>
+        </View>
+        <View style={[styles.budget, sandbox && { borderColor: theme.colors.violet, backgroundColor: theme.colors.violetSoft }]}>
+          <Text style={[styles.budgetText, sandbox && { color: theme.colors.violet }]}>{sandbox ? "∞" : formatMoney(budget)}</Text>
+        </View>
+      </View>
+
+      {split ? (
+        <SplitPanes
+          testID="stadium-split"
+          leftFlex={1.15}
+          rightFlex={1}
+          left={
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 20 }} nestedScrollEnabled scrollEnabled={!mapBusy}>
+              {meterEl}
+              {mapEl}
+              {statsEl}
+            </ScrollView>
+          }
+          right={
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 30 }} nestedScrollEnabled>
+              {panelEl}
+            </ScrollView>
+          }
+        />
+      ) : (
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 30 }} nestedScrollEnabled scrollEnabled={!mapBusy}>
+          {meterEl}
+          {mapEl}
+          {statsEl}
+          {panelEl}
+        </ScrollView>
+      )}
 
       {editor && (
         <StandEditor
@@ -446,7 +491,7 @@ function NameModal({ visible, title, initial, placeholder, maxLength = 40, prima
     if (visible) setText(initial || "");
   }, [visible]);
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal supportedOrientations={MODAL_ORIENTATIONS} visible={visible} transparent animationType="fade" onRequestClose={onClose}><ModalSides>
       <KeyboardAvoidingView style={styles.modalBack} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={onClose} />
         <View style={[styles.nameCard, { marginTop: insets.top + 48 }]} testID="name-modal">
@@ -481,14 +526,14 @@ function NameModal({ visible, title, initial, placeholder, maxLength = 40, prima
           </View>
         </View>
       </KeyboardAvoidingView>
-    </Modal>
+    </ModalSides></Modal>
   );
 }
 
 function DesignsModal({ visible, designs, openId, onClose, onLoad, onDelete, onFresh }) {
   const insets = useSafeAreaInsets();
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal supportedOrientations={MODAL_ORIENTATIONS} visible={visible} transparent animationType="fade" onRequestClose={onClose}><ModalSides>
       <View style={styles.modalBack}>
         <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={onClose} />
         <View style={[styles.nameCard, { marginTop: insets.top + 48, maxHeight: "75%" }]} testID="designs-modal">
@@ -497,7 +542,7 @@ function DesignsModal({ visible, designs, openId, onClose, onLoad, onDelete, onF
             <TouchableOpacity onPress={onClose}><Ionicons name="close" size={18} color={theme.colors.textTertiary} /></TouchableOpacity>
           </View>
           <Text style={styles.lead}>Grounds you've built in the sandbox. Open one to look round it again or keep working on it — nothing here changes your real ground.</Text>
-          <ScrollView style={{ flexGrow: 0, flexShrink: 1 }}>
+          <ScrollView showsVerticalScrollIndicator={false} style={{ flexGrow: 0, flexShrink: 1 }}>
             {!designs.length && <Text style={styles.muted}>No saved designs yet. Build something in the sandbox and tap Save design.</Text>}
             {designs.map((d) => (
               <View key={d.id} style={[styles.rowItem, openId === d.id && styles.rowItemOn]}>
@@ -523,7 +568,7 @@ function DesignsModal({ visible, designs, openId, onClose, onLoad, onDelete, onF
           </TouchableOpacity>
         </View>
       </View>
-    </Modal>
+    </ModalSides></Modal>
   );
 }
 
@@ -646,7 +691,7 @@ function PlotSheet({ state, plot, sandbox, dispatch, onBuild, onUpgrade, onClose
       {b.work ? (
         <View style={styles.workBox}>
           <Ionicons name="construct" size={14} color={theme.colors.warning} />
-          <Text style={styles.workText}>{job ? `${job.builderName}: ${stageOf(job.progress)}, ${Math.round(job.progress * 100)}% built, ~${weeksLeft(job)} wks to go${job.status === "stalled" ? " — stopped, a payment is due" : ""}` : `Being built: ${b.work.weeksLeft} wk${b.work.weeksLeft > 1 ? "s" : ""} to go`}</Text>
+          <Text style={styles.workText}>{job ? `${job.builderName}: ${stageOf(job.progress)}, ${Math.round(job.progress * 100)}% built, ~${weeksLeft(job)} wks to go${job.status === "stalled" ? " — stopped, a payment is due" : job.status === "halted" ? " — the crew left; pay what's owed to resume (Works)" : ""}` : `Being built: ${b.work.weeksLeft} wk${b.work.weeksLeft > 1 ? "s" : ""} to go`}</Text>
         </View>
       ) : Number.isFinite(nextCost) ? (
         <>
@@ -804,32 +849,52 @@ function StandsPanel({ state, sandbox, dispatch, selectedCorner, quote, onCorner
 // ─────────────────────────────────────────────────────────────────────────────
 
 function WorksPanel({ state, dispatch }) {
-  // Only work still going (or stopped for money) is listed; finished, called-off
-  // and abandoned jobs drop off — the mailbox and finance ledger keep the record.
-  const list = (state.contracts || []).filter((c) => c.status === "active" || c.status === "stalled").reverse();
+  // Work still going, stopped for money, or left by the crew (the site stays as
+  // it is) is listed; finished and called-off jobs drop off — the mailbox and
+  // finance ledger keep the record.
+  const list = activeContracts(state).reverse();
+  const budget = state.teams.find((t) => t.id === state.playerTeam)?.budget || 0;
   if (!list.length) return <Text style={styles.lead}>No building work on. Every job you start goes to a builder: deposit now, the rest at "frame up" and on completion.</Text>;
   return (
     <View>
       {list.map((c) => {
-        const live = c.status === "active" || c.status === "stalled";
+        const live = c.status === "active" || c.status === "stalled" || c.status === "halted";
+        const halted = c.status === "halted";
+        const owed = owedOn(c);
         const paid = PAYMENT_PLAN.reduce((s, p, i) => s + (c.paid[i] ? Math.round(c.price * p.pct) : 0), 0);
         return (
           <View key={c.id} style={styles.card}>
             <View style={{ flex: 1 }}>
               <View style={styles.sheetHead}>
                 <Text style={styles.cardTitle}>{c.label}</Text>
-                <Text style={[styles.badge, { color: c.status === "stalled" ? theme.colors.error : c.status === "done" ? theme.colors.success : c.status === "active" ? theme.colors.sky : theme.colors.textTertiary }]}>
-                  {c.status === "stalled" ? "WORK STOPPED" : c.status.toUpperCase()}
+                <Text style={[styles.badge, { color: c.status === "stalled" || halted ? theme.colors.error : c.status === "done" ? theme.colors.success : c.status === "active" ? theme.colors.sky : theme.colors.textTertiary }]}>
+                  {c.status === "stalled" ? "WORK STOPPED" : halted ? "CREW GONE" : c.status.toUpperCase()}
                 </Text>
               </View>
               <Text style={styles.cardDesc}>{c.builderName} · {formatMoney(c.price)} · paid {formatMoney(paid)}</Text>
               <View style={styles.progress}>
-                <View style={[styles.progressFill, { width: `${Math.round(c.progress * 100)}%`, backgroundColor: c.status === "stalled" ? theme.colors.error : theme.colors.accent }]} />
+                <View style={[styles.progressFill, { width: `${Math.round(c.progress * 100)}%`, backgroundColor: c.status === "stalled" || halted ? theme.colors.error : theme.colors.accent }]} />
               </View>
               <Text style={styles.cardMeta}>
-                {live ? `${stageOf(c.progress)} · ${Math.round(c.progress * 100)}% built · about ${weeksLeft(c)} weeks to go` : c.status === "done" ? "Finished" : c.status === "abandoned" ? "The crew left — job off" : "Called off"}
-                {c.status === "stalled" ? ` · ${formatMoney(c.owed)} due — taken as soon as the bank can cover it (${c.stalledWeeks} wk${c.stalledWeeks > 1 ? "s" : ""} waiting)` : ""}
+                {halted
+                  ? `${stageOf(c.progress)} · ${Math.round(c.progress * 100)}% built · the crew left. The site stays as it is; they'll come back for the ${formatMoney(owed)} still owed, paid up front`
+                  : live
+                    ? `${stageOf(c.progress)} · ${Math.round(c.progress * 100)}% built · about ${weeksLeft(c)} weeks to go`
+                    : c.status === "done"
+                      ? "Finished"
+                      : "Called off"}
+                {c.status === "stalled" ? ` · ${formatMoney(c.owed)} due — taken as soon as the bank can cover it. The crew walks off in ${crewWeeksLeft(c)} week${crewWeeksLeft(c) === 1 ? "" : "s"}` : ""}
               </Text>
+              {halted && (
+                <TouchableOpacity
+                  testID={`works-resume-${c.id}`}
+                  disabled={budget < owed}
+                  style={[styles.go, budget < owed && { opacity: 0.45 }]}
+                  onPress={() => Alert.alert(`Bring ${c.builderName} back?`, `You pay the ${formatMoney(owed)} still owed on the job now, up front. They need two weeks to set up, then carry on from ${Math.round(c.progress * 100)}%.`, [{ text: "Not now", style: "cancel" }, { text: `Pay ${formatMoney(owed)}`, onPress: () => dispatch({ type: "RESUME_CONTRACT", payload: { id: c.id } }) }])}
+                >
+                  <Text style={styles.goText}>{budget < owed ? `Needs ${formatMoney(owed)} (${formatMoney(owed - budget)} short)` : `Pay ${formatMoney(owed)} and resume`}</Text>
+                </TouchableOpacity>
+              )}
               {live && (
                 <TouchableOpacity
                   style={[styles.danger, { marginTop: 8 }]}

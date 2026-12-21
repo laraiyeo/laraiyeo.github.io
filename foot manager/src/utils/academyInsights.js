@@ -176,6 +176,23 @@ export function progressSeries(p, cap = 16) {
   return thin(pts, cap);
 }
 
+/**
+ * A youth's academy career, one point per season: "Start" (his OVR when he
+ * joined), "S1", "S2", … (each season's closing OVR) and "Current" (today).
+ * Capped at `cap` points (the oldest seasons thinned, Start and Current kept).
+ */
+export function careerSeries(p, cap = 12) {
+  if (!p) return [];
+  const pts = [];
+  const start = p.academyStartStats?.overall;
+  pts.push({ label: "Start", value: num(start != null ? start : (p.ovrHistory || [])[0]?.overall ?? p.overall) });
+  (p.ovrHistory || []).forEach((h) => pts.push({ label: `S${h.season}`, value: num(h.overall) }));
+  pts.push({ label: "Current", value: num(p.overall) });
+  if (pts.length <= cap) return pts;
+  const mid = thin(pts.slice(1, -1), cap - 2);
+  return [pts[0], ...mid, pts[pts.length - 1]];
+}
+
 // ── Shape of the academy ────────────────────────────────────────────────────
 
 const IDEAL = { GK: 2, DEF: 5, MID: 5, FWD: 4 }; // per 16, as the intake pool

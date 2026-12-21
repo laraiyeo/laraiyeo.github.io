@@ -22,6 +22,11 @@ const realNow = Date.now;
 let fakeNow = Date.UTC(2026, 0, 1);
 Date.now = () => (fakeNow += 7);
 const FULL = !!process.env.PLAYTHROUGH_FULL;
+// Extension points for other playthroughs (playthrough_wonderkid.js): per-career hooks and players never sold / loaned out
+let HOOKS = {};
+// The manager may hold money back (hooks.spendOk(state, amount, kind) → false: not now)
+const spendOk = (s, amount, kind) => !HOOKS.spendOk || HOOKS.spendOk(s, amount, kind) !== false;
+const PROTECT = new Set();
 
 // ── The database module (worldFlow.js imports it) answers from sql.js ──
 const TEAM_COLS = "team_id, team_name, display_name, short_name, symbolic_name, team_color, team_away_color, team_logo_url, league_id, league_name, avg_overall, player_count";
@@ -29,6 +34,11 @@ const dbStub = {
   getAllTeams: () => q(`SELECT ${TEAM_COLS} FROM teams ORDER BY avg_overall DESC`),
   getPlayersForTeams: (ids) => (ids.length ? q(`SELECT * FROM players WHERE team_id IN (${ids.map(Number).filter(Number.isFinite).join(",") || -1})`) : []),
   getTransferMarketPlayers: () => [],
+  getPlayersByIds: (ids) => (ids?.length ? q(`SELECT * FROM players WHERE player_id IN (${ids.map(Number).filter(Number.isFinite).join(",") || -1})`) : []),
+  getPlayersByNationalities: (n, k) => {
+    const sql = req("src/utils/tournamentSql.js").nationalityPlayersSql(n, k);
+    return sql ? q(sql) : [];
+  },
   initDatabase: async () => true,
 };
 const origLoad = Module._load;
@@ -283,7 +293,7 @@ function bestChoice(choices) {
 }
 const mailStats = { subjects: new Map(), trustFromMail: {}, all: new Map() };
 function answerMail(s, m) {
-  const choice = m.choices?.length ? bestChoice(m.choices) : null;
+  const choice = (HOOKS.chooseMail && HOOKS.chooseMail(s, m)) || (m.choices?.length ? bestChoice(m.choices) : null);
   const key = String(m.subject || "").replace(/\d+/g, "#");
   mailStats.subjects.set(key, (mailStats.subjects.get(key) || 0) + 1);
   const t0 = s.managerTrust ?? 0;
@@ -363,14 +373,14 @@ function clubAdmin(s, st) {
       if (done || !GB.BUILDINGS[type]) continue;
       const plot = owned.find((p) => !GB.canBuild(s.ground, p.id, type));
       const cost = GB.buildCost(type);
-      if (plot && budget > cost * 4) {
+      if (plot && budget > cost * 4 && spendOk(s, cost, "build")) {
         const before = s;
         s = userAction(s, `build ${type}`, (x) => dispatch(x, { type: "BUILD_ON_PLOT", payload: { plotId: plot.id, type } }));
         if (s !== before) { st.builds++; done = true; }
       }
     }
     if (!done) {
-      const b = GB.groundBuildings(s.ground).find((x) => !x.building && !x.underConstruction && (x.level || 1) < (GB.BUILDINGS[x.type]?.maxLevel || 1) && budget > GB.upgradeCost(x.type, x.level || 1) * 4);
+      const b = GB.groundBuildings(s.ground).find((x) => !x.building && !x.underConstruction && (x.level || 1) < (GB.BUILDINGS[x.type]?.maxLevel || 1) && budget > GB.upgradeCost(x.type, x.level || 1) * 4 && spendOk(s, GB.upgradeCost(x.type, x.level || 1), "upgrade"));
       if (b) { const before = s; s = userAction(s, `upgrade ${b.type}`, (x) => dispatch(x, { type: "UPGRADE_BUILDING", payload: { plotId: b.plotId } })); if (s !== before) st.upgrades++; }
     }
   }
@@ -384,7 +394,7 @@ function clubAdmin(s, st) {
       rows[0] = Math.min(GB.MAX_ROWS, (rows[0] || 10) + 4);
       const draft = { ...cur, rows };
       const qt = GB.quoteStand(s.stadium, key, draft);
-      if (!qt.errors.length && qt.changes.length && qt.cost * 3 < mine(s).budget) {
+      if (!qt.errors.length && qt.changes.length && qt.cost * 3 < mine(s).budget && spendOk(s, qt.cost, "stand")) {
         const before = s;
         s = userAction(s, `expand ${key} stand`, (x) => dispatch(x, { type: "START_STAND_JOB", payload: { stand: key, draft, builder: CON.BUILDERS[1].id } }));
         if (s !== before) st.stands++;
@@ -449,7 +459,7 @@ function miscActions(s, st) {
   }
   if (wk === 11 && SM.activeMission(s)) tryIt("CANCEL_SCOUT_MISSION", { type: "CANCEL_SCOUT_MISSION" }, { expect: true });
   if (wk === 12) {
-    const p = [...mine(s).players].filter((x) => !x.isLoan && !x.loanedOut && x.age <= 23 && !L.loanListing(s, x.id)).sort((a, b) => a.overall - b.overall)[0];
+    const p = [...mine(s).players].filter((x) => !x.isLoan && !x.loanedOut && x.age <= 23 && !L.loanListing(s, x.id) && !PROTECT.has(sid(x.id))).sort((a, b) => a.overall - b.overall)[0];
     if (p && L.canListForLoan(s, p).ok) {
       tryIt("LIST_FOR_LOAN", { type: L.loanActions.LIST_FOR_LOAN, payload: { playerId: p.id } }, { expect: true });
       tryIt("CANCEL_LOAN_LISTING", { type: L.loanActions.CANCEL_LOAN_LISTING, payload: { playerId: p.id } }, { expect: true });
@@ -535,7 +545,7 @@ function transfers(s, st) {
   if (!windowOpen) return s;
   // ── Sell the worst surplus senior (UI flow: buyer gets him, we get the money) ──
   if (me.players.length > 26 && wk % 2 === 0) {
-    const surplus = [...me.players].filter((p) => !p.isLoan && !p.loanedOut && p.position !== "GK").sort((a, b) => a.overall - b.overall)[0];
+    const surplus = [...me.players].filter((p) => !p.isLoan && !p.loanedOut && p.position !== "GK" && !PROTECT.has(sid(p.id))).sort((a, b) => a.overall - b.overall)[0];
     if (surplus) {
       const buyers = s.teams.filter((t) => t.id !== s.playerTeam && !t.guest && t.players.length < 30);
       const buyer = buyers[Math.floor(Math.random() * buyers.length)];
@@ -557,7 +567,7 @@ function transfers(s, st) {
   }
   // ── Loan out a young fringe player ──
   if (wk === 3 || wk === 21) {
-    const young = [...mine(s).players].filter((p) => p.age <= 21 && !p.isLoan && !p.loanedOut).sort((a, b) => a.overall - b.overall)[0];
+    const young = [...mine(s).players].filter((p) => p.age <= 21 && !p.isLoan && !p.loanedOut && !PROTECT.has(sid(p.id))).sort((a, b) => a.overall - b.overall)[0];
     if (young) {
       const chk = L.canListForLoan(s, young);
       if (chk.ok) { s = dispatch(s, { type: L.loanActions.LIST_FOR_LOAN, payload: { playerId: young.id } }, { label: "LIST_FOR_LOAN", expectChange: true }); st.listed++; }
@@ -574,7 +584,7 @@ function transfers(s, st) {
     const target = pool
       .filter((p) => p.position === weakest?.position && p.overall >= (weakest?.overall || 0) + 3 && p.age <= 30 && !p.isLoan)
       .map((p) => ({ p, price: SC.askingPrice(p, s) }))
-      .filter((x) => x.price <= spend)
+      .filter((x) => x.price <= spend && spendOk(s, x.price, "transfer"))
       .sort((a, b) => b.p.overall - a.p.overall || a.price - b.price)[0];
     if (target) {
       const { p, price } = target;
@@ -585,7 +595,7 @@ function transfers(s, st) {
       });
       st.bought++; st.boughtFees += price;
     }
-    if (budget > 1e6 && L.loanedIn(s).length < L.MAX_LOANS_IN && wk === 5) {
+    if (budget > 1e6 && L.loanedIn(s).length < L.MAX_LOANS_IN && wk === 5 && spendOk(s, 0, "loan")) {
       // ── Loan in instead ──
       const lp = pool.filter((p) => p.position === weakest?.position && p.overall >= (weakest?.overall || 0) + 2 && p.age <= 24).sort((a, b) => b.overall - a.overall)[0];
       if (lp) {
@@ -628,9 +638,16 @@ function handleMail(s, st) {
 // A week
 // ─────────────────────────────────────────────────────────────────────────────
 async function playWeek(s, st) {
-  for (let guard = 0; guard < 20; guard++) {
+  for (let guard = 0; guard < 80; guard++) {
     const a = WF.getContinueAction(s);
     ctx.week = s.currentWeek; ctx.season = s.currentSeason;
+    // A summer tournament's steps and match days (tournamentMode.js), when the career plays them
+    if (HOOKS.tournament && (a.type === "tournament" || a.tournament)) {
+      const before = s;
+      s = (await HOOKS.tournament(s, a, st)) || s;
+      if (s === before) { anomaly("flow", `tournament step did nothing: ${JSON.stringify(a).slice(0, 160)}`, true); return { s, ended: false, stuck: true }; }
+      continue;
+    }
     if (a.type === "sacked") {
       st.sacked.push(`S${s.currentSeason}W${s.currentWeek}`);
       const oldClub = mine(s)?.name;
@@ -663,7 +680,7 @@ async function playWeek(s, st) {
       let m = s.matches.find((x) => x.id === a.matchId);
       // European opponents' squads come from the database (GameContext does this)
       try { await WFL.ensureEuroSquads(s, (act) => { s = dispatch(s, act); }); } catch (e) { anomaly("throw", `ensureEuroSquads: ${e.message}`, true); }
-      s = pickTeam(s, m);
+      s = HOOKS.pick ? HOOKS.pick(s, m, st) : pickTeam(s, m);
       m = s.matches.find((x) => x.id === a.matchId);
       const home = s.teams.find((t) => t.id === m.homeTeam);
       const away = s.teams.find((t) => t.id === m.awayTeam);
@@ -689,6 +706,7 @@ async function playWeek(s, st) {
       s = dispatch(s, { type: A.FINALIZE_MATCHDAY, payload: res });
       st.matchMs.push(performance.now() - t0);
       checkLedger(before, s, `FINALIZE_MATCHDAY ${m.isFriendly ? "friendly" : m.competition || "league"}`, fin, fc, b0);
+      if (HOOKS.afterMatch) s = HOOKS.afterMatch(s, m, res, st) || s;
       const after = s.matches.find((x) => x.id === m.id);
       if (!after?.played) { anomaly("match", `match ${m.id} not marked played after FINALIZE_MATCHDAY`, true); return { s, ended: false, stuck: true }; }
       if (process.env.PLAYTHROUGH_TRUST) { const me=s.playerTeam, hs=after.homeTeam===me; const pos=(req("src/utils/standings.js").standingPosition||(()=>0))(s.league, me); out(`  S${s.currentSeason}W${s.currentWeek} ${m.isFriendly?"F":m.isCup?"C":"L"} ${hs?after.homeScore:after.awayScore}-${hs?after.awayScore:after.homeScore} pos ${pos} trust ${s.managerTrust} review ${JSON.stringify(s.jobReview||null)}`); }
@@ -703,6 +721,7 @@ async function playWeek(s, st) {
       s = transfers(s, st);
       s = miscActions(s, st);
       s = setTraining(s);
+      if (HOOKS.week) s = HOOKS.week(s, st) || s;
       const fin = new Set((s.finances || []).map((f) => f.id));
       const fc = (s.finances || []).length;
       const b0 = mine(s).budget;
@@ -803,8 +822,10 @@ async function midTableCareer(key = "ENG1") {
 }
 
 const SEASONS = Number(process.env.PLAYTHROUGH_SEASONS || 3);
-async function runCareer(name, make, { seasons = SEASONS, sabotage = false } = {}) {
+async function runCareer(name, make, { seasons = SEASONS, sabotage = false, hooks = {} } = {}) {
   SABOTAGE = sabotage;
+  HOOKS = hooks;
+  PROTECT.clear();
   ctx = { career: name, season: 1, week: 1, action: "init" };
   const t0 = Date.now();
   let s;
@@ -834,6 +855,9 @@ async function runCareer(name, make, { seasons = SEASONS, sabotage = false } = {
     if (rt?.s) { s = rt.s; st.saveKb.push(Math.round(rt.kb)); }
     const sum = summary(s);
     rows.push(sum);
+    if (HOOKS.seasonEnd) s = (await HOOKS.seasonEnd(s, st, sum)) || s;
+    // A goal reached (hooks.stopAfter): the career ends with this season
+    if (HOOKS.stopAfter && HOOKS.stopAfter(s, sum)) break;
     // Rollover the way the app does it (award stars, incoming squads, then ADVANCE_SEASON)
     if (season < seasons || FULL) {
       ctx.action = "ADVANCE_SEASON";
@@ -870,6 +894,7 @@ async function runCareer(name, make, { seasons = SEASONS, sabotage = false } = {
       sum.inspection = (s.mailbox || []).filter((m) => /inspection/i.test(m.subject || "") && m.season === prevSeason).map((m) => m.subject).join("; ");
       sum.kept = kept;
       checkState(s, `S${s.currentSeason} start`);
+      if (HOOKS.afterRollover) s = (await HOOKS.afterRollover(s, st)) || s;
     }
   }
   const secs = (Date.now() - t0) / 1000;
@@ -889,7 +914,9 @@ function printTable(rows) {
   for (const r of rows) out("  " + cols.map((c) => fmt(c, r[c]).padStart(Math.max(6, c.length))).join(" "));
 }
 
-(async () => {
+module.exports = { runCareer, printTable, summary, pickTeam, setTraining, dispatch, userAction, anomaly, anomalies, counts, out, mine, checkState, saveRoundTrip, actionStats, PROTECT, TEAM_COLS, dbStub, fmtM, getCtx: () => ctx, playWeek, seasonEndChecks };
+
+if (require.main === module) (async () => {
   const T0 = Date.now();
   const careers = [
     ["A mid-table EPL", () => midTableCareer("ENG1")],

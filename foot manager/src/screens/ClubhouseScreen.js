@@ -14,7 +14,9 @@
  * All numbers come from the logic modules (fans.js, events.js, media.js…).
  */
 import React, { useEffect, useMemo, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, useWindowDimensions, Alert } from "react-native";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import SplitPanes, { paneWidths } from "../components/SplitPanes";
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import Svg, { Path, Line, Circle, Rect, Text as SvgText } from "react-native-svg";
@@ -46,10 +48,11 @@ import {
   helperMood,
   paSentence,
   raisedThisSeason,
-  CHAIRMAN_SLOTS,
+  slotCapacity,
   CALENDAR_WEEKS,
 } from "../utils/events";
 import { slotsFree } from "../utils/clubReducer";
+import SlotsButton from "../components/SlotsExplainer";
 import { followerEffects, mediaForecast, initialFollowers } from "../utils/media";
 import { groundEffects, BUILDINGS, FAN_SEGMENT_KEYS } from "../utils/groundBuilder";
 import { clubHonours, honoursBySeason, trophyCount } from "../utils/honours";
@@ -385,8 +388,11 @@ export default function ClubhouseScreen({ navigation, route }) {
   const { state, dispatch } = useGame();
   const initialTab = TABS.includes(route?.params?.tab) ? route.params.tab : "Fans";
   const [tab, setTab] = useState(initialTab);
-  const { width: winW } = useWindowDimensions();
+  // compact: a phone on its side (header and tabs in one row); split: Prices
+  // and Events lay out in two panes (forecast | controls, calendar | events)
+  const { width: winW, compact, split } = useScreenSize();
   const contentW = Math.min(winW, 820) - 32;
+  const paneTab = split && (tab === "Prices" || tab === "Events");
 
   useEffect(() => {
     if (TABS.includes(route?.params?.tab)) setTab(route.params.tab);
@@ -402,20 +408,31 @@ export default function ClubhouseScreen({ navigation, route }) {
     );
   }
 
-  return (
-    <View style={styles.container} testID="clubhouse-screen">
-      <Header navigation={navigation} sub={team.name} />
-      <View style={styles.tabBarWrap}>
-        <View style={styles.tabBar} testID="clubhouse-tabbar">
+  const tabBar = (
+        <View style={[styles.tabBar, compact && styles.tabBarInline]} testID="clubhouse-tabbar">
           {TABS.map((t) => (
-            <TouchableOpacity key={t} testID={`clubhouse-tab-${t}`} style={[styles.tab, tab === t && styles.tabActive]} onPress={() => setTab(t)}>
+            <TouchableOpacity key={t} testID={`clubhouse-tab-${t}`} style={[styles.tab, compact && styles.tabCompact, tab === t && styles.tabActive]} onPress={() => setTab(t)}>
               <Text style={[styles.tabText, tab === t && styles.tabTextActive]} numberOfLines={1}>
                 {t}
               </Text>
             </TouchableOpacity>
           ))}
         </View>
-      </View>
+  );
+
+  return (
+    <View style={styles.container} testID="clubhouse-screen">
+      <Header navigation={navigation} sub={team.name}>
+        {compact ? tabBar : null}
+      </Header>
+      {compact ? null : <View style={styles.tabBarWrap}>{tabBar}</View>}
+      {paneTab ? (
+        // Split screen: the tab lays out its own two scrolling panes
+        <View style={{ flex: 1 }} testID={`clubhouse-content-${tab}`}>
+          {tab === "Prices" && <PricesTab state={state} dispatch={dispatch} width={paneWidths(winW).left - 32} split />}
+          {tab === "Events" && <EventsTab state={state} team={team} dispatch={dispatch} navigation={navigation} split />}
+        </View>
+      ) : (
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false} testID={`clubhouse-content-${tab}`}>
         {tab === "Fans" && <FansTab state={state} team={team} width={contentW} />}
         {tab === "Matchday" && <MatchdayTab state={state} width={contentW} initialMatchId={route?.params?.matchId} onPrices={() => setTab("Prices")} navigation={navigation} />}
@@ -424,13 +441,36 @@ export default function ClubhouseScreen({ navigation, route }) {
         {tab === "Honours" && <HonoursTab state={state} team={team} />}
         <View style={{ height: 40 }} />
       </ScrollView>
+      )}
     </View>
   );
 }
 
-function Header({ navigation, sub }) {
+function Header({ navigation, sub, children }) {
+  // headerTop: status bar / notch + 12 (6 on a phone on its side); compact: the
+  // tabs (children) sit in this row instead of a bar of their own
+  const { headerTop, compact } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
+  if (compact) {
+    return (
+      <View style={[styles.header, styles.headerCompact, { paddingTop: headerTop }, headerEdge]}>
+        <TouchableOpacity style={[styles.iconBtn, styles.iconBtnCompact]} onPress={() => navigation?.goBack?.()} testID="clubhouse-back">
+          <Ionicons name="chevron-back" size={22} color={C.textPrimary} />
+        </TouchableOpacity>
+        <View style={styles.headerTextCompact}>
+          <Text style={[styles.headerTitle, { fontSize: 17 }]} numberOfLines={1}>Clubhouse</Text>
+          {!!sub && (
+            <Text style={styles.headerSub} numberOfLines={1}>
+              {sub}
+            </Text>
+          )}
+        </View>
+        {children || <View style={{ flex: 1 }} />}
+      </View>
+    );
+  }
   return (
-    <View style={styles.header}>
+    <View style={[styles.header, { paddingTop: headerTop }, headerEdge]}>
       <TouchableOpacity style={styles.iconBtn} onPress={() => navigation?.goBack?.()} testID="clubhouse-back">
         <Ionicons name="chevron-back" size={22} color={C.textPrimary} />
       </TouchableOpacity>
@@ -444,6 +484,29 @@ function Header({ navigation, sub }) {
       </View>
       <View style={{ width: 40 }} />
     </View>
+  );
+}
+
+/** Split screen: two panes, each scrolling on its own (a tab's left and right halves). */
+function TabPanes({ testID, left, right, leftFlex = 1, rightFlex = 1 }) {
+  return (
+    <SplitPanes
+      testID={testID}
+      leftFlex={leftFlex}
+      rightFlex={rightFlex}
+      left={
+        <ScrollView contentContainerStyle={styles.paneContent} showsVerticalScrollIndicator={false}>
+          {left}
+          <View style={{ height: 40 }} />
+        </ScrollView>
+      }
+      right={
+        <ScrollView contentContainerStyle={styles.paneContent} showsVerticalScrollIndicator={false}>
+          {right}
+          <View style={{ height: 40 }} />
+        </ScrollView>
+      }
+    />
   );
 }
 
@@ -726,7 +789,7 @@ function MatchdayReport({ rec, navigation }) {
   const lost = res.f < res.a;
   return (
     <View testID="clubhouse-matchday-report">
-      <LinearGradient colors={theme.gradients.hero} style={styles.hero}>
+      <LinearGradient colors={theme.gradients.hero} style={[styles.hero]}>
         <View style={styles.rowBetween}>
           <View style={{ flex: 1 }}>
             <Text style={styles.kicker}>
@@ -914,7 +977,7 @@ function MatchdayTab({ state, initialMatchId, onPrices, navigation }) {
   return (
     <View testID="clubhouse-matchday">
       <Section>Home games this season</Section>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.matchPickerWrap} contentContainerStyle={styles.matchPicker}>
+      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} style={styles.matchPickerWrap} contentContainerStyle={styles.matchPicker}>
         {records.map((r) => {
           const on = r === rec;
           const res = r.result || {};
@@ -942,7 +1005,7 @@ function MatchdayTab({ state, initialMatchId, onPrices, navigation }) {
 // Prices
 // ─────────────────────────────────────────────────────────────────────────────
 
-function PricesTab({ state, dispatch, width }) {
+function PricesTab({ state, dispatch, width, split = false }) {
   const ticketing = state.ticketing || defaultTicketing();
   const set = (patch) => dispatch({ type: gameActions.SET_TICKETING, payload: patch });
   const nextHome = useMemo(() => nextHomeMatch(state), [state]);
@@ -978,9 +1041,8 @@ function PricesTab({ state, dispatch, width }) {
   const opp = ctx.opp?.name;
   const promoKey = ticketing.promo || "none";
 
-  return (
-    <View testID="clubhouse-prices">
-      <LinearGradient colors={theme.gradients.hero} style={styles.hero}>
+  const forecast = (
+      <LinearGradient colors={theme.gradients.hero} style={[styles.hero]}>
         <Text style={styles.kicker}>{nextHome ? `FORECAST · WEEK ${nextHome.week} VS ${(opp || "OPPONENT").toUpperCase()}` : "FORECAST · A TYPICAL HOME GAME"}</Text>
         <View style={[styles.rowBetween, { marginTop: 6, alignItems: "flex-end" }]}>
           <View>
@@ -1006,7 +1068,9 @@ function PricesTab({ state, dispatch, width }) {
           </Text>
         </View>
       </LinearGradient>
-
+  );
+  const ticketCard = (
+    <>
       <Section>Ticket price</Section>
       <Card testID="clubhouse-ticket-card">
         <View style={styles.segment}>
@@ -1024,8 +1088,9 @@ function PricesTab({ state, dispatch, width }) {
         {ticketing.mode === "manual" && proj.price > auto * 1.08 && proj.price < dear && <Note icon="alert-circle" color={C.gold}>Above the going rate the fans' mood slips a little every week.</Note>}
         {ticketing.mode === "manual" && proj.price < auto * 0.92 && <Note icon="happy" color={GREEN}>Cheap tickets lift the mood every week — families most of all.</Note>}
       </Card>
-
-      {sweep && (
+    </>
+  );
+  const sweepCard = sweep ? (
         <>
           <Section>Crowd and takings by ticket price</Section>
           <Card testID="clubhouse-sweep">
@@ -1083,8 +1148,9 @@ function PricesTab({ state, dispatch, width }) {
             )}
           </Card>
         </>
-      )}
-
+  ) : null;
+  const foodAndPromos = (
+    <>
       <Section>Food & drink</Section>
       <Card testID="clubhouse-food-card">
         <View style={styles.segment}>
@@ -1121,6 +1187,37 @@ function PricesTab({ state, dispatch, width }) {
         })}
         <Note>Runs at every home game from the next one until you change it.</Note>
       </Card>
+    </>
+  );
+
+  if (split) {
+    // The forecast and the price chart on the left, the prices to set on the right
+    return (
+      <View style={{ flex: 1 }} testID="clubhouse-prices">
+        <TabPanes
+          testID="clubhouse-prices-split"
+          left={
+            <>
+              {forecast}
+              {sweepCard}
+            </>
+          }
+          right={
+            <>
+              {ticketCard}
+              {foodAndPromos}
+            </>
+          }
+        />
+      </View>
+    );
+  }
+  return (
+    <View testID="clubhouse-prices">
+      {forecast}
+      {ticketCard}
+      {sweepCard}
+      {foodAndPromos}
     </View>
   );
 }
@@ -1144,13 +1241,12 @@ function effectBits(ev) {
   return bits;
 }
 
-function EventsTab({ state, team, dispatch, navigation }) {
+function EventsTab({ state, team, dispatch, navigation, split = false }) {
   const weeks = useMemo(() => calendarWeeks(state), [state]);
   const [selWeek, setSelWeek] = useState(state.currentWeek);
   const sel = weeks.find((w) => w.week === selWeek) || weeks[0];
   const hm = helperMood(state);
   const free = slotsFree(state);
-  const freeSel = slotsFree(state, sel.week);
   const raised = raisedThisSeason(state);
   const ge = useMemo(() => groundEffects(state.ground), [state.ground]);
   const chLevel = ge.clubhouseLevel || 0;
@@ -1178,8 +1274,8 @@ function EventsTab({ state, team, dispatch, navigation }) {
   };
   const byLabel = (b) => (b.eventId === "business" ? b.label || "Business" : b.by === "pa" ? `${state.staff?.pa?.name?.split(" ")[0] || "PA"} (PA)` : "You");
 
-  return (
-    <View testID="clubhouse-events">
+  const planner = (
+    <>
       <Card>
         <View style={styles.rowBetween}>
           <View style={{ flex: 1 }}>
@@ -1194,7 +1290,7 @@ function EventsTab({ state, team, dispatch, navigation }) {
           <Bar value={hm.energy / Math.max(1, hm.max)} color={hm.color} />
         </View>
         <View style={[styles.statRow, { marginTop: 12, marginBottom: 0 }]}>
-          <Stat label="SLOTS FREE THIS WEEK" value={`${free} of ${CHAIRMAN_SLOTS}`} color={free ? C.textPrimary : C.textTertiary} />
+          <Stat label="SLOTS FREE THIS WEEK" value={`${free} of ${slotCapacity(state)}`} color={free ? C.textPrimary : C.textTertiary} />
           <Stat label="RAISED THIS SEASON" value={formatMoney(raised)} color={C.accent} />
           <Stat label="BANK" value={formatMoney(team.budget || 0)} />
         </View>
@@ -1203,7 +1299,7 @@ function EventsTab({ state, team, dispatch, navigation }) {
       </Card>
 
       <Section>Next {CALENDAR_WEEKS} weeks</Section>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.calStripWrap} contentContainerStyle={styles.calStrip}>
+      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} style={styles.calStripWrap} contentContainerStyle={styles.calStrip}>
         {weeks.map((w) => {
           const on = w.week === sel.week;
           return (
@@ -1235,9 +1331,7 @@ function EventsTab({ state, team, dispatch, navigation }) {
       <Card testID="clubhouse-week-detail">
         <View style={styles.rowBetween}>
           <Text style={styles.cardTitle}>{sel.offset === 0 ? `This week (week ${sel.week})` : `Week ${sel.week}`}</Text>
-          <Text style={styles.dim}>
-            {freeSel} of {CHAIRMAN_SLOTS} slots free
-          </Text>
+          <SlotsButton state={state} week={sel.week} testID="clubhouse-slots" />
         </View>
         {sel.fixtures.map((f) => (
           <Text key={f.id} style={styles.dim}>
@@ -1290,6 +1384,10 @@ function EventsTab({ state, team, dispatch, navigation }) {
         )}
       </Card>
 
+    </>
+  );
+  const bookList = (
+    <>
       {catalogue.map((g) => (
         <View key={g.kind}>
           <Section>
@@ -1335,6 +1433,10 @@ function EventsTab({ state, team, dispatch, navigation }) {
         </View>
       ))}
 
+    </>
+  );
+  const lastWeeks = (
+    <>
       <Section>Last weeks</Section>
       <Card testID="clubhouse-event-history">
         {history.length === 0 && <Text style={styles.dim}>No events run yet.</Text>}
@@ -1356,6 +1458,31 @@ function EventsTab({ state, team, dispatch, navigation }) {
           </View>
         ))}
       </Card>
+    </>
+  );
+
+  if (split) {
+    // The helpers, calendar and chosen week on the left, the events to book on the right
+    return (
+      <View style={{ flex: 1 }} testID="clubhouse-events">
+        <TabPanes
+          testID="clubhouse-events-split"
+          left={
+            <>
+              {planner}
+              {lastWeeks}
+            </>
+          }
+          right={bookList}
+        />
+      </View>
+    );
+  }
+  return (
+    <View testID="clubhouse-events">
+      {planner}
+      {bookList}
+      {lastWeeks}
     </View>
   );
 }
@@ -1477,7 +1604,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingTop: 56,
     paddingBottom: 2,
     paddingHorizontal: 16,
     backgroundColor: C.secondary,
@@ -1485,6 +1611,12 @@ const styles = StyleSheet.create({
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: C.surfaceSecondary },
   headerTitle: { fontSize: 19, fontWeight: "800", color: C.textPrimary, letterSpacing: -0.3 },
   headerSub: { fontSize: 11, color: C.textTertiary, marginTop: 1 },
+  headerCompact: { justifyContent: "flex-start", gap: 8, paddingHorizontal: 10, paddingBottom: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.cardBorder },
+  iconBtnCompact: { width: 34, height: 34, borderRadius: 17 },
+  headerTextCompact: { flexShrink: 1, maxWidth: 150 },
+  tabBarInline: { flex: 1, width: "auto", maxWidth: undefined, alignSelf: "auto", paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0 },
+  tabCompact: { paddingVertical: 7 },
+  paneContent: { padding: 16 },
   // The sticky tab bar: same padding on all four sides, on the header's
   // background with a bottom rule, so content scrolls under a clear edge.
   tabBarWrap: {

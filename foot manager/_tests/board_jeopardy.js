@@ -31,7 +31,8 @@ const avg = (xs) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
   const fresh = await career("Premier League", "Everton");
   // A new career has a 6-week honeymoon: no review yet
   ok(!JS.checkJobSecurity({ ...fresh, managerTrust: 30 }).jobReview, "no review in the first weeks of a new career");
-  const base = { ...fresh, currentWeek: 10 };
+  // The mechanics with a default board (45% review, dismissal at 0%); every club's own limits: round19.js
+  const base = { ...fresh, currentWeek: 10, board: { teamId: String(fresh.playerTeam), season: fresh.currentSeason, review: 45, sackAt: 0, ultimatum: 25, label: "Measured" } };
 
   // ── Review starts below 45 ──
   let s = JS.checkJobSecurity({ ...base, managerTrust: 45 });
@@ -132,18 +133,21 @@ const avg = (xs) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
   ok(String(j.playerTeam) === String(pick.teamId) && !j.sacked && !j.jobReview, "TAKE_JOB: new club, not sacked, no review");
   ok(j.managerTrust === 60 && j.jobStarted?.week === x.currentWeek, "fresh board confidence and new-club grace");
   ok(j.seasonObjectives?.list?.length > 0 && j.seasonObjectives !== x.seasonObjectives, "objectives regenerated");
-  ok(!!j.ground && !!j.fans && (j.sponsors || []).length === 0 && j.mailbox.some((m) => m.subject === "Welcome to " + pick.name), "club systems rebuilt, welcome mail");
+  ok(!!j.ground && !!j.fans && (j.sponsors || []).every((d) => d.inherited) && j.mailbox.some((m) => m.subject === "Welcome to " + pick.name) && j.mailbox.some((m) => m.subject === "What you inherit at " + pick.name), "club systems rebuilt (the new club's own sponsors), welcome and hand-over mails");
   let k = j;
   for (let i = 0; i < 3; i++) k = playWeek(k).s;
   ok(String(k.playerTeam) === String(pick.teamId) && !k.sacked && k.currentWeek > j.currentWeek, "3 weeks at the new club play fine");
 
-  // ── World career: offers stay in the manager's league (other leagues have no squads/fixtures mid-season) ──
+  // ── World career: offers from the manager's league, and from other leagues (foreignJob.js, round 18) ──
   const w = await worldCareer("ENG2", "");
   const wz = JS.checkJobSecurity({ ...w, managerTrust: 0 });
   const wIds = new Set(w.league.map((e) => String(e.teamId)));
-  ok(wz.sacked.offers.length === 5 && wz.sacked.offers.every((o) => wIds.has(String(o.teamId))), "world career: 5 offers, all takeable (manager's league)");
-  const wj = gs.gameReducer(wz, { type: gs.gameActions.TAKE_JOB, payload: { teamId: wz.sacked.offers[0].teamId } });
-  ok(String(wj.playerTeam) === String(wz.sacked.offers[0].teamId) && !wj.sacked, "world career: taking an offer works");
+  const wHome = wz.sacked.offers.filter((o) => !o.foreign);
+  const wAbroad = wz.sacked.offers.filter((o) => o.foreign);
+  ok(wHome.length === 3 && wHome.every((o) => wIds.has(String(o.teamId))), "world career: 3 offers from the manager's league, all takeable");
+  ok(wAbroad.length >= 2 && wAbroad.every((o) => !wIds.has(String(o.teamId)) && w.world.teams[String(o.teamId)]), "world career: offers from other leagues too");
+  const wj = gs.gameReducer(wz, { type: gs.gameActions.TAKE_JOB, payload: { teamId: wHome[0].teamId } });
+  ok(String(wj.playerTeam) === String(wHome[0].teamId) && !wj.sacked, "world career: taking an offer works");
 
   // ── Old save: dismissed with 3 offers → 5 on load / when the modal asks ──
   const oldSacked = { season: 1, week: 2, teamName: "Everton", offers: offers.slice(0, 3).map(({ teamId, name, strength, position }) => ({ teamId, name, strength, position })) };
@@ -159,7 +163,7 @@ const avg = (xs) => xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
   const src = fs.readFileSync(path.join(h.root, "src/components/SackedModal.js"), "utf8");
   ok(!/APPEAL_BOARD|appeal-board|Appeal/.test(src), "modal: no appeal");
   ok(!/new-career|New career|navigate\("LeagueSelect"\)/.test(src), "modal: no new career");
-  ok(/onRequestClose=\{\(\) => \{\}\}/.test(src) && !/close-sacked|Dismiss/.test(src), "modal: can't be dismissed");
+  ok(/onOpenJobCentre/.test(src) && /job-later/.test(src) && !/close-sacked/.test(src), "modal: opens from Continue (the Job Centre), can be put off but never skipped");
   ok(/job-accept/.test(src) && /TAKE_JOB/.test(src) && /REFRESH_JOB_OFFERS/.test(src), "modal: confirm then TAKE_JOB; refreshes stale offers");
 
   console.log(fails ? `board_jeopardy: ${fails} failure(s)` : "board_jeopardy: all passed");

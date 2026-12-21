@@ -347,6 +347,33 @@ const PanResponder = {
   },
 };
 const alerts = [];
+// SWEEP_LANDSCAPE=1: a phone on its side (844×390, the notch at the left, the home bar below)
+const LANDSCAPE = !!process.env.SWEEP_LANDSCAPE;
+const PORTRAIT_WIN = { width: 390, height: 844, scale: 3, fontScale: 1 };
+const LANDSCAPE_WIN = { width: 844, height: 390, scale: 3, fontScale: 1 };
+const PORTRAIT_INSETS = { top: 24, bottom: 16, left: 0, right: 0 };
+const LANDSCAPE_INSETS = { top: 0, bottom: 21, left: 47, right: 47 };
+let WIN = LANDSCAPE ? LANDSCAPE_WIN : PORTRAIT_WIN;
+let INSETS = LANDSCAPE ? LANDSCAPE_INSETS : PORTRAIT_INSETS;
+// Turning the phone: every useWindowDimensions / useSafeAreaInsets re-renders (rotate())
+const dimSubs = new Set();
+const subscribeDims = (cb) => (dimSubs.add(cb), () => dimSubs.delete(cb));
+const useDims = () => React.useSyncExternalStore(subscribeDims, () => WIN, () => WIN);
+const useInsets = () => React.useSyncExternalStore(subscribeDims, () => INSETS, () => INSETS);
+const orientationSubs = new Set();
+const orientationNow = () => (WIN.width > WIN.height ? 4 : 1); // LANDSCAPE_RIGHT (notch left) / PORTRAIT_UP
+function rotate(landscape) {
+  WIN = landscape ? LANDSCAPE_WIN : PORTRAIT_WIN;
+  INSETS = landscape ? LANDSCAPE_INSETS : PORTRAIT_INSETS;
+  dimSubs.forEach((cb) => cb());
+  orientationSubs.forEach((cb) => cb({ orientationInfo: { orientation: orientationNow() } }));
+}
+const SCREEN_ORIENTATION = {
+  getOrientationAsync: async () => orientationNow(),
+  addOrientationChangeListener: (cb) => (orientationSubs.add(cb), { remove: () => orientationSubs.delete(cb) }),
+  removeOrientationChangeListener: () => {},
+  Orientation: { UNKNOWN: 0, PORTRAIT_UP: 1, PORTRAIT_DOWN: 2, LANDSCAPE_LEFT: 3, LANDSCAPE_RIGHT: 4 },
+};
 const H = (n) => makeHost(n);
 const RN = {
   View: H("View"), Text: H("Text"), TouchableOpacity: H("TouchableOpacity"), TouchableHighlight: H("TouchableHighlight"), TouchableWithoutFeedback: H("TouchableWithoutFeedback"),
@@ -355,8 +382,8 @@ const RN = {
   KeyboardAvoidingView: H("KeyboardAvoidingView"), SafeAreaView: H("SafeAreaView"), StatusBar: H("StatusBar"),
   StyleSheet: { create: (o) => o, hairlineWidth: 0.5, absoluteFill: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }, absoluteFillObject: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }, flatten: (x) => flatStyle(x), compose: (a, b) => [a, b] },
   Platform: { OS: "android", Version: 34, select: (o) => (o.android !== undefined ? o.android : o.native !== undefined ? o.native : o.default), isTV: false },
-  Dimensions: { get: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }), addEventListener: () => ({ remove() {} }) },
-  useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
+  Dimensions: { get: () => WIN, addEventListener: () => ({ remove() {} }) },
+  useWindowDimensions: useDims,
   useColorScheme: () => "dark",
   PixelRatio: { get: () => 3, getFontScale: () => 1, roundToNearestPixel: (x) => x, getPixelSizeForLayoutSize: (x) => x * 3 },
   Alert: { alert: (title, message, buttons, options) => alerts.push({ title, message, buttons, options }) },
@@ -444,10 +471,9 @@ const PICKER = {
   requestMediaLibraryPermissionsAsync: async () => ({ granted: true, status: "granted", accessPrivileges: "all" }),
   launchImageLibraryAsync: async () => ({ canceled: false, assets: [{ uri: PICKED_LOGO, width: 512, height: 512 }] }),
 };
-const INSETS = { top: 24, bottom: 16, left: 0, right: 0 };
 const SAFE = {
-  useSafeAreaInsets: () => INSETS, useSafeAreaFrame: () => ({ x: 0, y: 0, width: 390, height: 844 }),
-  SafeAreaProvider: ({ children }) => children, SafeAreaView: H("SafeAreaView"), SafeAreaInsetsContext: React.createContext(INSETS), initialWindowMetrics: { insets: INSETS, frame: { x: 0, y: 0, width: 390, height: 844 } },
+  useSafeAreaInsets: useInsets, useSafeAreaFrame: () => ({ x: 0, y: 0, width: WIN.width, height: WIN.height }),
+  SafeAreaProvider: ({ children }) => children, SafeAreaView: H("SafeAreaView"), SafeAreaInsetsContext: React.createContext(INSETS), initialWindowMetrics: { insets: INSETS, frame: { x: 0, y: 0, ...WIN } },
 };
 const virtual = {
   "react-native": RN, "react-native-svg": SVG, "@expo/vector-icons": ICONS, "expo-linear-gradient": { LinearGradient: makeHost("LinearGradient", { gradient: true }) },
@@ -457,7 +483,7 @@ const virtual = {
   "@react-native-async-storage/async-storage": { __esModule: true, default: ASYNC, ...ASYNC },
   "expo-file-system/legacy": FS, "expo-file-system": FS, "expo-sqlite": SQLITE,
   "expo-asset": { Asset: { fromModule: () => ({ downloadAsync: async () => {}, localUri: "file:///asset.db", uri: "file:///asset.db" }), loadAsync: async () => [] } },
-  "expo-image-picker": PICKER, "expo-status-bar": { StatusBar: () => null }, "expo-font": { loadAsync: async () => {}, useFonts: () => [true] },
+  "expo-screen-orientation": SCREEN_ORIENTATION, "expo-image-picker": PICKER, "expo-status-bar": { StatusBar: () => null }, "expo-font": { loadAsync: async () => {}, useFonts: () => [true] },
   "react-native-gesture-handler": {}, "react-native-reanimated": {}, "react-native-screens": { enableScreens() {} },
 };
 const origLoad = Module._load;
@@ -611,6 +637,7 @@ const GC = h.req("src/context/GameContext.js");
 const UT = h.req("src/ultimate/UTContext.js");
 const RandomEventModal = h.req("src/components/RandomEventModal.js").default;
 const SackedModal = h.req("src/components/SackedModal.js").default;
+const JobCentre = h.req("src/components/jobCentre.js");
 const ToastManager = h.req("src/components/ToastManager.js").default;
 const FMTabBar = h.req("src/components/FMTabBar.js").default;
 const SS = h.req("src/utils/saveSystem.js");
@@ -1192,7 +1219,7 @@ async function customCareer(withImage) {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // A scenario: every start screen, then every screen a press navigated to
-const START = ["Home", "Squad", "Fixtures", "Transfers", "Club", "Tactics", "Settings", "Mailbox", "Finances", "Academy", "TeamManagement", "Facilities", "Stadium", "Staff", "Sponsors", "Clubhouse", "Office", "Scout", "LeagueTable", "Training", "ClubOverview", "Objectives", "Awards", "Cup", "HeadToHead", "Friendlies", "Dynamics", "ClubLook", "UltimateTeam"];
+const START = ["Home", "Squad", "Fixtures", "Transfers", "Club", "Tactics", "Settings", "Mailbox", "Finances", "Academy", "TeamManagement", "Facilities", "Stadium", "Staff", "Sponsors", "Clubhouse", "Office", "Scout", "LeagueTable", "Training", "ClubOverview", "Objectives", "Awards", "Cup", "HeadToHead", "ManagerCareer", "Friendlies", "Dynamics", "ClubLook", "UltimateTeam"];
 const paramKey = (p) => JSON.stringify(p || {}, (k, v) => (v && typeof v === "object" && !Array.isArray(v) && k && (v.id != null || v.team_id != null) ? `#${v.id ?? v.team_id}` : Array.isArray(v) && v.length > 6 ? `[${v.length}]` : v)).slice(0, 200);
 // Screens reached by a press that deserve a longer look than the default follow-up budget
 const FOLLOW_BUDGET = { CustomTeam: 160, LeagueSelect: 60, MatchDay: 60, PlayerDetail: 45, UTMatch: 60 };
@@ -1304,7 +1331,10 @@ async function playThrough(state, label, continues) {
     // Modals first: a random event, the sacking
     if (st.pendingEvent && (await tap(find(fromComp("RandomEventModal")), "event choice"))) continue;
     if (st.sacked) {
-      if (await tap(find((p) => /^job-\d|^job-[^ac]/.test(p.testID || "") && p.testID !== "job-cancel"), "job offer")) await tap(find((p) => p.testID === "job-accept"), "job-accept");
+      // The Job Centre opens from the Continue button (components/jobCentre.js)
+      await fire(() => JobCentre.openJobCentre());
+      await advance(60);
+      if (await tap(find((p) => /^job-\d|^job-[^acl]/.test(p.testID || "") && p.testID !== "job-cancel" && p.testID !== "job-later"), "job offer")) await tap(find((p) => p.testID === "job-accept"), "job-accept");
       continue;
     }
     navLog.length = 0;
@@ -1430,6 +1460,43 @@ async function matchDayRun(state, matchId, label) {
   const kicked = await press("kick-off");
   if (!kicked) report("sweep", "no kick-off button on the match day screen");
   await advance(500);
+  // Turn the phone mid-match (and back): the pitch must stay mounted with its
+  // players on it and the match must carry on (it used to remount: players gone, match stalled)
+  {
+    const all = () => [...fibers(rootFiber())];
+    const pitchFiber = () => all().find((x) => x.type?.__rnHost && x.memoizedProps?.testID === "match-pitch");
+    const sprites = () => all().filter((x) => x.type?.__rnHost && /^sprite-/.test(x.memoizedProps?.testID || "")).length;
+    const clockText = () => {
+      const f = all().find((x) => x.type?.__rnHost && x.memoizedProps?.testID === "live-clock");
+      return f ? textOf(f, 20) : "";
+    };
+    const commentary = () => all().filter((x) => x.type?.__rnHost && x.memoizedProps?.testID === "comm-row").length;
+    await advance(4000);
+    for (const toLandscape of [!LANDSCAPE, LANDSCAPE]) {
+      ctx.action = `rotate to ${toLandscape ? "landscape" : "portrait"} mid-match`;
+      const before = pitchFiber();
+      const clock0 = clockText();
+      const shown0 = sprites();
+      await fire(() => rotate(toLandscape));
+      await advance(200);
+      fireLayouts();
+      checkTree();
+      const after = pitchFiber();
+      if (!before || !after || (after !== before && after !== before.alternate)) report("sweep", `turning the phone mid-match remounted the pitch (${toLandscape ? "to landscape" : "to portrait"})`);
+      const layoutId = toLandscape ? "live-landscape" : "live-portrait";
+      if (!all().some((x) => x.memoizedProps?.testID === layoutId)) report("sweep", `after turning the phone the live match isn't in its ${toLandscape ? "landscape" : "portrait"} layout`);
+      if (shown0 >= 20 && sprites() < 20) report("sweep", `turning the phone mid-match: the players vanished (${shown0} → ${sprites()} on the pitch)`);
+      // A match minute takes ~9 s at the default speed (longer around a goal or a
+      // stoppage): the clock must move within 30 s
+      let waited = 0;
+      while (clockText() === clock0 && waited < 30000) {
+        await advance(3000);
+        waited += 3000;
+      }
+      if (clockText() === clock0) report("sweep", `turning the phone mid-match: the match stopped (clock stuck at ${clock0} for ${waited / 1000} s)`);
+      quiet.log(`   rotate ${toLandscape ? "→ landscape" : "→ portrait"}: pitch kept ${after === before || after === before?.alternate}, players ${shown0} → ${sprites()}, clock ${clock0} → ${clockText()} (${waited / 1000} s)`);
+    }
+  }
   // Live controls: highlight mode, pitch/stands, seats, camera, speeds, tabs, pause
   const live = [/^mode-btn$/, /^camera-btn$/, /^speed-/, /^tab-/, /^live-mentality-/, /^live-toggle-/, /^shout-/, /^auto-sub-toggle$/];
   for (let round = 0; round < 2; round++) {
@@ -1584,7 +1651,7 @@ async function sweepMain() {
       });
     if (want.includes("rollover"))
     await runScenario(`after rollover, season ${r.currentSeason}`, r, {
-      start: ["Home", "Squad", "Fixtures", "Transfers", "Club", "Awards", "ClubOverview", "LeagueTable", "Mailbox", "Objectives", "Academy", "Staff", "Sponsors", "Finances", "Cup", "HeadToHead", "Office"],
+      start: ["Home", "Squad", "Fixtures", "Transfers", "Club", "Awards", "ClubOverview", "LeagueTable", "Mailbox", "Objectives", "Academy", "Staff", "Sponsors", "Finances", "Cup", "HeadToHead", "ManagerCareer", "Office"],
       maxActions: 60, followMax: 1, followActions: 25,
     });
   }

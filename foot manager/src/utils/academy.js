@@ -25,6 +25,8 @@
 import { budgetIndex } from "./budgets";
 import { getFacilityLevel, staffStars } from "./clubSystems";
 import { staffRating } from "./staffRelativity";
+import { createdPositionRatings } from "./customSquad";
+import { poolFor } from "../data/namePools";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -120,7 +122,7 @@ export function runAcademyIntake(existing = [], opts = {}) {
   }
   const rolled = rollIntakeSize(ctx, opts.rng || Math.random);
   const count = Math.min(rolled, Math.max(0, capacity - staying.length));
-  const newPlayers = count > 0 ? generateAcademyPlayers(count, ctx.level || 1) : [];
+  const newPlayers = count > 0 ? generateAcademyPlayers(count, ctx.level || 1, { nationality: opts.nationality }) : [];
   newPlayers.forEach((p) => {
     if (opts.team) {
       p.teamId = opts.team.id;
@@ -158,10 +160,124 @@ const LAST_NAMES = [
   "De Jong", "Jansen", "De Boer", "Smit",
 ];
 
-export function generateYouthName() {
-  const first = FIRST_NAMES[Math.floor(Math.random() * FIRST_NAMES.length)];
-  const last = LAST_NAMES[Math.floor(Math.random() * LAST_NAMES.length)];
+export function generateYouthName(nationality) {
+  // From the country's own names when it's known (data/namePools.js)
+  const pool = nationality ? poolFor(nationality) : null;
+  const firsts = pool?.first?.length ? pool.first : FIRST_NAMES;
+  const lasts = pool?.last?.length ? pool.last : LAST_NAMES;
+  const first = firsts[Math.floor(Math.random() * firsts.length)];
+  const last = lasts[Math.floor(Math.random() * lasts.length)];
   return `${first} ${last}`;
+}
+
+// ── Roles, stats and nationality ────────────────────────────────────────────
+
+/** The specific roles of each group, with how common each is among kids. */
+const GROUP_ROLES = {
+  GK: [["GK", 1]],
+  DEF: [["CB", 5], ["LB", 2], ["RB", 2]],
+  MID: [["CM", 4], ["CDM", 2], ["CAM", 2], ["LM", 1], ["RM", 1]],
+  FWD: [["ST", 4], ["LW", 2], ["RW", 2]],
+};
+/** A second role a kid of each role often also plays. */
+const SECOND_ROLE = { CB: ["CDM", "RB", "LB"], LB: ["LM", "CB"], RB: ["RM", "CB"], CDM: ["CM", "CB"], CM: ["CDM", "CAM"], CAM: ["CM", "ST"], LM: ["LW", "LB"], RM: ["RW", "RB"], ST: ["CAM", "LW", "RW"], LW: ["LM", "ST"], RW: ["RM", "ST"] };
+/** Stat leanings per role (added to the overall when a kid's stats are drawn; weights for growth). */
+const ROLE_LEAN = {
+  GK: { pace: -10, shooting: -20, passing: -8, dribbling: -12, defending: -14, physical: 4 },
+  CB: { pace: -3, shooting: -12, passing: -4, dribbling: -8, defending: 8, physical: 6 },
+  LB: { pace: 5, shooting: -10, passing: -1, dribbling: -2, defending: 4, physical: 0 },
+  RB: { pace: 5, shooting: -10, passing: -1, dribbling: -2, defending: 4, physical: 0 },
+  CDM: { pace: -3, shooting: -6, passing: 2, dribbling: -2, defending: 5, physical: 4 },
+  CM: { pace: -1, shooting: -2, passing: 5, dribbling: 2, defending: -3, physical: 0 },
+  CAM: { pace: 1, shooting: 2, passing: 5, dribbling: 5, defending: -12, physical: -4 },
+  LM: { pace: 6, shooting: -2, passing: 2, dribbling: 4, defending: -9, physical: -3 },
+  RM: { pace: 6, shooting: -2, passing: 2, dribbling: 4, defending: -9, physical: -3 },
+  LW: { pace: 7, shooting: 1, passing: 0, dribbling: 5, defending: -14, physical: -4 },
+  RW: { pace: 7, shooting: 1, passing: 0, dribbling: 5, defending: -14, physical: -4 },
+  ST: { pace: 4, shooting: 6, passing: -4, dribbling: 1, defending: -15, physical: 3 },
+};
+export const ACADEMY_STATS = ["pace", "shooting", "passing", "defending", "dribbling", "physical"];
+
+function pickWeighted(list, rng) {
+  const total = list.reduce((s, [, w]) => s + w, 0);
+  let t = rng() * total;
+  for (const [v, w] of list) if ((t -= w) <= 0) return v;
+  return list[0][0];
+}
+
+/** The role a kid's stats suit best within his group (for old saves with only GK/DEF/MID/FWD). */
+function bestRoleFor(p) {
+  const group = GROUP_ROLES[p.position] ? p.position : "MID";
+  let best = GROUP_ROLES[group][0][0];
+  let score = -Infinity;
+  for (const [role] of GROUP_ROLES[group]) {
+    const lean = ROLE_LEAN[role];
+    const sc = ACADEMY_STATS.reduce((s, k) => s + (p[k] || 40) * (1 + (lean[k] || 0) / 20), 0);
+    if (sc > score) {
+      score = sc;
+      best = role;
+    }
+  }
+  return best;
+}
+
+/** The club's country: the nation its academy mostly draws from. */
+export function academyCountry(state) {
+  const w = state?.world;
+  return w?.meta?.[w?.userLeague]?.country || state?.leagueData?.country || state?.leagueData?.nation || "";
+}
+
+/** Most kids come from the club's country; a few from abroad. */
+const ABROAD = ["France", "Spain", "Portugal", "Brazil", "Netherlands", "Belgium", "Germany", "Nigeria", "Ghana", "Ireland", "Argentina", "Morocco"];
+function kidNation(home, rng) {
+  if (!home) return ABROAD[Math.floor(rng() * ABROAD.length)];
+  return rng() < 0.85 ? home : ABROAD.filter((c) => c !== home)[Math.floor(rng() * (ABROAD.length - 1))];
+}
+
+/**
+ * A kid's specific position(s), position levels and nationality: filled in
+ * for players that only have a group (older saves, generated before this) —
+ * idempotent for everyone else.
+ */
+export function withAcademyIdentity(p, { nationality } = {}, rng = Math.random) {
+  if (!p) return p;
+  let out = p;
+  const first = String(p.originalPositions || "").split(",")[0].trim().toUpperCase();
+  if (!first || (GROUP_ROLES[first] && first !== "GK")) {
+    const role = bestRoleFor(p);
+    const alts = role === "GK" ? [] : SECOND_ROLE[role] || [];
+    const second = alts.length && rng() < 0.6 ? [alts[Math.floor(rng() * alts.length)]] : [];
+    out = { ...out, originalPositions: [role, ...second].join(", ") };
+  }
+  if (!out.positionRatings || !Object.keys(out.positionRatings).length) {
+    const [role, ...second] = String(out.originalPositions).split(",").map((x) => x.trim().toUpperCase());
+    out = { ...out, positionRatings: createdPositionRatings(role, second, out.overall || 40) };
+  }
+  if (!out.nationality) out = { ...out, nationality: nationality || kidNation("", rng) };
+  return out;
+}
+
+/**
+ * A kid grows `gain` overall points (the unrounded step of exactOverall): his
+ * six stats grow with it, leaning to what his role uses. Fractions are kept
+ * (exactAttrs) so small weekly steps add up instead of rounding away.
+ */
+export function growAcademyStats(p, gain, rng = Math.random) {
+  if (!p || !(gain > 0)) return p;
+  const role = String(p.originalPositions || "").split(",")[0].trim().toUpperCase();
+  const lean = ROLE_LEAN[role] || ROLE_LEAN[GROUP_ROLES[p.position]?.[0]?.[0]] || ROLE_LEAN.CM;
+  const exact = { ...(p.exactAttrs || {}) };
+  const out = { ...p };
+  for (const k of ACADEMY_STATS) {
+    const cur = exact[k] ?? p[k] ?? 40;
+    // The role's stats grow fastest (×1.35 at most), its weak spots slowest (×0.5)
+    const w = Math.max(0.5, Math.min(1.35, 1 + (lean[k] || 0) / 25));
+    const next = Math.min(99, cur + gain * w * (0.8 + rng() * 0.4));
+    exact[k] = Math.round(next * 1000) / 1000;
+    out[k] = Math.round(next);
+  }
+  out.exactAttrs = exact;
+  return out;
 }
 
 /**
@@ -169,7 +285,7 @@ export function generateYouthName() {
  * Positions come from a balanced pool (2 GK / 5 DEF / 5 MID / 4 FWD per 16),
  * ages 13-16, starting overall 30-45, with 0-5 star talent/work-ethic/skills.
  */
-export function generateAcademyPlayers(count = 10, academyLevel = 1) {
+export function generateAcademyPlayers(count = 10, academyLevel = 1, opts = {}) {
   // Better academy facilities raise the odds of high-talent intakes.
   const lift = () => (Math.random() < (academyLevel - 1) * 0.09 ? 1 : 0);
   const players = [];
@@ -206,17 +322,23 @@ export function generateAcademyPlayers(count = 10, academyLevel = 1) {
       94,
       academyPotential + 5 + Math.floor(Math.random() * 6),
     );
-    const baseStat = () => 25 + Math.floor(Math.random() * 21);
-    const startPace = baseStat();
-    const startShooting = baseStat();
-    const startPassing = baseStat();
-    const startDefending = baseStat();
-    const startDribbling = baseStat();
-    const startPhysical = baseStat();
+    // A specific role (and often a second one), and stats around the overall that suit it
+    const role = pickWeighted(GROUP_ROLES[pos], Math.random);
+    const alts = role === "GK" ? [] : SECOND_ROLE[role] || [];
+    const second = alts.length && Math.random() < 0.55 ? [alts[Math.floor(Math.random() * alts.length)]] : [];
+    const lean = ROLE_LEAN[role];
+    const baseStat = (k) => Math.max(18, Math.min(70, Math.round(overall + (lean[k] || 0) * 0.8 + (Math.random() - 0.5) * 12)));
+    const startPace = baseStat("pace");
+    const startShooting = baseStat("shooting");
+    const startPassing = baseStat("passing");
+    const startDefending = baseStat("defending");
+    const startDribbling = baseStat("dribbling");
+    const startPhysical = baseStat("physical");
+    const nationality = kidNation(opts.nationality, Math.random);
 
     players.push({
       id: `acad_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
-      name: generateYouthName(),
+      name: generateYouthName(nationality),
       position: pos,
       age,
       overall,
@@ -251,15 +373,15 @@ export function generateAcademyPlayers(count = 10, academyLevel = 1) {
       suspensionAge: 0,
       injured: 0,
       yellowCardAccumulation: 0,
-      nationality: "",
-      preferredFoot: Math.random() > 0.7 ? "Left" : "Right",
+      nationality,
+      preferredFoot: /^L/.test(role) ? (Math.random() < 0.8 ? "Left" : "Right") : /^R/.test(role) ? (Math.random() < 0.9 ? "Right" : "Left") : Math.random() > 0.7 ? "Left" : "Right",
       heightCm: 165 + Math.floor(Math.random() * 20),
       weightKg: 55 + Math.floor(Math.random() * 20),
       skillMoves: 1 + Math.floor(Math.random() * 3),
       weakFoot: 2 + Math.floor(Math.random() * 3),
       playerFaceUrl: "",
-      originalPositions: pos,
-      positionRatings: {},
+      originalPositions: [role, ...second].join(", "),
+      positionRatings: createdPositionRatings(role, second, overall),
       jerseyNumber: 30 + players.length,
       teamId: "",
       teamName: "",

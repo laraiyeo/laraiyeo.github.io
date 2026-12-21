@@ -11,6 +11,8 @@
  *   - This service is only used to READ real player/team/league data for initialization
  */
 
+import { worldRows, worldRow, movedInto, atClubs } from "./worldPlayers";
+import { nationalityPlayersSql } from "./tournamentSql";
 import * as SQLite from "expo-sqlite";
 import * as FileSystem from "expo-file-system/legacy";
 import { Asset } from "expo-asset";
@@ -280,14 +282,38 @@ export async function getAllTeams() {
   }
 }
 
+async function clubRows(rows, ids) {
+  const extra = movedInto(ids).map((x) => parseInt(x, 10)).filter((x) => Number.isFinite(x));
+  const all = extra.length ? rows.concat(await queryAll(`SELECT * FROM players WHERE player_id IN (${extra.join(",")})`)) : rows;
+  return atClubs(worldRows(all, { sort: true }), ids);
+}
+
 export async function getPlayersForTeams(teamIds) {
   if (!db) await initDatabase();
   const ids = (teamIds || []).map((x) => parseInt(x, 10)).filter((x) => Number.isFinite(x));
   if (!ids.length) return [];
   try {
-    return await queryAll(`SELECT * FROM players WHERE team_id IN (${ids.join(",")}) ORDER BY overall DESC`);
+    // Aged for the career (worldPlayers.js): the retired left out, best first again;
+    // after the world's transfers (worldMarket.js): who left gone, who joined in
+    return await clubRows(await queryAll(`SELECT * FROM players WHERE team_id IN (${ids.join(",")}) ORDER BY overall DESC`), ids);
   } catch (e) {
     console.error("getPlayersForTeams:", e);
+    return [];
+  }
+}
+
+/**
+ * Players of the given nationalities (tournament squads, utils/tournamentFlow.js);
+ * `perPosition` keeps only each nation's best N per position.
+ */
+export async function getPlayersByNationalities(nationalities, perPosition = 0) {
+  if (!db) await initDatabase();
+  const sql = nationalityPlayersSql(nationalities, perPosition);
+  if (!sql) return [];
+  try {
+    return worldRows(await queryAll(sql), { sort: true });
+  } catch (e) {
+    console.error("getPlayersByNationalities:", e);
     return [];
   }
 }
@@ -295,10 +321,7 @@ export async function getPlayersForTeams(teamIds) {
 export async function getPlayersForTeam(teamId) {
   if (!db) await initDatabase();
   try {
-    return await queryAll(
-      `SELECT * FROM players WHERE team_id = ? ORDER BY overall DESC`,
-      [teamId],
-    );
+    return await clubRows(await queryAll(`SELECT * FROM players WHERE team_id = ? ORDER BY overall DESC`, [teamId]), [teamId]);
   } catch (e) {
     console.error("getPlayersForTeam:", e);
     return [];
@@ -308,9 +331,7 @@ export async function getPlayersForTeam(teamId) {
 export async function getPlayerById(playerId) {
   if (!db) await initDatabase();
   try {
-    return await queryFirst(`SELECT * FROM players WHERE player_id = ?`, [
-      playerId,
-    ]);
+    return worldRow(await queryFirst(`SELECT * FROM players WHERE player_id = ?`, [playerId]));
   } catch (e) {
     console.error("getPlayerById:", e);
     return null;
@@ -389,7 +410,7 @@ export async function searchPlayers({
     };
     sql += ` ORDER BY ${sortMap[sortBy] || "overall DESC"} LIMIT ?`;
     params.push(limit);
-    return await queryAll(sql, params);
+    return worldRows(await queryAll(sql, params));
   } catch (e) {
     console.error("searchPlayers:", e);
     return [];
@@ -401,6 +422,7 @@ export async function getTransferMarketPlayers({
   minOverall = 50,
   maxOverall = 90,
   excludeTeamId = null,
+  keepRetired = false,
 } = {}) {
   if (!db) await initDatabase();
   try {
@@ -412,9 +434,38 @@ export async function getTransferMarketPlayers({
     }
     sql += ` ORDER BY RANDOM() LIMIT ?`;
     params.push(count);
-    return await queryAll(sql, params);
+    // keepRetired: the market turns the world's retirees into regens (worldPlayers.worldRegens)
+    return worldRows(await queryAll(sql, params), { keepRetired });
   } catch (e) {
     console.error("getTransferMarketPlayers:", e);
+    return [];
+  }
+}
+
+/**
+ * Every club player, light (worldSim.js: the other leagues' squads, their
+ * simulated stats and their transfers). Raw database values: worldSim ages
+ * them per season.
+ */
+export async function getWorldPoolRows() {
+  if (!db) await initDatabase();
+  try {
+    return await queryAll(`SELECT player_id, short_name, long_name, position, overall, potential, age, team_id, team_name, nationality, pace, shooting, passing, defending, dribbling, physic, value_eur, wage_eur, preferred_foot, height_cm FROM players WHERE team_id IS NOT NULL`);
+  } catch (e) {
+    console.error("getWorldPoolRows:", e);
+    return [];
+  }
+}
+
+/** Full rows of the given players (aged; worldSim's signings into the league). */
+export async function getPlayersByIds(playerIds) {
+  if (!db) await initDatabase();
+  const ids = [...new Set((playerIds || []).map((x) => parseInt(x, 10)).filter((x) => Number.isFinite(x)))];
+  if (!ids.length) return [];
+  try {
+    return worldRows(await queryAll(`SELECT * FROM players WHERE player_id IN (${ids.join(",")})`), { keepRetired: true });
+  } catch (e) {
+    console.error("getPlayersByIds:", e);
     return [];
   }
 }

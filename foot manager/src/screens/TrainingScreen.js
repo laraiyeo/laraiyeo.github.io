@@ -2,23 +2,30 @@ import React, { useMemo } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import SplitPanes from "../components/SplitPanes";
 import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
 import { theme } from "../styles/theme";
 import { PlayerFace } from "../components/UI";
-import { TRAINING_FOCUS, TRAINING_INTENSITY, defaultTraining } from "../utils/training";
+import { TRAINING_FOCUS, TRAINING_INTENSITY, defaultTraining, focusGrowthShare } from "../utils/training";
+import { playShareOf } from "../utils/aging";
 import { getFacilityLevel } from "../utils/clubSystems";
-import { recoveryOptions, recoverPlayer, conditionLabel, fitnessColor, fitnessCeiling, JADED_AT, weeklyRestDays, daysToRecover, typicalRecoveryProjection } from "../utils/fitness";
+import { recoveryOptions, recoverPlayer, conditionLabel, fitnessColor, fitnessCeiling, JADED_AT, weeklyRestDays, daysToRecover, typicalRecoveryProjection, focusSetsIntensity } from "../utils/fitness";
 
 export default function TrainingScreen({ navigation }) {
   const { state, dispatch } = useGame();
   const insets = useSafeAreaInsets();
+  const { compact, split, headerTop } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const training = state.training || defaultTraining();
   const team = state.teams.find((t) => t.id === state.playerTeam);
   const facility = getFacilityLevel(state.facilities, "trainingGround");
   const coach = state.staff?.headCoach;
   const fitCoach = state.staff?.fitnessCoach;
-  const intensity = TRAINING_INTENSITY[training.intensity];
+  // A recovery week sets its own pace: intensity can't be chosen on top of it
+  const restWeek = focusSetsIntensity(training.focus);
+  const intensity = restWeek ? TRAINING_INTENSITY.light : TRAINING_INTENSITY[training.intensity] || TRAINING_INTENSITY.normal;
 
   const prospects = useMemo(
     () =>
@@ -29,7 +36,9 @@ export default function TrainingScreen({ navigation }) {
     [team],
   );
   const improving = (team?.players || []).filter((p) => p.trainingDelta);
-  const growthMult = (intensity.growth * (1 + (facility - 1) * 0.07) * (1 + (coach?.rating || 0) / 220)).toFixed(2);
+  const growthMult = (focusGrowthShare(training.focus) * intensity.growth * (1 + (facility - 1) * 0.07) * (1 + (coach?.rating || 0) / 220)).toFixed(2);
+  // Minutes count at the New Year's development (aging.potentialGrowth): the club's games so far
+  const clubGames = useMemo(() => (state.matches || []).filter((m) => m.played && (m.homeTeam === state.playerTeam || m.awayTeam === state.playerTeam) && (m.season == null || m.season === state.currentSeason)).length, [state.matches, state.playerTeam, state.currentSeason]);
 
   // Condition: what this week's training does to the legs (utils/fitness.js)
   const medical = getFacilityLevel(state.facilities, "medicalCentre");
@@ -71,16 +80,10 @@ export default function TrainingScreen({ navigation }) {
     };
   }, [team, ro, restDays]);
 
-  return (
-    <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()}>
-          <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
-        </TouchableOpacity>
-        <Text style={styles.title}>Training</Text>
-        <View style={{ width: 40 }} />
-      </View>
-      <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
+  // The plan (focus, intensity, recovery) and the squad (condition, growth):
+  // one scroll on a phone, side by side on a wide screen
+  const planEl = (
+    <>
         <View style={styles.summary}>
           {[
             ["Growth", `×${growthMult}`, theme.colors.accent],
@@ -113,18 +116,24 @@ export default function TrainingScreen({ navigation }) {
         </View>
 
         <Text style={styles.section}>Intensity</Text>
-        <View style={styles.segment}>
+        <View style={[styles.segment, restWeek && { opacity: 0.4 }]} testID="training-intensity" pointerEvents={restWeek ? "none" : "auto"}>
           {Object.entries(TRAINING_INTENSITY).map(([id, t]) => {
-            const on = training.intensity === id;
+            const on = !restWeek && training.intensity === id;
             return (
-              <TouchableOpacity key={id} testID={`intensity-${id}`} style={[styles.seg, on && { backgroundColor: theme.alpha(t.color, 0.2), borderColor: t.color }]} onPress={() => dispatch({ type: gameActions.SET_TRAINING, payload: { intensity: id } })}>
+              <TouchableOpacity key={id} testID={`intensity-${id}`} disabled={restWeek} style={[styles.seg, on && { backgroundColor: theme.alpha(t.color, 0.2), borderColor: t.color }]} onPress={() => dispatch({ type: gameActions.SET_TRAINING, payload: { intensity: id } })}>
                 <Text style={[styles.segText, on && { color: t.color }]}>{t.name}</Text>
-                <Text style={styles.segSub}>90' → {outlook.byIntensity[id]?.nextWeek ?? "–"}%</Text>
+                <Text style={styles.segSub}>90' → {restWeek ? "–" : outlook.byIntensity[id]?.nextWeek ?? "–"}%</Text>
               </TouchableOpacity>
             );
           })}
         </View>
-        {intensity.note ? <Text style={[styles.dim, { marginTop: 6 }]}>{intensity.note}</Text> : null}
+        {restWeek ? (
+          <Text testID="training-intensity-locked" style={[styles.dim, { marginTop: 6 }]}>
+            A recovery week sets its own pace (pool, massage, no load), so intensity doesn't apply. Players still develop, at about a third of the usual pace. Pick another focus to choose an intensity again.
+          </Text>
+        ) : intensity.note ? (
+          <Text style={[styles.dim, { marginTop: 6 }]}>{intensity.note}</Text>
+        ) : null}
         <View testID="recovery-outlook" style={[styles.card, { marginTop: 10 }]}>
           <Text style={styles.outlookTitle}>Projected recovery</Text>
           <View style={styles.outlookRow}>
@@ -149,8 +158,11 @@ export default function TrainingScreen({ navigation }) {
         <Text style={styles.dim}>
           Matches drain condition by minutes played — more with attacking mentalities, high pressing and fast tempo. Players recover day by day: a midweek fixture leaves only 3 days to recover, and tired players play below themselves and get injured more.
         </Text>
-
-        <Text style={styles.section}>Squad Condition</Text>
+    </>
+  );
+  const squadEl = (
+    <>
+        <Text style={[styles.section, split && styles.sectionFirst]}>Squad Condition</Text>
         <View style={styles.card}>
           <View style={styles.condHead}>
             <Text style={styles.condStat}>Avg <Text style={{ color: fitnessColor(condition.avg) }}>{condition.avg}%</Text></Text>
@@ -223,12 +235,16 @@ export default function TrainingScreen({ navigation }) {
         <Text style={styles.section}>Development Focus — Young Prospects</Text>
         <View style={styles.card}>
           {prospects.length === 0 && <Text style={styles.dim}>No young players with growth headroom.</Text>}
+          {prospects.length > 0 && <Text style={styles.dim}>The further a prospect is below his potential, the faster he grows, and the more he plays, the more he gains each New Year.</Text>}
           {prospects.map((p) => (
             <TouchableOpacity key={p.id} style={styles.row} onPress={() => navigation.navigate("PlayerDetail", { player: p, team })}>
               <PlayerFace name={p.name} faceUrl={p.playerFaceUrl} playerId={p.id} size={26} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.name} numberOfLines={1}>{p.name}</Text>
-                <Text style={styles.dim}>{p.position} · Age {p.age}</Text>
+                <Text style={styles.dim}>
+                  {p.position} · Age {p.age}
+                  {clubGames > 0 ? ` · ${Math.round((playShareOf(p, state.currentSeason, clubGames) || 0) * 100)}% of minutes` : ""}
+                </Text>
               </View>
               <View style={styles.potTrack}>
                 <View style={[styles.potFill, { width: `${(p.overall / (p.potential || p.overall)) * 100}%` }]} />
@@ -237,7 +253,30 @@ export default function TrainingScreen({ navigation }) {
             </TouchableOpacity>
           ))}
         </View>
-      </ScrollView>
+    </>
+  );
+
+  return (
+    <View style={styles.container}>
+      <View style={[styles.header, compact && styles.headerCompact, { paddingTop: compact ? headerTop : insets.top + 8 }, headerEdge]}>
+        <TouchableOpacity style={[styles.iconBtn, compact && styles.iconBtnCompact]} onPress={() => navigation.goBack()}>
+          <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
+        </TouchableOpacity>
+        <Text style={[styles.title, compact && styles.titleCompact]}>Training</Text>
+        <View style={{ width: compact ? 34 : 40 }} />
+      </View>
+      {split ? (
+        <SplitPanes
+          testID="training-split"
+          left={<ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>{planEl}</ScrollView>}
+          right={<ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>{squadEl}</ScrollView>}
+        />
+      ) : (
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
+          {planEl}
+          {squadEl}
+        </ScrollView>
+      )}
     </View>
   );
 }
@@ -247,6 +286,11 @@ const styles = StyleSheet.create({
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingBottom: 12, backgroundColor: theme.colors.secondary },
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
   title: { fontSize: 19, fontWeight: "800", color: theme.colors.textPrimary },
+  // A phone on its side: a slim header
+  headerCompact: { paddingBottom: 6 },
+  iconBtnCompact: { width: 34, height: 34, borderRadius: 17 },
+  titleCompact: { fontSize: 17 },
+  sectionFirst: { marginTop: 0 },
   summary: { flexDirection: "row", gap: 8, marginBottom: 8 },
   summaryItem: { flex: 1, padding: 12, borderRadius: 12, alignItems: "center", backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   summaryVal: { fontSize: 16, fontWeight: "900" },

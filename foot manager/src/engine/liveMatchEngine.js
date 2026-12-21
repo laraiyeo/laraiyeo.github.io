@@ -11,6 +11,11 @@
  *                   offside, goal kick, half/full time) for the choreographer
  *   • commentary  – human-readable feed
  *
+ * A knockout match (match.isCup without noShootout) still level at full time
+ * — on aggregate for a second leg (match.firstLeg) — goes to penalties: the
+ * shootout is decided at the final whistle (engine/shootout.js), stored as
+ * m.shootout and played out as shootout_* moments after the fulltime one.
+ *
  * The manager can change mentality and make substitutions between minutes.
  * Goal expectancy mirrors simulateMatch() so live and instant results share
  * the same balance (85 vs 60 is a rout, 80 vs 75 a clear edge).
@@ -30,6 +35,7 @@ import {
 import { runMatchPlan, sanitizeRules } from "../utils/matchPlan";
 import { penaltyTaker, penaltyConversion } from "./matchEvents";
 import { minutePressure } from "./momentum";
+import { playShootout, shootoutOrder, kickLine } from "./shootout";
 
 // ── RNG ──────────────────────────────────────────────────────────────────────
 export function makeRng(seed) {
@@ -238,6 +244,10 @@ export function createLiveMatch({
   return {
     matchId: match.id,
     week: match.week,
+    // Level at full time → penalties (cup ties, tournament knockouts, a second leg level on aggregate)
+    knockout: !!(match?.isCup && !match?.noShootout && !match?.isFriendly),
+    firstLeg: match?.firstLeg || null,
+    shootout: null,
     rng,
     minute: 0,
     period: "PRE", // PRE | 1H | HT | 2H | FT
@@ -758,11 +768,92 @@ export function stepMinute(m) {
     );
     pushMoment(m, { kind: "fulltime" });
     m.minute = 90;
+    if (needsShootout(m)) runShootout(m);
     return m;
   }
 
   m.minute++;
   return m;
+}
+
+// ── Penalty shootout ─────────────────────────────────────────────────────────
+/** Level at the final whistle in a tie that must have a winner (aggregate for a second leg). */
+export function needsShootout(m) {
+  if (!m?.knockout || m.shootout) return false;
+  const leg = m.firstLeg || {};
+  const h = m.score.home + (leg[String(m.home.teamId)] || 0);
+  const a = m.score.away + (leg[String(m.away.teamId)] || 0);
+  return h === a;
+}
+
+/**
+ * Decide the shootout with the players on the pitch at the end and queue it
+ * for the live view: shootout_start (back out of the tunnel, line up), one
+ * shootout_kick per kick, shootout_end (the winners to a corner). Each moment
+ * carries the commentary it reveals (commentaryEnd).
+ */
+export function runShootout(m) {
+  // The last minute's play and the whistle (this same step) reveal the
+  // commentary up to here, not the shootout's
+  for (const x of m.moments) if (x.commentaryEnd == null) x.commentaryEnd = m.commentary.length;
+  const sideOf = (side) => {
+    const s = m[side];
+    const gk = gkOf(m, side);
+    return {
+      teamId: s.teamId,
+      name: s.name,
+      gk,
+      order: shootoutOrder(s.onPitch, { designatedId: s.penaltyTaker, gkId: gk?.id, injured: s.injured }),
+    };
+  };
+  const sides = { home: sideOf("home"), away: sideOf("away") };
+  const so = playShootout(sides, m.rng);
+  const kicks = so.kicks.map((k, i) => ({ ...k, n: i }));
+  m.shootout = { home: so.home, away: so.away, first: so.first, kicks };
+  const say2 = (text, kind = "info", side = null) => m.commentary.push({ minute: 90, period: "PENS", text, kind, side });
+  say2(`It's going to penalties! ${m[so.first].name} will kick first.`, "whistle");
+  const order = { home: sides.home.order.map((p) => p.id), away: sides.away.order.map((p) => p.id) };
+  const gks = { home: sides.home.gk?.id ?? null, away: sides.away.gk?.id ?? null };
+  pushMoment(m, { kind: "shootout_start", period: "PENS", first: so.first, order, gks, commentaryEnd: m.commentary.length });
+  kicks.forEach((k, i) => {
+    say2(kickLine(k), k.scored ? "goal" : "chance", k.side);
+    pushMoment(m, {
+      kind: "shootout_kick",
+      period: "PENS",
+      side: k.side,
+      n: i,
+      gks,
+      order,
+      players: { taker: k.playerId, gk: k.gkId },
+      takerName: k.name,
+      gkName: k.gkName,
+      scored: k.scored,
+      saved: k.saved,
+      dive: k.dive,
+      round: k.round,
+      sd: k.sd,
+      score: { ...k.score },
+      prevTaker: i > 0 ? kicks[i - 1].playerId : null,
+      commentaryEnd: m.commentary.length,
+    });
+  });
+  const winner = so.winner;
+  const win = m[winner];
+  say2(`${win.name} win ${Math.max(so.home, so.away)}-${Math.min(so.home, so.away)} on penalties!`, "whistle", winner);
+  pushMoment(m, {
+    kind: "shootout_end",
+    period: "PENS",
+    side: winner,
+    winnerName: win.name,
+    gks,
+    order,
+    score: { home: so.home, away: so.away },
+    prevTaker: kicks.length ? kicks[kicks.length - 1].playerId : null,
+    commentaryEnd: m.commentary.length,
+  });
+  // The same record the finalizers read (cup.resolveShootout keeps it)
+  m.events.push({ minute: 120, type: "penalty_shootout", team: win.teamId, teamId: win.teamId, home: so.home, away: so.away, first: so.first, kicks });
+  return m.shootout;
 }
 
 // ── Resolvers ────────────────────────────────────────────────────────────────
@@ -1235,6 +1326,7 @@ export function buildMatchResult(m) {
     matchId: m.matchId,
     homeScore: m.score.home,
     awayScore: m.score.away,
+    ...(m.shootout ? { shootout: m.shootout } : {}),
     events: m.events,
     commentary: m.commentary,
     momentum: m.momentumHistory,

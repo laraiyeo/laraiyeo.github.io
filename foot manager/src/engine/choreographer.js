@@ -12,6 +12,10 @@
  * either an explicit override (`over[pid]`) or their tactical shape, which is
  * computed by the renderer from the frame's ball position and possession.
  *
+ * Frame extras: `cue` is handed to the screen (MatchPitch onCue) the moment
+ * the frame starts — the shootout's scoreboard updates on the strike, not
+ * when the script ends.
+ *
  * Who touches the ball (played out by engine/playback.js, which never lets
  * the ball move without a player on it):
  *   kick      id that strikes the ball at the start of the frame (default:
@@ -881,8 +885,141 @@ function buildBreak(b, m) {
   b.hold(3200, { mode: "walkoff", over, poss: null, banner: { kind: "whistle", label } });
 }
 
+// ── Penalty shootout ─────────────────────────────────────────────────────────
+// Taken at the right-hand goal (x = PITCH_L). Everyone but the man stepping up
+// and the keepers stands arm in arm along the halfway line (home one half of
+// it, away the other); the keeper facing the kick is on his line, the other
+// waits beside the net and the two swap after every kick.
+export const SHOOTOUT_SPOT = { x: PITCH_L - 11, y: CY };
+export const SHOOTOUT_GOAL = { x: PITCH_L - 0.4, y: CY };
+export const SHOOTOUT_WAIT = { x: PITCH_L - 1.2, y: CY - 10.5 }; // beside the net, by the six-yard box
+const SHOOTOUT_REF = { x: PITCH_L - 15, y: CY + 7 };
+const TUNNEL = (i) => ({ x: CX + ((i % 6) - 2.5) * 1.6, y: PITCH_W + 2 + (i % 3) });
+
+/** Halfway-line places: { pid: {x, y} } for every outfielder and anyone not keeping goal. */
+export function shootoutLine(ctx, gks = {}) {
+  const out = {};
+  const keepers = new Set([gks.home, gks.away].filter((x) => x != null).map(String));
+  ["home", "away"].forEach((side) => {
+    const sgn = side === "home" ? -1 : 1;
+    sidePlayers(ctx, side)
+      .filter((p) => !keepers.has(String(p.id)))
+      .forEach((p, i) => {
+        out[p.id] = { x: CX + (i % 2 ? 0.35 : -0.35), y: clamp(CY + sgn * (1.3 + i * 1.25), 2, PITCH_W - 2) };
+      });
+  });
+  return out;
+}
+
+/** Keepers for the kick about to be taken by `side`: the other side's keeper in goal, his own beside the net. */
+function keeperSpots(gks, side) {
+  const over = {};
+  const facing = gks?.[other(side)];
+  const waiting = gks?.[side];
+  if (facing != null) over[facing] = { ...SHOOTOUT_GOAL };
+  if (waiting != null) over[waiting] = { ...SHOOTOUT_WAIT };
+  return over;
+}
+
+/** The players walk back out of the tunnel and line up; the first keeper goes in goal. */
+function buildShootoutStart(b, m) {
+  const { ctx } = b;
+  const everyone = [...sidePlayers(ctx, "home"), ...sidePlayers(ctx, "away")];
+  const tunnel = {};
+  everyone.forEach((p, i) => (tunnel[p.id] = TUNNEL(i)));
+  const firstName = m.first === "away" ? ctx.names?.away : ctx.names?.home;
+  const banner = { kind: "penalty", label: "PENALTIES", sub: firstName ? `${firstName} kick first` : "Level at full time", sub2: "Penalty shootout" };
+  // Into the tunnel for the break…
+  b.hold(1700, { mode: "walkoff", poss: null, over: tunnel, whistle: true, banner, cue: { pens: "start" } });
+  // …and back out: everyone to the halfway line, the keepers to the goal
+  const line = { ...shootoutLine(ctx, m.gks), ...keeperSpots(m.gks, m.first || "home") };
+  b.frame({ d: 4200, ball: { ...SHOOTOUT_SPOT, z: 0 }, arc: 0.4, place: true, mode: "shootout", poss: null, over: line, ref: SHOOTOUT_REF, caption: "Penalty shootout" });
+  b.hold(700, { mode: "shootout", poss: null, over: line, ref: SHOOTOUT_REF });
+}
+
+/**
+ * One kick: the last taker walks back to the halfway line while the next one
+ * comes up; the keeper who just faced a kick steps beside the net and the
+ * other comes in. Then the strike: scored, saved or missed.
+ */
+function buildShootoutKick(b, m) {
+  const { ctx } = b;
+  const side = m.side;
+  const taker = m.players?.taker;
+  const gk = m.players?.gk;
+  const base = { ...shootoutLine(ctx, m.gks), ...keeperSpots(m.gks, side) };
+  const spot = SHOOTOUT_SPOT;
+  const walkUp = { ...base, ...(taker ? { [taker]: { x: spot.x - 2.4, y: spot.y + 0.9 } } : {}) };
+  const pens = { n: m.n, side, name: m.takerName };
+  // Next man up (the ball goes back on the spot)
+  b.frame({ d: 2600, ball: { ...spot, z: 0 }, arc: 0.3, place: true, mode: "shootout", poss: null, over: walkUp, ref: SHOOTOUT_REF, carrier: taker, cue: { pens: "up", ...pens } });
+  b.hold(600, { mode: "set", poss: side, over: walkUp, ref: SHOOTOUT_REF, carrier: taker });
+  const ready = { ...walkUp, ...(taker ? { [taker]: { x: spot.x - 0.5, y: spot.y + 0.2 } } : {}) };
+  b.hold(500, { mode: "set", poss: side, over: ready, ref: SHOOTOUT_REF, carrier: taker });
+
+  const dive = m.dive || 1;
+  const diveY = CY + dive * 2.8;
+  const strike = { kick: taker, setPiece: true, shot: true, ready: gk ? { [gk]: { ...SHOOTOUT_GOAL } } : {} };
+  const gkDive = gk ? { [gk]: { x: PITCH_L - 0.6, y: diveY, down: true } } : {};
+  const after = { ...ready, ...(taker ? { [taker]: { x: spot.x - 3, y: spot.y + (dive > 0 ? -2 : 2) } } : {}) };
+  const reveal = { pens: "kick", ...pens, scored: !!m.scored, saved: !!m.saved, score: m.score };
+  if (m.scored) {
+    // Sent the other way: the keeper dives one side, the ball goes in the other
+    const target = { x: PITCH_L + 1.2, y: CY - dive * 2.6, z: 0.7 };
+    b.frame({ d: 380, ball: target, arc: 0.5, mode: "set", poss: side, over: { ...ready, ...gkDive }, ref: SHOOTOUT_REF, ...strike, to: null });
+    b.hold(1500, { mode: "shootout", poss: null, over: { ...after, ...gkDive }, ref: SHOOTOUT_REF, flash: true, banner: { kind: "goal", label: "SCORED!", sub: m.takerName, sub2: `${m.score.home} - ${m.score.away}` }, cue: reveal });
+  } else if (m.saved) {
+    const saveAt = { x: PITCH_L - 0.6, y: diveY, z: 0.6 };
+    b.frame({ d: 380, ball: saveAt, arc: 0.4, mode: "set", poss: side, over: { ...ready, ...gkDive }, ref: SHOOTOUT_REF, ...strike, to: gk || null });
+    b.hold(1500, { mode: "shootout", poss: null, over: { ...after, ...(gk ? { [gk]: { x: PITCH_L - 2.5, y: CY } } : {}) }, ref: SHOOTOUT_REF, carrier: gk, banner: { kind: "save", label: "SAVED!", sub: m.gkName, sub2: `${m.score.home} - ${m.score.away}` }, cue: reveal });
+  } else {
+    const out = { x: PITCH_L + 3, y: CY - dive * 5.5, z: 3.4 };
+    b.frame({ d: 420, ball: out, arc: 1.8, mode: "set", poss: side, over: { ...ready, ...gkDive }, ref: SHOOTOUT_REF, ...strike, to: null });
+    b.hold(1500, { mode: "shootout", poss: null, over: { ...after, ...(taker ? { [taker]: { x: spot.x - 2, y: spot.y, down: true } } : {}) }, ref: SHOOTOUT_REF, banner: { kind: "info", label: "MISSED!", sub: m.takerName, sub2: `${m.score.home} - ${m.score.away}` }, cue: reveal });
+  }
+}
+
+/** The whole winning side races to a corner and celebrates together; the losers sink to the turf. */
+function buildShootoutEnd(b, m) {
+  const { ctx } = b;
+  const win = m.side;
+  const lose = other(win);
+  const flag = { x: PITCH_L - 3.5, y: PITCH_W - 3.5 };
+  const line = shootoutLine(ctx, m.gks);
+  const pile = (r0, spin) => {
+    const over = {};
+    sidePlayers(ctx, win).forEach((p, i) => {
+      const ring = i < 4 ? 0 : i < 11 ? 1 : 2;
+      const k = ring === 0 ? 4 : ring === 1 ? 7 : 9;
+      const ang = ((i % k) / k) * Math.PI * 2 + spin + ring * 0.5;
+      const r = r0 + ring * 1.5;
+      over[p.id] = { x: clamp(flag.x - Math.cos(ang) * r - 2, 1, PITCH_L - 1), y: clamp(flag.y - Math.abs(Math.sin(ang)) * r - 1, 1, PITCH_W - 1) };
+    });
+    sidePlayers(ctx, lose).forEach((p, i) => {
+      const at = line[p.id] || (String(p.id) === String(m.gks?.[lose]) ? { x: PITCH_L - 3, y: CY + 2 } : { x: CX, y: CY });
+      over[p.id] = { ...at, down: i % 3 === 0 };
+    });
+    return over;
+  };
+  const score = m.score || { home: 0, away: 0 };
+  const hi = Math.max(score.home, score.away);
+  const lo = Math.min(score.home, score.away);
+  const banner = { kind: "goal", label: `${(m.winnerName || "").toUpperCase()} WIN!`, sub: `${hi}-${lo} on penalties` };
+  b.hold(700, { mode: "celebrate", poss: null, over: pile(1.6, 0), flash: true, whistle: true, banner, cue: { pens: "end", side: win } });
+  b.hold(4200, { mode: "celebrate", poss: null, over: pile(1.6, 0), banner });
+  b.hold(1100, { mode: "celebrate", poss: null, over: pile(2.2, 0.6), banner });
+  b.hold(1100, { mode: "celebrate", poss: null, over: pile(1.4, 1.2), banner });
+  b.hold(1400, { mode: "celebrate", poss: null, over: pile(2, 1.8), banner });
+}
+
+/** Moments of a shootout (engine/liveMatchEngine runShootout). */
+export const SHOOTOUT_KINDS = new Set(["shootout_start", "shootout_kick", "shootout_end"]);
+
 // ── Entry point ──────────────────────────────────────────────────────────────
 const IMPORTANT = new Set([
+  "shootout_start",
+  "shootout_kick",
+  "shootout_end",
   "kickoff",
   "attack",
   "corner",
@@ -937,6 +1074,9 @@ export function isKeyMoment(moment) {
   if (!moment) return false;
   switch (moment.kind) {
     case "penalty":
+    case "shootout_start":
+    case "shootout_kick":
+    case "shootout_end":
       return true;
     case "attack":
     case "corner":
@@ -1146,6 +1286,15 @@ export function buildScript(moment, ctx) {
     case "halftime":
     case "fulltime":
       buildBreak(b, moment);
+      break;
+    case "shootout_start":
+      buildShootoutStart(b, moment);
+      break;
+    case "shootout_kick":
+      buildShootoutKick(b, moment);
+      break;
+    case "shootout_end":
+      buildShootoutEnd(b, moment);
       break;
     default:
       b.hold(400);

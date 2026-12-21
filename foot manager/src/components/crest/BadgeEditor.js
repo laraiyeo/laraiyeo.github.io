@@ -9,7 +9,8 @@
  *   <BadgeEditor value={crest} onChange={setCrest} clubName="Harbour Town" shortName="HT" footer={<NextButton/>} />
  */
 import React, { useMemo, useRef, useState } from "react";
-import { View, Text, TextInput, TouchableOpacity, ScrollView, PanResponder, StyleSheet, useWindowDimensions } from "react-native";
+import { useScreenSize } from "../../utils/useScreenSize";
+import { View, Text, TextInput, TouchableOpacity, ScrollView, PanResponder, StyleSheet } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../../styles/theme";
@@ -32,7 +33,7 @@ const TABS = [
 const round1 = (v) => Math.round(v * 10) / 10;
 
 export default function BadgeEditor({ value, onChange, clubName = "", shortName = "", footer, topExtra }) {
-  const { width, height } = useWindowDimensions();
+  const { width, height } = useScreenSize();
   const crest = useMemo(() => normalizeCrest(value) || normalizeCrest(DEFAULT_CREST), [value]);
   const [tab, setTab] = useState("presets");
   const [selE, setSelE] = useState(0);
@@ -119,7 +120,7 @@ export default function BadgeEditor({ value, onChange, clubName = "", shortName 
 
       <Tabs tabs={TABS} active={tab} onChange={setTab} />
 
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+      <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
         {tab === "presets" && (
           <View>
             <Label>Start from a preset</Label>

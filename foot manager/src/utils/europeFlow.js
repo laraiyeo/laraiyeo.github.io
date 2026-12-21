@@ -26,6 +26,7 @@ import { pay } from "./clubReducer";
 import { getSeasonLength } from "./weekFlow";
 import { teamSnap } from "./mailReport";
 import { scheduleFixtures, matchWhen } from "./schedule";
+import { attachDraw } from "./draws";
 
 /** Prize money per competition (participation, per result, per round reached, winners). */
 export const EURO_PRIZES = {
@@ -125,9 +126,11 @@ function setup(s, comp) {
     const home = m.homeTeam === s.playerTeam;
     return `MD${m.euroLeg + 1} (${matchWhen(m, season)}): ${home ? "home to" : "away at"} ${nameOf(s, home ? m.awayTeam : m.homeTeam)}`;
   });
+  // An invitation to the league-phase draw (draws.js); the fixtures are inside
+  const invite = (m) => attachDraw(next, m, { source: "euroLP", season, key: comp.key }, { preface: `We're in the ${comp.full}! The participation fee of ${money(P.entry)} has been paid.`, title: `${comp.full} league phase draw` });
   return addMail(
     next,
-    mail(
+    invite(mail(
       next,
       `mail_euro_${season}_draw`,
       `${comp.full}: league phase draw`,
@@ -136,13 +139,14 @@ function setup(s, comp) {
       {
         kind: "fixtureList",
         comp: comp.full,
+        compKey: comp.key,
         title: "LEAGUE PHASE FIXTURES",
         rows: dated.map((m) => {
           const home = m.homeTeam === s.playerTeam;
           return { label: `MD${m.euroLeg + 1}`, week: m.week, when: matchWhen(m, season), matchId: m.id, home, opp: euroSnap(s, home ? m.awayTeam : m.homeTeam) };
         }),
       },
-    ),
+    )),
   );
 }
 
@@ -221,9 +225,11 @@ function feed(s0) {
         const when = (i) => matchWhen(dl[i], season);
         s = prize(s, c, P.rounds[si], `reached the ${c.ko[si].name}`);
         const opp = t.a === me ? t.b : t.a;
+        // An invitation to the knockout draw (draws.js); the final has nothing left to draw
+        const invite = (m) => (final ? m : attachDraw(s, m, { source: "euroKO", season, key: c.key, stage: si }, { title: `${c.full} ${c.ko[si].name} draw` }));
         s = addMail(
           s,
-          mail(
+          invite(mail(
             s,
             `mail_euro_${season}_draw${si}`,
             `${c.full}: ${c.ko[si].name} draw`,
@@ -233,10 +239,11 @@ function feed(s0) {
             {
               kind: "fixtureList",
               comp: c.full,
+              compKey: c.key,
               title: c.ko[si].name.toUpperCase(),
               rows: dl.map((m) => ({ label: final ? "Final" : m.euroLeg === 0 ? "1st leg" : "2nd leg", week: m.week, when: matchWhen(m, season), matchId: m.id, home: String(m.homeTeam) === me, opp: euroSnap(s, opp) })),
             },
-          ),
+          )),
         );
       }
     }

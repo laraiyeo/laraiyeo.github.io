@@ -107,7 +107,21 @@ const fairR = rate(1);
 const premR = rate(1.2);
 ok(quickR > fairR && fairR > premR, `sell rate per match quick ${quickR} > fair ${fairR} > premium ${premR}`);
 const exp = U.expectedSellMatches(c, fair);
-ok(exp.matches >= 1 && exp.sellOdds > 0.9, `fair price: ~${exp.matches.toFixed(1)} matches, ${(exp.sellOdds * 100).toFixed(0)}% to sell`);
+ok(exp.matches >= 1 && exp.sellOdds >= 0.45 && exp.sellOdds <= 0.75, `fair price: ~${exp.matches.toFixed(1)} matches, ${(exp.sellOdds * 100).toFixed(0)}% to sell`);
+// Every option shows its odds: Quick 75-85%, Fair 45-75%, Premium 30-45%, across ratings
+for (const ovr of [52, 64, 75, 83, 91]) {
+  for (const extra of [{}, { rare: true }, { special: "inform" }]) {
+    const card = { ...c, ovr, level: 0, ...extra, uid: `odds${ovr}${Object.keys(extra)[0] || ""}` };
+    const o = Object.fromEntries(U.LIST_OPTIONS.map((x) => [x.key, U.expectedSellMatches(card, U.listingPrice(card, x.mult)).sellOdds]));
+    const within = (v, lo, hi) => v >= lo - 0.03 && v <= hi + 0.03; // listing prices round to 50 coins
+    ok(within(o.quick, 0.75, 0.85) && within(o.fair, 0.45, 0.75) && within(o.premium, 0.3, 0.45) && o.quick > o.fair && o.fair > o.premium,
+      `odds ${ovr}${Object.keys(extra)[0] ? " " + Object.keys(extra)[0] : ""}: quick ${(o.quick * 100).toFixed(0)}% fair ${(o.fair * 100).toFixed(0)}% premium ${(o.premium * 100).toFixed(0)}%`);
+  }
+}
+{
+  const src = require("fs").readFileSync(require("path").join(__dirname, "../src/ultimate/UTTabs.js"), "utf8");
+  ok(src.includes("ut-list-odds-") && !src.includes("exp.sellOdds >= 0.99"), "every listing option shows its % to sell");
+}
 
 console.log("== post-match rewards and ratings");
 for (const [d, gf, ga] of [[10, 0, 0], [7, 3, 1], [0, 1, 2], [5, 2, 2], [9, 0, 3]]) {

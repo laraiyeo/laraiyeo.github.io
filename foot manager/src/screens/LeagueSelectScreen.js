@@ -7,6 +7,7 @@
  */
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import {
   View,
   Text,
@@ -14,7 +15,6 @@ import {
   ScrollView,
   TouchableOpacity,
   TextInput,
-  Dimensions,
   ActivityIndicator,
   Image,
   FlatList,
@@ -44,18 +44,20 @@ import { resolveTierRows, tierDestinations, generatedSquadRows } from "../utils/
 import { isRealDataCode, fictionalizeTeamRows, fictionalizePlayerRow } from "../utils/fictional";
 import { isLicenceRemembered, rememberLicence } from "../utils/licenceDevice";
 import { fictionalLeagueName, fictionalLeagueShort } from "../data/worldLeagues";
+import { resetWorldContext } from "../utils/worldPlayers";
+import SplitPanes from "../components/SplitPanes";
 
-const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
 // ── Step indicator ──
-function StepIndicator({ step, totalSteps }) {
+function StepIndicator({ step, totalSteps, compact }) {
   return (
-    <View style={styles.stepRow}>
+    <View style={[styles.stepRow, compact && styles.stepRowCompact]}>
       {Array.from({ length: totalSteps }, (_, i) => (
         <View key={i} style={styles.stepContainer}>
           <View
             style={[
               styles.stepDot,
+              compact && styles.stepDotCompact,
               i < step && styles.stepDotActive,
               i === step && styles.stepDotCurrent,
             ]}
@@ -71,7 +73,7 @@ function StepIndicator({ step, totalSteps }) {
           </View>
           {i < totalSteps - 1 && (
             <View
-              style={[styles.stepLine, i < step && styles.stepLineActive]}
+              style={[styles.stepLine, compact && styles.stepLineCompact, i < step && styles.stepLineActive]}
             />
           )}
         </View>
@@ -384,6 +386,9 @@ const tierAsLeague = (t, teamCount, realNames = true) => ({
 });
 
 export default function LeagueSelectScreen({ navigation, route }) {
+  // headerTop: status bar / notch + 12 (6 on a phone on its side)
+  const { headerTop, compact, split } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const { dispatch } = useGame();
   const [step, setStep] = useState(0); // 0 = country, 1 = league, 2 = team
   const [loading, setLoading] = useState(true);
@@ -465,6 +470,8 @@ export default function LeagueSelectScreen({ navigation, route }) {
 
   const loadTierPlayers = async (rows) => {
     const dbIds = rows.filter((t) => !t.generated).map((t) => t.team_id);
+    // A new career: the database as it is (not aged for a loaded career)
+    resetWorldContext();
     const players = dbIds.length ? await getPlayersForTeams(dbIds) : [];
     return players || [];
   };
@@ -597,45 +604,138 @@ export default function LeagueSelectScreen({ navigation, route }) {
     );
   }
 
+  const codeHintEl = (
+    <Text style={[styles.codeHint, compact && { marginTop: 4, marginBottom: 2 }]}>
+      {realNames
+        ? "Licence accepted: this save will use real club names, player names and logos."
+        : "Without a licence code, clubs and players use look-alike names and generated crests."}
+    </Text>
+  );
+
+  const goToCountries = () => {
+    setStep(0);
+    setSelectedLeague(null);
+    setSelectedTeam(null);
+  };
+  const goToLeagues = () => {
+    setStep(1);
+    setSelectedTeam(null);
+  };
+
+  // Step 1: the leagues (sort chips + list)
+  const leaguesEl = (
+    <>
+      <View style={[styles.sortRow, compact && { marginTop: 8, marginBottom: 6 }]}>
+        {LEAGUE_SORTS.map((s) => (
+          <TouchableOpacity
+            key={s.key}
+            testID={`league-sort-${s.key}`}
+            style={[styles.sortChip, sortBy === s.key && styles.sortChipActive, { flexDirection: "row", alignItems: "center", gap: 4 }]}
+            onPress={() => setSortBy(s.key)}
+            accessibilityRole="button"
+            accessibilityLabel={sortA11yLabel(s.label, s.key, sortBy === s.key, sortDir)}
+          >
+            <Text style={[styles.sortChipText, sortBy === s.key && styles.sortChipTextActive]}>{s.label}</Text>
+            {sortBy === s.key ? <SortArrow dir={sortDir} size={12} /> : null}
+          </TouchableOpacity>
+        ))}
+      </View>
+      <FlatList
+        data={sortList(leagues, sortBy, sortDir, LEAGUE_SORT_BY)}
+        keyExtractor={(item) => String(item.league_id)}
+        renderItem={({ item }) => (
+          <LeagueCard league={item} isSelected={selectedLeague?.league_id === item.league_id} onPress={() => handleSelectLeague(item)} />
+        )}
+        contentContainerStyle={[styles.listContent, split && { paddingBottom: 30 }]}
+        showsVerticalScrollIndicator={false}
+        ListFooterComponent={
+          leagues.length > 1 ? (
+            <Text style={styles.codeHint}>Top 3 are promoted and the bottom 3 relegated between divisions every season.</Text>
+          ) : null
+        }
+      />
+    </>
+  );
+
+  // Step 2: the clubs (custom team, list, start button)
+  const teamsEl = (
+    <>
+      <TouchableOpacity style={[styles.customBtn, compact && styles.customBtnCompact]} onPress={openCustomTeam}>
+        <Ionicons name="add-circle-outline" size={20} color={theme.colors.accent} />
+        <Text style={{ fontSize: 14, fontWeight: "700", color: theme.colors.accent }}>Create Custom Team</Text>
+      </TouchableOpacity>
+      <FlatList
+        data={teams}
+        keyExtractor={(item) => String(item.team_id)}
+        renderItem={({ item }) => (
+          <TeamCard team={item} isSelected={selectedTeam?.team_id === item.team_id} onPress={() => setSelectedTeam(item)} />
+        )}
+        contentContainerStyle={styles.listContent}
+        showsVerticalScrollIndicator={false}
+      />
+      {selectedTeam && (
+        <View style={[styles.confirmContainer, compact && styles.confirmContainerCompact, headerEdge]}>
+          <TouchableOpacity style={[styles.confirmButton, compact && { paddingVertical: 11 }]} onPress={handleConfirm} testID="start-career">
+            <Ionicons name="play" size={20} color="#fff" />
+            <Text style={styles.confirmText}>Start with {selectedTeam.shown_name || selectedTeam.team_name}</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+    </>
+  );
+
   return (
     <View style={styles.container}>
       {/* Header */}
-      <View style={styles.header}>
+      <View style={[styles.header, compact && styles.headerCompact, { paddingTop: headerTop }, headerEdge]}>
         <TouchableOpacity onPress={handleBack} style={styles.backButton}>
           <Ionicons name="chevron-back" size={24} color={theme.colors.textPrimary} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>{step === 0 ? "Select Country" : step === 1 ? "Select League" : "Select Team"}</Text>
-        <View style={styles.backButton} />
+        <Text style={[styles.headerTitle, compact && styles.headerTitleCompact]}>{step === 0 ? "Select Country" : step === 1 ? "Select League" : "Select Team"}</Text>
+        {compact ? (
+          // A phone on its side: the steps and what's picked so far sit in the header row
+          <>
+            <StepIndicator step={step} totalSteps={3} compact />
+            <View style={styles.crumbs}>
+              {step >= 1 && selectedCountry ? (
+                <TouchableOpacity style={styles.crumb} onPress={goToCountries}>
+                  <Text style={{ fontSize: 15 }}>{selectedCountry.flag || "\u{1F30D}"}</Text>
+                  <Text style={styles.selectedBannerText} numberOfLines={1}>{selectedCountry.country}</Text>
+                </TouchableOpacity>
+              ) : null}
+              {step === 2 && selectedLeague ? (
+                <>
+                  <Ionicons name="chevron-forward" size={12} color={theme.colors.textTertiary} />
+                  <TouchableOpacity style={[styles.crumb, { flexShrink: 1 }]} onPress={goToLeagues}>
+                    <Ionicons name="trophy" size={13} color={theme.colors.accent} />
+                    <Text style={[styles.selectedBannerText, { flexShrink: 1 }]} numberOfLines={1}>{selectedLeague.league_name}</Text>
+                  </TouchableOpacity>
+                </>
+              ) : null}
+            </View>
+          </>
+        ) : (
+          <View style={styles.backButton} />
+        )}
       </View>
 
-      <StepIndicator step={step} totalSteps={3} />
+      {compact ? null : <StepIndicator step={step} totalSteps={3} />}
 
       {/* Selected banners */}
-      {step >= 1 && selectedCountry && (
+      {!compact && step >= 1 && selectedCountry && (
         <View style={styles.selectedBanner}>
           <Text style={{ fontSize: 18 }}>{selectedCountry.flag || "\u{1F30D}"}</Text>
           <Text style={styles.selectedBannerText}>{selectedCountry.country}</Text>
-          <TouchableOpacity
-            onPress={() => {
-              setStep(0);
-              setSelectedLeague(null);
-              setSelectedTeam(null);
-            }}
-          >
+          <TouchableOpacity onPress={goToCountries}>
             <Text style={styles.changeLink}>Change</Text>
           </TouchableOpacity>
         </View>
       )}
-      {step === 2 && selectedLeague && (
+      {!compact && step === 2 && selectedLeague && (
         <View style={styles.selectedBanner}>
           <Ionicons name="trophy" size={16} color={theme.colors.accent} />
           <Text style={styles.selectedBannerText}>{selectedLeague.league_name}</Text>
-          <TouchableOpacity
-            onPress={() => {
-              setStep(1);
-              setSelectedTeam(null);
-            }}
-          >
+          <TouchableOpacity onPress={goToLeagues}>
             <Text style={styles.changeLink}>Change</Text>
           </TouchableOpacity>
         </View>
@@ -644,47 +744,52 @@ export default function LeagueSelectScreen({ navigation, route }) {
       {/* Step 0: Country Selection */}
       {step === 0 && (
         <>
-          <View style={styles.codeBox} testID="licence-box">
-            <Ionicons name={realNames ? "lock-open" : "key"} size={16} color={realNames ? theme.colors.accent : theme.colors.textTertiary} />
-            <TextInput
-              testID="licence-code"
-              style={styles.searchInput}
-              placeholder={deviceLicence ? "Licence accepted on this device" : "Licence code (optional) – unlocks real names & logos"}
-              placeholderTextColor={theme.colors.textTertiary}
-              value={code}
-              onChangeText={setCode}
-              autoCapitalize="characters"
-              autoCorrect={false}
-            />
-            {realNames ? <Text style={styles.codeOk}>REAL DATA</Text> : null}
+          {/* (a phone on its side: the licence and the search side by side) */}
+          <View style={compact ? styles.toolsRow : null}>
+            <View style={[styles.codeBox, compact && styles.toolCompact]} testID="licence-box">
+              <Ionicons name={realNames ? "lock-open" : "key"} size={16} color={realNames ? theme.colors.accent : theme.colors.textTertiary} />
+              <TextInput
+                testID="licence-code"
+                style={styles.searchInput}
+                placeholder={deviceLicence ? "Licence accepted on this device" : "Licence code (optional) – unlocks real names & logos"}
+                placeholderTextColor={theme.colors.textTertiary}
+                value={code}
+                onChangeText={setCode}
+                autoCapitalize="characters"
+                autoCorrect={false}
+              />
+              {realNames ? <Text style={styles.codeOk}>REAL DATA</Text> : null}
+            </View>
+            {compact ? null : codeHintEl}
+            <View style={[styles.searchBar, compact && styles.toolCompact]}>
+              <Ionicons name="search" size={18} color={theme.colors.textTertiary} />
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Search countries..."
+                placeholderTextColor={theme.colors.textTertiary}
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+              />
+              {searchQuery ? (
+                <TouchableOpacity onPress={() => setSearchQuery("")}>
+                  <Ionicons name="close-circle" size={18} color={theme.colors.textTertiary} />
+                </TouchableOpacity>
+              ) : null}
+            </View>
           </View>
-          <Text style={styles.codeHint}>
-            {realNames
-              ? "Licence accepted: this save will use real club names, player names and logos."
-              : "Without a licence code, clubs and players use look-alike names and generated crests."}
-          </Text>
-          <View style={styles.searchBar}>
-            <Ionicons name="search" size={18} color={theme.colors.textTertiary} />
-            <TextInput
-              style={styles.searchInput}
-              placeholder="Search countries..."
-              placeholderTextColor={theme.colors.textTertiary}
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-            />
-            {searchQuery ? (
-              <TouchableOpacity onPress={() => setSearchQuery("")}>
-                <Ionicons name="close-circle" size={18} color={theme.colors.textTertiary} />
-              </TouchableOpacity>
-            ) : null}
-          </View>
+          {compact ? codeHintEl : null}
           <FlatList
+            // Split screen: two columns of countries (a new key: numColumns can't change on the fly)
+            key={split ? "countries-2" : "countries-1"}
+            numColumns={split ? 2 : 1}
+            columnWrapperStyle={split ? { gap: 6 } : undefined}
             data={countries.filter((c) => !searchQuery || c.country.toLowerCase().includes(searchQuery.toLowerCase()))}
             keyExtractor={(item) => item.country}
-            renderItem={({ item }) => (
-              <CountryCard country={item} isSelected={selectedCountry?.country === item.country} onPress={() => handleSelectCountry(item)} />
-            )}
-            contentContainerStyle={styles.listContent}
+            renderItem={({ item }) => {
+              const card = <CountryCard country={item} isSelected={selectedCountry?.country === item.country} onPress={() => handleSelectCountry(item)} />;
+              return split ? <View style={styles.gridCell}>{card}</View> : card;
+            }}
+            contentContainerStyle={[styles.listContent, compact && { paddingTop: 6 }]}
             showsVerticalScrollIndicator={false}
             ListEmptyComponent={
               <View style={styles.emptyState}>
@@ -696,67 +801,30 @@ export default function LeagueSelectScreen({ navigation, route }) {
         </>
       )}
 
-      {/* Step 1: League Selection */}
-      {step === 1 && (
-        <>
-          <View style={styles.sortRow}>
-            {LEAGUE_SORTS.map((s) => (
-              <TouchableOpacity
-                key={s.key}
-                testID={`league-sort-${s.key}`}
-                style={[styles.sortChip, sortBy === s.key && styles.sortChipActive, { flexDirection: "row", alignItems: "center", gap: 4 }]}
-                onPress={() => setSortBy(s.key)}
-                accessibilityRole="button"
-                accessibilityLabel={sortA11yLabel(s.label, s.key, sortBy === s.key, sortDir)}
-              >
-                <Text style={[styles.sortChipText, sortBy === s.key && styles.sortChipTextActive]}>{s.label}</Text>
-                {sortBy === s.key ? <SortArrow dir={sortDir} size={12} /> : null}
-              </TouchableOpacity>
-            ))}
-          </View>
-          <FlatList
-            data={sortList(leagues, sortBy, sortDir, LEAGUE_SORT_BY)}
-            keyExtractor={(item) => String(item.league_id)}
-            renderItem={({ item }) => (
-              <LeagueCard league={item} isSelected={selectedLeague?.league_id === item.league_id} onPress={() => handleSelectLeague(item)} />
-            )}
-            contentContainerStyle={styles.listContent}
-            showsVerticalScrollIndicator={false}
-            ListFooterComponent={
-              leagues.length > 1 ? (
-                <Text style={styles.codeHint}>Top 3 are promoted and the bottom 3 relegated between divisions every season.</Text>
-              ) : null
-            }
-          />
-        </>
+      {/* Split screen (a phone on its side, a tablet): the leagues | the picked league's clubs */}
+      {step >= 1 && split && (
+        <SplitPanes
+          testID="league-select-split"
+          leftFlex={0.9}
+          left={leaguesEl}
+          right={
+            step === 2 ? (
+              teamsEl
+            ) : (
+              <View style={styles.emptyState}>
+                <Ionicons name="trophy-outline" size={40} color={theme.colors.textTertiary} />
+                <Text style={styles.emptyText}>Pick a league to see its clubs</Text>
+              </View>
+            )
+          }
+        />
       )}
 
+      {/* Step 1: League Selection */}
+      {step === 1 && !split && leaguesEl}
+
       {/* Step 2: Team Selection */}
-      {step === 2 && (
-        <>
-          <TouchableOpacity style={styles.customBtn} onPress={openCustomTeam}>
-            <Ionicons name="add-circle-outline" size={20} color={theme.colors.accent} />
-            <Text style={{ fontSize: 14, fontWeight: "700", color: theme.colors.accent }}>Create Custom Team</Text>
-          </TouchableOpacity>
-          <FlatList
-            data={teams}
-            keyExtractor={(item) => String(item.team_id)}
-            renderItem={({ item }) => (
-              <TeamCard team={item} isSelected={selectedTeam?.team_id === item.team_id} onPress={() => setSelectedTeam(item)} />
-            )}
-            contentContainerStyle={styles.listContent}
-            showsVerticalScrollIndicator={false}
-          />
-          {selectedTeam && (
-            <View style={styles.confirmContainer}>
-              <TouchableOpacity style={styles.confirmButton} onPress={handleConfirm} testID="start-career">
-                <Ionicons name="play" size={20} color="#fff" />
-                <Text style={styles.confirmText}>Start with {selectedTeam.shown_name || selectedTeam.team_name}</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-        </>
-      )}
+      {step === 2 && !split && teamsEl}
     </View>
   );
 }
@@ -812,7 +880,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 16,
-    paddingTop: 60,
     paddingBottom: 12,
     backgroundColor: theme.colors.secondary,
     borderBottomWidth: 1,
@@ -829,6 +896,20 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: theme.colors.textPrimary,
   },
+  // A phone on its side: one slim header row (back · title · steps · what's picked)
+  headerCompact: { justifyContent: "flex-start", gap: 10, paddingBottom: 6 },
+  headerTitleCompact: { fontSize: 17 },
+  stepRowCompact: { paddingVertical: 0, paddingHorizontal: 0 },
+  stepDotCompact: { width: 22, height: 22, borderRadius: 11 },
+  stepLineCompact: { width: 18 },
+  crumbs: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 6, minWidth: 0 },
+  crumb: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999, backgroundColor: theme.colors.accent + "15" },
+  toolsRow: { flexDirection: "row", gap: 10, paddingHorizontal: 16, marginTop: 8 },
+  toolCompact: { flex: 1, marginHorizontal: 0, marginTop: 0, marginBottom: 0, paddingVertical: 8 },
+  customBtnCompact: { marginTop: 8, paddingVertical: 8 },
+  confirmContainerCompact: { paddingVertical: 8, paddingBottom: 10 },
+  // Split screen: two countries a row
+  gridCell: { flex: 1, maxWidth: "50%" },
   // Steps
   stepRow: {
     flexDirection: "row",

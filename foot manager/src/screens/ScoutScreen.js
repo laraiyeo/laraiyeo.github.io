@@ -13,12 +13,14 @@
  * Route "Scout" (Club tab → Office → Scout; the report mail links here).
  */
 import React, { useEffect, useMemo, useState } from "react";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { PlayerFace } from "../components/UI";
+import SplitPanes from "../components/SplitPanes";
 import { StaffStars, starText, starsLabel } from "../components/StaffDetail";
 import { formatMoney } from "../utils/clubSystems";
 import { SortControl, useSort } from "../components/SortControl";
@@ -46,6 +48,7 @@ import {
   buildPool,
   livePlayer,
 } from "../utils/scoutMissions";
+import { setWorldContext, worldYearsOf } from "../utils/worldPlayers";
 
 const C = theme.colors;
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -121,6 +124,9 @@ function Btn({ label, icon, color = C.accent, onPress, disabled, solid, testID, 
 }
 
 export default function ScoutScreen({ navigation }) {
+  // headerTop: status bar / notch + 12 (6 on a phone on its side)
+  const { headerTop, compact, split } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const { state, dispatch } = useGame();
   const [scope, setScope] = useState("country");
   const [position, setPosition] = useState("ALL");
@@ -136,6 +142,7 @@ export default function ScoutScreen({ navigation }) {
     (async () => {
       let rows = [];
       try {
+        setWorldContext(state);
         if (await initDatabase()) rows = await getTransferMarketPlayers({ count: 20000, minOverall: 40, maxOverall: 99 }); // own players are left out by buildPool
       } catch (e) {
         rows = [];
@@ -145,7 +152,8 @@ export default function ScoutScreen({ navigation }) {
     return () => {
       alive = false;
     };
-  }, []);
+    // (again after a New Year: the world's players a year older)
+  }, [worldYearsOf(state)]);
 
   const team = (state.teams || []).find((t) => t.id === state.playerTeam);
   const budget = team?.budget || 0;
@@ -198,6 +206,7 @@ export default function ScoutScreen({ navigation }) {
       // Still loading: fetch the rows now
       let rows = [];
       try {
+        setWorldContext(state);
         if (await initDatabase()) rows = await getTransferMarketPlayers({ count: 20000, minOverall: 40, maxOverall: 99 });
       } catch (e) {
         rows = [];
@@ -249,22 +258,10 @@ export default function ScoutScreen({ navigation }) {
   };
   const toTransfers = (r) => navigation.navigate("Main", { screen: "Transfers", params: { search: r.p.name, at: Date.now() } });
 
-  return (
-    <View style={styles.container} testID="scout-screen">
-      <View style={styles.header}>
-        <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()} testID="scout-back">
-          <Ionicons name="chevron-back" size={22} color={C.textPrimary} />
-        </TouchableOpacity>
-        <View style={{ flex: 1, alignItems: "center" }}>
-          <Text style={styles.headerTitle}>Scouting</Text>
-          <Text style={styles.headerSub}>{formatMoney(budget)} in the bank</Text>
-        </View>
-        <View style={{ width: 40 }} />
-      </View>
-
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+  const setupEl = (
+    <>
         {/* The scout */}
-        <LinearGradient colors={theme.gradients.hero} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero}>
+        <LinearGradient colors={theme.gradients.hero} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.hero]}>
           <View style={styles.row}>
             <View style={[styles.heroIcon, { backgroundColor: theme.alpha(C.sky, 0.14) }]}>
               <Ionicons name="telescope" size={20} color={C.sky} />
@@ -392,9 +389,13 @@ export default function ScoutScreen({ navigation }) {
             ) : null}
           </View>
         ) : null}
+    </>
+  );
 
+  const reportEl = (
+    <>
         {/* The last report */}
-        <View style={{ marginTop: 20 }} testID="scout-report">
+        <View style={{ marginTop: split ? 0 : 20 }} testID="scout-report">
           <View style={styles.row}>
             <Text style={[styles.section, { flex: 1, marginBottom: 0 }]}>Last report</Text>
             {report ? <Text style={styles.tiny}>Week {report.week}, season {report.season}</Text> : null}
@@ -423,8 +424,47 @@ export default function ScoutScreen({ navigation }) {
             </>
           )}
         </View>
-        <View style={{ height: 48 }} />
-      </ScrollView>
+    </>
+  );
+
+  return (
+    <View style={styles.container} testID="scout-screen">
+      <View style={[styles.header, compact && styles.headerCompact, { paddingTop: headerTop }, headerEdge]}>
+        <TouchableOpacity style={[styles.iconBtn, compact && styles.iconBtnCompact]} onPress={() => navigation.goBack()} testID="scout-back">
+          <Ionicons name="chevron-back" size={compact ? 18 : 22} color={C.textPrimary} />
+        </TouchableOpacity>
+        {/* On a phone on its side the bank balance sits beside the title */}
+        <View style={compact ? styles.headerMidCompact : { flex: 1, alignItems: "center" }}>
+          <Text style={[styles.headerTitle, compact && styles.headerTitleCompact]}>Scouting</Text>
+          <Text style={[styles.headerSub, compact && { marginTop: 0 }]}>{compact ? "· " : ""}{formatMoney(budget)} in the bank</Text>
+        </View>
+        <View style={{ width: compact ? 32 : 40 }} />
+      </View>
+
+      {split ? (
+        // Split screen (a phone on its side, a tablet): the scout and the trip | the last report
+        <SplitPanes
+          testID="scout-split"
+          left={
+            <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+              {setupEl}
+              <View style={{ height: 48 }} />
+            </ScrollView>
+          }
+          right={
+            <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+              {reportEl}
+              <View style={{ height: 48 }} />
+            </ScrollView>
+          }
+        />
+      ) : (
+        <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+          {setupEl}
+          {reportEl}
+          <View style={{ height: 48 }} />
+        </ScrollView>
+      )}
     </View>
   );
 }
@@ -487,10 +527,15 @@ function ReportRow({ r, onOpen, onMarket }) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: C.primary },
-  header: { flexDirection: "row", alignItems: "center", paddingTop: 56, paddingBottom: 12, paddingHorizontal: 16, backgroundColor: C.secondary, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.cardBorder },
+  header: { flexDirection: "row", alignItems: "center", paddingBottom: 12, paddingHorizontal: 16, backgroundColor: C.secondary, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.cardBorder },
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: C.surfaceSecondary },
   headerTitle: { fontSize: 19, fontWeight: "800", color: C.textPrimary, letterSpacing: -0.3 },
   headerSub: { fontSize: 11, color: C.textTertiary, marginTop: 1 },
+  // A phone on its side: one slim header row (back · Scouting · the bank)
+  headerCompact: { paddingBottom: 6 },
+  iconBtnCompact: { width: 32, height: 32, borderRadius: 16 },
+  headerTitleCompact: { fontSize: 17 },
+  headerMidCompact: { flex: 1, flexDirection: "row", alignItems: "baseline", justifyContent: "center", gap: 6 },
   content: { padding: 16, width: "100%", maxWidth: 820, alignSelf: "center" },
   row: { flexDirection: "row", alignItems: "center" },
 

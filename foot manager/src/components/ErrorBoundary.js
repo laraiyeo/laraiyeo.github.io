@@ -48,7 +48,7 @@ function Fallback({ title, error, info, actions, compact }) {
           <Text style={styles.link}>{showDetails ? "Hide details" : "Show details"}</Text>
         </TouchableOpacity>
         {showDetails && (
-          <ScrollView style={styles.details}>
+          <ScrollView showsVerticalScrollIndicator={false} style={styles.details}>
             <Text style={styles.mono} selectable>
               {message}
               {"\n"}

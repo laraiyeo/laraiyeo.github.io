@@ -1,4 +1,7 @@
 import React, { useMemo, useState } from "react";
+import { MODAL_ORIENTATIONS } from "../utils/orientation";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import SplitPanes from "../components/SplitPanes";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Modal } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -7,11 +10,15 @@ import { gameActions } from "../utils/gameState";
 import { theme } from "../styles/theme";
 import { PlayerFace } from "../components/UI";
 import { STATUS, TALKS, squadStatuses, hierarchy, moraleLabel, teamMood, canTalk, personality } from "../utils/dynamics";
+import ModalSides from "../components/ModalSides";
 
 /** Dressing room: squad mood, hierarchy, promises and one-to-one talks. */
 export default function DynamicsScreen({ navigation }) {
   const { state, dispatch } = useGame();
   const insets = useSafeAreaInsets();
+  // compact: a phone on its side (slim header); split: the talk docks beside the squad
+  const { compact, split, headerTop } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const team = state.teams.find((t) => t.id === state.playerTeam);
   const [tab, setTab] = useState("happiness");
   const [talkTo, setTalkTo] = useState(null);
@@ -46,17 +53,8 @@ export default function DynamicsScreen({ navigation }) {
   const lastTalk = d.lastTalk && d.lastTalk.playerId === talkTo ? d.lastTalk : null;
   const trend = (d.history || []).slice(-8);
 
-  return (
-    <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()} testID="dyn-back">
-          <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
-        </TouchableOpacity>
-        <Text style={styles.title}>Dressing Room</Text>
-        <View style={{ width: 40 }} />
-      </View>
-
-      <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
+  const squadList = (
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
         <View style={styles.moodCard} testID="team-mood">
           <View style={{ flex: 1 }}>
             <Text style={styles.kicker}>TEAM MORALE</Text>
@@ -92,7 +90,7 @@ export default function DynamicsScreen({ navigation }) {
           data.players.map(({ p, st, reasons, inf }) => {
             const ml = moraleLabel(p.morale ?? 75);
             return (
-              <TouchableOpacity key={p.id} testID="dyn-player" style={styles.row} onPress={() => setTalkTo(p.id)}>
+              <TouchableOpacity key={p.id} testID="dyn-player" style={[styles.row, split && talkTo === p.id && styles.rowOn]}onPress={() => setTalkTo(p.id)}>
                 <PlayerFace name={p.name} faceUrl={p.playerFaceUrl} playerId={p.id} size={30} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.name} numberOfLines={1}>
@@ -168,11 +166,10 @@ export default function DynamicsScreen({ navigation }) {
           </View>
         )}
       </ScrollView>
+  );
 
-      <Modal visible={!!talkPlayer} transparent animationType="fade" onRequestClose={() => setTalkTo(null)}>
-        <View style={styles.backdrop}>
-          <View style={styles.sheet} testID="talk-sheet">
-            {talkPlayer && (
+  // The one-to-one talk: a bottom sheet, or docked beside the squad in split screen
+  const talkBody = talkPlayer ? (
               <>
                 <View style={styles.sheetHead}>
                   <PlayerFace name={talkPlayer.name} faceUrl={talkPlayer.playerFaceUrl} playerId={talkPlayer.id} size={44} />
@@ -239,10 +236,47 @@ export default function DynamicsScreen({ navigation }) {
                   </TouchableOpacity>
                 )}
               </>
-            )}
+  ) : null;
+
+  return (
+    <View style={styles.container}>
+      <View style={[styles.header, compact && styles.headerCompact, { paddingTop: compact ? headerTop : insets.top + 8 }, headerEdge]}>
+        <TouchableOpacity style={[styles.iconBtn, compact && styles.iconBtnCompact]} onPress={() => navigation.goBack()} testID="dyn-back">
+          <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
+        </TouchableOpacity>
+        <Text style={[styles.title, compact && styles.titleCompact]}>Dressing Room</Text>
+        <View style={{ width: compact ? 34 : 40 }} />
+      </View>
+
+      {split ? (
+        <SplitPanes
+          testID="dyn-split"
+          leftFlex={1.2}
+          left={squadList}
+          right={
+            talkBody ? (
+              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 16, paddingBottom: 32 }} testID="talk-pane">
+                {talkBody}
+              </ScrollView>
+            ) : (
+              <View style={styles.paneEmpty} testID="talk-pane-empty">
+                <Ionicons name="chatbubbles-outline" size={34} color={theme.colors.textTertiary} />
+                <Text style={[styles.dim, { textAlign: "center" }]}>Tap a player for a one-to-one talk.</Text>
+              </View>
+            )
+          }
+        />
+      ) : (
+        squadList
+      )}
+
+      <Modal supportedOrientations={MODAL_ORIENTATIONS} visible={!!talkPlayer && !split} transparent animationType="fade" onRequestClose={() => setTalkTo(null)}><ModalSides>
+        <View style={styles.backdrop}>
+          <View style={styles.sheet} testID="talk-sheet">
+            {!split && talkBody}
           </View>
         </View>
-      </Modal>
+      </ModalSides></Modal>
     </View>
   );
 }
@@ -252,6 +286,11 @@ const styles = StyleSheet.create({
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingBottom: 12, backgroundColor: theme.colors.secondary },
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
   title: { fontSize: 19, fontWeight: "800", color: theme.colors.textPrimary },
+  headerCompact: { paddingBottom: 6 },
+  iconBtnCompact: { width: 34, height: 34, borderRadius: 17 },
+  titleCompact: { fontSize: 17 },
+  rowOn: { backgroundColor: theme.colors.accentSoft, borderRadius: 8, paddingHorizontal: 6 },
+  paneEmpty: { flex: 1, alignItems: "center", justifyContent: "center", gap: 8, padding: 24 },
   kicker: { fontSize: 10, fontWeight: "800", letterSpacing: 1.2, color: theme.colors.textTertiary },
   dim: { fontSize: 11, color: theme.colors.textTertiary },
   link: { fontSize: 12, fontWeight: "800", color: theme.colors.accent },

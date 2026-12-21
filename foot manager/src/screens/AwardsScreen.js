@@ -1,12 +1,21 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Modal, Pressable } from "react-native";
+import { MODAL_ORIENTATIONS } from "../utils/orientation";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import { Columns } from "../components/SplitPanes";
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Modal, Pressable, ActivityIndicator } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { PlayerFace, TeamBadge } from "../components/UI";
-import { AWARD_DEFS, AWARD_ORDER, AWARD_PLACES, GOLDEN_BALL_RULES, awardStarsStale, computeSeasonAwards, defaultAwardsSeason } from "../utils/awards";
+import { worldPoolVersion, onWorldPool, worldPool } from "../utils/worldSim";
+import { ageDbRow } from "../utils/worldPlayers";
+import { renameRows } from "../utils/fictional";
+import { convertDbPlayerToGamePlayer } from "../utils/gameState";
+import { AWARD_DEFS, AWARD_ORDER, AWARD_PLACES, GOLDEN_BALL_RULES, awardStarsStale, computeSeasonAwards, peekSeasonAwards, defaultAwardsSeason } from "../utils/awards";
+import useDeferred from "../components/useDeferred";
 import { ensureAwardStars } from "../utils/worldFlow";
+import ModalSides from "../components/ModalSides";
 
 // Gold, silver, bronze: only the podium is awarded
 const MEDAL = ["#FFD23F", "#C9D2E3", "#D08A4A"];
@@ -22,8 +31,12 @@ export const awardScoreUnit = (k) => (k === "goldenBall" ? "PTS" : AWARD_RANKED_
 export default function AwardsScreen({ navigation }) {
   const { state, dispatch } = useGame();
   const insets = useSafeAreaInsets();
+  // compact: a phone on its side (header and season chips share one row);
+  // split: wide enough for the award cards in two columns
+  const { compact, split, headerTop, width } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const history = state.awardsHistory || [];
-  // The Golden Ball race includes the stars of every European league
+  // The Golden Ball race includes the stars of every European top flight
   const starsSeason = state.world?.stars?.season;
   const starsVersion = state.world?.stars?.v || 1;
   const worldSeason = state.world?.season;
@@ -40,9 +53,21 @@ export default function AwardsScreen({ navigation }) {
     { key: "live", label: `Season ${state.currentSeason} race` },
     ...pastSeasons.map((h) => ({ key: String(h.season), label: `Season ${h.season}` })),
   ];
-  const liveAwards = useMemo(() => computeSeasonAwards(state), [state]);
+  // The other leagues' players are played out once the world pool has loaded (worldSim.js)
+  const [poolV, setPoolV] = useState(worldPoolVersion());
+  useEffect(() => onWorldPool(setPoolV), []);
+  // The race is usually worked out already (GameContext does it after each
+  // week); otherwise the screen paints first and the race follows a moment later
+  const cached = peekSeasonAwards(state);
+  const [deferred] = useDeferred(() => cached || computeSeasonAwards(state), [state, poolV], null);
+  const liveAwards = cached || deferred;
   // Opens on the current season (or the latest finished one before it starts)
-  const [sel, setSel] = useState(() => defaultAwardsSeason(state, liveAwards));
+  const [sel, setSel] = useState(() => {
+    if (cached) return defaultAwardsSeason(state, cached);
+    // (not worked out yet: a season with matches played has a race to show)
+    const racing = (state.matches || []).some((m) => m.played && (m.season || 1) === state.currentSeason);
+    return defaultAwardsSeason(state, racing ? { any: [1] } : {});
+  });
   const [showGbInfo, setShowGbInfo] = useState(false);
   const record = sel === "live" ? { awards: liveAwards } : pastSeasons.find((h) => String(h.season) === sel);
   const isWorld = !!state.world;
@@ -53,37 +78,61 @@ export default function AwardsScreen({ navigation }) {
     const has = (t) => (t.players || []).some((p) => String(p.id) === String(e.playerId));
     const team = state.teams.find((t) => String(t.id) === String(e.teamId) && has(t)) || state.teams.find((t) => !t.guest && has(t));
     const player = team?.players.find((p) => String(p.id) === String(e.playerId));
-    if (player) navigation.navigate("PlayerDetail", { player, team });
+    if (player) return navigation.navigate("PlayerDetail", { player, team });
+    // A player of another league: built from the world's player pool (his
+    // screen then plays his seasons out, utils/worldSim.js)
+    const row = worldPool()?.byId.get(String(e.playerId));
+    if (!row) return undefined;
+    const [named] = renameRows(state, [ageDbRow(row)]);
+    const club = state.world?.teams?.[String(e.teamId)];
+    const p = convertDbPlayerToGamePlayer({ ...named, team_id: e.teamId, team_name: e.teamName || club?.name || "" });
+    return navigation.navigate("PlayerDetail", { player: { ...p, teamColor: e.teamColor || club?.color || "", teamLogoUrl: e.teamLogoUrl || club?.logo || "" }, team: null });
   };
 
-  return (
-    <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()}>
-          <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
-        </TouchableOpacity>
-        <Text style={styles.title}>Awards</Text>
-        <View style={{ width: 40 }} />
-      </View>
-      {/* flexShrink 0: next to the tall list below, Yoga would otherwise squash this row and clip the chips.
-          One season only (the live race): nothing to switch to, so no chips */}
-      {seasons.length > 1 ? (
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chips} contentContainerStyle={styles.chipsContent}>
+  // flexShrink 0: next to the tall list below, Yoga would otherwise squash this row and clip the chips.
+  // One season only (the live race): nothing to switch to, so no chips
+  const chips =
+    seasons.length > 1 ? (
+      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} style={compact ? styles.chipsInline : styles.chips} contentContainerStyle={[styles.chipsContent, compact && styles.chipsContentInline]}>
         {seasons.map((s) => (
           <TouchableOpacity key={s.key} testID={`awards-season-${s.key}`} style={[styles.chip, sel === s.key && styles.chipOn]} onPress={() => setSel(s.key)}>
             <Text style={[styles.chipText, sel === s.key && { color: theme.colors.accent }]}>{s.label}</Text>
           </TouchableOpacity>
         ))}
       </ScrollView>
-      ) : null}
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 14, paddingBottom: 40 + insets.bottom }}>
+    ) : null;
+  // Split screen: the award cards in two columns
+  const columns = (cards) =>
+    split && cards.length > 1 ? (
+      <Columns testID="awards-columns" width={width - 28} left={cards.filter((_, i) => i % 2 === 0)} right={cards.filter((_, i) => i % 2 === 1)} />
+    ) : (
+      cards
+    );
+
+  return (
+    <View style={styles.container}>
+      <View style={[styles.header, compact && styles.headerCompact, { paddingTop: compact ? headerTop : insets.top + 8 }, headerEdge]}>
+        <TouchableOpacity style={[styles.iconBtn, compact && styles.iconBtnCompact]} onPress={() => navigation.goBack()}>
+          <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
+        </TouchableOpacity>
+        <Text style={[styles.title, compact && styles.titleCompact]}>Awards</Text>
+        {compact ? chips || <View style={{ flex: 1 }} /> : <View style={{ width: 40 }} />}
+      </View>
+      {compact ? null : chips}
+      <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ padding: 14, paddingBottom: 40 + insets.bottom }}>
         <Text style={styles.dim}>
           {sel === "live"
             ? "Live standings — awards are decided when you end the season. Only the top three of each award are honoured; clubs earn prize money for every player finishing 1st–3rd."
             : `${record?.leagueName || ""} awards. Winners gained value and potential.`}
           {" "}The Golden Ball judges each club spell on its own; the other awards count a player's whole season in the league (shown at his current club).
         </Text>
-        {AWARD_ORDER.map((k) => {
+        {sel === "live" && !liveAwards ? (
+          <View style={{ paddingVertical: 40, alignItems: "center", gap: 10 }} testID="awards-loading">
+            <ActivityIndicator color={theme.colors.accent} />
+            <Text style={{ color: theme.colors.textTertiary, fontSize: 12 }}>Counting every league's season…</Text>
+          </View>
+        ) : null}
+        {columns((sel === "live" && !liveAwards ? [] : AWARD_ORDER).map((k) => {
           const def = AWARD_DEFS[k];
           // The podium only (seasons from older saves stored five places)
           const list = (record?.awards?.[k] || []).slice(0, AWARD_PLACES);
@@ -139,6 +188,11 @@ export default function AwardsScreen({ navigation }) {
                           {e.league ? ` · ${e.league}` : ""}
                         </Text>
                       </View>
+                      {Array.isArray(e.honours) && e.honours.length > 0 && (
+                        <Text style={[styles.dim, { color: theme.colors.gold }]} numberOfLines={2} testID="awards-gb-honours">
+                          {e.honours.map((h) => `${h.label} +${h.pts}`).join(" · ")}
+                        </Text>
+                      )}
                     </View>
                     {scored ? (
                       <View style={styles.gbValue}>
@@ -157,7 +211,7 @@ export default function AwardsScreen({ navigation }) {
               })}
             </View>
           );
-        })}
+        }))}
       </ScrollView>
 
       <GoldenBallInfo visible={showGbInfo} onClose={() => setShowGbInfo(false)} isWorld={isWorld} />
@@ -169,13 +223,24 @@ export default function AwardsScreen({ navigation }) {
 function GoldenBallInfo({ visible, onClose, isWorld }) {
   const R = GOLDEN_BALL_RULES;
   const pctMin = Math.round(R.minAppsShare * 100);
-  // A worked example: 7.20 average, 12 goals and 6 assists in 30 games
-  const ex = { avg: 7.2, goals: 12, assists: 6, apps: 30 };
-  const bonus = ((ex.goals + ex.assists * R.assistShare) / ex.apps) * R.goalWeight;
+  const B = R.bonus;
+  // A worked example: 7.20 average; 18 league goals and 7 assists, 2 cup goals, 4 European goals and 2 assists; league champions
+  const ex = { avg: 7.2, L: { g: 18, a: 7 }, C: { g: 2, a: 0 }, E: { g: 4, a: 2 } };
+  const exParts = [
+    ex.L.g * R.goal.L + ex.L.a * R.assist.L,
+    ex.C.g * R.goal.C + ex.C.a * R.assist.C,
+    ex.E.g * R.goal.E + ex.E.a * R.assist.E,
+    Math.max(0, (ex.avg - R.ratingFrom) * 10),
+    B.league,
+  ];
+  const exTotal = exParts.reduce((t, x) => t + x, 0);
+  const f1 = (x) => (Math.round(x * 10) / 10).toString();
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.overlay} onPress={onClose}>
-        <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
+    <Modal supportedOrientations={MODAL_ORIENTATIONS} visible={visible} transparent animationType="fade" onRequestClose={onClose}><ModalSides>
+      <View style={styles.overlay}>
+        {/* Backdrop tap closes; the sheet is a plain View so its ScrollView gets every drag */}
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" />
+        <View style={styles.sheet} testID="awards-gb-help-sheet">
           <View style={styles.sheetHead}>
             <View style={[styles.awardIcon, { backgroundColor: theme.alpha(AWARD_DEFS.goldenBall.color, 0.15) }]}>
               <Ionicons name="trophy" size={16} color={AWARD_DEFS.goldenBall.color} />
@@ -185,18 +250,23 @@ function GoldenBallInfo({ visible, onClose, isWorld }) {
               <Ionicons name="close" size={18} color={theme.colors.textSecondary} />
             </TouchableOpacity>
           </View>
-          <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ paddingBottom: 4 }} showsVerticalScrollIndicator={false}>
+          {/* flexShrink lets the list fit the sheet's maxHeight and scroll (RN defaults it to 0) */}
+          <ScrollView style={styles.sheetScroll} contentContainerStyle={{ paddingBottom: 4 }} showsVerticalScrollIndicator={false} nestedScrollEnabled testID="awards-gb-help-scroll">
             <Text style={styles.p}>The player with the most Golden Ball points (PTS) at the end of the season wins. Only PTS decides the order; ties go to the higher average rating.</Text>
 
             <View style={styles.formula}>
-              <Text style={styles.formulaText}>
-                PTS = avg rating + {R.goalWeight} × (goals + {R.assistShare} × assists) ÷ apps
-              </Text>
+              <Text style={styles.formulaText}>PTS = goals & assists (by competition) + rating + honours</Text>
             </View>
 
-            <InfoLine icon="stats-chart" title="Average match rating" text="The base of the score: his average rating over every match he played this season — league, domestic cup and European games all count." />
-            <InfoLine icon="football" title="Goals" text={`Each goal per appearance is worth ${R.goalWeight} points. Scoring often matters more than scoring a lot in a few games.`} />
-            <InfoLine icon="git-network" title="Assists" text={`An assist counts as ${R.assistShare} of a goal (${(R.goalWeight * R.assistShare).toFixed(2)} points per assist per appearance).`} />
+            <InfoLine icon="football" title="League" text={`Goal +${R.goal.L} · Assist +${R.assist.L}`} />
+            <InfoLine icon="trophy-outline" title="Domestic cup" text={`Goal +${R.goal.C} · Assist +${R.assist.C}`} />
+            <InfoLine icon="star-outline" title="Europe" text={`Goal +${R.goal.E} · Assist +${R.assist.E}`} />
+            <InfoLine icon="stats-chart" title="Average match rating" text={`+1 for every 0.1 above ${R.ratingFrom.toFixed(1)} (a 7.20 average is worth +7), over every league, cup and European game he played.`} />
+            <InfoLine
+              icon="ribbon"
+              title="Honours"
+              text={`World Cup winner +${B.worldCup} (only if he was in the winning squad: his country, or his club at the Club World Cup, in the summer before the season) · Champions Cup winner +${B.europe.UCL}, Europa League +${B.europe.UEL}, Conference League +${B.europe.UECL} · League title +${B.league} · Domestic cup +${B.cup} · League top scorer +${B.leagueTopScorer}, top assister +${B.leagueTopAssister} · European top scorer +${B.europeTopScorer}, top assister +${B.europeTopAssister} (Europa / Conference League: scaled down like the trophy). A title, cup or top-scorer award only counts once that competition is over, and a club trophy only for players who played in that competition.`}
+            />
             <InfoLine icon="shield-checkmark" title="Wins, clean sheets, tackles" text="Not counted directly — they only help through his match ratings, which rise with good team results and strong all-round games." />
             <InfoLine
               icon="calendar"
@@ -212,7 +282,7 @@ function GoldenBallInfo({ visible, onClose, isWorld }) {
               <InfoLine
                 icon="globe"
                 title="Who is in the pool"
-                text={`Every European league in the game, every division: England, Spain, Germany, France, Italy, the Netherlands, Portugal, Belgium, Turkey and Scotland. Your players are only in it while your club plays in one of them. Stars of the other leagues get season figures from their quality and their club's results (points per game) in that league's table, and need ${pctMin}% of their club's games.`}
+                text={`The top flight of every European country in the game: England, Spain, Germany, France, Italy, the Netherlands, Portugal, Belgium, Turkey and Scotland. Second divisions and below don't count, so your players are only in it while your club plays in one of those top flights. Players of the other leagues have their whole season played out match by match over their club's real squad — league, domestic cup and European games — the same stats their player screens show, and need ${pctMin}% of their club's league games.`}
               />
             ) : (
               <InfoLine icon="globe" title="Who is in the pool" text="Every player in your league with enough games." />
@@ -220,18 +290,18 @@ function GoldenBallInfo({ visible, onClose, isWorld }) {
 
             <Text style={styles.subHead}>Example</Text>
             <Text style={styles.p}>
-              {`${ex.avg.toFixed(2)} average, ${ex.goals} goals and ${ex.assists} assists in ${ex.apps} games: ${ex.avg.toFixed(2)} + ${R.goalWeight} × (${ex.goals} + ${R.assistShare} × ${ex.assists}) ÷ ${ex.apps} = ${ex.avg.toFixed(2)} + ${bonus.toFixed(2)} = ${(ex.avg + bonus).toFixed(2)} PTS.`}
+              {`League ${ex.L.g} goals and ${ex.L.a} assists (${f1(exParts[0])}), ${ex.C.g} cup goals (${f1(exParts[1])}), ${ex.E.g} European goals and ${ex.E.a} assists (${f1(exParts[2])}), a ${ex.avg.toFixed(2)} average (${f1(exParts[3])}) and the league title (${exParts[4]}): ${f1(exTotal)} PTS.`}
             </Text>
 
             <Text style={styles.subHead}>The other awards</Text>
-            <Text style={styles.p}>Golden Boot, Playmaker, Golden Glove, Defender and Young Player of the Season are league awards: everything a player does in your league this season counts, even across a move to another club in the same league, and he is listed at his current club. Matches played in another league before joining never count towards them.</Text>
+            <Text style={styles.p}>Golden Boot, Playmaker, Golden Glove, Defender and Young Player of the Season are league awards: only league matches count (cup, European and play-off games don't), and everything a player does in your league this season counts, even across a move to another club in the same league, and he is listed at his current club. Matches played in another league before joining never count towards them.</Text>
 
             <Text style={styles.subHead}>Rewards</Text>
             <Text style={styles.p}>The winner gains +1 overall, +2 potential and 10% in value, and becomes a star. Only the top three of each award are honoured, and every club with a player on the podium earns prize money (1st gets the most, then 2nd and 3rd).</Text>
           </ScrollView>
-        </Pressable>
-      </Pressable>
-    </Modal>
+        </View>
+      </View>
+    </ModalSides></Modal>
   );
 }
 
@@ -253,6 +323,11 @@ const styles = StyleSheet.create({
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
   title: { fontSize: 19, fontWeight: "800", color: theme.colors.textPrimary },
   chips: { flexGrow: 0, flexShrink: 0 },
+  headerCompact: { paddingBottom: 6, gap: 10 },
+  iconBtnCompact: { width: 34, height: 34, borderRadius: 17 },
+  titleCompact: { fontSize: 17 },
+  chipsInline: { flex: 1 },
+  chipsContentInline: { paddingHorizontal: 0, paddingVertical: 0 },
   chipsContent: { gap: 6, paddingHorizontal: 14, paddingVertical: 10, alignItems: "center" },
   chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   chipOn: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accentSoft },
@@ -295,6 +370,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: theme.colors.cardBorder,
   },
+  sheetScroll: { flexGrow: 0, flexShrink: 1, minHeight: 0 },
   sheetHead: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 10 },
   closeBtn: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
   p: { fontSize: 12, lineHeight: 18, color: theme.colors.textSecondary },

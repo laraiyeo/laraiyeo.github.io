@@ -22,6 +22,11 @@ import { acceptChance, hireFee, WANTS, SUBSTATS, expiredKey, raiseLabel } from "
 import { StaffBubble, HalfStars, RenewPicker } from "./StaffRenew";
 import { StaffMemberDetail } from "./StaffDetail";
 import { academyPotentialRange, youthEyeStars } from "../utils/academyInsights";
+import { drawRefForMail } from "../utils/draws";
+import { DrawMailBlock } from "./draw/DrawInvite";
+import { tournamentName, hostsFor, formatLine, rollOfHonour, qualifyClubs } from "../utils/tournaments";
+import { TOURNAMENTS } from "../data/tournamentData";
+import { flagEmoji } from "../utils/flags";
 
 const C = theme.colors;
 const ORD = (n) => `${n}${["th", "st", "nd", "rd"][(n % 100 > 10 && n % 100 < 14) || n % 10 > 3 ? 0 : n % 10]}`;
@@ -1166,6 +1171,107 @@ function StaffInterview({ d, state, dispatch, nav, linked }) {
 }
 
 /** A new member of staff said yes. */
+/**
+ * Expiring contracts as player cards: what the assistant renewed (and on what
+ * terms), and who is left for the manager with their ask and the reason.
+ */
+function ContractsReport({ d, state, nav }) {
+  const renewed = d.renewed || [];
+  const left = d.players || [];
+  const open = (id) => {
+    const hit = livePlayer(state, id);
+    if (hit && nav) nav("PlayerDetail", { player: hit.player, team: hit.team });
+  };
+  const yrs = (n) => `${n} yr${n > 1 ? "s" : ""}`;
+  const card = (v, done) => {
+    const live = livePlayer(state, v.id)?.player;
+    const sub = done
+      ? `${v.age} · ${money(v.deal)}/wk · ${yrs(v.years)}${v.deal < v.ask ? ` (asked ${money(v.ask)})` : ""}`
+      : `${v.age} · ${v.willing ? `asks ${money(v.ask)}/wk · ${yrs(v.years)} (now ${money(v.wage)})` : "won't sign"}`;
+    return (
+      <View key={String(v.id)} testID={`mail-contract-${v.id}`}>
+        <PlayerLine p={{ ...v, id: v.id, name: v.name, position: live?.position || v.position }} sub={sub} onPress={live ? () => open(v.id) : undefined} highlight={v.key} right={<Ovr v={live?.overall ?? v.overall} />} />
+        {!done && v.reason ? <Text style={[s.pSub, { marginLeft: 48, marginTop: -2, marginBottom: 4, color: v.willing ? C.amber : C.textMuted }]}>{v.reason}{v.key ? " · key player" : ""}</Text> : null}
+      </View>
+    );
+  };
+  return (
+    <>
+      {d.by === "assistant" ? (
+        <Section title={`RENEWED · ${renewed.length}`} icon="checkmark-circle-outline" tone={C.win} testID="mail-contracts-renewed">
+          {renewed.length ? renewed.map((v) => card(v, true)) : <Text style={s.pSub}>Nobody: none of them was worth keeping on the terms they asked.</Text>}
+        </Section>
+      ) : null}
+      {left.length ? (
+        <Section title={d.by === "assistant" ? `LEFT FOR YOU · ${left.length}` : `CONTRACTS ENDING · ${left.length}`} icon="document-text-outline" tone={C.amber} testID="mail-contracts-left">
+          {left.map((v) => card(v, false))}
+          <Text style={[s.pSub, { marginTop: 6 }]}>Anyone not renewed leaves on a free this summer. You can also renew players one at a time from the squad's contracts tab.</Text>
+        </Section>
+      ) : null}
+    </>
+  );
+}
+
+const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** Summer tournaments: a section per tournament (format, hosts, dates, holders) — or the club's Club World Cup place. */
+function TournamentInvite({ d, state, mail }) {
+  const rn = state?.realNames !== false;
+  const keys = (d.keys || []).filter((k) => TOURNAMENTS[k]);
+  const answered = mail?.answered && mail.answered !== "(lapsed)" ? mail.answered : null;
+  const club = d.qualified ? (() => {
+    try {
+      return qualifyClubs(state, keys[0], d.year);
+    } catch (e) {
+      return [];
+    }
+  })() : null;
+  return (
+    <>
+      {keys.map((k) => {
+        const def = TOURNAMENTS[k];
+        const name = tournamentName(k, d.year, rn);
+        const hosts = hostsFor(k, d.year);
+        let holder = null;
+        try {
+          holder = rollOfHonour(state, k).find((x) => x.year < d.year) || null;
+        } catch (e) {
+          holder = null;
+        }
+        const chosen = answered && answered.includes(name);
+        const [mo, day] = def.start || [5, 14];
+        return (
+          <Section key={k} title={name.toUpperCase()} icon={def.icon || "trophy-outline"} tone={def.color} right={chosen ? <Text style={[s.pSub, { color: C.win, fontWeight: "800" }]}>YOUR CHOICE</Text> : null} testID={`mail-tourn-${k}`}>
+            <Text style={s.pSub}>{formatLine(k)}</Text>
+            <Text style={s.pSub}>
+              From {day} {MONTH_SHORT[mo]} {d.year}
+              {hosts.length ? ` · hosts ${hosts.map((h) => `${flagEmoji(h) || ""} ${h}`.trim()).join(", ")}` : ""}
+            </Text>
+            {holder?.winner?.name ? <Text style={s.pSub}>Last winners: {holder.winner.name} ({holder.year})</Text> : null}
+            {d.qualified && club?.length ? (
+              <View style={{ marginTop: 8 }} testID="mail-cwc-qualified">
+                {club.filter((e) => e.mine).map((e) => (
+                  <View key={e.id} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <Crest t={e} size={22} />
+                    <Text style={[s.pSub, { color: C.textPrimary, fontWeight: "700" }]}>{e.name} have qualified</Text>
+                  </View>
+                ))}
+                <Text style={[s.pSub, { marginTop: 4 }]}>
+                  {["UEFA", "CONMEBOL", "CONCACAF", "AFC", "CAF", "OFC"].map((c) => `${c} ${club.filter((e) => e.confed === c).length}`).join(" · ")}
+                </Text>
+                <Text style={[s.pSub, { marginTop: 4 }]}>No decision to make: the club plays, like in Europe. You name your 22 when the season ends.</Text>
+              </View>
+            ) : (
+              <Text style={[s.pSub, { marginTop: 4 }]}>{def.kind === "clubs" ? "You would lead one of the clubs." : "You would pick the nation you represent and name 22 players from its pool."}</Text>
+            )}
+          </Section>
+        );
+      })}
+      {keys.length > 1 && !d.qualified ? <Text style={[s.pSub, { marginTop: 8 }]}>They are played at the same time: you can manage at one of them.</Text> : null}
+    </>
+  );
+}
+
 function StaffJoined({ d, state }) {
   const m = d.member || {};
   const live = state.staff?.[m.role] && String(state.staff[m.role].id) === String(d.staffId) ? state.staff[m.role] : null;
@@ -1178,6 +1284,16 @@ function StaffJoined({ d, state }) {
           {!live ? <Text style={[s.pSub, { color: C.amber }]}>· No longer at the club</Text> : null}
         </View>
       </View>
+      {d.replaced ? (
+        <View testID="mail-staff-replaced" style={{ marginTop: 8 }}>
+          <Text style={s.pSub}>
+            Replaced {d.replaced} · release paid {money(d.severance || 0)}
+          </Text>
+          <Text style={[s.pSub, { color: d.fans || d.morale ? C.amber : C.win }]}>
+            {d.fans || d.morale ? `Mood: ${[d.fans ? `fan mood −${d.fans}` : null, d.morale ? `squad morale −${d.morale}` : null].filter(Boolean).join(", ")}` : "No hit to fan mood or squad morale"}
+          </Text>
+        </View>
+      ) : null}
     </Section>
   );
 }
@@ -1252,18 +1368,36 @@ function StaffPoach({ d, state, nav, mail }) {
 
 /** Payload kinds that have a view here. */
 export const MAIL_DATA_KINDS = new Set([
-  "academyIntake", "prospect", "cupDraw", "cupFinal", "cupResult", "awards", "objectives", "totw", "badge", "badgeDigest",
+  "contracts", "tournamentInvite", "academyIntake", "prospect", "cupDraw", "cupFinal", "cupResult", "awards", "objectives", "totw", "badge", "badgeDigest",
   "injury", "suspension", "training", "transfer", "loanIn", "loanOut", "loanReturn", "loanEnd", "loanOffer",
   "loanListing", "seasonReview", "leagueMove", "fixtureList", "euroTable", "gate",
   "staffExpired", "staffInterview", "staffJoined", "staffPoach", "sponsorExpired", "sponsorSigned",
 ]);
 
-/** The rich view for a mail payload, or null if there is none for this kind. */
-export function MailDataView({ data: d, state, dispatch, nav, mail }) {
+/**
+ * The rich view for a mail payload, or null if there is none for this kind.
+ * A draw mail (cup / European draws, utils/draws.js) first offers to attend
+ * the draw; its results show once the manager has chosen, with a replay link.
+ */
+export function MailDataView(props) {
+  const view = <MailDataViewInner {...props} />;
+  if (!props.mail || !(props.mail.draw || drawRefForMail(props.mail))) return view;
+  return (
+    <DrawMailBlock mail={props.mail} state={props.state} dispatch={props.dispatch} nav={props.nav}>
+      {view}
+    </DrawMailBlock>
+  );
+}
+
+function MailDataViewInner({ data: d, state, dispatch, nav, mail }) {
   if (!d?.kind) return null;
   // linked: the sheet footer already has a "Go to …" button for this mail
   const props = { d, state, dispatch, nav, mailId: mail?.id, linked: !!mail?.link?.screen, mail };
   switch (d.kind) {
+    case "contracts":
+      return <ContractsReport {...props} />;
+    case "tournamentInvite":
+      return <TournamentInvite {...props} />;
     case "academyIntake":
       return <AcademyIntake {...props} />;
     case "prospect":
@@ -1504,8 +1638,10 @@ function Mentions({ mail, state, nav }) {
 }
 
 /** Live context for mail types that carry no payload. */
-export function MailTypeContext({ mail, state, nav }) {
+export function MailTypeContext({ mail, state, nav, dispatch }) {
   if (!mail) return null;
+  // A draw mail without a payload view (e.g. a spec fed in by another competition)
+  if (mail.draw) return <DrawMailBlock mail={mail} state={state} dispatch={dispatch} nav={nav} />;
   const extra = (() => {
     if (mail.type === "sponsor") return <SponsorContext state={state} nav={nav} />;
     if (mail.type === "staff") {

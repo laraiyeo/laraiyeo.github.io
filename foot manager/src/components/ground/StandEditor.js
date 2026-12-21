@@ -6,10 +6,14 @@
  * it. "Get quotes" hands the design to three builders.
  */
 import React, { useMemo, useState } from "react";
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Modal, useWindowDimensions } from "react-native";
+import { MODAL_ORIENTATIONS } from "../../utils/orientation";
+import { useScreenSize } from "../../utils/useScreenSize";
+import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Modal } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { theme } from "../../styles/theme";
+import { ColorPicker } from "../crest/EditorUI";
+import { PALETTE } from "../../utils/crest";
 import { formatMoney } from "../../utils/clubSystems";
 import {
   STAND_DEFS, STAND_KEYS, STAND_TYPES, STAND_ROOFS, ROOF_STYLES, ROOF_COLORS, WALL_MATERIALS, SEAT_PATTERNS, STAND_EXTRAS, EXTRA_GROUPS, STAND_PRESETS,
@@ -28,7 +32,8 @@ const n = (v) => Math.round(v).toLocaleString();
 
 export default function StandEditor({ visible, standKey, state, sandbox, onClose, onBuild, onRepaint, teamColors, standName, crest, clubName }) {
   const insets = useSafeAreaInsets();
-  const { width: winW } = useWindowDimensions();
+  // A phone on its side: the preview sits beside the tabs and options (stacked, it would leave them ~70px)
+  const { width: winW, height: winH, compact, side, edge } = useScreenSize();
   const [tab, setTab] = useState("Style");
   const [quoting, setQuoting] = useState(false);
   const base = useMemo(() => normalizeStand(state.stadium?.stands?.[standKey]), [state.stadium, standKey]);
@@ -89,8 +94,8 @@ export default function StandEditor({ visible, standKey, state, sandbox, onClose
   const statNow = (k) => targetNow.checks.find((c) => c.key === k);
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose} transparent={false}>
-      <View style={[styles.container, { paddingTop: insets.top }]} testID="stand-editor">
+    <Modal supportedOrientations={MODAL_ORIENTATIONS} visible={visible} animationType="slide" onRequestClose={onClose} transparent={false}>
+      <View style={[styles.container, { paddingTop: insets.top, paddingLeft: side.left + edge.left, paddingRight: side.right + edge.right }]} testID="stand-editor">
         <View style={styles.header}>
           <TouchableOpacity style={styles.iconBtn} onPress={onClose} testID="stand-editor-close">
             <Ionicons name="close" size={20} color={theme.colors.textPrimary} />
@@ -105,11 +110,12 @@ export default function StandEditor({ visible, standKey, state, sandbox, onClose
           </TouchableOpacity>
         </View>
 
-        <View style={{ paddingHorizontal: 12 }}>
+        <View style={compact ? styles.sideBySide : styles.stacked}>
+        <View style={compact ? styles.previewSide : { paddingHorizontal: 12 }}>
           <GroundMap
             stadium={draftStadium}
             onlyStadium
-            height={Math.min(260, Math.round(winW * 0.55))}
+            height={compact ? Math.max(120, winH - (insets.top || 0) - 150) : Math.min(260, Math.round(winW * 0.55))}
             teamColors={teamColors}
             teamColor={teamColors?.[0]}
             boardColors={boardColors}
@@ -125,6 +131,7 @@ export default function StandEditor({ visible, standKey, state, sandbox, onClose
           />
         </View>
 
+        <View style={{ flex: 1 }}>
         <View style={styles.tabs}>
           {TABS.map((t) => (
             <TouchableOpacity key={t} style={[styles.tab, tab === t && styles.tabOn]} onPress={() => setTab(t)} testID={`stand-tab-${t}`}>
@@ -133,7 +140,7 @@ export default function StandEditor({ visible, standKey, state, sandbox, onClose
           ))}
         </View>
 
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.body}>
+        <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={styles.body}>
           {busy && (
             <View style={styles.warn}>
               <Ionicons name="construct" size={14} color={theme.colors.warning} />
@@ -238,9 +245,9 @@ export default function StandEditor({ visible, standKey, state, sandbox, onClose
                     </View>
                     <Text style={styles.hint}>{ROOF_STYLES.find((r) => r.id === draft.roofStyle)?.desc}</Text>
                     <Text style={styles.label}>Roof colour</Text>
-                    <Swatches colors={ROOF_COLORS} value={draft.roofColor} onChange={(c) => set({ roofColor: c })} />
+                    <Swatches testID="stand-colour-roof" colors={ROOF_COLORS} value={draft.roofColor} onChange={(c) => set({ roofColor: c })} />
                     <Text style={styles.label}>Fascia (front edge)</Text>
-                    <Swatches colors={[...(teamColors || []), ...ROOF_COLORS]} value={draft.fasciaColor} onChange={(c) => set({ fasciaColor: c })} />
+                    <Swatches testID="stand-colour-fascia" colors={[...(teamColors || []), ...ROOF_COLORS]} value={draft.fasciaColor} onChange={(c) => set({ fasciaColor: c })} />
                   </>
                 )}
               </>
@@ -251,9 +258,9 @@ export default function StandEditor({ visible, standKey, state, sandbox, onClose
             <>
               {draft.type !== "seats" && <Text style={styles.hint}>{type.name} stands are painted, not seated — colours show on the steps.</Text>}
               <Text style={styles.label}>Main colour</Text>
-              <Swatches colors={[...(teamColors || []), ...SEAT_SWATCHES]} value={draft.seatColor} onChange={(c) => set({ seatColor: c })} />
+              <Swatches testID="stand-colour-seat" colors={[...(teamColors || []), ...SEAT_SWATCHES]} value={draft.seatColor} onChange={(c) => set({ seatColor: c })} />
               <Text style={styles.label}>Second colour</Text>
-              <Swatches colors={[...(teamColors || []), ...SEAT_SWATCHES]} value={draft.seatColor2} onChange={(c) => set({ seatColor2: c })} />
+              <Swatches testID="stand-colour-seat2" colors={[...(teamColors || []), ...SEAT_SWATCHES]} value={draft.seatColor2} onChange={(c) => set({ seatColor2: c })} />
               <Text style={styles.label}>Pattern</Text>
               <View style={styles.chips}>
                 {SEAT_PATTERNS.map((p) => (
@@ -291,6 +298,8 @@ export default function StandEditor({ visible, standKey, state, sandbox, onClose
           ))}
           <View style={{ height: 12 }} />
         </ScrollView>
+        </View>
+        </View>
 
         <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 12) }]}>
           {quoting ? (
@@ -377,19 +386,21 @@ function Stepper({ value, min, max, onChange, big }) {
   );
 }
 
-function Swatches({ colors, value, onChange }) {
-  const uniq = [...new Set(colors.filter(Boolean).map((c) => c.toUpperCase()))];
-  return (
-    <View style={styles.swatches}>
-      {uniq.map((c) => (
-        <TouchableOpacity key={c} onPress={() => onChange(c)} style={[styles.swatch, { backgroundColor: c }, (value || "").toUpperCase() === c && styles.swatchOn]} />
-      ))}
-    </View>
-  );
+/**
+ * The same colour picker as the club colours, badge and kits (current colour,
+ * a hex field and a row of swatches): the ground's own suggestions (club
+ * colours first) and then the full palette.
+ */
+function Swatches({ colors, value, onChange, testID }) {
+  const palette = [...new Set([...colors, ...PALETTE].filter(Boolean).map((c) => String(c).toUpperCase()))];
+  return <ColorPicker value={value} onChange={(c) => onChange(String(c).toUpperCase())} palette={palette} testID={testID} />;
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: theme.colors.primary },
+  stacked: { flex: 1 },
+  sideBySide: { flex: 1, flexDirection: "row" },
+  previewSide: { width: "42%", paddingLeft: 12, paddingTop: 4 },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 10 },
   iconBtn: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
   kicker: { fontSize: 9, fontWeight: "900", letterSpacing: 1.2, color: theme.colors.textTertiary },

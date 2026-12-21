@@ -111,7 +111,7 @@ export function PillTabs({ tabs, active, onChange, style }) {
 /** Horizontally scrolling chips. items: [{ key, label }] */
 export function ChipRow({ items, active, onChange, color = C.accent, label }) {
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRow}>
+    <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRow}>
       {label ? <Text style={s.chipLabel}>{label}</Text> : null}
       {items.map((it) => {
         const on = it.key === active;

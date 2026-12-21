@@ -5,7 +5,14 @@
  * design: cheap & slow & unreliable, fair, or dear & quick. You pay a 20%
  * deposit to start, 40% when the frame is up and 40% on completion. When a
  * stage payment is due and the bank can't cover it, work stops, the finish
- * date slips and after a few weeks the crew goes off to another job.
+ * date slips and after CREW_PATIENCE_WEEKS the crew goes off to another job.
+ * The site then stays as it is ("halted": nothing comes down, nothing paid is
+ * lost), and a crew only comes back for everything still owed on the job,
+ * paid up front (resumeContract).
+ * A finished job is different: when the only thing missing is the completion
+ * payment, the builder hands it over anyway and puts the bill on account
+ * (builderCredit: a loan line repaid weekly with a small charge), so a
+ * built stand never sits half-closed over its last invoice.
  *
  * Pure functions; money moves through the `pay` callback the reducer passes in.
  */
@@ -25,6 +32,15 @@ export const PAYMENT_PLAN = [
   { at: 1, pct: 0.4, label: "Done" },
 ];
 export const CREW_WARNING_WEEKS = 3;
+/** The completion payment on account: repaid over this many weeks, with this charge. */
+export const ON_ACCOUNT_WEEKS = 26;
+export const ON_ACCOUNT_CHARGE = 0.06;
+
+/** The loan line for a completion payment the club couldn't make (finance.payLoans repays it). */
+export function builderCredit(c, amount, at) {
+  const total = Math.round(amount * (1 + ON_ACCOUNT_CHARGE));
+  return { id: `loan_builder_${c.id}`, product: "builderCredit", name: `${c.builderName}: ${c.label} on account`, principal: amount, total, weekly: Math.ceil(total / ON_ACCOUNT_WEEKS), weeksLeft: ON_ACCOUNT_WEEKS, weeks: ON_ACCOUNT_WEEKS, taken: at, contractId: c.id };
+}
 export const CREW_PATIENCE_WEEKS = 6;
 
 export const stageOf = (progress) => (progress < 0.3 ? "Groundworks" : progress < 0.7 ? "Frame" : "Fitting out");
@@ -101,6 +117,15 @@ export function tickContracts(state, pay, rng = Math.random) {
   let s = state;
   const events = [];
   const contracts = (s.contracts || []).map((c) => {
+    // A finished job left by its crew over the completion payment (older saves): handed over on account
+    if (c.status === "halted" && (c.progress || 0) >= 1 && c.paid.slice(0, -1).every(Boolean) && !c.paid[c.paid.length - 1]) {
+      const amount = Math.round(c.price * PAYMENT_PLAN[PAYMENT_PLAN.length - 1].pct);
+      const loan = builderCredit(c, amount, { season: s.currentSeason, week: s.currentWeek });
+      s = { ...s, loans: [...(s.loans || []), loan] };
+      const next = { ...c, paid: c.paid.map(() => true), onAccount: amount, owed: 0, halted: null, stalledWeeks: 0, status: "done", finished: { season: s.currentSeason, week: s.currentWeek } };
+      events.push({ type: "onAccount", contract: next, amount, loan }, { type: "done", contract: next });
+      return next;
+    }
     if (c.status !== "active" && c.status !== "stalled") return c;
     const b = getBuilder(c.builder);
     let next = { ...c, paid: [...c.paid] };
@@ -114,6 +139,13 @@ export function tickContracts(state, pay, rng = Math.random) {
           s = pay(s, -amount, "construction", `${next.label}: ${PAYMENT_PLAN[i].label.toLowerCase()} payment to ${next.builderName}`, { contractId: next.id });
           next.paid[i] = true;
           events.push({ type: "payment", contract: next, amount, stage: PAYMENT_PLAN[i].label });
+        } else if (PAYMENT_PLAN[i].at >= 1 && next.progress >= 1) {
+          // Built: handed over, the completion payment on account
+          const loan = builderCredit(next, amount, { season: s.currentSeason, week: s.currentWeek });
+          s = { ...s, loans: [...(s.loans || []), loan] };
+          next.paid[i] = true;
+          next.onAccount = amount;
+          events.push({ type: "onAccount", contract: next, amount, loan });
         } else {
           next.progress = Math.min(next.progress, PAYMENT_PLAN[i].at);
           return amount;
@@ -134,8 +166,10 @@ export function tickContracts(state, pay, rng = Math.random) {
       if (next.stalledWeeks === 1) events.push({ type: "stalled", contract: next, amount: owed });
       if (next.stalledWeeks === CREW_WARNING_WEEKS) events.push({ type: "warning", contract: next, amount: owed });
       if (next.stalledWeeks >= CREW_PATIENCE_WEEKS) {
-        next.status = "abandoned";
-        events.push({ type: "abandoned", contract: next });
+        // The crew walks off: the site stays as it is until the job is paid off
+        next.status = "halted";
+        next.halted = { season: s.currentSeason, week: s.currentWeek };
+        events.push({ type: "halted", contract: next, amount: owedOn(next) });
       }
       return next;
     }
@@ -153,11 +187,40 @@ export function tickContracts(state, pay, rng = Math.random) {
     return next;
   });
   // Keep finished jobs for a while so the Works list can show them
-  const keep = contracts.filter((c) => c.status === "active" || c.status === "stalled" || ((c.finished || c.started)?.season === s.currentSeason && contracts.indexOf(c) >= contracts.length - 12));
+  const keep = contracts.filter((c) => isOpen(c) || ((c.finished || c.started)?.season === s.currentSeason && contracts.indexOf(c) >= contracts.length - 12));
   return { state: { ...s, contracts: keep }, events };
 }
 
-export const activeContracts = (state) => (state.contracts || []).filter((c) => c.status === "active" || c.status === "stalled");
+/** Still on the site: being built, stopped for money, or left by the crew. */
+const isOpen = (c) => c && (c.status === "active" || c.status === "stalled" || c.status === "halted");
+export const activeContracts = (state) => (state.contracts || []).filter(isOpen);
+
+/** Everything still to pay on a job (all the stages not yet paid). */
+export function owedOn(c) {
+  if (!c) return 0;
+  return PAYMENT_PLAN.reduce((a, p, i) => a + (c.paid?.[i] ? 0 : Math.round(c.price * p.pct)), 0);
+}
+
+/** Weeks before a stopped job's crew walks off (0 once gone). */
+export const crewWeeksLeft = (c) => (c?.status === "stalled" ? Math.max(0, CREW_PATIENCE_WEEKS - (c.stalledWeeks || 0)) : 0);
+
+/** Weeks a returning crew needs to set up again. */
+export const REMOBILISE_WEEKS = 2;
+
+/**
+ * Bring a crew back to a halted job: everything still owed, paid up front.
+ * Returns { state, error }.
+ */
+export function resumeContract(state, id, pay) {
+  const c = (state.contracts || []).find((x) => x.id === id);
+  if (!c || c.status !== "halted") return { state, error: "That job isn't waiting for a crew" };
+  const cost = owedOn(c);
+  if (budgetOf(state) < cost) return { state, error: `Needs ${cost} up front` };
+  let s = cost ? pay(state, -cost, "construction", `${c.label}: everything still owed, up front, to bring ${c.builderName} back`, { contractId: c.id }) : state;
+  const next = { ...c, status: "active", paid: c.paid.map(() => true), stalledWeeks: 0, owed: 0, halted: null, delayWeeks: (c.delayWeeks || 0) + REMOBILISE_WEEKS, resumed: { season: state.currentSeason, week: state.currentWeek } };
+  s = { ...s, contracts: (s.contracts || []).map((x) => (x.id === id ? next : x)) };
+  return { state: s, contract: next };
+}
 
 /** Money still to pay on live contracts (for the treasurer's warnings). */
 export function outstandingPayments(state) {
@@ -195,7 +258,8 @@ export function facilityStatus(state, key) {
     upgrading = {
       toLevel: b.work.toLevel || level + 1,
       weeksLeft: c ? weeksLeft(c) : Math.max(1, b.work.weeksLeft || 1),
-      stalled: c?.status === "stalled",
+      stalled: c?.status === "stalled" || c?.status === "halted",
+      halted: c?.status === "halted",
       builder: c?.builderName || null,
     };
   }

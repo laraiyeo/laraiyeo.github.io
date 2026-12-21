@@ -76,6 +76,122 @@ export function euroDestinations(country) {
 
 export const euroCompForDestination = (name) => EURO_COMPS.find((c) => c.test.test(name || "")) || null;
 
+// ── Domestic cup winners → Europa League (UEFA rules) ────────────────────────
+/**
+ * The domestic cup winner's Europa League place, on top of the league places.
+ * The winner always takes the highest competition it is eligible for:
+ *  • finished outside the European places (or in a lower division) → Europa
+ *    League through the cup;
+ *  • in the Conference League place → moves up to the Europa League, and the
+ *    Conference League place passes to the best-placed club not yet qualified;
+ *  • already in the Champions League / Europa League through the league → it
+ *    stays there, and the cup place passes down to the best-placed club not
+ *    yet in either (usually the Conference League club, whose place in turn
+ *    passes to the next club in the table).
+ *
+ * @param dest   league destinations (position ranges) of the top division
+ * @param order  club ids in finishing order
+ * @param cupWinner  the cup winner's id (null: no cup place)
+ * @returns { assign: [null, key|null, …] (1-based by position),
+ *            cup: { winner, via: "cup"|"UCL"|"UEL", pos, passTo, eclPassTo } | null }
+ */
+export function applyCupPlace(dest, order, cupWinner) {
+  const n = (order || []).length;
+  const assign = new Array(n + 1).fill(null);
+  for (const d of dest || []) {
+    const c = euroCompForDestination(d.destination_name || d.destination);
+    if (!c) continue;
+    for (let p = Math.max(1, d.position_start); p <= Math.min(n, d.position_end); p++) assign[p] = c.key;
+  }
+  // Only countries with Europa League places have a cup place
+  if (cupWinner == null || !assign.includes("UEL")) return { assign, cup: null };
+  const w = String(cupWinner);
+  const pw = order.findIndex((id) => String(id) === w) + 1;
+  const firstFree = () => {
+    for (let p = 1; p <= n; p++) if (!assign[p]) return p;
+    return 0;
+  };
+  const cup = { winner: w, via: "cup", pos: pw || null, passTo: null, eclPassTo: null };
+  const passConference = () => {
+    const r = firstFree();
+    if (r) {
+      assign[r] = "UECL";
+      cup.eclPassTo = String(order[r - 1]);
+    }
+  };
+  const cur = pw ? assign[pw] : null;
+  if (cur === "UCL" || cur === "UEL") {
+    cup.via = cur;
+    let q = 0;
+    for (let p = 1; p <= n && !q; p++) if (assign[p] !== "UCL" && assign[p] !== "UEL") q = p;
+    if (q) {
+      const was = assign[q];
+      assign[q] = "UEL";
+      cup.passTo = String(order[q - 1]);
+      if (was === "UECL") passConference();
+    }
+  } else if (cur === "UECL") {
+    assign[pw] = "UEL";
+    passConference();
+  } else if (pw) {
+    assign[pw] = "UEL";
+  }
+  return { assign, cup };
+}
+
+/**
+ * League destinations with the cup winner's Europa League place applied (the
+ * table zones once the cup final has been played). Non-European zones
+ * (relegation, …) are kept as they are.
+ */
+export function cupAdjustedDestinations(dest, order, cupWinner, cupName = "Cup") {
+  const { assign, cup } = applyCupPlace(dest, order, cupWinner);
+  if (!cup) return dest;
+  const other = (dest || []).filter((d) => !euroCompForDestination(d.destination_name || d.destination));
+  const out = [];
+  for (let p = 1; p < assign.length; p++) {
+    const k = assign[p];
+    if (!k) continue;
+    const c = EURO_COMPS.find((x) => x.key === k);
+    const viaCup = String(order[p - 1]) === cup.winner && cup.via === "cup";
+    const last = out[out.length - 1];
+    if (last && last.key === k && last.position_end === p - 1 && !viaCup && !last.viaCup) {
+      last.position_end = p;
+      continue;
+    }
+    const name = viaCup ? `${c.full} – ${cupName} winners` : c.full;
+    out.push({ key: k, viaCup, destination: name, destination_name: name, position_start: p, position_end: p, color: c.color });
+  }
+  return [...out.map(({ key, viaCup, ...d }) => d), ...other];
+}
+
+/** "the Premier League" / "La Liga" / "Serie A": a league name as it reads after "in". */
+export const theLeague = (name) => {
+  const n = String(name || "league");
+  return /^(the |la |liga|serie|ligue|mls|j1|j\. ?league|k league|primera|saudi|brasileir|campeonato|torneo|major league)/i.test(n) ? n : `the ${n}`;
+};
+
+/** Domestic cup name for a country in this save (look-alike when unlicensed). */
+export const nationCupName = (country, realNames = true) => (realNames === false ? fictionalCupName(country) : NATION_CUP_NAMES[country] || `${country} Cup`);
+
+/**
+ * How the manager's (or any) club got into next season's European field:
+ * { key, name, full, via, pos, note } (null when it isn't in Europe).
+ * via: "league" | "cup" (cup winners) | "cupPass" (the cup place passed down)
+ *      | "eclPass" (the Conference League place passed down) | "fill"
+ */
+export function euroEntryOf(world, id) {
+  const comps = world?.europe?.comps || {};
+  const sid = String(id);
+  for (const def of EURO_COMPS) {
+    const c = comps[def.key];
+    if (!c?.order?.some((x) => String(x) === sid)) continue;
+    const e = c.entry?.[sid] || null;
+    return { key: def.key, name: c.name, full: c.full, via: e?.via || "league", pos: e?.pos ?? null, note: e?.note || "" };
+  }
+  return null;
+}
+
 // Database leagues outside the world whose clubs fill the European fields
 const FILL_LEAGUES = {
   63: "Greece", 319: "Czech Republic", 1: "Denmark", 41: "Norway", 56: "Sweden", 64: "Hungary", 66: "Poland", 80: "Austria",
@@ -255,26 +371,44 @@ export const EURO_KO = [
  * @param tables  { leagueKey: [club ids in finishing order] } for top divisions
  * @param destOf  (leagueKey, clubCount) => destinations for that table
  */
-export function buildEurope(world, { tables = {}, destOf, dbTeams, realNames = true } = {}) {
+export function buildEurope(world, { tables = {}, destOf, dbTeams, realNames = true, cupWinners = {} } = {}) {
   const season = world.season || 1;
   const taken = new Set();
   const qualified = { UCL: [], UEL: [], UECL: [] };
+  // League places only (no cup places): how many fillers each field would take
+  const base = { UCL: 0, UEL: 0, UECL: 0 };
+  // How each qualifier got in (season-review mail, UI): { id: { via, pos, note } }
+  const entry = { UCL: {}, UEL: {}, UECL: {} };
+  const ORD = (k) => `${k}${["th", "st", "nd", "rd"][(k % 100 > 10 && k % 100 < 14) || k % 10 > 3 ? 0 : k % 10]}`;
   for (const key of Object.keys(world.leagues || {})) {
     const meta = world.meta?.[key];
     if (!meta || meta.level !== 1) continue;
     const order = (tables[key] || []).map(String);
     if (!order.length) continue;
     const dest = (destOf ? destOf(key, order.length) : euroDestinations(meta.country)) || [];
-    for (const d of dest) {
-      const c = euroCompForDestination(d.destination_name || d.destination);
-      if (!c) continue;
-      for (let p = d.position_start; p <= d.position_end; p++) {
-        const id = order[p - 1];
-        if (id && world.teams?.[id] && !taken.has(id)) {
-          qualified[c.key].push(id);
-          taken.add(id);
-        }
-      }
+    const winner = cupWinners?.[meta.country] != null ? String(cupWinners[meta.country]) : null;
+    const { assign: plain } = applyCupPlace(dest, order, null);
+    for (let p = 1; p < plain.length; p++) if (plain[p] && world.teams?.[order[p - 1]]) base[plain[p]]++;
+    const { assign, cup } = applyCupPlace(dest, order, winner && world.teams?.[winner] ? winner : null);
+    const cupLabel = nationCupName(meta.country, realNames);
+    const put = (k, id, info) => {
+      if (!id || !world.teams?.[id] || taken.has(id)) return;
+      qualified[k].push(id);
+      taken.add(id);
+      entry[k][id] = info;
+    };
+    // A cup winner from outside the table (a lower division) goes in first
+    if (cup && !cup.pos) put("UEL", cup.winner, { via: "cup", pos: null, note: `${cupLabel} winners` });
+    for (let p = 1; p < assign.length; p++) {
+      const k = assign[p];
+      if (!k) continue;
+      const id = order[p - 1];
+      let info = { via: "league", pos: p, note: `${ORD(p)} in ${theLeague(meta.name)}` };
+      if (cup && id === cup.winner && cup.via === "cup") info = { via: "cup", pos: p, note: `${cupLabel} winners` };
+      else if (cup && id === cup.winner) info = { ...info, cupWinner: true, note: `${info.note}; also ${cupLabel} winners — their Europa League place passed down${cup.passTo ? ` to ${world.teams?.[cup.passTo]?.name || "the next club"}` : ""}` };
+      else if (cup && id === cup.passTo) info = { via: "cupPass", pos: p, note: `${ORD(p)} in ${theLeague(meta.name)} — the ${cupLabel} winners' place passed down (${world.teams?.[cup.winner]?.name || "the winners"} already qualified through the league)` };
+      else if (cup && id === cup.eclPassTo) info = { via: "eclPass", pos: p, note: `${ORD(p)} in ${theLeague(meta.name)} — a Conference League place passed down after the ${cupLabel}` };
+      put(k, id, info);
     }
   }
   const rating = (id) => world.teams?.[id]?.rating || 60;
@@ -298,8 +432,25 @@ export function buildEurope(world, { tables = {}, destOf, dbTeams, realNames = t
   const free = pool.filter((t) => !taken.has(String(t.id)));
   let gen = 0;
   const comps = {};
+  const isGen = (id) => !!teams[id]?.generated;
   for (const c of EURO_COMPS) {
     const ids = [...qualified[c.key]];
+    // Each field takes the fillers it would have had with league places only;
+    // a cup place (cup winners, or the place passed down) then takes the spot
+    // of one of them — a generated club first, the weakest first — so the
+    // field stays at 36 and the other competitions keep their own fillers
+    const fillers = free.splice(0, Math.max(0, EURO_FIELD - Math.min(EURO_FIELD, base[c.key]))).map((t) => String(t.id));
+    let extra = Math.max(0, ids.length + fillers.length - EURO_FIELD);
+    while (extra-- > 0 && fillers.length) {
+      let drop = -1;
+      fillers.forEach((id, i) => {
+        if (drop < 0) return void (drop = i);
+        const d = fillers[drop];
+        if (isGen(id) !== isGen(d) ? isGen(id) : (teams[id]?.rating || 0) <= (teams[d]?.rating || 0)) drop = i;
+      });
+      fillers.splice(drop, 1);
+    }
+    ids.push(...fillers.slice(0, Math.max(0, EURO_FIELD - ids.length)));
     while (ids.length < EURO_FIELD) {
       const next = free.shift();
       if (next) {
@@ -325,6 +476,7 @@ export function buildEurope(world, { tables = {}, destOf, dbTeams, realNames = t
       md: c.md,
       order,
       qualified: qualified[c.key].length,
+      entry: Object.fromEntries(Object.entries(entry[c.key]).filter(([id]) => qualified[c.key].includes(id))),
       played: 0,
       table: Object.fromEntries(order.map((id) => [id, emptyRow()])),
       last: [],
@@ -373,7 +525,8 @@ export function playMatchday(comp, teams, override = {}) {
     record(table, a, ag, hg);
     return [h, a, hg, ag];
   });
-  return { ...comp, table, last, played: i + 1 };
+  // Every matchday's results kept (cupSim.js plays the scorers out from them)
+  return { ...comp, table, last, results: [...(comp.results || []), last], played: i + 1 };
 }
 
 /** Tie: `a` is the better-placed club (home in the second leg), `b` hosts the first leg. */
@@ -532,7 +685,7 @@ export function buildNationsCups(world, skipCountry) {
   return { season, list };
 }
 
-const cupAt = (i, R) => (R <= 1 ? 0.9 : 0.12 + (0.92 - 0.12) * (i / (R - 1)));
+export const cupAt = (i, R) => (R <= 1 ? 0.9 : 0.12 + (0.92 - 0.12) * (i / (R - 1)));
 
 function playCupRound(cup, ri, teams) {
   const round = cup.rounds[ri];

@@ -113,6 +113,19 @@ function attributeRole(player, group) {
 const GROUP_GAP = { GK: { DEF: 30, MID: 32, FWD: 34 }, DEF: { MID: 3, FWD: 8, GK: 35 }, MID: { DEF: 3, FWD: 3, GK: 35 }, FWD: { MID: 3, DEF: 9, GK: 36 } };
 
 /**
+ * A position's level as it is now (development since the ratings were set
+ * included — what the engine and auto-pick use), or null when the player has
+ * no rating for it.
+ */
+export function livePositionRating(player, pos) {
+  const pr = player?.positionRatings;
+  if (!pr || !pos) return null;
+  const k = String(pos).trim().toUpperCase();
+  const key = pr[k] != null ? k : pr[k.replace(/^[LR]/, "")] != null ? k.replace(/^[LR]/, "") : null;
+  return key ? positionRating(player, key) : null;
+}
+
+/**
  * Effective overall of `player` in `role` (a slot role code such as "LB" or
  * a group "DEF"). Uses the player's FIFA position ratings, shifted by any
  * development since, and falls back to attributes for generated players.
@@ -124,6 +137,7 @@ export function positionRating(player, role) {
   const pr = player.positionRatings;
   const key = lookupKey(role);
   if (pr && pr[key] != null) {
+    // Every position moves with the player's development since the ratings were set
     const drift = overall - naturalRating(player);
     return Math.max(15, Math.min(99, Math.round(Number(pr[key]) + drift)));
   }
@@ -182,41 +196,100 @@ export function isNaturalIn(player, role) {
 }
 
 /**
- * Best XI for a formation (global greedy over every slot/player pair).
+ * The assignment of rows to columns (rows ≤ columns) with the largest total
+ * score: Hungarian algorithm, O(rows² × columns). @returns column per row.
+ */
+function bestAssignment(score) {
+  const n = score.length;
+  const m = n ? score[0].length : 0;
+  if (!n || !m) return [];
+  const INF = 1e18;
+  const u = new Array(n + 1).fill(0);
+  const v = new Array(m + 1).fill(0);
+  const p = new Array(m + 1).fill(0);
+  const way = new Array(m + 1).fill(0);
+  for (let i = 1; i <= n; i++) {
+    p[0] = i;
+    let j0 = 0;
+    const minv = new Array(m + 1).fill(INF);
+    const used = new Array(m + 1).fill(false);
+    do {
+      used[j0] = true;
+      const i0 = p[j0];
+      let delta = INF;
+      let j1 = 0;
+      for (let j = 1; j <= m; j++) {
+        if (used[j]) continue;
+        const cur = -score[i0 - 1][j - 1] - u[i0] - v[j];
+        if (cur < minv[j]) {
+          minv[j] = cur;
+          way[j] = j0;
+        }
+        if (minv[j] < delta) {
+          delta = minv[j];
+          j1 = j;
+        }
+      }
+      for (let j = 0; j <= m; j++) {
+        if (used[j]) {
+          u[p[j]] += delta;
+          v[j] -= delta;
+        } else minv[j] -= delta;
+      }
+      j0 = j1;
+    } while (p[j0] !== 0);
+    do {
+      const j1 = way[j0];
+      p[j0] = p[j1];
+      j0 = j1;
+    } while (j0);
+  }
+  const out = new Array(n).fill(-1);
+  for (let j = 1; j <= m; j++) if (p[j]) out[p[j] - 1] = j - 1;
+  return out;
+}
+
+/**
+ * Best XI for a formation: the eleven (and their slots) with the highest total
+ * score — an exact assignment, so no swap of two players or of a starter for
+ * a substitute can raise it.
  * @param opts.score optional (player, slot) => base score; defaults to the
- *                   player's rating in that role. Natural fits, keepers in
- *                   goal and fitness are always factored in on top: each
- *                   rating is taken at today's condition (effectiveOverall.js)
+ *                   player's rating in that role (the position rating, not
+ *                   his overall). Each rating is taken at today's condition
+ *                   (effectiveOverall.js, what the board's XI rating shows)
  *                   and a player under 75% is rested when a comparable
  *                   fresher option exists (fitness.js selectionPenalty).
+ *                   Keepers stay in goal; a natural fit only breaks ties.
  * @returns [{ slot, player }]
  */
 export function autoPickXI(players, formation, opts = {}) {
   const slots = getFormationSlots(formation);
   const pool = (players || []).filter((p) => p && !p.injured && !p.suspended && !p.loanedOut);
   const out = slots.map((slot) => ({ slot, player: null }));
+  if (!pool.length) return out;
   const base = typeof opts.score === "function" ? opts.score : (p, slot) => positionRating(p, slot.role);
-  // Global greedy over every (slot, player) pair: natural fits and fitness
-  // break ties, so a midfielder isn't dropped into centre-back just because
-  // that slot was filled first.
-  const pairs = [];
-  slots.forEach((slot, i) => {
-    for (const p of pool) {
-      let score = base(p, slot);
-      if (isNaturalIn(p, slot.role)) score += 1.5;
-      if (slot.group === "GK" && p.position !== "GK") score -= 40;
-      if (slot.group !== "GK" && p.position === "GK") score -= 40;
-      if (p.fitness != null) score -= selectionPenalty(p.fitness, positionRating(p, slot.role));
-      pairs.push({ i, p, score });
-    }
-  });
-  pairs.sort((a, b) => b.score - a.score);
-  const used = new Set();
-  for (const { i, p } of pairs) {
-    if (out[i].player || used.has(p.id)) continue;
-    out[i].player = p;
-    used.add(p.id);
+  const score = slots.map((slot) =>
+    pool.map((p) => {
+      let v = base(p, slot);
+      if (isNaturalIn(p, slot.role)) v += 0.05;
+      if (slot.group === "GK" && p.position !== "GK") v -= 40;
+      if (slot.group !== "GK" && p.position === "GK") v -= 40;
+      if (p.fitness != null) v -= selectionPenalty(p.fitness, positionRating(p, slot.role));
+      return v;
+    }),
+  );
+  // Fewer players than slots: fill what can be filled (columns ≥ rows)
+  if (pool.length < slots.length) {
+    const cols = slots.map((_, i) => i);
+    const byPlayer = pool.map((_, j) => cols.map((i) => score[i][j]));
+    bestAssignment(byPlayer).forEach((i, j) => {
+      if (i >= 0) out[i].player = pool[j];
+    });
+    return out;
   }
+  bestAssignment(score).forEach((j, i) => {
+    if (j >= 0) out[i].player = pool[j];
+  });
   return out;
 }
 
@@ -229,7 +302,9 @@ export function autoPickXI(players, formation, opts = {}) {
  *                        would actually play)
  * @param opts.bonus      (formation) => extra points on the XI average, e.g.
  *                        tactical familiarity
- * @returns { formation, xi, score }
+ * @param opts.shownFirst rank by the XI rating as the board shows it
+ *                        (rounded) first, the bonus only between equals
+ * @returns { formation, xi, score, rating }
  */
 export function bestFormationXI(players, opts = {}) {
   const formations = opts.formations?.length ? opts.formations : FORMATION_LIST;
@@ -239,7 +314,9 @@ export function bestFormationXI(players, opts = {}) {
     const xi = autoPickXI(players, f, { score: opts.score });
     const avg = xi.reduce((s, e) => s + (e.player ? value(e.player, e.slot) : 0), 0) / 11;
     const total = avg + (opts.bonus ? opts.bonus(f) || 0 : 0);
-    if (!best || total > best.score + 1e-9) best = { formation: f, xi, score: total };
+    const rating = opts.shownFirst ? lineupRating(xi, { condition: true }) : 0;
+    const better = !best || rating > best.rating || (rating === best.rating && total > best.score + 1e-9);
+    if (better) best = { formation: f, xi, score: total, rating };
   }
   return best;
 }
@@ -263,13 +340,14 @@ export function formationFamiliarityBonus(familiarity, formation) {
 
 /**
  * The Tactics screen's Auto pick: the strongest shape + XI for this squad at
- * today's condition (fitness-adjusted ratings), with the club's earned
- * familiarity as a small edge. Deterministic: same squad + same familiarity
- * record → same formation and XI, whatever is currently selected.
- * @returns { formation, xi, score }
+ * today's condition (fitness-adjusted position ratings) — the highest XI
+ * rating the board can show; the club's earned familiarity only decides
+ * between shapes that rate the same. Deterministic: same squad + same
+ * familiarity record → same formation and XI, whatever is currently selected.
+ * @returns { formation, xi, score, rating }
  */
 export function autoPickFormation(players, familiarity = {}, opts = {}) {
-  return bestFormationXI(players, { ...opts, bonus: (f) => formationFamiliarityBonus(familiarity, f) });
+  return bestFormationXI(players, { ...opts, shownFirst: true, bonus: (f) => formationFamiliarityBonus(familiarity, f) });
 }
 
 /**
@@ -299,6 +377,18 @@ export function pickBench(players, xiIds, size = 9) {
 export function playerForm(player, season) {
   const st = player?.statistics?.[season];
   return st?.matchRatingCount ? st.matchRating / st.matchRatingCount : null;
+}
+
+/** Career form: his average match rating over every season he has played (null before any). */
+export function careerForm(player) {
+  let sum = 0;
+  let n = 0;
+  for (const st of Object.values(player?.statistics || {})) {
+    if (!st?.matchRatingCount) continue;
+    sum += st.matchRating || 0;
+    n += st.matchRatingCount;
+  }
+  return n ? sum / n : null;
 }
 
 /**

@@ -17,7 +17,10 @@ import { theme } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
 import { HeaderBackButton } from "../components/BackButton";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import SplitPanes from "../components/SplitPanes";
 import { MAIL_CATEGORIES, MAIL_MAX_AGE_WEEKS, getMailSettings, settingsActions } from "../utils/mailSettings";
+import { DrawSettingsCard } from "../components/draw/DrawInvite";
 import { gameActions } from "../utils/gameState";
 import { isRealDataCode, REAL_DATA_CODE } from "../utils/fictional";
 import { collectRealNameIds, usesRealNames } from "../utils/realNames";
@@ -91,6 +94,8 @@ function MailSettings({ state, dispatch }) {
           thumbColor="#fff"
         />
       </View>
+
+      <DrawSettingsCard state={state} dispatch={dispatch} />
 
       <TouchableOpacity style={styles.settingRow} onPress={() => setOpen((v) => !v)} activeOpacity={0.7} testID="settings-mail-types">
         <View style={styles.iconCircle}>
@@ -261,6 +266,8 @@ function RealNamesSettings({ state, dispatch }) {
 
 const SettingsScreen = ({ navigation }) => {
   const insets = useSafeAreaInsets();
+  const { compact, split, headerTop } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const { state, dispatch, resetGame } = useGame();
   const [wiping, setWiping] = useState(false);
 
@@ -319,11 +326,12 @@ const SettingsScreen = ({ navigation }) => {
     );
   };
 
-  const SettingRow = ({ icon, title, subtitle, onPress, danger, right }) => (
+  const SettingRow = ({ icon, title, subtitle, onPress, danger, right, testID }) => (
     <TouchableOpacity
       style={styles.settingRow}
       onPress={onPress}
       activeOpacity={0.7}
+      testID={testID}
     >
       <View
         style={[
@@ -362,21 +370,10 @@ const SettingsScreen = ({ navigation }) => {
     </View>
   );
 
-  return (
-    <View style={styles.container}>
-      {/* Header */}
-      <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
-        <HeaderBackButton navigation={navigation} testID="settings-back" />
-        <View style={styles.headerText}>
-          <Text style={styles.headerTitle} numberOfLines={1}>Settings</Text>
-          <Text style={styles.headerSubtitle} numberOfLines={1}>Manage your game</Text>
-        </View>
-      </View>
-
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-      >
+  // The sections, in groups: one scroll on a phone, two columns on a wide
+  // screen (game & club | mail & licence preferences)
+  const clubEl = (
+    <>
         {/* Game Info Section */}
         <View style={styles.sectionBubble}>
           <Text style={styles.sectionBubbleText}>Game Info</Text>
@@ -441,9 +438,19 @@ const SettingsScreen = ({ navigation }) => {
               subtitle={`Current: ${playerTeam.formation}`}
               onPress={() => navigation.navigate("Tactics")}
             />
+            <SettingRow
+              icon="briefcase-outline"
+              title="Manager Career"
+              subtitle="Your career year by year: clubs, leagues, cups, Europe and summer tournaments"
+              onPress={() => navigation.navigate("ManagerCareer")}
+              testID="settings-manager-career"
+            />
           </>
         )}
-
+    </>
+  );
+  const prefsEl = (
+    <>
         {/* Mail & notifications */}
         <View style={styles.sectionBubble}>
           <Text style={styles.sectionBubbleText}>Mail & Notifications</Text>
@@ -459,7 +466,10 @@ const SettingsScreen = ({ navigation }) => {
             <RealNamesSettings state={state} dispatch={dispatch} />
           </>
         ) : null}
-
+    </>
+  );
+  const dangerEl = (
+    <>
         {/* Danger Zone */}
         <View
           style={[
@@ -503,9 +513,48 @@ const SettingsScreen = ({ navigation }) => {
             glory!
           </Text>
         </View>
+    </>
+  );
 
-        <View style={{ height: 40 }} />
-      </ScrollView>
+  return (
+    <View style={styles.container}>
+      {/* Header (a phone on its side: one slim row, no subtitle) */}
+      <View style={[styles.header, compact && styles.headerCompact, compact ? { paddingTop: headerTop } : { paddingTop: insets.top + 12 }, headerEdge]}>
+        <HeaderBackButton navigation={navigation} testID="settings-back" />
+        <View style={styles.headerText}>
+          <Text style={[styles.headerTitle, compact && styles.headerTitleCompact]} numberOfLines={1}>Settings</Text>
+          {!compact && <Text style={styles.headerSubtitle} numberOfLines={1}>Manage your game</Text>}
+        </View>
+      </View>
+
+      {split ? (
+        <SplitPanes
+          testID="settings-split"
+          left={
+            <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+              {clubEl}
+              {dangerEl}
+              <View style={{ height: 40 }} />
+            </ScrollView>
+          }
+          right={
+            <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+              {prefsEl}
+              <View style={{ height: 40 }} />
+            </ScrollView>
+          }
+        />
+      ) : (
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+        >
+          {clubEl}
+          {prefsEl}
+          {dangerEl}
+          <View style={{ height: 40 }} />
+        </ScrollView>
+      )}
     </View>
   );
 };
@@ -526,6 +575,9 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: theme.colors.cardBorder,
   },
+  // A phone on its side: a slim header
+  headerCompact: { paddingBottom: 6 },
+  headerTitleCompact: { fontSize: 18 },
   headerText: { flex: 1, minWidth: 0 },
   headerTitle: {
     fontSize: 28,

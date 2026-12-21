@@ -9,6 +9,8 @@
  * The exported API mirrors database.js exactly.
  */
 
+import { worldRows, worldRow, movedInto, atClubs } from "./worldPlayers";
+import { nationalityPlayersSql } from "./tournamentSql";
 import { Asset } from "expo-asset";
 
 let db = null;
@@ -126,20 +128,32 @@ export async function getPlayersForTeams(teamIds) {
   await ensure();
   const ids = (teamIds || []).map((x) => parseInt(x, 10)).filter((x) => Number.isFinite(x));
   if (!ids.length) return [];
-  return queryAll(`SELECT * FROM players WHERE team_id IN (${ids.join(",")}) ORDER BY overall DESC`);
+  // Aged for the career (worldPlayers.js): the retired left out, best first again;
+  // after the world's transfers (worldMarket.js): who left gone, who joined in
+  return clubRows(queryAll(`SELECT * FROM players WHERE team_id IN (${ids.join(",")}) ORDER BY overall DESC`), ids);
+}
+
+function clubRows(rows, ids) {
+  const extra = movedInto(ids).map((x) => parseInt(x, 10)).filter((x) => Number.isFinite(x));
+  const all = extra.length ? rows.concat(queryAll(`SELECT * FROM players WHERE player_id IN (${extra.join(",")})`)) : rows;
+  return atClubs(worldRows(all, { sort: true }), ids);
+}
+
+/** Players of the given nationalities (see database.js). */
+export async function getPlayersByNationalities(nationalities, perPosition = 0) {
+  await ensure();
+  const sql = nationalityPlayersSql(nationalities, perPosition);
+  return sql ? worldRows(queryAll(sql), { sort: true }) : [];
 }
 
 export async function getPlayersForTeam(teamId) {
   await ensure();
-  return queryAll(
-    `SELECT * FROM players WHERE team_id = ? ORDER BY overall DESC`,
-    [teamId],
-  );
+  return clubRows(queryAll(`SELECT * FROM players WHERE team_id = ? ORDER BY overall DESC`, [teamId]), [teamId]);
 }
 
 export async function getPlayerById(playerId) {
   await ensure();
-  return queryFirst(`SELECT * FROM players WHERE player_id = ?`, [playerId]);
+  return worldRow(queryFirst(`SELECT * FROM players WHERE player_id = ?`, [playerId]));
 }
 
 /** Name, nationality and face of the given players (Settings → real names). */
@@ -199,7 +213,7 @@ export async function searchPlayers({
   };
   sql += ` ORDER BY ${sortMap[sortBy] || "overall DESC"} LIMIT ?`;
   params.push(limit);
-  return queryAll(sql, params);
+  return worldRows(queryAll(sql, params));
 }
 
 export async function getTransferMarketPlayers({
@@ -207,6 +221,7 @@ export async function getTransferMarketPlayers({
   minOverall = 50,
   maxOverall = 90,
   excludeTeamId = null,
+  keepRetired = false,
 } = {}) {
   await ensure();
   let sql = `SELECT * FROM players WHERE overall BETWEEN ? AND ?`;
@@ -217,7 +232,22 @@ export async function getTransferMarketPlayers({
   }
   sql += ` ORDER BY RANDOM() LIMIT ?`;
   params.push(count);
-  return queryAll(sql, params);
+  // keepRetired: the market turns the world's retirees into regens (worldPlayers.worldRegens)
+  return worldRows(queryAll(sql, params), { keepRetired });
+}
+
+/** Every club player, light (see database.js). */
+export async function getWorldPoolRows() {
+  await ensure();
+  return queryAll(`SELECT player_id, short_name, long_name, position, overall, potential, age, team_id, team_name, nationality, pace, shooting, passing, defending, dribbling, physic, value_eur, wage_eur, preferred_foot, height_cm FROM players WHERE team_id IS NOT NULL`);
+}
+
+/** Full rows of the given players (see database.js). */
+export async function getPlayersByIds(playerIds) {
+  await ensure();
+  const ids = [...new Set((playerIds || []).map((x) => parseInt(x, 10)).filter((x) => Number.isFinite(x)))];
+  if (!ids.length) return [];
+  return worldRows(queryAll(`SELECT * FROM players WHERE player_id IN (${ids.join(",")})`), { keepRetired: true });
 }
 
 export async function getLeagueDestinations(leagueId) {

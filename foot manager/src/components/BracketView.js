@@ -25,7 +25,7 @@ export default function BracketView({ rounds, team, highlightId, testID }) {
     <View testID={testID}>
       {early.length > 0 && (
         <>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+          <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
             {early.map((r, i) => (
               <TouchableOpacity key={r.name + i} style={[styles.chip, listRound === i && styles.chipOn]} onPress={() => setListRound(listRound === i ? null : i)}>
                 <Text style={[styles.chipText, listRound === i && styles.chipTextOn]}>
@@ -43,7 +43,7 @@ export default function BracketView({ rounds, team, highlightId, testID }) {
           )}
         </>
       )}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingVertical: 4, paddingRight: 8 }}>
+      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingVertical: 4, paddingRight: 8 }}>
         {bracket.map((r, ci) => (
           <View key={r.name + ci} style={{ width: COL_W, marginRight: 10 }}>
             <Text style={styles.colHead} numberOfLines={1}>

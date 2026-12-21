@@ -16,10 +16,15 @@ import { saveGame, loadGame, autoSave, deleteSave, setSavesUrgent } from "../uti
 import { safeReducer } from "../utils/errorLog";
 import { SIM_EARLY_KICKOFFS, SIM_REST_OF_WEEK, simEarlyKickoffs } from "../engine/earlyKickoffs";
 import { simulateRestOfWeek } from "../engine/matchdayFinalizer";
-import { initDatabase } from "../utils/database";
+import { initDatabase, getWorldPoolRows, getPlayersByIds } from "../utils/database";
+import { ensureWorldPool, onWorldPool, worldPoolReady } from "../utils/worldSim";
+import { leagueWorldBids } from "../utils/worldMarket";
 import { ensureWorld, ensureEuroSquads } from "../utils/worldFlow";
 import { euroSquadsNeeded } from "../utils/europeFlow";
 import { syncCrestRegistry, notifyCrestRegistry } from "../utils/crest";
+import { setWorldContext } from "../utils/worldPlayers";
+import { computeSeasonAwards } from "../utils/awards";
+import { whenIdle } from "../utils/idle";
 
 // What screens read: each screen's own copy (held while it isn't focused,
 // see HoldGameWhenBlurred). Components outside any screen read the live one.
@@ -60,6 +65,10 @@ export const GameProvider = ({ children }) => {
   // Subscribers are told only when a crest actually changed, not on every
   // dispatch that touches a squad.
   const crestsChanged = useMemo(() => syncCrestRegistry(state.teams), [state.teams]);
+  // The database's players age with this career (utils/worldPlayers.js): set
+  // during render so any read a screen starts sees the right year
+  // (and finds the world's transferred players at their new clubs: worldMarket.js)
+  useMemo(() => setWorldContext(state), [state.playerTeam, state.lastAgedYear, state.currentSeason, state.currentWeek, state.world?.moves, state.world?.homes]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (crestsChanged) notifyCrestRegistry();
   }, [crestsChanged, state.teams]);
@@ -93,6 +102,73 @@ export const GameProvider = ({ children }) => {
   useEffect(() => {
     if (!booting && state.playerTeam && !state.world) ensureWorld(state, dispatch);
   }, [booting, state.playerTeam, !!state.world]);
+
+  // The other leagues' players (light, once a session): their simulated
+  // stats and transfers (utils/worldSim.js). Loaded after the screen settles.
+  useEffect(() => {
+    if (booting || !state.world) return undefined;
+    const task = InteractionManager.runAfterInteractions(() => {
+      ensureWorldPool(getWorldPoolRows);
+    });
+    return () => task?.cancel?.();
+  }, [booting, !!state.world]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // In the windows the league's AI clubs shop abroad too (worldMarket.leagueWorldBids):
+  // their targets' full records come from the database, then the reducer signs them
+  const [poolTick, setPoolTick] = useState(0);
+  useEffect(() => onWorldPool(() => setPoolTick((n) => n + 1)), []);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  useEffect(() => {
+    if (booting || !state.world || !worldPoolReady()) return undefined;
+    let cancelled = false;
+    const task = InteractionManager.runAfterInteractions(async () => {
+      try {
+        const s = stateRef.current;
+        const bids = leagueWorldBids(s);
+        if (!bids.length) return;
+        setWorldContext(s);
+        const rows = await getPlayersByIds(bids.map((b) => b.pid));
+        if (cancelled) return;
+        const byId = new Map((rows || []).map((r) => [String(r.player_id), r]));
+        const signings = bids.map((b) => ({ ...b, row: byId.get(String(b.pid)) })).filter((b) => b.row);
+        dispatch({ type: gameActions.AI_WORLD_SIGNINGS, payload: { season: s.currentSeason, week: s.currentWeek, signings } });
+      } catch (e) {
+        console.warn("League world signings:", e);
+      }
+    });
+    return () => {
+      cancelled = true;
+      task?.cancel?.();
+    };
+  }, [booting, state.currentSeason, state.currentWeek, poolTick]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The awards race (the other leagues and every cup played out: a few hundred
+  // ms on a phone) is worked out once the week has settled, so the Awards
+  // screen opens on it straight away (awards.js keeps the last result)
+  const playedCount = useMemo(() => (state.matches || []).reduce((n, m) => n + (m.played ? 1 : 0), 0), [state.matches]);
+  // (only once the manager has stopped tapping for a few seconds: a warm-up
+  // starting just before a tap held that button up — idle.js)
+  useEffect(() => {
+    if (booting || !state.playerTeam || !state.world || !worldPoolReady()) return undefined;
+    let cancelIdle = null;
+    const task = InteractionManager.runAfterInteractions(() => {
+      cancelIdle = whenIdle(
+        () => {
+          try {
+            computeSeasonAwards(stateRef.current);
+          } catch (e) {
+            console.warn("Awards warm-up:", e);
+          }
+        },
+        { quiet: 4000 },
+      );
+    });
+    return () => {
+      task?.cancel?.();
+      cancelIdle?.();
+    };
+  }, [booting, state.currentSeason, state.currentWeek, playedCount, poolTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Real squads for the manager's European opponents (generated ones until then)
   // (also domestic cup opponents from other divisions of the country)
@@ -171,12 +247,14 @@ export const GameProvider = ({ children }) => {
 
   useEffect(() => {
     if (state.initialized && state.playerTeam) {
+      // Once the screen has been left alone for 2.5 s (at most 15 s on), so
+      // the save's serialising doesn't hold up the next tap (idle.js)
       let task = null;
-      const timer = setTimeout(() => {
+      const cancelIdle = whenIdle(() => {
         task = InteractionManager.runAfterInteractions(() => runSave());
-      }, 3000);
+      }, { quiet: 2500, maxWait: 15000 });
       return () => {
-        clearTimeout(timer);
+        cancelIdle();
         task?.cancel?.();
       };
     }
@@ -193,6 +271,7 @@ export const GameProvider = ({ children }) => {
     state.sponsors,
     state.mailbox,
     state.settings,
+    state.tournament, // summer tournament progress (tournaments.js)
   ]);
 
   useEffect(() => {
@@ -253,6 +332,14 @@ export const GameProvider = ({ children }) => {
  * would still schedule every consumer inside them: React's context
  * propagation doesn't stop at a nested provider of the same context.)
  */
+/**
+ * A different game value for the screens inside (the tournament side's view
+ * of the career: components/tournament/TournamentScope.js).
+ */
+export function GameScope({ value, children }) {
+  return <GameContext.Provider value={value}>{children}</GameContext.Provider>;
+}
+
 export function HoldGameWhenBlurred({ active, children }) {
   const game = useContext(LiveGameContext);
   const held = useRef(game);

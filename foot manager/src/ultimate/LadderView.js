@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import { View, Text, StyleSheet, TouchableOpacity, FlatList, Alert, Modal, Animated } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
@@ -22,6 +23,7 @@ import {
   trioStrength,
   autoTrio,
 } from "./utLadder";
+import ModalSides from "../components/ModalSides";
 
 const fmt = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K` : `${n}`);
 const WIN = "#22C55E";
@@ -62,7 +64,7 @@ function LadderMatchModal({ match, clubName, onClose }) {
   const clock = golden ? "GOLDEN GOAL" : `${Math.min(LADDER_MINUTES, Math.floor(t))}'`;
   const win = match.sim.win;
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={() => done && onClose()}>
+    <Modal supportedOrientations={MODAL_ORIENTATIONS} visible transparent animationType="fade" onRequestClose={() => done && onClose()}><ModalSides>
       <View style={styles.backdrop}>
         <LinearGradient colors={["#1B2B52", "#0B1220"]} style={styles.matchCard} testID="ladder-match">
           <Text style={styles.kicker}>3V3 LADDER · RUNG {match.rung}</Text>
@@ -112,7 +114,7 @@ function LadderMatchModal({ match, clubName, onClose }) {
           )}
         </LinearGradient>
       </View>
-    </Modal>
+    </ModalSides></Modal>
   );
 }
 
@@ -169,7 +171,7 @@ export default function LadderView() {
   const rungs = [...LADDER_RUNGS].reverse();
   return (
     <View testID="ut-ladder">
-      <LinearGradient colors={["#0F3D3A", "#101A30"]} style={styles.hero}>
+      <LinearGradient colors={["#0F3D3A", "#101A30"]} style={[styles.hero]}>
         <View style={{ flexDirection: "row", alignItems: "center" }}>
           <View style={{ flex: 1 }}>
             <Text style={styles.kicker}>MINI CHALLENGE</Text>
@@ -245,7 +247,7 @@ export default function LadderView() {
           </View>
         </View>
         <Text style={styles.dim}>Tap a card below to add it, tap a picked card to drop it. A defender + midfielder + forward earns a balance bonus.</Text>
-        <FlatList
+        <FlatList showsVerticalScrollIndicator={false}
           horizontal
           data={clubList}
           keyExtractor={stripKey}

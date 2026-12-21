@@ -63,11 +63,13 @@ function hash(s) {
   return h >>> 0;
 }
 
-/** league | euro | cup | cupFinal | playoff | playoffFinal | friendly */
+/** league | euro | cup | cupFinal | playoff | playoffFinal | superCup | friendly */
 export function fixtureKind(m) {
   if (!m) return "league";
   if (m.isFriendly) return "friendly";
   if (m.isEuro) return "euro";
+  // Super cups (superCupFlow.js) carry their own date; a mid-season final clears the weekend like a cup final
+  if (m.isSuperCup) return "superCup";
   if (m.isPlayoff) return m.round === "Final" ? "playoffFinal" : "playoff";
   if (m.isCup) return m.round === "Final" ? "cupFinal" : "cup";
   return "league";
@@ -133,6 +135,8 @@ function kickoffFor(m, k, day, h) {
       return KO.PLAYOFF;
     case "cup":
       return KO.CUP[(h >>> 3) % 3];
+    case "superCup":
+      return m.round === "Final" ? KO.CUP_FINAL : KO.EURO;
     default:
       return leagueKickoff(day, h >>> 5);
   }
@@ -154,6 +158,8 @@ function defaultDay(m, k, h) {
       return /sf1$/.test(str(m.id)) ? 3 : 4;
     case "cup":
       return [3, 4, 5][h % 3];
+    case "superCup":
+      return m.round === "Final" ? 0 : 4;
     default:
       return leagueDayOf(h);
   }
@@ -392,7 +398,7 @@ export function scheduleFixtures(state) {
   });
 
   // ── Everything else, most important first ──
-  const PRIORITY = { euro: 0, cupFinal: 1, playoffFinal: 2, playoff: 3, cup: 4, friendly: 5, league: 6 };
+  const PRIORITY = { euro: 0, cupFinal: 1, superCup: 1, playoffFinal: 2, playoff: 3, cup: 4, friendly: 5, league: 6 };
   const rest = todo.filter((i) => !isSet(matches[i])).sort((a, b) => PRIORITY[fixtureKind(matches[a])] - PRIORITY[fixtureKind(matches[b])] || a - b);
   const moved = [];
   for (const i of rest) {
@@ -406,7 +412,7 @@ export function scheduleFixtures(state) {
     }
     matches[i] = { ...m, day, kickoff: m.kickoff != null ? m.kickoff : kickoffFor(m, k, day, h) };
     put(i);
-    if (k !== "cupFinal" || m.played) continue;
+    if (!(k === "cupFinal" || (k === "superCup" && m.round === "Final")) || m.played) continue;
     // The final has the Saturday: the finalists' other games around it move
     const fa = absDay(matches[i].week, day);
     clubsOf(m).forEach((c) => {

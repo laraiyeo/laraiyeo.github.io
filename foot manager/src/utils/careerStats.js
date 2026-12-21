@@ -41,6 +41,7 @@
 import { teamById } from "./teamLookup";
 import { hashStr } from "./fictional";
 import { seeded } from "./sim";
+import { worldPoolReady, worldPlayerLines } from "./worldSim";
 
 export const COMP_KIND_ORDER = { L: 0, P: 1, C: 2, E: 3, X: 4 };
 export const COMP_KIND_LABEL = { L: "League", P: "Play-offs", C: "Cup", E: "Europe", X: "Other" };
@@ -55,6 +56,8 @@ const TRACKED = new Set([
   "clean_sheet",
   "goals_conceded",
   "minutes_played",
+  "successful_tackle",
+  "interception",
 ]);
 
 /** Competition a fixture belongs to: kind + display name. */
@@ -123,10 +126,94 @@ export function addCompStats(compStats, season, teamId, payloads, matchById, lea
       case "minutes_played":
         bump(line, "mp", p.minutes || 0);
         break;
+      case "successful_tackle":
+      case "interception":
+        bump(line, "tk", 1);
+        break;
     }
   }
   if (!lines) return compStats;
   return { ...(compStats || {}), [season]: lines };
+}
+
+/**
+ * A player's figures in LEAGUE matches only this season (the league stats
+ * boards and the league awards: cup, European and play-off games don't
+ * count). Summed from his compStats league lines (every club he played for
+ * in the league; estimated lines from other leagues excluded). `tackles`
+ * holds tackles + interceptions. Saves from before compStats fall back to the
+ * whole-season aggregate; lines recorded before tackles were tracked per
+ * competition get the league share of the season's tackles.
+ */
+export function leagueSeasonStats(player, season) {
+  return compSeasonStats(player, season, "L");
+}
+
+/**
+ * A player's season figures in one group of competitions: kinds is a string
+ * of compStats kinds ("L" league, "C" domestic cups, "E" Europe, "P"
+ * play-offs, "X" other) — "CP" for cups and play-offs — or "all" for the
+ * whole-season aggregate. Same shape as leagueSeasonStats.
+ */
+const seasonAggregate = (st) => ({
+  appearances: st.appearances || 0,
+  goals: st.goals || 0,
+  assists: st.assists || 0,
+  cleanSheets: st.cleanSheets || 0,
+  matchRating: st.matchRating || 0,
+  matchRatingCount: st.matchRatingCount || 0,
+  tackles: (st.tackles || 0) + (st.interceptions || 0),
+});
+
+export function compSeasonStats(player, season, kinds = "L") {
+  const st = player?.statistics?.[season] || null;
+  const lines = player?.compStats?.[season];
+  // The whole-season aggregate: "all", or saves from before per-competition
+  // lines (everything there counts as league play)
+  if (kinds === "all" || !lines) return st && (kinds === "all" || kinds.includes("L")) ? seasonAggregate(st) : null;
+  const out = { appearances: 0, goals: 0, assists: 0, cleanSheets: 0, matchRating: 0, matchRatingCount: 0, tackles: 0 };
+  let allApps = 0;
+  let tracked = false;
+  for (const l of lines) {
+    if (l.est) continue;
+    allApps += l.ap || 0;
+    if ("tk" in l) tracked = true;
+    if (!kinds.includes(l.k)) continue;
+    out.appearances += l.ap || 0;
+    out.goals += l.g || 0;
+    out.assists += l.a || 0;
+    out.cleanSheets += l.cs || 0;
+    out.matchRating += (l.rs || 0) / 10;
+    out.matchRatingCount += l.rc || 0;
+    out.tackles += l.tk || 0;
+  }
+  if (!tracked && st && allApps > 0) out.tackles = Math.round((((st.tackles || 0) + (st.interceptions || 0)) * out.appearances) / allApps);
+  return out;
+}
+
+/**
+ * Saves from before per-competition lines: rebuild this season's compStats
+ * from each player's match log (every logged stat carries its matchId, and
+ * the season's fixtures say which competition each one was), so the league
+ * boards and awards can still leave cup and European games out. Lines go to
+ * the player's current club. Players that already have lines are untouched.
+ */
+export function backfillCompStats(teams, season, matches, leagueName) {
+  let idx = null;
+  return (teams || []).map((t) => {
+    let changed = false;
+    const players = (t.players || []).map((p) => {
+      if (p?.compStats?.[season]) return p;
+      const log = p?.statistics?.[season]?.matches;
+      if (!log?.length) return p;
+      if (!idx) idx = new Map((matches || []).map((m) => [m.id, m]));
+      const cs = addCompStats(p.compStats, season, t.id, log, idx, leagueName);
+      if (cs === p.compStats) return p;
+      changed = true;
+      return { ...p, compStats: cs };
+    });
+    return changed ? { ...t, players } : t;
+  });
 }
 
 /** Order payloads so an appearance always precedes the stats it opens a line for. */
@@ -232,7 +319,10 @@ export function careerSeasonRows(player) {
     });
     // Matches the aggregate counted but no line did (save from before tracking).
     // Estimated lines (other leagues) are never part of the aggregate.
-    const agg = stats[season];
+    // (a summer tournament laid over the season by tournamentView is country
+    // stats, not a club's: Country Stats shows it)
+    // (nor is a world player's season card, built from the very lines shown here)
+    const agg = stats[season]?.intl || stats[season]?.worldSim ? null : stats[season];
     if (agg) {
       const tracked = sumLines(lines.filter((l) => !l.est));
       const whole = lineFromAggregate(agg);
@@ -252,6 +342,36 @@ export function careerSeasonRows(player) {
     });
   }
   return rows;
+}
+
+/**
+ * The season card of a player signed this season from a club of another
+ * league: his own aggregate plus the estimated lines of his old club(s)
+ * (cupSim.withFormerClubGames), so it reads as it did before he joined. A
+ * world player's own card (worldSim) and seasons without such lines are as
+ * they are.
+ */
+export function seasonCardWithFormer(player, season) {
+  const agg = player?.statistics?.[season];
+  if (agg?.worldSim || agg?.intl) return agg;
+  const est = (player?.compStats?.[season] || []).filter((l) => l.est && l.ap > 0);
+  if (!est.length) return agg;
+  const t = sumLines(est);
+  const base = agg || { appearances: 0, goals: 0, assists: 0, matchRating: 0, matchRatingCount: 0, cleanSheets: 0, goalsAgainst: 0, minutesPlayed: 0, motm: 0, yellowCards: 0, redCards: 0, matches: [] };
+  return {
+    ...base,
+    appearances: (base.appearances || 0) + t.ap,
+    goals: (base.goals || 0) + t.g,
+    assists: (base.assists || 0) + t.a,
+    matchRating: (base.matchRating || 0) + t.rs / 10,
+    matchRatingCount: (base.matchRatingCount || 0) + t.rc,
+    cleanSheets: (base.cleanSheets || 0) + t.cs,
+    goalsAgainst: (base.goalsAgainst || 0) + t.gc,
+    minutesPlayed: (base.minutesPlayed || 0) + t.mp,
+    motm: (base.motm || 0) + est.reduce((n, l) => n + (l.motm || 0), 0),
+    yellowCards: (base.yellowCards || 0) + est.reduce((n, l) => n + (l.yc || 0), 0),
+    redCards: (base.redCards || 0) + est.reduce((n, l) => n + (l.red || 0), 0),
+  };
 }
 
 /**
@@ -455,7 +575,10 @@ export function withWorldHistory(state, player, clubId) {
   // A club of the manager's league has real stats, never estimates
   if ((state.teams || []).some((t) => !t.guest && String(t.id) === String(clubId))) return player;
   if (worldLeagueOf(state.world, clubId) === state.world.userLeague) return player;
-  const add = worldCareerLines(state, player, clubId);
+  // His real simulated matches there (worldSim.js) once the player pool is in;
+  // until then the per-player estimate
+  const sim = worldPoolReady() ? worldPlayerLines(state, player) : null;
+  const add = sim && Object.keys(sim).length ? sim : worldCareerLines(state, player, clubId);
   const seasons = Object.keys(add);
   if (!seasons.length) return player;
   const compStats = { ...(player.compStats || {}) };
@@ -490,6 +613,28 @@ export function worldTablesSnapshot(world) {
  * Individual awards grouped by season (newest first), each with the club the
  * player won them at.  [{ key, season, teamId, awards: [{ award, rank }] }]
  */
+/**
+ * Season awards a player won or was placed in, from the galas' records
+ * (state.awardsHistory): [{ season, award, rank, teamId }]. Players outside
+ * the career's league (a Golden Ball podium from another league) only have
+ * them there; career players' own awards are kept, not doubled.
+ */
+export function awardsFromHistory(history, player, places = 3) {
+  const pid = String(player?.id ?? "");
+  if (!pid) return [];
+  const have = new Set((player.awards || []).map((a) => `${a.season}|${a.award}`));
+  const out = [];
+  for (const rec of history || []) {
+    for (const [award, list] of Object.entries(rec?.awards || {})) {
+      (list || []).slice(0, places).forEach((e, i) => {
+        if (String(e?.playerId) !== pid || have.has(`${rec.season}|${award}`)) return;
+        out.push({ season: rec.season, award, rank: i + 1, teamId: e.teamId ?? null });
+      });
+    }
+  }
+  return out;
+}
+
 export function honoursBySeason(player) {
   const groups = new Map();
   for (const a of player?.awards || []) {

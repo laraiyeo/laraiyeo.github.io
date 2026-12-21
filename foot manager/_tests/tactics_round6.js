@@ -137,7 +137,7 @@ const fitnessFor = (ovr, drop) => {
   ok(P.pitchHeight(292) <= 460, "small phone pitch stays reasonable (the screen scrolls)");
   // Markers must contain their text stack: circle + name + role + fitness bar
   const src = fs.readFileSync(path.join(h.root, "src/screens/TacticsBoardScreen.js"), "utf8");
-  ok(/pitchSlotLayout\(W, slots\)/.test(src), "screen renders and hit-tests with pitchSlotLayout");
+  ok(/pitchSlotLayout\((W|pitchW), slots\)/.test(src), "screen renders and hit-tests with pitchSlotLayout (pitchW: narrower beside the subs when split)");
   ok(P.TOKEN_TEXT_H === 3 + 12 + 10 + 2 + 3 && /tokenName: \{ marginTop: 3, height: 12/.test(src) && /tokenRole: \{ height: 10/.test(src) && /tokenFitTrack: \{ marginTop: 2, [^}]*height: 3/.test(src), "marker text stack matches TOKEN_TEXT_H");
   ok(!/positionRating\(/.test(src), "screen shows no raw (unadjusted) role rating any more");
 

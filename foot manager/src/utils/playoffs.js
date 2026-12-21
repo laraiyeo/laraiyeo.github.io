@@ -33,18 +33,23 @@ export function migrateDestinations(state) {
 }
 
 /** The qualification sentence of the season-review mail. */
-export function seasonQualificationText(state, { competition, finalPos, userMove } = {}) {
+export function seasonQualificationText(state, { competition, finalPos, userMove, euro = null } = {}) {
   const key = state?.world?.userLeague;
+  // Next season's European place when it isn't just the table zone: cup
+  // winners (any division) and places passed down (competitions.euroEntryOf)
+  const euroText = euro ? ` Qualification: ${euro.name}${euro.via !== "league" || /winners/.test(euro.note || "") ? ` (${euro.note})` : ""}.` : "";
   if (key && hasPlayoffs(key)) {
+    let line;
     if (userMove === "promoted") {
       const viaPlayoffs = state.playoff?.season === state.currentSeason && String(state.playoff?.winner) === String(state.playerTeam);
-      return viaPlayoffs ? " Promoted through the play-offs!" : " Promoted!";
-    }
-    if (userMove === "relegated") return " Relegated.";
-    if (finalPos > 0 && finalPos <= AUTO_UP) return " A promotion place — but the ground failed its inspection, so the next club goes up.";
-    if (finalPos > 0 && finalPos <= AUTO_UP + PLAYOFF_SIZE) return " A play-off place, but no promotion this time.";
-    return " No promotion this season.";
+      line = viaPlayoffs ? " Promoted through the play-offs!" : " Promoted!";
+    } else if (userMove === "relegated") line = " Relegated.";
+    else if (finalPos > 0 && finalPos <= AUTO_UP) line = " A promotion place — but the ground failed its inspection, so the next club goes up.";
+    else if (finalPos > 0 && finalPos <= AUTO_UP + PLAYOFF_SIZE) line = " A play-off place, but no promotion this time.";
+    else line = " No promotion this season.";
+    return line + euroText;
   }
+  if (euroText) return euroText;
   return competition ? ` Qualification: ${competition.name}.` : " No European qualification this season.";
 }
 

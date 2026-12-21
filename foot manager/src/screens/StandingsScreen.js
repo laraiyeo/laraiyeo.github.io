@@ -1,11 +1,12 @@
 import React, { useState, useMemo } from "react";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import SplitPanes, { paneWidths } from "../components/SplitPanes";
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Dimensions,
 } from "react-native";
 import {
   Ionicons,
@@ -27,15 +28,21 @@ import { theme } from "../styles/theme";
 import { PlayerFace, TeamBadge } from "../components/UI";
 import WorldLeaguesView from "../components/WorldLeaguesView";
 import { sortStandings } from "../utils/standings";
+import { compSeasonStats } from "../utils/careerStats";
 
-const { width: SCREEN_WIDTH } = Dimensions.get("window");
 const TABS = ["World", "Teams", "Stats", "TOTW"];
+// A wide screen: Team of the Week's pitch | the picked player's game
+const TOTW_LEFT_FLEX = 1.2;
 
 const StandingsScreen = ({ navigation, route }) => {
+  // headerTop: status bar / notch + 12 (6 on a phone on its side); width re-measured on rotation
+  const { headerTop, compact, split, width: SCREEN_WIDTH } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const { state } = useGame();
   // "World" (every league, Europe, cups) is the main view; it opens on the manager's league
   const [activeTab, setActiveTab] = useState(TABS.includes(route?.params?.tab) ? route.params.tab : "World");
   const [statKey, setStatKey] = useState("goals");
+  const [statScope, setStatScope] = useState("L");
 
   // The one table order (utils/standings.js) — the Home tab's mini table uses it too
   const sortedLeague = useMemo(() => sortStandings(state.league), [state.league]);
@@ -45,13 +52,16 @@ const StandingsScreen = ({ navigation, route }) => {
 
 
   // ─── Tab Bar ───
-  const renderTabs = () => (
-    <View style={styles.tabBar}>
+  // (a phone on its side: inline in the header row)
+  const renderTabs = (inline = false) => (
+    <View style={[styles.tabBar, inline && styles.tabBarInline]}>
       {TABS.map((tab) => (
         <TouchableOpacity
           key={tab}
+          testID={`standings-tab-${tab}`}
           style={[
             styles.tabButton,
+            inline && styles.tabButtonInline,
             activeTab === tab && styles.tabButtonActive,
           ]}
           onPress={() => setActiveTab(tab)}
@@ -142,11 +152,24 @@ const StandingsScreen = ({ navigation, route }) => {
     { key: "rating", label: "Avg rating", head: "Avg", color: theme.colors.gold },
     { key: "cleanSheets", label: "Clean sheets", head: "CS", color: theme.colors.sky || theme.colors.accent },
   ];
+  // Which matches the boards count: the league by default (league stats are
+  // league stats), the cups and Europe on their own, or every competition
+  const STAT_SCOPES = [
+    { key: "L", label: "League" },
+    { key: "CP", label: "Cups" },
+    { key: "E", label: "Europe" },
+    { key: "all", label: "All comps" },
+  ];
   const renderStatsTab = () => {
     const board = STAT_BOARDS.find((b) => b.key === statKey) || STAT_BOARDS[0];
-    const all = state.teams.filter((t) => !t.guest).flatMap((t) =>
+    const clubs = state.teams.filter((t) => !t.guest);
+    // Only the scopes somebody in the league has played in this season
+    const kindsPlayed = new Set(clubs.flatMap((t) => (t.players || []).flatMap((p) => (p.compStats?.[state.currentSeason] || []).filter((l) => !l.est && l.ap > 0).map((l) => l.k))));
+    const scopes = STAT_SCOPES.filter((sc) => sc.key === "L" || sc.key === "all" || [...sc.key].some((k) => kindsPlayed.has(k)));
+    const scope = scopes.find((sc) => sc.key === statScope) || scopes[0];
+    const all = clubs.flatMap((t) =>
       (t.players || []).map((p) => {
-        const st = p.statistics?.[state.currentSeason] || {};
+        const st = compSeasonStats(p, state.currentSeason, scope.key) || {};
         return {
           p,
           team: t,
@@ -167,6 +190,13 @@ const StandingsScreen = ({ navigation, route }) => {
 
     return (
       <View style={styles.tabContent}>
+        <View style={styles.scopeRow}>
+          {scopes.map((sc) => (
+            <TouchableOpacity key={sc.key} testID={`stats-scope-${sc.key}`} style={[styles.scopeBtn, sc.key === scope.key && styles.scopeBtnOn]} onPress={() => setStatScope(sc.key)}>
+              <Text style={[styles.scopeText, sc.key === scope.key && styles.scopeTextOn]}>{sc.label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
         <View style={styles.statChips}>
           {STAT_BOARDS.map((b) => (
             <TouchableOpacity key={b.key} testID={`stats-${b.key}`} style={[styles.statChip, b.key === board.key && styles.statChipOn]} onPress={() => setStatKey(b.key)}>
@@ -178,7 +208,7 @@ const StandingsScreen = ({ navigation, route }) => {
           <View style={styles.cardHeadRow}>
             <Text style={styles.cardTitle}>{board.label}</Text>
             <Text style={styles.cardMeta}>
-              Season {state.currentSeason}
+              {scope.key === "all" ? "All competitions" : `${scope.label} only`} · Season {state.currentSeason}
               {board.key === "rating" ? ` · min ${minApps} ${minApps === 1 ? "app" : "apps"}` : ""}
             </Text>
           </View>
@@ -277,454 +307,519 @@ const StandingsScreen = ({ navigation, route }) => {
       : [];
     const bestRating = Math.max(...totwEntries.map((e) => e.rating));
 
-    return (
-      <View style={styles.tabContent}>
-        <View style={styles.bubble}>
-          {/* Header with week */}
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              justifyContent: "space-between",
-              marginBottom: 10,
-            }}
-          >
-            <View style={styles.sectionBubble}>
-              <Text style={styles.sectionBubbleText}>Team of the Week</Text>
+    // The pitch, and the picked player's card + match below it (a wide screen: beside it)
+    const pitchEl = (
+      <View style={styles.bubble}>
+        {/* Header with week */}
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            marginBottom: 10,
+          }}
+        >
+          <View style={styles.sectionBubble}>
+            <Text style={styles.sectionBubbleText}>Team of the Week</Text>
+          </View>
+          {totwWeek && (
+            <View style={{ flexDirection: "row", gap: 6 }}>
+              <View
+                style={{
+                  backgroundColor: theme.colors.accent + "22",
+                  borderRadius: 12,
+                  paddingHorizontal: 10,
+                  paddingVertical: 4,
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: "800",
+                    color: theme.colors.accent,
+                  }}
+                >
+                  Week {totwWeek}
+                </Text>
+              </View>
+              <View
+                style={{
+                  backgroundColor: theme.colors.surface,
+                  borderRadius: 12,
+                  paddingHorizontal: 10,
+                  paddingVertical: 4,
+                  borderWidth: 1,
+                  borderColor: theme.colors.cardBorder,
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: "800",
+                    color: theme.colors.textSecondary,
+                  }}
+                >
+                  {totwFormation}
+                </Text>
+              </View>
             </View>
-            {totwWeek && (
-              <View style={{ flexDirection: "row", gap: 6 }}>
-                <View
-                  style={{
-                    backgroundColor: theme.colors.accent + "22",
-                    borderRadius: 12,
-                    paddingHorizontal: 10,
-                    paddingVertical: 4,
-                  }}
-                >
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      fontWeight: "800",
+          )}
+        </View>
+
+        {/* Pitch — grid layout matching MatchDetailScreen PitchDisplay */}
+        <View style={{ alignItems: "center" }}>
+          <View
+            style={[
+              styles.totwPitch,
+              { width: Math.min((split ? paneWidths(SCREEN_WIDTH, { leftFlex: TOTW_LEFT_FLEX }).left : SCREEN_WIDTH) - 48, 560), minHeight: 480 },
+            ]}
+          >
+            <View style={styles.totwPitchBg}>
+              <View style={styles.totwPitchHalfwayLine} />
+              <View style={styles.totwPitchCenterCircle} />
+              <View style={[styles.totwPitchPenaltyArea, { top: 0 }]} />
+              <View style={[styles.totwPitchPenaltyArea, { bottom: 0 }]} />
+              <View style={[styles.totwPitchGoalArea, { top: 0 }]} />
+              <View style={[styles.totwPitchGoalArea, { bottom: 0 }]} />
+            </View>
+
+            <View style={styles.totwPitchPlayersOverlay}>
+              {(() => {
+                // Build row mapping from TOTW entries — exact same logic as MatchDetailScreen PitchDisplay
+                const rowMap = {};
+                totwEntries.forEach((p, i) => {
+                  // Derive row from position
+                  const pos = p.position;
+                  let row;
+                  if (pos === "GK") row = 5;
+                  else if (pos === "DEF") row = 4;
+                  else if (pos === "MID") row = 3;
+                  else row = 2; // FWD
+                  if (!rowMap[row]) rowMap[row] = [];
+                  rowMap[row].push({ entry: p, index: i });
+                });
+                const sortedRows = Object.keys(rowMap).sort((a, b) => b - a);
+
+                return sortedRows.map((rowKey) => {
+                  const items = rowMap[rowKey];
+                  return (
+                    <View key={`row-${rowKey}`} style={styles.totwGridRow}>
+                      {items.map(({ entry, index }) => {
+                        const isSelected = totwSelectedIdx === index;
+                        const team = state.teams.find(
+                          (t) => t.id === entry.teamId,
+                        );
+                        const player = team?.players?.find(
+                          (pl) => pl.id === entry.playerId,
+                        );
+                        const matchEvts = (
+                          state.matches.find(
+                            (m) =>
+                              m.week === totwWeek &&
+                              m.played &&
+                              (m.homeTeam === entry.teamId ||
+                                m.awayTeam === entry.teamId),
+                          )?.events || []
+                        ).filter(
+                          (e) => e.type !== "stats" && e.type !== "corners",
+                        );
+
+                        return (
+                          <View key={index} style={styles.totwGridCell}>
+                            <TotwPlayerTile
+                              playerData={entry}
+                              playerObj={player}
+                              teamObj={team}
+                              matchEvents={matchEvts}
+                              onPress={() =>
+                                setTotwSelectedIdx(isSelected ? null : index)
+                              }
+                              isSelected={isSelected}
+                            />
+                          </View>
+                        );
+                      })}
+                    </View>
+                  );
+                });
+              })()}
+            </View>
+          </View>
+        </View>
+
+        <Text
+          style={{
+            fontSize: 11,
+            color: theme.colors.textTertiary,
+            textAlign: "center",
+            marginTop: 8,
+          }}
+        >
+          Based on Week {totwWeek || "\u2014"} performances
+        </Text>
+      </View>
+    );
+    const detailEl = selectedEntry ? (
+      <View style={{ marginTop: 14 }}>
+        {/* Player info card with PlayerTile + match stats */}
+        <TouchableOpacity
+          style={[
+            styles.bubble,
+            { flexDirection: "row", alignItems: "center", gap: 14 },
+          ]}
+          activeOpacity={0.7}
+          onPress={() => {
+            if (selectedPlayer && selectedTeam) {
+              navigation.navigate("PlayerDetail", {
+                player: selectedPlayer,
+                team: selectedTeam,
+              });
+            }
+          }}
+        >
+          {/* PlayerTile — same style as pitch */}
+          <TotwPlayerTile
+            playerData={selectedEntry}
+            playerObj={selectedPlayer}
+            teamObj={selectedTeam}
+            matchEvents={selectedEvents}
+            onPress={() => {}}
+            isSelected={false}
+          />
+
+          {/* Info column */}
+          <View style={{ flex: 1 }}>
+            <Text
+              style={{
+                fontSize: 15,
+                fontWeight: "700",
+                color: theme.colors.textPrimary,
+              }}
+            >
+              {selectedEntry.playerName}
+            </Text>
+            <Text
+              style={{
+                fontSize: 12,
+                color: theme.colors.textSecondary,
+                marginTop: 2,
+              }}
+            >
+              {selectedEntry.position} •{" "}
+              {selectedTeam?.displayName || selectedEntry.teamName}
+            </Text>
+            {selectedPlayer && (
+              <Text
+                style={{
+                  fontSize: 11,
+                  color: theme.colors.textTertiary,
+                  marginTop: 1,
+                }}
+              >
+                OVR {selectedPlayer.overall} • Age {selectedPlayer.age}
+              </Text>
+            )}
+            {/* Match stats chips */}
+            {selectedEvents.length > 0 && (
+              <View
+                style={{
+                  flexDirection: "row",
+                  gap: 8,
+                  marginTop: 6,
+                  flexWrap: "wrap",
+                }}
+              >
+                {(() => {
+                  const pEvts = selectedEvents.filter(
+                    (e) =>
+                      e.playerId === selectedEntry.playerId ||
+                      (e.player && e.player === selectedEntry.playerName),
+                  );
+                  const gls = pEvts.filter((e) => e.type === "goal").length;
+                  const ast = selectedEvents.filter(
+                    (e) =>
+                      e.type === "goal" &&
+                      e.assistId === selectedEntry.playerId,
+                  ).length;
+                  const sv = pEvts.filter((e) => e.type === "save").length;
+                  const chips = [
+                    {
+                      label: "RTG",
+                      value: selectedEntry.rating.toFixed(1),
+                      color: theme.getRatingColor(selectedEntry.rating),
+                    },
+                  ];
+                  if (gls > 0)
+                    chips.push({
+                      label: "GLS",
+                      value: String(gls),
+                      color: theme.colors.success,
+                    });
+                  if (ast > 0)
+                    chips.push({
+                      label: "AST",
+                      value: String(ast),
                       color: theme.colors.accent,
-                    }}
-                  >
-                    Week {totwWeek}
-                  </Text>
-                </View>
-                <View
-                  style={{
-                    backgroundColor: theme.colors.surface,
-                    borderRadius: 12,
-                    paddingHorizontal: 10,
-                    paddingVertical: 4,
-                    borderWidth: 1,
-                    borderColor: theme.colors.cardBorder,
-                  }}
-                >
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      fontWeight: "800",
-                      color: theme.colors.textSecondary,
-                    }}
-                  >
-                    {totwFormation}
-                  </Text>
-                </View>
+                    });
+                  if (sv > 0)
+                    chips.push({
+                      label: "SV",
+                      value: String(sv),
+                      color: "#58a6ff",
+                    });
+                  return chips.map((c) => (
+                    <View key={c.label} style={{ alignItems: "center" }}>
+                      <Text
+                        style={{
+                          fontSize: 16,
+                          fontWeight: "800",
+                          color: c.color || theme.colors.textPrimary,
+                        }}
+                      >
+                        {c.value}
+                      </Text>
+                      <Text
+                        style={{
+                          fontSize: 9,
+                          fontWeight: "700",
+                          color: theme.colors.textTertiary,
+                        }}
+                      >
+                        {c.label}
+                      </Text>
+                    </View>
+                  ));
+                })()}
               </View>
             )}
           </View>
 
-          {/* Pitch — grid layout matching MatchDetailScreen PitchDisplay */}
-          <View style={{ alignItems: "center" }}>
-            <View
-              style={[
-                styles.totwPitch,
-                { width: SCREEN_WIDTH - 48, minHeight: 480 },
-              ]}
-            >
-              <View style={styles.totwPitchBg}>
-                <View style={styles.totwPitchHalfwayLine} />
-                <View style={styles.totwPitchCenterCircle} />
-                <View style={[styles.totwPitchPenaltyArea, { top: 0 }]} />
-                <View style={[styles.totwPitchPenaltyArea, { bottom: 0 }]} />
-                <View style={[styles.totwPitchGoalArea, { top: 0 }]} />
-                <View style={[styles.totwPitchGoalArea, { bottom: 0 }]} />
-              </View>
+          {/* Team badge — real logo */}
+          <TeamBadge
+            teamName={
+              selectedTeam?.displayName ||
+              selectedTeam?.name ||
+              selectedEntry.teamName
+            }
+            teamColor={selectedTeam?.teamColor || theme.colors.accent}
+            logoUrl={selectedTeam?.teamLogoUrl}
+            size={40}
+            style={{ borderRadius: 10 }}
+          />
+        </TouchableOpacity>
 
-              <View style={styles.totwPitchPlayersOverlay}>
-                {(() => {
-                  // Build row mapping from TOTW entries — exact same logic as MatchDetailScreen PitchDisplay
-                  const rowMap = {};
-                  totwEntries.forEach((p, i) => {
-                    // Derive row from position
-                    const pos = p.position;
-                    let row;
-                    if (pos === "GK") row = 5;
-                    else if (pos === "DEF") row = 4;
-                    else if (pos === "MID") row = 3;
-                    else row = 2; // FWD
-                    if (!rowMap[row]) rowMap[row] = [];
-                    rowMap[row].push({ entry: p, index: i });
-                  });
-                  const sortedRows = Object.keys(rowMap).sort((a, b) => b - a);
+        {/* Match card for this player's game */}
+        {selectedMatch &&
+          (() => {
+            const isHome = selectedMatch.homeTeam === selectedEntry.teamId;
+            const opponent = state.teams.find(
+              (t) =>
+                t.id ===
+                (isHome ? selectedMatch.awayTeam : selectedMatch.homeTeam),
+            );
+            const homeTeam = state.teams.find(
+              (t) => t.id === selectedMatch.homeTeam,
+            );
+            const awayTeamObj = state.teams.find(
+              (t) => t.id === selectedMatch.awayTeam,
+            );
+            const gf = isHome
+              ? selectedMatch.homeScore
+              : selectedMatch.awayScore;
+            const ga = isHome
+              ? selectedMatch.awayScore
+              : selectedMatch.homeScore;
+            const result = gf > ga ? "W" : gf < ga ? "L" : "D";
+            const resultColor =
+              result === "W"
+                ? theme.colors.win
+                : result === "L"
+                  ? theme.colors.loss
+                  : theme.colors.draw;
 
-                  return sortedRows.map((rowKey) => {
-                    const items = rowMap[rowKey];
-                    return (
-                      <View key={`row-${rowKey}`} style={styles.totwGridRow}>
-                        {items.map(({ entry, index }) => {
-                          const isSelected = totwSelectedIdx === index;
-                          const team = state.teams.find(
-                            (t) => t.id === entry.teamId,
-                          );
-                          const player = team?.players?.find(
-                            (pl) => pl.id === entry.playerId,
-                          );
-                          const matchEvts = (
-                            state.matches.find(
-                              (m) =>
-                                m.week === totwWeek &&
-                                m.played &&
-                                (m.homeTeam === entry.teamId ||
-                                  m.awayTeam === entry.teamId),
-                            )?.events || []
-                          ).filter(
-                            (e) => e.type !== "stats" && e.type !== "corners",
-                          );
+            return (
+              <View
+                style={[
+                  styles.bubble,
+                  {
+                    flexDirection: "row",
+                    alignItems: "center",
+                    padding: 12,
+                  },
+                ]}
+              >
+                {/* Home team logo */}
+                <TeamBadge
+                  teamName={
+                    homeTeam?.displayName || homeTeam?.name || "Home"
+                  }
+                  teamColor={homeTeam?.teamColor || theme.colors.accent}
+                  logoUrl={homeTeam?.teamLogoUrl}
+                  size={32}
+                  style={{ borderRadius: 8 }}
+                />
 
-                          return (
-                            <View key={index} style={styles.totwGridCell}>
-                              <TotwPlayerTile
-                                playerData={entry}
-                                playerObj={player}
-                                teamObj={team}
-                                matchEvents={matchEvts}
-                                onPress={() =>
-                                  setTotwSelectedIdx(isSelected ? null : index)
-                                }
-                                isSelected={isSelected}
-                              />
-                            </View>
-                          );
-                        })}
-                      </View>
-                    );
-                  });
-                })()}
-              </View>
-            </View>
-          </View>
-
-          <Text
-            style={{
-              fontSize: 11,
-              color: theme.colors.textTertiary,
-              textAlign: "center",
-              marginTop: 8,
-            }}
-          >
-            Based on Week {totwWeek || "\u2014"} performances
-          </Text>
-        </View>
-
-        {/* Detail cards below pitch — uses same PlayerTile + TeamBadge */}
-        {selectedEntry && (
-          <View style={{ marginTop: 14 }}>
-            {/* Player info card with PlayerTile + match stats */}
-            <TouchableOpacity
-              style={[
-                styles.bubble,
-                { flexDirection: "row", alignItems: "center", gap: 14 },
-              ]}
-              activeOpacity={0.7}
-              onPress={() => {
-                if (selectedPlayer && selectedTeam) {
-                  navigation.navigate("PlayerDetail", {
-                    player: selectedPlayer,
-                    team: selectedTeam,
-                  });
-                }
-              }}
-            >
-              {/* PlayerTile — same style as pitch */}
-              <TotwPlayerTile
-                playerData={selectedEntry}
-                playerObj={selectedPlayer}
-                teamObj={selectedTeam}
-                matchEvents={selectedEvents}
-                onPress={() => {}}
-                isSelected={false}
-              />
-
-              {/* Info column */}
-              <View style={{ flex: 1 }}>
-                <Text
-                  style={{
-                    fontSize: 15,
-                    fontWeight: "700",
-                    color: theme.colors.textPrimary,
-                  }}
-                >
-                  {selectedEntry.playerName}
-                </Text>
-                <Text
-                  style={{
-                    fontSize: 12,
-                    color: theme.colors.textSecondary,
-                    marginTop: 2,
-                  }}
-                >
-                  {selectedEntry.position} •{" "}
-                  {selectedTeam?.displayName || selectedEntry.teamName}
-                </Text>
-                {selectedPlayer && (
-                  <Text
-                    style={{
-                      fontSize: 11,
-                      color: theme.colors.textTertiary,
-                      marginTop: 1,
-                    }}
-                  >
-                    OVR {selectedPlayer.overall} • Age {selectedPlayer.age}
-                  </Text>
-                )}
-                {/* Match stats chips */}
-                {selectedEvents.length > 0 && (
+                {/* Score */}
+                <View style={{ flex: 1 }}>
                   <View
                     style={{
                       flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "center",
                       gap: 8,
-                      marginTop: 6,
-                      flexWrap: "wrap",
                     }}
                   >
-                    {(() => {
-                      const pEvts = selectedEvents.filter(
-                        (e) =>
-                          e.playerId === selectedEntry.playerId ||
-                          (e.player && e.player === selectedEntry.playerName),
-                      );
-                      const gls = pEvts.filter((e) => e.type === "goal").length;
-                      const ast = selectedEvents.filter(
-                        (e) =>
-                          e.type === "goal" &&
-                          e.assistId === selectedEntry.playerId,
-                      ).length;
-                      const sv = pEvts.filter((e) => e.type === "save").length;
-                      const chips = [
-                        {
-                          label: "RTG",
-                          value: selectedEntry.rating.toFixed(1),
-                          color: theme.getRatingColor(selectedEntry.rating),
-                        },
-                      ];
-                      if (gls > 0)
-                        chips.push({
-                          label: "GLS",
-                          value: String(gls),
-                          color: theme.colors.success,
-                        });
-                      if (ast > 0)
-                        chips.push({
-                          label: "AST",
-                          value: String(ast),
-                          color: theme.colors.accent,
-                        });
-                      if (sv > 0)
-                        chips.push({
-                          label: "SV",
-                          value: String(sv),
-                          color: "#58a6ff",
-                        });
-                      return chips.map((c) => (
-                        <View key={c.label} style={{ alignItems: "center" }}>
-                          <Text
-                            style={{
-                              fontSize: 16,
-                              fontWeight: "800",
-                              color: c.color || theme.colors.textPrimary,
-                            }}
-                          >
-                            {c.value}
-                          </Text>
-                          <Text
-                            style={{
-                              fontSize: 9,
-                              fontWeight: "700",
-                              color: theme.colors.textTertiary,
-                            }}
-                          >
-                            {c.label}
-                          </Text>
-                        </View>
-                      ));
-                    })()}
-                  </View>
-                )}
-              </View>
-
-              {/* Team badge — real logo */}
-              <TeamBadge
-                teamName={
-                  selectedTeam?.displayName ||
-                  selectedTeam?.name ||
-                  selectedEntry.teamName
-                }
-                teamColor={selectedTeam?.teamColor || theme.colors.accent}
-                logoUrl={selectedTeam?.teamLogoUrl}
-                size={40}
-                style={{ borderRadius: 10 }}
-              />
-            </TouchableOpacity>
-
-            {/* Match card for this player's game */}
-            {selectedMatch &&
-              (() => {
-                const isHome = selectedMatch.homeTeam === selectedEntry.teamId;
-                const opponent = state.teams.find(
-                  (t) =>
-                    t.id ===
-                    (isHome ? selectedMatch.awayTeam : selectedMatch.homeTeam),
-                );
-                const homeTeam = state.teams.find(
-                  (t) => t.id === selectedMatch.homeTeam,
-                );
-                const awayTeamObj = state.teams.find(
-                  (t) => t.id === selectedMatch.awayTeam,
-                );
-                const gf = isHome
-                  ? selectedMatch.homeScore
-                  : selectedMatch.awayScore;
-                const ga = isHome
-                  ? selectedMatch.awayScore
-                  : selectedMatch.homeScore;
-                const result = gf > ga ? "W" : gf < ga ? "L" : "D";
-                const resultColor =
-                  result === "W"
-                    ? theme.colors.win
-                    : result === "L"
-                      ? theme.colors.loss
-                      : theme.colors.draw;
-
-                return (
-                  <View
-                    style={[
-                      styles.bubble,
-                      {
-                        flexDirection: "row",
-                        alignItems: "center",
-                        padding: 12,
-                      },
-                    ]}
-                  >
-                    {/* Home team logo */}
-                    <TeamBadge
-                      teamName={
-                        homeTeam?.displayName || homeTeam?.name || "Home"
-                      }
-                      teamColor={homeTeam?.teamColor || theme.colors.accent}
-                      logoUrl={homeTeam?.teamLogoUrl}
-                      size={32}
-                      style={{ borderRadius: 8 }}
-                    />
-
-                    {/* Score */}
-                    <View style={{ flex: 1 }}>
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          gap: 8,
-                        }}
-                      >
-                        <Text
-                          style={{
-                            fontSize: 22,
-                            fontWeight: "800",
-                            color: theme.colors.textPrimary,
-                          }}
-                        >
-                          {selectedMatch.homeScore}
-                        </Text>
-                        <Text
-                          style={{
-                            fontSize: 16,
-                            color: theme.colors.textTertiary,
-                          }}
-                        >
-                          —
-                        </Text>
-                        <Text
-                          style={{
-                            fontSize: 22,
-                            fontWeight: "800",
-                            color: theme.colors.textPrimary,
-                          }}
-                        >
-                          {selectedMatch.awayScore}
-                        </Text>
-                      </View>
-                      <Text
-                        style={{
-                          fontSize: 11,
-                          color: theme.colors.textSecondary,
-                          textAlign: "center",
-                          marginTop: 2,
-                        }}
-                      >
-                        Week {selectedMatch.week}
-                      </Text>
-                    </View>
-
-                    {/* Away team logo */}
-                    <TeamBadge
-                      teamName={
-                        awayTeamObj?.displayName || awayTeamObj?.name || "Away"
-                      }
-                      teamColor={awayTeamObj?.teamColor || "#f85149"}
-                      logoUrl={awayTeamObj?.teamLogoUrl}
-                      size={32}
-                      style={{ borderRadius: 8 }}
-                    />
-
-                    {/* W/L/D */}
-                    <View
+                    <Text
                       style={{
-                        width: 32,
-                        height: 32,
-                        borderRadius: 16,
-                        backgroundColor: resultColor,
-                        justifyContent: "center",
-                        alignItems: "center",
-                        marginLeft: 10,
+                        fontSize: 22,
+                        fontWeight: "800",
+                        color: theme.colors.textPrimary,
                       }}
                     >
-                      <Text
-                        style={{
-                          fontSize: 12,
-                          fontWeight: "800",
-                          color: "#fff",
-                        }}
-                      >
-                        {result}
-                      </Text>
-                    </View>
+                      {selectedMatch.homeScore}
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 16,
+                        color: theme.colors.textTertiary,
+                      }}
+                    >
+                      —
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 22,
+                        fontWeight: "800",
+                        color: theme.colors.textPrimary,
+                      }}
+                    >
+                      {selectedMatch.awayScore}
+                    </Text>
                   </View>
-                );
-              })()}
-          </View>
-        )}
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      color: theme.colors.textSecondary,
+                      textAlign: "center",
+                      marginTop: 2,
+                    }}
+                  >
+                    Week {selectedMatch.week}
+                  </Text>
+                </View>
+
+                {/* Away team logo */}
+                <TeamBadge
+                  teamName={
+                    awayTeamObj?.displayName || awayTeamObj?.name || "Away"
+                  }
+                  teamColor={awayTeamObj?.teamColor || "#f85149"}
+                  logoUrl={awayTeamObj?.teamLogoUrl}
+                  size={32}
+                  style={{ borderRadius: 8 }}
+                />
+
+                {/* W/L/D */}
+                <View
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: 16,
+                    backgroundColor: resultColor,
+                    justifyContent: "center",
+                    alignItems: "center",
+                    marginLeft: 10,
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: "800",
+                      color: "#fff",
+                    }}
+                  >
+                    {result}
+                  </Text>
+                </View>
+              </View>
+            );
+          })()}
+      </View>
+    ) : null;
+
+    if (split) {
+      return (
+        <SplitPanes
+          testID="totw-split"
+          leftFlex={TOTW_LEFT_FLEX}
+          left={
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <View style={styles.tabContent}>{pitchEl}</View>
+              <View style={{ height: 30 }} />
+            </ScrollView>
+          }
+          right={
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {detailEl || (
+                <View style={[styles.bubble, { alignItems: "center", paddingVertical: 30 }]} testID="totw-pane-empty">
+                  <Text style={{ fontSize: 13, color: theme.colors.textTertiary, textAlign: "center" }}>
+                    Tap a player on the pitch to see his game here.
+                  </Text>
+                </View>
+              )}
+              <View style={{ height: 30 }} />
+            </ScrollView>
+          }
+        />
+      );
+    }
+
+    return (
+      <View style={styles.tabContent}>
+        {pitchEl}
+
+        {/* Detail cards below pitch — uses same PlayerTile + TeamBadge */}
+        {detailEl}
       </View>
     );
   };
 
+  const lastWeek = state.matches.length > 0 ? Math.max(...state.matches.map((m) => m.week)) : 38;
+  const posColor = playerPosition <= 4 ? theme.colors.success : playerPosition >= 18 ? theme.colors.error : theme.colors.textSecondary;
+  const totwSplit = split && activeTab === "TOTW";
+
   return (
     <View style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
+      {/* Header (a phone on its side: one slim row: back · league · season/place · tabs) */}
+      {compact ? (
+        <View style={[styles.header, styles.headerCompact, { paddingTop: headerTop }, headerEdge]}>
+          {navigation.canGoBack() && (
+            <TouchableOpacity
+              testID="standings-back"
+              style={[styles.backBtn, styles.backBtnCompact]}
+              onPress={() => navigation.goBack()}
+            >
+              <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
+            </TouchableOpacity>
+          )}
+          <View style={styles.titleWrapCompact}>
+            <Text style={[styles.headerTitle, styles.headerTitleCompact]} numberOfLines={1}>
+              {state.leagueData?.leagueName || "League"}
+            </Text>
+            <Text style={styles.headerSubCompact} numberOfLines={1}>
+              S{state.currentSeason} • Wk {state.currentWeek}/{lastWeek}
+              {playerPosition > 0 ? (
+                <Text style={{ color: posColor, fontWeight: "800" }}>
+                  {" "}• {playerPosition}
+                  {getOrdinal(playerPosition)}
+                </Text>
+              ) : null}
+            </Text>
+          </View>
+          {renderTabs(true)}
+        </View>
+      ) : (
+      <View style={[styles.header, { paddingTop: headerTop }, headerEdge]}>
         {/* Back sits in the title row (not floating over it), balanced by a spacer so the title stays centred */}
         <View style={styles.headerTitleRow}>
           {navigation.canGoBack() && (
@@ -780,15 +875,24 @@ const StandingsScreen = ({ navigation, route }) => {
           </View>
         )}
       </View>
+      )}
 
-      <ScrollView showsVerticalScrollIndicator={false}>
-        {renderTabs()}
-        {activeTab === "World" && <WorldLeaguesView state={state} initialKey={route?.params?.leagueKey} initialSection={route?.params?.section} />}
-        {activeTab === "Teams" && renderTeamsTab()}
-        {activeTab === "Stats" && renderStatsTab()}
-        {activeTab === "TOTW" && renderTOTWTab()}
-        <View style={{ height: 30 }} />
-      </ScrollView>
+      {totwSplit ? (
+        // A wide screen: the pitch and the picked player side by side, each scrolling
+        <>
+          {!compact && renderTabs()}
+          {renderTOTWTab()}
+        </>
+      ) : (
+        <ScrollView showsVerticalScrollIndicator={false}>
+          {!compact && renderTabs()}
+          {activeTab === "World" && <WorldLeaguesView state={state} initialKey={route?.params?.leagueKey} initialSection={route?.params?.section} />}
+          {activeTab === "Teams" && renderTeamsTab()}
+          {activeTab === "Stats" && renderStatsTab()}
+          {activeTab === "TOTW" && renderTOTWTab()}
+          <View style={{ height: 30 }} />
+        </ScrollView>
+      )}
     </View>
   );
 };
@@ -804,7 +908,6 @@ const styles = StyleSheet.create({
 
   // Header
   header: {
-    paddingTop: 60,
     paddingBottom: 16,
     paddingHorizontal: 20,
     backgroundColor: theme.colors.secondary,
@@ -857,6 +960,14 @@ const styles = StyleSheet.create({
     borderBottomColor: "transparent",
   },
   tabButtonActive: { borderBottomColor: theme.colors.accent },
+  // A phone on its side: the header is one slim row with the tabs in it
+  headerCompact: { flexDirection: "row", alignItems: "center", gap: 10, paddingBottom: 0, paddingHorizontal: 12 },
+  backBtnCompact: { width: 34, height: 34, borderRadius: 17 },
+  titleWrapCompact: { maxWidth: 230, flexShrink: 1 },
+  headerTitleCompact: { fontSize: 17 },
+  headerSubCompact: { fontSize: 11, color: theme.colors.textSecondary, marginTop: 1 },
+  tabBarInline: { flex: 1, alignSelf: "stretch", borderBottomWidth: 0, backgroundColor: "transparent" },
+  tabButtonInline: { paddingVertical: 10, justifyContent: "center" },
   tabLabel: { fontSize: 13, fontWeight: "600" },
 
   // Content
@@ -1100,7 +1211,21 @@ const styles = StyleSheet.create({
   valText: { fontSize: 16, fontWeight: "900", fontVariant: ["tabular-nums"] },
   ovrPill: { paddingVertical: 3, borderRadius: 8, borderWidth: 1 },
   ovrPillText: { fontSize: 13, fontWeight: "900" },
-  statChips: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginHorizontal: 12, marginTop: 14 },
+  statChips: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginHorizontal: 12, marginTop: 10 },
+  scopeRow: {
+    flexDirection: "row",
+    marginHorizontal: 12,
+    marginTop: 14,
+    padding: 3,
+    borderRadius: 12,
+    backgroundColor: theme.colors.surface,
+    borderWidth: 1,
+    borderColor: theme.colors.cardBorder,
+  },
+  scopeBtn: { flex: 1, alignItems: "center", paddingVertical: 7, borderRadius: 9 },
+  scopeBtnOn: { backgroundColor: theme.colors.accent },
+  scopeText: { fontSize: 12, fontWeight: "800", color: theme.colors.textSecondary },
+  scopeTextOn: { color: "#04120C" },
   statChip: {
     paddingHorizontal: 12,
     paddingVertical: 7,

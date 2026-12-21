@@ -130,7 +130,7 @@ pool.hi = pool.rows.filter((r) => r.overall >= 82);
   const modes = read("src/ultimate/ModesTab.js");
   ok(/useAfterFirstPaint\(\)/.test(modes) && /!ready \?/.test(modes), "sub-view mounts after the first paint");
   const lv = read("src/ultimate/LadderView.js");
-  ok(/<FlatList\s+horizontal/.test(lv) && /initialNumToRender=\{8\}/.test(lv) && /getItemLayout=\{stripLayout\}/.test(lv) && !/ScrollView/.test(lv), "ladder club strip is a virtualised FlatList");
+  ok(/<FlatList[^>]*\bhorizontal\b/.test(lv) && /initialNumToRender=\{8\}/.test(lv) && /getItemLayout=\{stripLayout\}/.test(lv) && !/ScrollView/.test(lv), "ladder club strip is a virtualised FlatList");
   ok(/ladderOpponentCached\(/.test(lv) && /ladderWinChanceCached\(/.test(lv), "ladder uses the cached opponent / win chance");
   const ctx = read("src/ultimate/UTContext.js");
   ok(/json === lastSaved\.current/.test(ctx) && /setTimeout\(persist, 500\)/.test(ctx), "UT state persists debounced and skips identical writes");

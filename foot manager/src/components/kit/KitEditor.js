@@ -9,7 +9,8 @@
  *   <KitEditor kits={kits} onChange={setKits} crest={crest} footer={…} />
  */
 import React, { useMemo, useState } from "react";
-import { View, Text, TouchableOpacity, ScrollView, StyleSheet, useWindowDimensions } from "react-native";
+import { useScreenSize } from "../../utils/useScreenSize";
+import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../../styles/theme";
 import KitView from "./KitView";
@@ -34,7 +35,7 @@ const SLOTS = [
 ];
 
 export default function KitEditor({ kits, onChange, crest, matchKits = null, clubName = "", footer, topExtra }) {
-  const { width, height } = useWindowDimensions();
+  const { width, height } = useScreenSize();
   const all = useMemo(() => normalizeKits(kits), [kits]);
   const [slot, setSlot] = useState("home");
   const [tab, setTab] = useState("style");
@@ -85,7 +86,7 @@ export default function KitEditor({ kits, onChange, crest, matchKits = null, clu
 
       <Tabs tabs={TABS} active={tab} onChange={setTab} />
 
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+      <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
         {tab === "style" && (
           <View>
             {slot === "keeper" ? (

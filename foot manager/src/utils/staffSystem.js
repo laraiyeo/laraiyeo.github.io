@@ -15,6 +15,7 @@ import { STAFF_ROLES, staffStars, halfStars, getScoutAccuracy, getFacilityLevel 
 import { hash01 } from "./clubScale";
 import { staffMember, staffRating, relativeMember, leagueContext, starGlyphs } from "./staffRelativity";
 import { budgetsForNewChair } from "./budgets";
+import { eliteMult } from "./training";
 
 export { staffStars, halfStars, getScoutAccuracy };
 export { staffMember, staffRating, relativeMember, leagueContext, starGlyphs };
@@ -370,7 +371,7 @@ export function staffEffects(state) {
   ];
 }
 
-const ageFactor = (age) => (age <= 21 ? 1.3 : age <= 24 ? 1 : age <= 28 ? 0.6 : age <= 31 ? 0.3 : 0.1);
+const ageFactor = (age) => (age <= 21 ? 1.3 : age <= 24 ? 1 : age <= 28 ? 0.35 : age <= 31 ? 0.15 : 0.05);
 const UNIT = {
   attackCoach: { pos: ["FWD", "MID"], attrs: ["shooting", "dribbling", "passing"] },
   defenceCoach: { pos: ["DEF"], attrs: ["defending", "physical"] },
@@ -405,7 +406,7 @@ export function applyStaffWeek(state, { trainingPitch = 0, rng = Math.random } =
         attrs = u.attrs;
       }
     });
-    chance *= ageFactor(p.age || 25);
+    chance *= ageFactor(p.age || 25) * eliteMult(p.overall);
     const pot = p.potential || p.overall;
     if (chance > 0 && p.overall < pot && rng() < chance) {
       const a = attrs[Math.floor(rng() * attrs.length)];

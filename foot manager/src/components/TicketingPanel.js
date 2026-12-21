@@ -34,7 +34,8 @@ export default function TicketingPanel() {
 
   const base = useMemo(() => {
     const stadiumLevel = getFacilityLevel(state.facilities, "stadium");
-    const capacity = Math.max(getStadiumCapacity(state.stadium), 20000 + stadiumLevel * 8000);
+    // The seats in the stands: what the gate is counted against (fans.js)
+    const capacity = getStadiumCapacity(state.stadium) || 20000 + stadiumLevel * 8000;
     const pos = standingPosition(state.league, state.playerTeam) || 10;
     return {
       capacity,
@@ -65,7 +66,7 @@ export default function TicketingPanel() {
 
   return (
     <View testID="ticketing-panel">
-      <View style={styles.hero}>
+      <View style={[styles.hero]}>
         <View style={{ flex: 1 }}>
           <Text style={styles.kicker}>PROJECTED HOME GATE</Text>
           <Text style={styles.big}>{proj.attendance.toLocaleString()}</Text>

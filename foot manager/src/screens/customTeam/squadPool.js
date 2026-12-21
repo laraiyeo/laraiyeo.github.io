@@ -17,6 +17,7 @@
  * once per club rather than once per player; list items are memoised per row.
  */
 import { getAllTeams, getPlayersForTeams, getTransferMarketPlayers } from "../../utils/database";
+import { resetWorldContext } from "../../utils/worldPlayers";
 import { resolveTierRows, generatedSquadRows } from "../../utils/world";
 import { TIER_BY_KEY, countryTiers } from "../../data/worldLeagues";
 import { fictionalizeTeamRows, fictionalizePlayerRow, fakeTeamName } from "../../utils/fictional";
@@ -110,7 +111,7 @@ export async function loadLeague(leagueId, { dbTeams, dbPlayers, realNames }) {
 async function readLeague(leagueId, realNames) {
   const rows = resolveTierRows(leagueId, await allTeams());
   const ids = rows.filter((t) => !t.generated).map((t) => t.team_id);
-  let players = ids.length ? (await getPlayersForTeams(ids)) || [] : [];
+  let players = ids.length ? (resetWorldContext(), await getPlayersForTeams(ids)) || [] : [];
   rows.filter((t) => t.generated).forEach((t) => players.push(...generatedSquadRows(t, t.nationality)));
   if (!realNames) {
     const shown = fictionalizeTeamRows(rows);
@@ -136,13 +137,13 @@ async function readCountry(leagueId, realNames) {
     .flatMap((t) => resolveTierRows(t, all))
     .filter((r) => !r.generated);
   const ids = [...new Set(rows.map((r) => r.team_id))];
-  const players = ids.length ? (await getPlayersForTeams(ids)) || [] : [];
+  const players = ids.length ? (resetWorldContext(), await getPlayersForTeams(ids)) || [] : [];
   return realNames ? players : fictionalizeRows(players);
 }
 
 export function loadWorld(realNames) {
   return cached(`world|${!!realNames}`, async () => {
-    const players = (await getTransferMarketPlayers({ count: 20000, minOverall: 40, maxOverall: 99 })) || [];
+    const players = (resetWorldContext(), await getTransferMarketPlayers({ count: 20000, minOverall: 40, maxOverall: 99 })) || [];
     return realNames ? players : fictionalizeRows(players);
   });
 }
@@ -170,6 +171,7 @@ function makePoolItem(row) {
     overall: Number(row.overall) || 50,
     value,
     price: squadPrice({ value }),
+    wage: Number(row.wage_eur) || 5000,
     teamName: row.team_name || "",
     nationality: row.nationality || "",
     row,

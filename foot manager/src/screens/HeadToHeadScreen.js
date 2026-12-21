@@ -4,12 +4,15 @@
  * favourite opponent, and club records (team and players).
  */
 import React, { useMemo, useState } from "react";
+import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, FlatList, Modal } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
+import SplitPanes from "../components/SplitPanes";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import { teamById } from "../utils/teamLookup";
 import { H2H_COLUMNS, H2H_COL_W, H2H_COL_GAP, h2hStatsWidth, h2hCell } from "../utils/h2hColumns";
 import { useSort, SortArrow } from "../components/SortControl";
@@ -25,6 +28,7 @@ import {
   resultOf,
   KIND_LABEL,
 } from "../utils/headToHead";
+import ModalSides from "../components/ModalSides";
 
 const RES_COLOR = { W: theme.colors.win, D: theme.colors.draw, L: theme.colors.loss };
 const FILTERS = [
@@ -72,17 +76,28 @@ function ResultPill({ r }) {
 export default function HeadToHeadScreen({ navigation, route }) {
   const { state } = useGame();
   const insets = useSafeAreaInsets();
+  // headerTop: status bar / notch + 12 (6 on a phone on its side)
+  const { headerTop, compact, split } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const [tab, setTab] = useState(route?.params?.tab === "records" ? "records" : "opponents");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const { key: sort, dir: sortDir, onSort } = useSort("p", "desc", SORTS);
   const [open, setOpen] = useState(route?.params?.oppId != null ? String(route.params.oppId) : null); // opponent id
-  const clubs = useMemo(() => managedClubs(state), [state.careerResults, state.managerHistory, state.playerTeam]);
+  // The current club first, then the others the manager had (most recent first)
+  const clubs = useMemo(() => {
+    const list = managedClubs(state);
+    return [...list.filter((c) => c.current), ...list.filter((c) => !c.current).reverse()];
+  }, [state.careerResults, state.managerHistory, state.playerTeam]);
   const [scope, setScope] = useState(String(state.playerTeam)); // records: a club id or "career"
+  // Opponents: one club's games, or the whole career
+  const [oppScope, setOppScope] = useState(String(state.playerTeam));
+  const oppClub = clubs.length > 1 && oppScope !== "career" ? oppScope : null;
+  const scopeOptions = [...clubs.map((cl) => ({ id: cl.id, label: cl.name + (cl.current ? " (now)" : "") })), { id: "career", label: "All clubs" }];
 
-  const rows = useMemo(() => opponentRecords(state, { filter }), [state.careerResults, filter]);
-  const totals = useMemo(() => careerTotals(state), [state.careerResults]);
-  const rv = useMemo(() => rivals(state), [state.careerResults]);
+  const rows = useMemo(() => opponentRecords(state, { filter, club: oppClub }), [state.careerResults, filter, oppClub]);
+  const totals = useMemo(() => careerTotals(state, { club: oppClub }), [state.careerResults, oppClub]);
+  const rv = useMemo(() => rivals(state, { club: oppClub }), [state.careerResults, oppClub]);
   const records = useMemo(
     () => (tab === "records" ? clubRecords(state, { club: scope === "career" ? null : scope }) : []),
     [tab, scope, state.careerResults, state.league, state.teams],
@@ -94,8 +109,8 @@ export default function HeadToHeadScreen({ navigation, route }) {
     return sortBy(out, OPP_SORTS[sort] ? sort : "p", sortDir, OPP_SORTS);
   }, [rows, query, sort, sortDir]);
 
-  const meetings = useMemo(() => (open != null ? meetingsWith(state, open) : []), [open, state.careerResults]);
-  const openRow = open != null ? opponentRecords(state).find((r) => r.id === String(open)) : null;
+  const meetings = useMemo(() => (open != null ? meetingsWith(state, open).filter((r) => !oppClub || r.t === oppClub) : []), [open, state.careerResults, oppClub]);
+  const openRow = open != null ? opponentRecords(state, { club: oppClub }).find((r) => r.id === String(open)) || opponentRecords(state).find((r) => r.id === String(open)) : null;
   const c = totals.competitive;
 
   const rivalCard = (title, e, icon, color, note) => (
@@ -118,11 +133,12 @@ export default function HeadToHeadScreen({ navigation, route }) {
     </TouchableOpacity>
   );
 
-  const header = (
-    <View>
-      <View style={styles.hero}>
+  // The career summary and the rival cards
+  const summaryEl = (
+    <>
+      <View style={[styles.hero]}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.kicker}>CAREER · COMPETITIVE</Text>
+          <Text style={styles.kicker}>{oppClub ? `${(clubs.find((cl) => cl.id === oppClub)?.name || "CLUB").toUpperCase()} · COMPETITIVE` : "CAREER · COMPETITIVE"}</Text>
           <Text style={styles.heroBig}>
             {c.p} games · <Text style={{ color: theme.colors.win }}>W{c.w}</Text> <Text style={{ color: theme.colors.draw }}>D{c.d}</Text> <Text style={{ color: theme.colors.loss }}>L{c.l}</Text>
           </Text>
@@ -139,6 +155,21 @@ export default function HeadToHeadScreen({ navigation, route }) {
       <Text style={styles.note}>
         Top rival: the club you've met most in competitive games, weighted by how tight they were (draw 3, one-goal game 2, otherwise 1). Bogey team: most defeats. Friendlies are listed but never count here.
       </Text>
+    </>
+  );
+
+  // Club scope, search, filters, sorts and the table head over the opponent list
+  const filtersEl = (
+    <>
+      {clubs.length > 1 && (
+        <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.chipRow, { marginBottom: 8 }]} testID="h2h-opp-clubs">
+          {scopeOptions.map((o) => (
+            <TouchableOpacity key={o.id} testID={`h2h-opp-club-${o.id}`} style={[styles.chip, oppScope === o.id && styles.chipOn]} onPress={() => setOppScope(o.id)}>
+              <Text style={[styles.chipText, oppScope === o.id && styles.chipTextOn]}>{o.label}</Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      )}
       <View style={styles.search}>
         <Ionicons name="search" size={15} color={theme.colors.textTertiary} />
         <TextInput testID="h2h-search" value={query} onChangeText={setQuery} placeholder="Search opponents" placeholderTextColor={theme.colors.textTertiary} style={styles.searchInput} autoCorrect={false} />
@@ -150,7 +181,7 @@ export default function HeadToHeadScreen({ navigation, route }) {
           </TouchableOpacity>
         ))}
       </View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.chipRow, { marginTop: 6 }]}>
+      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.chipRow, { marginTop: 6 }]}>
         {SORTS.map((s) => (
           <TouchableOpacity
             key={s.id}
@@ -174,189 +205,256 @@ export default function HeadToHeadScreen({ navigation, route }) {
           ))}
         </View>
       </View>
-    </View>
+    </>
   );
 
   const recordGroups = [
     ["team", "Team"],
     ["player", "Players"],
   ];
+  const recordGroupEl = (g, label, first) => {
+    const items = records.filter((r) => r.group === g);
+    if (!items.length) return null;
+    return (
+      <View key={g}>
+        <Text style={[styles.section, first && { marginTop: 0 }]}>{label}</Text>
+        <View style={styles.card}>
+          {items.map((r, i) => (
+            <TouchableOpacity
+              key={r.key}
+              testID={`record-${r.key}`}
+              activeOpacity={r.opp || r.playerId ? 0.7 : 1}
+              onPress={() => (r.opp ? setOpen(r.opp) : null)}
+              style={[styles.recRow, i > 0 && styles.rowLine]}
+            >
+              <View style={styles.recIcon}>
+                <Ionicons name={r.icon} size={15} color={theme.colors.gold} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.recLabel}>{r.label}</Text>
+                <Text style={styles.dim} numberOfLines={2}>{r.sub}</Text>
+              </View>
+              <Text style={styles.recValue}>{r.value}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
+    );
+  };
+  const recordsIntroEl = (
+    <>
+      {clubs.length > 1 && (
+        <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+          {scopeOptions.map((o) => (
+            <TouchableOpacity key={o.id} style={[styles.chip, scope === o.id && styles.chipOn]} onPress={() => setScope(o.id)}>
+              <Text style={[styles.chipText, scope === o.id && styles.chipTextOn]}>{o.label}</Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      )}
+      <Text style={styles.note}>Competitive games under your management only — friendlies never count. Records from before this archive existed are rebuilt from what the save still remembers.</Text>
+    </>
+  );
+  const noRecordsEl = <Text style={[styles.dim, { marginTop: 12 }]}>No records yet — they build up as you play.</Text>;
+
+  // Every meeting with the open opponent: in the bottom sheet, or docked beside
+  // the opponent list (split screen)
+  const renderMeetings = (docked) =>
+    openRow && (
+      <>
+        <View style={styles.sheetHead}>
+          <Badge state={state} id={openRow.id} size={36} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.heroText} numberOfLines={1}>{openRow.name}</Text>
+            <Text style={styles.dim}>
+              P{openRow.p} · W{openRow.w} D{openRow.d} L{openRow.l} · goals {openRow.gf}-{openRow.ga}{openRow.fr ? ` · ${openRow.fr} friendl${openRow.fr === 1 ? "y" : "ies"}` : ""}
+            </Text>
+          </View>
+          <TouchableOpacity onPress={() => setOpen(null)} style={styles.iconBtn}>
+            <Ionicons name="close" size={20} color={theme.colors.textPrimary} />
+          </TouchableOpacity>
+        </View>
+        {String(openRow.id) !== String(state.playerTeam) && (
+          <TouchableOpacity
+            testID="h2h-arrange-friendly"
+            style={styles.arrange}
+            onPress={() => {
+              const id = openRow.id;
+              setOpen(null);
+              navigation.navigate("Friendlies", { oppId: id });
+            }}
+          >
+            <Ionicons name="calendar" size={13} color={theme.colors.sky} />
+            <Text style={styles.arrangeText}>Arrange a friendly</Text>
+          </TouchableOpacity>
+        )}
+        <ScrollView showsVerticalScrollIndicator={false} style={docked ? { marginTop: 10 } : { maxHeight: compact ? 220 : 420, marginTop: 10 }} scrollEnabled={!docked}>
+          {meetings.map((m, i) => {
+            const live = m.s === state.currentSeason && (state.matches || []).some((x) => x.id === m.id && x.played);
+            return (
+              <TouchableOpacity
+                key={`${m.s}_${m.id}`}
+                style={[styles.meet, i > 0 && styles.rowLine]}
+                activeOpacity={live ? 0.7 : 1}
+                // (past seasons' fixtures are gone: only this season's open the match report)
+                disabled={!live}
+                onPress={() => {
+                  if (!live) return;
+                  setOpen(null);
+                  navigation.navigate("MatchDetail", { matchId: m.id });
+                }}
+              >
+                <View style={{ width: 54 }}>
+                  <Text style={styles.meetSeason}>S{m.s}</Text>
+                  <Text style={styles.dim}>wk {m.w}</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.meetComp, { color: KIND_COLOR[m.k] || theme.colors.textSecondary }]} numberOfLines={1}>
+                    {m.n || KIND_LABEL[m.k] || "Match"} · {m.h ? "Home" : "Away"}
+                  </Text>
+                  <Text style={styles.dim} numberOfLines={1}>
+                    {[
+                      m.g?.length ? m.g.map(([n, k]) => `${n}${k > 1 ? ` ×${k}` : ""}`).join(", ") : m.bf ? "From the old save" : "",
+                      m.ps ? `pens ${m.ps[0]}-${m.ps[1]}` : "",
+                      clubs.length > 1 ? archivedName(state, m.t) : "",
+                    ].filter(Boolean).join(" · ") || " "}
+                  </Text>
+                </View>
+                <ResultPill r={m} />
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      </>
+    );
+  // Split screen: the opponents tab docks the meetings in the right pane
+  const docked = split && tab === "opponents";
+
+  const segmentEl = (
+    <View style={[styles.segment, compact && styles.segmentInline]}>
+      {[
+        ["opponents", "Opponents", "people"],
+        ["records", "Club records", "ribbon"],
+      ].map(([id, label, icon]) => (
+        <TouchableOpacity
+          key={id}
+          testID={`h2h-tab-${id}`}
+          style={[styles.segBtn, compact && styles.segBtnCompact, tab === id && styles.segOn]}
+          onPress={() => {
+            setTab(id);
+            // (a docked opponent would otherwise pop up as a sheet over the records)
+            if (split) setOpen(null);
+          }}
+        >
+          <Ionicons name={icon} size={13} color={tab === id ? theme.colors.accent : theme.colors.textTertiary} />
+          <Text style={[styles.chipText, tab === id && styles.chipTextOn]}>{label}</Text>
+        </TouchableOpacity>
+      ))}
+    </View>
+  );
+
+  const renderOpp = ({ item: r }) => (
+    <TouchableOpacity testID={`h2h-opp-${r.id}`} style={[styles.oppRow, docked && String(open) === String(r.id) && styles.oppRowOpen]} activeOpacity={0.8} onPress={() => setOpen(r.id)}>
+      <Badge state={state} id={r.id} />
+      <View style={{ flex: 1 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <Text style={[styles.name, { flexShrink: 1 }]} numberOfLines={1}>{r.name}</Text>
+          {rv.rival?.id === r.id ? <Ionicons name="flame" size={12} color={theme.colors.rose} /> : null}
+        </View>
+        <Text style={styles.dim} numberOfLines={1}>
+          Last: {resultOf(r.last)} {r.last.f}-{r.last.a} {r.last.h ? "home" : "away"} · S{r.last.s} wk {r.last.w}{r.last.k === "F" ? " · friendly" : ""}
+        </Text>
+      </View>
+      <View style={styles.statCols}>
+        {H2H_COLUMNS.map((c) => (
+          <Text key={c.key} style={[styles.td, styles.statCell, c.tone && { color: theme.colors[c.tone] }]} numberOfLines={1}>
+            {h2hCell(r, c.key)}
+          </Text>
+        ))}
+      </View>
+    </TouchableOpacity>
+  );
+  const oppListEl = (listHeader) => (
+    <FlatList showsVerticalScrollIndicator={false}
+      data={list}
+      keyExtractor={(r) => r.id}
+      ListHeaderComponent={listHeader}
+      contentContainerStyle={{ padding: 14, paddingBottom: 40 }}
+      initialNumToRender={20}
+      windowSize={8}
+      keyboardShouldPersistTaps="handled"
+      ListEmptyComponent={<Text style={[styles.dim, { padding: 12 }]}>{rows.length ? "No opponents match." : "Play a match and your opponents will appear here."}</Text>}
+      renderItem={renderOpp}
+    />
+  );
+
+  let body;
+  if (tab === "opponents" && split) {
+    // Split screen (a phone on its side, a tablet): the opponents | the open one's meetings (or the career summary)
+    body = (
+      <SplitPanes
+        testID="h2h-split"
+        leftFlex={1.15}
+        left={oppListEl(<View>{filtersEl}</View>)}
+        right={
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
+            {openRow ? <View testID="h2h-docked">{renderMeetings(true)}</View> : summaryEl}
+          </ScrollView>
+        }
+      />
+    );
+  } else if (tab === "opponents") {
+    body = oppListEl(
+      <View>
+        {summaryEl}
+        {filtersEl}
+      </View>,
+    );
+  } else if (split) {
+    // Split screen: team records | player records
+    body = (
+      <SplitPanes
+        testID="h2h-records-split"
+        left={
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
+            {recordsIntroEl}
+            {records.length ? recordGroupEl("team", "Team") : noRecordsEl}
+          </ScrollView>
+        }
+        right={<ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>{recordGroupEl("player", "Players", true)}</ScrollView>}
+      />
+    );
+  } else {
+    body = (
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
+        {recordsIntroEl}
+        {records.length ? recordGroups.map(([g, label]) => recordGroupEl(g, label)) : noRecordsEl}
+      </ScrollView>
+    );
+  }
 
   return (
     <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()} testID="h2h-back">
-          <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
+      <View style={[styles.header, compact && styles.headerCompact, { paddingTop: compact ? headerTop : insets.top + 8 }, headerEdge]}>
+        <TouchableOpacity style={[styles.iconBtn, compact && styles.iconBtnCompact]} onPress={() => navigation.goBack()} testID="h2h-back">
+          <Ionicons name="chevron-back" size={compact ? 18 : 22} color={theme.colors.textPrimary} />
         </TouchableOpacity>
-        <Text style={styles.title}>Head to Head</Text>
-        <View style={{ width: 40 }} />
+        <Text style={[styles.title, compact && styles.titleCompact]}>Head to Head</Text>
+        {/* On a phone on its side the tabs sit in the header row */}
+        {compact ? segmentEl : <View style={{ width: 40 }} />}
       </View>
-      <View style={styles.segment}>
-        {[
-          ["opponents", "Opponents", "people"],
-          ["records", "Club records", "ribbon"],
-        ].map(([id, label, icon]) => (
-          <TouchableOpacity key={id} testID={`h2h-tab-${id}`} style={[styles.segBtn, tab === id && styles.segOn]} onPress={() => setTab(id)}>
-            <Ionicons name={icon} size={13} color={tab === id ? theme.colors.accent : theme.colors.textTertiary} />
-            <Text style={[styles.chipText, tab === id && styles.chipTextOn]}>{label}</Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+      {compact ? null : segmentEl}
 
-      {tab === "opponents" ? (
-        <FlatList
-          data={list}
-          keyExtractor={(r) => r.id}
-          ListHeaderComponent={header}
-          contentContainerStyle={{ padding: 14, paddingBottom: 40 }}
-          initialNumToRender={20}
-          windowSize={8}
-          keyboardShouldPersistTaps="handled"
-          ListEmptyComponent={<Text style={[styles.dim, { padding: 12 }]}>{rows.length ? "No opponents match." : "Play a match and your opponents will appear here."}</Text>}
-          renderItem={({ item: r }) => (
-            <TouchableOpacity testID={`h2h-opp-${r.id}`} style={styles.oppRow} activeOpacity={0.8} onPress={() => setOpen(r.id)}>
-              <Badge state={state} id={r.id} />
-              <View style={{ flex: 1 }}>
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                  <Text style={[styles.name, { flexShrink: 1 }]} numberOfLines={1}>{r.name}</Text>
-                  {rv.rival?.id === r.id ? <Ionicons name="flame" size={12} color={theme.colors.rose} /> : null}
-                </View>
-                <Text style={styles.dim} numberOfLines={1}>
-                  Last: {resultOf(r.last)} {r.last.f}-{r.last.a} {r.last.h ? "home" : "away"} · S{r.last.s} wk {r.last.w}{r.last.k === "F" ? " · friendly" : ""}
-                </Text>
-              </View>
-              <View style={styles.statCols}>
-                {H2H_COLUMNS.map((c) => (
-                  <Text key={c.key} style={[styles.td, styles.statCell, c.tone && { color: theme.colors[c.tone] }]} numberOfLines={1}>
-                    {h2hCell(r, c.key)}
-                  </Text>
-                ))}
-              </View>
-            </TouchableOpacity>
-          )}
-        />
-      ) : (
-        <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
-          {clubs.length > 1 && (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-              {[...clubs.map((cl) => ({ id: cl.id, label: cl.name + (cl.current ? " (now)" : "") })), { id: "career", label: "Whole career" }].map((o) => (
-                <TouchableOpacity key={o.id} style={[styles.chip, scope === o.id && styles.chipOn]} onPress={() => setScope(o.id)}>
-                  <Text style={[styles.chipText, scope === o.id && styles.chipTextOn]}>{o.label}</Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          )}
-          <Text style={styles.note}>Competitive games under your management only — friendlies never count. Records from before this archive existed are rebuilt from what the save still remembers.</Text>
-          {records.length ? (
-            recordGroups.map(([g, label]) => {
-              const items = records.filter((r) => r.group === g);
-              if (!items.length) return null;
-              return (
-                <View key={g}>
-                  <Text style={styles.section}>{label}</Text>
-                  <View style={styles.card}>
-                    {items.map((r, i) => (
-                      <TouchableOpacity
-                        key={r.key}
-                        testID={`record-${r.key}`}
-                        activeOpacity={r.opp || r.playerId ? 0.7 : 1}
-                        onPress={() => (r.opp ? setOpen(r.opp) : null)}
-                        style={[styles.recRow, i > 0 && styles.rowLine]}
-                      >
-                        <View style={styles.recIcon}>
-                          <Ionicons name={r.icon} size={15} color={theme.colors.gold} />
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.recLabel}>{r.label}</Text>
-                          <Text style={styles.dim} numberOfLines={2}>{r.sub}</Text>
-                        </View>
-                        <Text style={styles.recValue}>{r.value}</Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                </View>
-              );
-            })
-          ) : (
-            <Text style={[styles.dim, { marginTop: 12 }]}>No records yet — they build up as you play.</Text>
-          )}
-        </ScrollView>
-      )}
+      {body}
 
-      <Modal visible={open != null} transparent animationType="slide" onRequestClose={() => setOpen(null)}>
+      <Modal supportedOrientations={MODAL_ORIENTATIONS} visible={open != null && !docked} transparent animationType="slide" onRequestClose={() => setOpen(null)}><ModalSides>
         <View style={styles.sheetWrap}>
           <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={() => setOpen(null)} />
           <View style={[styles.sheet, { paddingBottom: insets.bottom + 14 }]}>
-            {openRow && (
-              <>
-                <View style={styles.sheetHead}>
-                  <Badge state={state} id={openRow.id} size={36} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.heroText} numberOfLines={1}>{openRow.name}</Text>
-                    <Text style={styles.dim}>
-                      P{openRow.p} · W{openRow.w} D{openRow.d} L{openRow.l} · goals {openRow.gf}-{openRow.ga}{openRow.fr ? ` · ${openRow.fr} friendl${openRow.fr === 1 ? "y" : "ies"}` : ""}
-                    </Text>
-                  </View>
-                  <TouchableOpacity onPress={() => setOpen(null)} style={styles.iconBtn}>
-                    <Ionicons name="close" size={20} color={theme.colors.textPrimary} />
-                  </TouchableOpacity>
-                </View>
-                {String(openRow.id) !== String(state.playerTeam) && (
-                  <TouchableOpacity
-                    testID="h2h-arrange-friendly"
-                    style={styles.arrange}
-                    onPress={() => {
-                      const id = openRow.id;
-                      setOpen(null);
-                      navigation.navigate("Friendlies", { oppId: id });
-                    }}
-                  >
-                    <Ionicons name="calendar" size={13} color={theme.colors.sky} />
-                    <Text style={styles.arrangeText}>Arrange a friendly</Text>
-                  </TouchableOpacity>
-                )}
-                <ScrollView style={{ maxHeight: 420, marginTop: 10 }}>
-                  {meetings.map((m, i) => {
-                    const live = m.s === state.currentSeason && (state.matches || []).some((x) => x.id === m.id && x.played);
-                    return (
-                      <TouchableOpacity
-                        key={`${m.s}_${m.id}`}
-                        style={[styles.meet, i > 0 && styles.rowLine]}
-                        activeOpacity={live ? 0.7 : 1}
-                        // (past seasons' fixtures are gone: only this season's open the match report)
-                        disabled={!live}
-                        onPress={() => {
-                          if (!live) return;
-                          setOpen(null);
-                          navigation.navigate("MatchDetail", { matchId: m.id });
-                        }}
-                      >
-                        <View style={{ width: 54 }}>
-                          <Text style={styles.meetSeason}>S{m.s}</Text>
-                          <Text style={styles.dim}>wk {m.w}</Text>
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          <Text style={[styles.meetComp, { color: KIND_COLOR[m.k] || theme.colors.textSecondary }]} numberOfLines={1}>
-                            {m.n || KIND_LABEL[m.k] || "Match"} · {m.h ? "Home" : "Away"}
-                          </Text>
-                          <Text style={styles.dim} numberOfLines={1}>
-                            {[
-                              m.g?.length ? m.g.map(([n, k]) => `${n}${k > 1 ? ` ×${k}` : ""}`).join(", ") : m.bf ? "From the old save" : "",
-                              m.ps ? `pens ${m.ps[0]}-${m.ps[1]}` : "",
-                              clubs.length > 1 ? archivedName(state, m.t) : "",
-                            ].filter(Boolean).join(" · ") || " "}
-                          </Text>
-                        </View>
-                        <ResultPill r={m} />
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
-              </>
-            )}
+            {!docked && renderMeetings(false)}
           </View>
         </View>
-      </Modal>
+      </ModalSides></Modal>
     </View>
   );
 }
@@ -369,6 +467,14 @@ const styles = StyleSheet.create({
   segment: { flexDirection: "row", padding: 3, marginHorizontal: 14, marginTop: 10, borderRadius: 12, backgroundColor: theme.colors.surfaceSecondary },
   segBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingVertical: 7, borderRadius: 9 },
   segOn: { backgroundColor: theme.colors.cardBackground },
+  // A phone on its side: one slim header row (back · title · tabs)
+  headerCompact: { paddingBottom: 6, gap: 10 },
+  iconBtnCompact: { width: 32, height: 32, borderRadius: 16 },
+  titleCompact: { fontSize: 17 },
+  segmentInline: { flex: 1, maxWidth: 420, marginHorizontal: 0, marginTop: 0 },
+  segBtnCompact: { paddingVertical: 5 },
+  // The opponent whose meetings are docked in the right pane
+  oppRowOpen: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accentSoft },
   hero: { flexDirection: "row", alignItems: "center", gap: 12, padding: 14, borderRadius: 14, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   kicker: { fontSize: 9, fontWeight: "900", letterSpacing: 1.2, color: theme.colors.textTertiary },
   heroBig: { fontSize: 18, fontWeight: "900", color: theme.colors.textPrimary, marginTop: 2 },

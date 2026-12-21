@@ -1223,7 +1223,7 @@ const _capRush = (play, ctx) => {
     return _pick(
       [
         `${name} breaks free for ${abs} yards`,
-        `${name} rumbles for ${abs} yards`,
+        `${name} rushes for ${abs} yards`,
         `${name} works his way for ${_article(abs)} ${abs}-yard gain`,
       ],
       `${seed}-rush-2`,

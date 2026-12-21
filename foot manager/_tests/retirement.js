@@ -87,17 +87,28 @@ const seeded = (seed) => { let s = seed >>> 0 || 1; return () => { s ^= s << 13;
   ok(!me(n).players.some((p) => p.id === myVet.id), "my veteran has retired at the rollover");
   ok(me(n).captain !== myVet.id, "…and he is no longer captain");
   ok(!n.teams.some((t) => t.players.some((p) => p.id === aiVet.id)), "the AI veteran has retired");
-  const aiAfter = n.teams.find((t) => t.id === ai.id);
+  // (the club he was at when he retired: an AI deal may have moved him during the season)
+  const lastClub = s.teams.find((t) => t.players.some((p) => p.id === aiVet.id))?.id ?? ai.id;
+  const aiAfter = n.teams.find((t) => t.id === lastClub);
   if (aiAfter) ok(aiAfter.players.some((p) => p.replacementFor === aiVet.id), "the AI club signed a replacement for him");
   const retiredMail = (n.mailbox || []).filter((m) => m.data?.kind === "retirement" && m.data.phase === "retired");
   ok(retiredMail.length === myFlagged.length && retiredMail.some((m) => m.playerId === myVet.id), "a mail when each of my players actually retires");
   console.log(`  mail: "${retiredMail[0]?.subject}" — ${retiredMail[0]?.body.replace(/\n+/g, " ").slice(0, 160)}…`);
   ok(n.teams.every((t) => t.players.every((p) => !p.retiring)), "nobody flagged is left in a squad");
-  const regen = (n.freeAgents || []).find((p) => p.formerOf?.id === myVet.id);
-  console.log(`  free agents: ${(n.freeAgents || []).length}; ${myVet.name} is back: ${regen ? `${regen.age}y ${regen.overall} OVR (pot ${regen.potential}) id ${regen.id}` : "missing"}`);
-  ok(regen && regen.name === myVet.name && regen.age >= 18 && regen.age <= 21 && regen.overall < oldPlayers[myVet.id].overall && regen.overall <= 62, "the retiree is back as a weaker 18-21-year-old regen");
-  ok((n.freeAgents || []).length === flagged.filter((p) => !p.isLoan).length, "one regen per retiree");
+  // A season away first: the regen waits, not in the pool yet
+  ok(!(n.freeAgents || []).some((p) => p.formerOf?.id === myVet.id), "the season right after: no regen on the market yet");
+  const waiting = (n.pendingRegens || []).find((p) => p.formerOf?.id === myVet.id);
+  ok(!!waiting && waiting.formerOf.returnSeason === n.currentSeason + 1, `…he waits a season (back for season ${waiting?.formerOf?.returnSeason}, now season ${n.currentSeason})`);
+  ok((n.pendingRegens || []).length === flagged.filter((p) => !p.isLoan).length, "one waiting regen per retiree");
+  ok(/season \d+/.test(retiredMail.find((m) => m.playerId === myVet.id)?.body || "") && !/has since appeared/.test(retiredMail[0]?.body || ""), "the retirement mail says when he'll be back");
   ok((n.retiredIds || []).includes(String(myVet.id)) && (n.retiredIds || []).includes(String(aiVet.id)), "retired ids recorded (the database market drops them)");
+  n = await h.nextSeason(n);
+  const regen = (n.freeAgents || []).find((p) => p.formerOf?.id === myVet.id);
+  console.log(`  season ${n.currentSeason}: free agents ${(n.freeAgents || []).length}; ${myVet.name} is back: ${regen ? `${regen.age}y ${regen.overall} OVR (pot ${regen.potential}) id ${regen.id}` : "missing"}`);
+  ok(regen && regen.name === myVet.name && regen.age >= 18 && regen.age <= 21 && regen.overall < oldPlayers[myVet.id].overall && regen.overall <= 62, "a season later the retiree is back as a weaker 18-21-year-old regen");
+  ok(!(n.pendingRegens || []).some((p) => p.formerOf?.id === myVet.id), "…and no longer waiting");
+  ok((n.mailbox || []).some((m) => m.data?.phase === "regen" && m.data.formerId === myVet.id), "the manager hears his old player is back");
+  ok(R.pruneFreeAgents({ ...n, currentSeason: n.currentSeason }).freeAgents.some((p) => p.id === regen.id), "the returned regen isn't pruned straight away");
 
   console.log("== the transfer market finds them");
   const market = R.marketFreeAgents(n);
@@ -107,6 +118,10 @@ const seeded = (seed) => { let s = seed >>> 0 || 1; return () => { s ^= s << 13;
   let b = gs.gameReducer(n, { type: "BUY_PLAYER", payload: { playerId: regen.id, player: { ...market.find((p) => p.id === regen.id), contract: 3, wage: 4000 } } });
   ok(me(b).players.some((p) => p.id === regen.id && p.formerOf?.id === myVet.id) && !(b.freeAgents || []).some((p) => p.id === regen.id), "signing him moves him from the pool into the squad");
   ok(me(b).budget === budget - regen.value, "he costs his (modest) value");
+  // Released veterans in the pool retire as well
+  const vetFree = { ...regen, id: "fa_vet", regen: undefined, formerOf: undefined, age: 38, overall: 66, released: { season: n.currentSeason, club: "X" } };
+  const rf = R.retireAtSeasonEnd({ ...n, freeAgents: [vetFree], pendingRegens: [] }, { rng: () => 0 });
+  ok(!(rf.freeAgents || []).some((p) => p.id === "fa_vet") && (rf.pendingRegens || []).some((p) => p.formerOf?.id === "fa_vet"), "a 38-year-old free agent retires (and comes back later as a regen)");
 
   console.log("== saves stay bounded");
   const many = Array.from({ length: 120 }, (_, i) => ({ ...regen, id: `x${i}`, formerOf: { ...regen.formerOf, retiredSeason: 2 } }));

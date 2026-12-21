@@ -3,12 +3,15 @@
 // without this entry-file import even when development works.
 import "react-native-gesture-handler";
 import React, { useMemo } from "react";
-import { View } from "react-native";
+import { View, Platform } from "react-native";
 import { NavigationContainer, createNavigationContainerRef, useIsFocused } from "@react-navigation/native";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createStackNavigator } from "@react-navigation/stack";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
+import { sideInsets } from "./src/utils/orientation";
+import { useNotchSide } from "./src/utils/notchSide";
 import { GameProvider, HoldGameWhenBlurred } from "./src/context/GameContext";
+import { noteTouch } from "./src/utils/idle";
 import { theme } from "./src/styles/theme";
 
 // Import screens
@@ -30,6 +33,7 @@ import ObjectivesScreen from "./src/screens/ObjectivesScreen";
 import AwardsScreen from "./src/screens/AwardsScreen";
 import CupScreen from "./src/screens/CupScreen";
 import HeadToHeadScreen from "./src/screens/HeadToHeadScreen";
+import ManagerCareerScreen from "./src/screens/ManagerCareerScreen";
 import FriendliesScreen from "./src/screens/FriendliesScreen";
 import ScheduleScreen from "./src/screens/ScheduleScreen";
 import DynamicsScreen from "./src/screens/DynamicsScreen";
@@ -51,6 +55,10 @@ import SponsorsScreen from "./src/screens/SponsorsScreen";
 import ClubhouseScreen from "./src/screens/ClubhouseScreen";
 import ClubOfficeScreen from "./src/screens/ClubOfficeScreen";
 import ScoutScreen from "./src/screens/ScoutScreen";
+import DrawScreen from "./src/screens/DrawScreen";
+import TournamentHistoryScreen from "./src/screens/tournament/TournamentHistoryScreen";
+import TournamentStatsScreen from "./src/screens/tournament/TournamentStatsScreen";
+import { tournamentScreens } from "./src/components/tournament/TournamentScope";
 import ToastManager from "./src/components/ToastManager";
 import RandomEventModal from "./src/components/RandomEventModal";
 import SackedModal from "./src/components/SackedModal";
@@ -68,9 +76,25 @@ const navigationRef = createNavigationContainerRef();
 // (GameContext HoldGameWhenBlurred): a button pressed on a card re-renders that
 // card, not the tabs and cards underneath it. Live match screens keep the live
 // state (they run the match even with Tactics open on top). Cached per screen.
-const LIVE_SCREENS = new Set([MatchDayScreen, UTMatchScreen]);
+// Summer tournaments (components/tournament/TournamentScope.js): in tournament
+// mode the tabs show the tournament's screens, and match day / tactics /
+// squad / player run on the tournament side. holdWhenBlurred() applies them.
+const TOURNAMENT_SCREENS = tournamentScreens({
+  Home: PortalScreen,
+  Squad: SquadScreen,
+  Fixtures: MatchScreen,
+  Transfers: TransferScreen,
+  Club: ClubScreen,
+  Tactics: TacticsBoardScreen,
+  Player: PlayerDetailScreen,
+  MatchDetail: MatchDetailScreen,
+  MatchDay: MatchDayScreen,
+});
+const tournamentAware = (Screen) => TOURNAMENT_SCREENS.get(Screen) || Screen;
+const LIVE_SCREENS = new Set([MatchDayScreen, UTMatchScreen, TOURNAMENT_SCREENS.get(MatchDayScreen)]);
 const held = new Map();
-function holdWhenBlurred(Screen) {
+function holdWhenBlurred(Base) {
+  const Screen = tournamentAware(Base); // (its tournament version in tournament mode)
   if (!Screen || LIVE_SCREENS.has(Screen)) return Screen;
   let Held = held.get(Screen);
   if (!Held) {
@@ -99,7 +123,12 @@ const renderTabBar = (props) => <FMTabBar {...props} />;
 // state change and catches up in one render when it is focused again. Without
 // it every dispatch re-rendered every tab the manager had visited plus the
 // whole tab stack under the current card. (No-op on web.)
-const TAB_OPTIONS = { headerShown: false, freezeOnBlur: true };
+// Tabs don't freeze: freezing and unfreezing a tab in quick succession (tap
+// Transfers, then another tab while it is still mounting) could leave the
+// frozen screen on show under the new tab. A blurred tab still doesn't
+// re-render on game changes: HoldGameWhenBlurred (holdWhenBlurred) hands it
+// the state it last saw until it is focused again.
+const TAB_OPTIONS = { headerShown: false };
 const STACK_OPTIONS = { headerShown: false, freezeOnBlur: true };
 const NAV_THEME = {
   dark: true,
@@ -133,18 +162,34 @@ function TabNavigator() {
 // The tabs and their tab bar hold their state while a card is on top
 const MainTabs = holdWhenBlurred(TabNavigator);
 
-export default function App() {
+// Every touch / click, seen on its way down (never claims it): background
+// work waits for the manager to stop tapping (utils/idle.js)
+const noteTouchCapture = () => {
+  noteTouch();
+  return false;
+};
+
+/**
+ * Landscape side insets. They are padded INSIDE each stack card (cardStyle),
+ * not on a View around the navigator. With the padding on a parent, on a
+ * phone the screens came out as wide as the whole window (react-native-screens'
+ * native views), starting at the notch inset: the content ran off the
+ * opposite edge. Inside the card the padding is part of the screen itself.
+ * The notch side gets its safe-area inset, the other side orientation.EDGE_PAD
+ * (30, clear of the rounded corner).
+ */
+function useSideInsets() {
+  const insets = useSafeAreaInsets();
+  const notch = useNotchSide();
+  const side = sideInsets(insets, notch, Platform.OS);
+  return side;
+}
+
+function RootStack() {
+  const side = useSideInsets();
+  const options = useMemo(() => ({ ...STACK_OPTIONS, cardStyle: { paddingLeft: side.left, paddingRight: side.right } }), [side.left, side.right]);
   return (
-    <SafeAreaProvider>
-    <AppErrorBoundary navigationRef={navigationRef} catchGlobal={false}>
-    <GameProvider>
-      <AppErrorBoundary navigationRef={navigationRef}>
-      <UTProvider>
-      <NavigationContainer
-        ref={navigationRef}
-        theme={NAV_THEME}
-      >
-        <Stack.Navigator screenOptions={STACK_OPTIONS}>
+        <Stack.Navigator screenOptions={options}>
           <Stack.Screen name="Main" component={MainTabs} />
           <Stack.Screen
             name="LeagueSelect"
@@ -267,6 +312,11 @@ export default function App() {
             options={{ presentation: "card" }}
           />
           <Stack.Screen
+            name="ManagerCareer"
+            component={guard(ManagerCareerScreen)}
+            options={{ presentation: "card" }}
+          />
+          <Stack.Screen
             name="Friendlies"
             component={guard(FriendliesScreen)}
             options={{ presentation: "card" }}
@@ -301,7 +351,44 @@ export default function App() {
             component={guard(ClubLookScreen)}
             options={{ presentation: "card" }}
           />
+          <Stack.Screen
+            name="Draw"
+            component={guard(DrawScreen)}
+            options={{ presentation: "card", gestureEnabled: false }}
+          />
+          <Stack.Screen
+            name="TournamentHistory"
+            component={guard(TournamentHistoryScreen)}
+            options={{ presentation: "card" }}
+          />
+          <Stack.Screen
+            name="TournamentStats"
+            component={guard(TournamentStatsScreen)}
+            options={{ presentation: "card" }}
+          />
         </Stack.Navigator>
+  );
+}
+
+/** The app's background behind everything (no padding: see RootStack). */
+function AppBackground({ children }) {
+  return <View style={{ flex: 1, backgroundColor: theme.colors.primary }}>{children}</View>;
+}
+
+export default function App() {
+  return (
+    <View style={{ flex: 1 }} onStartShouldSetResponderCapture={noteTouchCapture} onMoveShouldSetResponderCapture={noteTouchCapture}>
+    <SafeAreaProvider>
+    <AppBackground>
+    <AppErrorBoundary navigationRef={navigationRef} catchGlobal={false}>
+    <GameProvider>
+      <AppErrorBoundary navigationRef={navigationRef}>
+      <UTProvider>
+      <NavigationContainer
+        ref={navigationRef}
+        theme={NAV_THEME}
+      >
+        <RootStack />
         <RandomEventModal />
         <SackedModal navigationRef={navigationRef} />
         <ToastManager navigationRef={navigationRef} />
@@ -310,6 +397,8 @@ export default function App() {
       </AppErrorBoundary>
     </GameProvider>
     </AppErrorBoundary>
+    </AppBackground>
     </SafeAreaProvider>
+    </View>
   );
 }

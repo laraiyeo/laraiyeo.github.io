@@ -6,6 +6,7 @@
  * (refund policy shown).
  */
 import React, { memo, useCallback, useDeferredValue, useMemo, useState } from "react";
+import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, FlatList, Modal, Alert } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -13,6 +14,8 @@ import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
+import SplitPanes from "../components/SplitPanes";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import { teamById } from "../utils/teamLookup";
 import { formatMoney } from "../utils/clubSystems";
 import { useSort, SortArrow } from "../components/SortControl";
@@ -37,6 +40,7 @@ import {
   monthKeyOf,
   dayName,
 } from "../utils/friendlies";
+import ModalSides from "../components/ModalSides";
 
 // Tap for the natural order (OVR high→low, Fee cheapest first, Name A→Z); tap again to reverse
 const SORTS = [
@@ -90,6 +94,9 @@ const dateText = (m, season) => {
 export default function FriendliesScreen({ navigation, route }) {
   const { state, dispatch } = useGame();
   const insets = useSafeAreaInsets();
+  // headerTop: status bar / notch + 12 (6 on a phone on its side)
+  const { headerTop, compact, split, height } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const [query, setQuery] = useState("");
   const { key: sort, dir: sortDir, onSort } = useSort("ovr", "desc", SORTS);
   const [scope, setScope] = useState("league");
@@ -171,9 +178,8 @@ export default function FriendliesScreen({ navigation, route }) {
     );
   };
 
-  const header = (
-    <View>
-      <View style={styles.hero}>
+  const heroEl = (
+      <View style={[styles.hero]}>
         <Ionicons name="football-outline" size={24} color={theme.colors.accent} />
         <View style={{ flex: 1 }}>
           <Text style={styles.heroText}>Friendly matches</Text>
@@ -182,7 +188,10 @@ export default function FriendliesScreen({ navigation, route }) {
           </Text>
         </View>
       </View>
+  );
 
+  const seasonEl = (
+    <>
       <Text style={styles.section}>This season</Text>
       {Object.keys(byMonth).length ? (
         <View style={styles.chipRow}>
@@ -238,8 +247,12 @@ export default function FriendliesScreen({ navigation, route }) {
       ) : (
         <Text style={[styles.dim, { marginBottom: 4 }]}>No friendlies booked yet.</Text>
       )}
+    </>
+  );
 
-      <Text style={styles.section}>Invite a club</Text>
+  const inviteEl = (
+    <>
+      <Text style={[styles.section, split && { marginTop: 0 }]}>Invite a club</Text>
       <View style={styles.search}>
         <Ionicons name="search" size={15} color={theme.colors.textTertiary} />
         <TextInput
@@ -274,95 +287,129 @@ export default function FriendliesScreen({ navigation, route }) {
           </TouchableOpacity>
         ))}
       </View>
-    </View>
+    </>
+  );
+
+  // The picked club's dates: in the bottom sheet, or docked beside the list (split screen)
+  const datesEl = dateMonths.length ? (
+    dateMonths.map((g) => {
+      const n = byMonth[g.month] || 0;
+      const again = g.items[0]?.rebooked || "";
+      return (
+        <View key={g.month} style={{ marginBottom: 10 }}>
+          <Text style={styles.monthHead}>
+            {monthLabel(g.month)} <Text style={{ color: n >= FRIENDLY_MONTH_CAP ? theme.colors.amber : theme.colors.textTertiary }}>· {n}/{FRIENDLY_MONTH_CAP} booked</Text>
+          </Text>
+          {again ? <Text style={[styles.dim, { color: theme.colors.amber, marginTop: -4, marginBottom: 6 }]} testID={`friendly-rebooked-${g.month}`}>{again} — one friendly per club a month</Text> : null}
+          <View style={styles.chipRow}>
+            {g.items.map((d) => {
+              const on = slot && slot.week === d.week && slot.day === d.day;
+              return (
+                <TouchableOpacity
+                  key={`${d.week}_${d.day}`}
+                  testID={`friendly-date-${d.week}-${d.day}`}
+                  disabled={d.full || !!d.rebooked}
+                  style={[styles.dateChip, on && styles.chipOn, (d.full || d.rebooked) && { opacity: 0.35 }]}
+                  onPress={() => setSlot(d)}
+                >
+                  <Text style={[styles.chipText, on && styles.chipTextOn]}>{d.label}</Text>
+                  <Text style={styles.chipSub}>Wk {d.week}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+      );
+    })
+  ) : (
+    <Text style={styles.dim}>No free dates left this season for both clubs.</Text>
+  );
+  const renderPicker = (docked) =>
+    pick && (
+      <>
+        <View style={styles.sheetHead}>
+          <TeamBadge teamName={pick.name} teamColor={pick.color} logoUrl={pick.logo} size={36} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.heroText} numberOfLines={1}>{pick.name}</Text>
+            <Text style={styles.dim}>{pick.league} · OVR {Math.round(pick.ovr)} · fee {formatMoney(pick.fee)}</Text>
+          </View>
+          <TouchableOpacity onPress={() => setPick(null)} style={styles.iconBtn}>
+            <Ionicons name="close" size={20} color={theme.colors.textPrimary} />
+          </TouchableOpacity>
+        </View>
+        <Text style={[styles.section, { marginTop: 10 }]}>Dates that suit both clubs</Text>
+        {docked ? (
+          datesEl
+        ) : (
+          // A phone on its side: the sheet's date list leaves room for the head and the button
+          <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: compact ? Math.max(110, height - 240) : 320 }}>{datesEl}</ScrollView>
+        )}
+        {check && !check.ok ? <Text style={[styles.dim, { color: theme.colors.loss, marginTop: 6 }]}>{check.reason}</Text> : null}
+        <TouchableOpacity testID="friendly-book" style={[styles.bookBtn, !check?.ok && { opacity: 0.45 }]} disabled={!check?.ok} onPress={book}>
+          <Ionicons name="calendar" size={16} color="#fff" />
+          <Text style={styles.bookText}>{slot ? `Book ${slot.label} · ${formatMoney(pick.fee)}` : "Pick a date"}</Text>
+        </TouchableOpacity>
+      </>
+    );
+
+  const listEl = (listHeader) => (
+    <FlatList showsVerticalScrollIndicator={false}
+      data={list}
+      keyExtractor={(o) => String(o.id)}
+      ListHeaderComponent={listHeader}
+      contentContainerStyle={{ padding: 14, paddingBottom: 40 }}
+      initialNumToRender={20}
+      windowSize={8}
+      keyboardShouldPersistTaps="handled"
+      maxToRenderPerBatch={16}
+      renderItem={renderOpp}
+      ListEmptyComponent={<Text style={[styles.dim, { padding: 12 }]}>{ready ? "No clubs match." : "Loading clubs…"}</Text>}
+    />
   );
 
   return (
     <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()} testID="friendlies-back">
-          <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
+      <View style={[styles.header, compact && styles.headerCompact, { paddingTop: compact ? headerTop : insets.top + 8 }, headerEdge]}>
+        <TouchableOpacity style={[styles.iconBtn, compact && styles.iconBtnCompact]} onPress={() => navigation.goBack()} testID="friendlies-back">
+          <Ionicons name="chevron-back" size={compact ? 18 : 22} color={theme.colors.textPrimary} />
         </TouchableOpacity>
-        <Text style={styles.title}>Friendlies</Text>
+        <Text style={[styles.title, compact && styles.titleCompact]}>Friendlies</Text>
         <View style={styles.budget}>
           <Text style={styles.budgetText}>{formatMoney(me?.budget || 0)}</Text>
         </View>
       </View>
-      <FlatList
-        data={list}
-        keyExtractor={(o) => String(o.id)}
-        ListHeaderComponent={header}
-        contentContainerStyle={{ padding: 14, paddingBottom: 40 }}
-        initialNumToRender={20}
-        windowSize={8}
-        keyboardShouldPersistTaps="handled"
-        maxToRenderPerBatch={16}
-        renderItem={renderOpp}
-        ListEmptyComponent={<Text style={[styles.dim, { padding: 12 }]}>{ready ? "No clubs match." : "Loading clubs…"}</Text>}
-      />
+      {split ? (
+        // Split screen (a phone on its side, a tablet): the clubs to invite | the picked club's dates
+        // (or the rules) and this season's friendlies
+        <SplitPanes
+          testID="friendlies-split"
+          leftFlex={1.1}
+          left={listEl(<View>{inviteEl}</View>)}
+          right={
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
+              {pick ? <View style={styles.docked} testID="friendly-docked">{renderPicker(true)}</View> : heroEl}
+              {seasonEl}
+            </ScrollView>
+          }
+        />
+      ) : (
+        listEl(
+          <View>
+            {heroEl}
+            {seasonEl}
+            {inviteEl}
+          </View>,
+        )
+      )}
 
-      <Modal visible={!!pick} transparent animationType="slide" onRequestClose={() => setPick(null)}>
+      <Modal supportedOrientations={MODAL_ORIENTATIONS} visible={!split && !!pick} transparent animationType="slide" onRequestClose={() => setPick(null)}><ModalSides>
         <View style={styles.sheetWrap}>
           <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={() => setPick(null)} />
           <View style={[styles.sheet, { paddingBottom: insets.bottom + 14 }]}>
-            {pick && (
-              <>
-                <View style={styles.sheetHead}>
-                  <TeamBadge teamName={pick.name} teamColor={pick.color} logoUrl={pick.logo} size={36} />
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.heroText} numberOfLines={1}>{pick.name}</Text>
-                    <Text style={styles.dim}>{pick.league} · OVR {Math.round(pick.ovr)} · fee {formatMoney(pick.fee)}</Text>
-                  </View>
-                  <TouchableOpacity onPress={() => setPick(null)} style={styles.iconBtn}>
-                    <Ionicons name="close" size={20} color={theme.colors.textPrimary} />
-                  </TouchableOpacity>
-                </View>
-                <Text style={[styles.section, { marginTop: 10 }]}>Dates that suit both clubs</Text>
-                <ScrollView style={{ maxHeight: 320 }}>
-                  {dateMonths.length ? (
-                    dateMonths.map((g) => {
-                      const n = byMonth[g.month] || 0;
-                      const again = g.items[0]?.rebooked || "";
-                      return (
-                        <View key={g.month} style={{ marginBottom: 10 }}>
-                          <Text style={styles.monthHead}>
-                            {monthLabel(g.month)} <Text style={{ color: n >= FRIENDLY_MONTH_CAP ? theme.colors.amber : theme.colors.textTertiary }}>· {n}/{FRIENDLY_MONTH_CAP} booked</Text>
-                          </Text>
-                          {again ? <Text style={[styles.dim, { color: theme.colors.amber, marginTop: -4, marginBottom: 6 }]} testID={`friendly-rebooked-${g.month}`}>{again} — one friendly per club a month</Text> : null}
-                          <View style={styles.chipRow}>
-                            {g.items.map((d) => {
-                              const on = slot && slot.week === d.week && slot.day === d.day;
-                              return (
-                                <TouchableOpacity
-                                  key={`${d.week}_${d.day}`}
-                                  testID={`friendly-date-${d.week}-${d.day}`}
-                                  disabled={d.full || !!d.rebooked}
-                                  style={[styles.dateChip, on && styles.chipOn, (d.full || d.rebooked) && { opacity: 0.35 }]}
-                                  onPress={() => setSlot(d)}
-                                >
-                                  <Text style={[styles.chipText, on && styles.chipTextOn]}>{d.label}</Text>
-                                  <Text style={styles.chipSub}>Wk {d.week}</Text>
-                                </TouchableOpacity>
-                              );
-                            })}
-                          </View>
-                        </View>
-                      );
-                    })
-                  ) : (
-                    <Text style={styles.dim}>No free dates left this season for both clubs.</Text>
-                  )}
-                </ScrollView>
-                {check && !check.ok ? <Text style={[styles.dim, { color: theme.colors.loss, marginTop: 6 }]}>{check.reason}</Text> : null}
-                <TouchableOpacity testID="friendly-book" style={[styles.bookBtn, !check?.ok && { opacity: 0.45 }]} disabled={!check?.ok} onPress={book}>
-                  <Ionicons name="calendar" size={16} color="#fff" />
-                  <Text style={styles.bookText}>{slot ? `Book ${slot.label} · ${formatMoney(pick.fee)}` : "Pick a date"}</Text>
-                </TouchableOpacity>
-              </>
-            )}
+            {!split && renderPicker(false)}
           </View>
         </View>
-      </Modal>
+      </ModalSides></Modal>
     </View>
   );
 }
@@ -372,6 +419,12 @@ const styles = StyleSheet.create({
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingBottom: 12, backgroundColor: theme.colors.secondary },
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
   title: { fontSize: 19, fontWeight: "800", color: theme.colors.textPrimary },
+  // A phone on its side: a slim header
+  headerCompact: { paddingBottom: 6 },
+  iconBtnCompact: { width: 32, height: 32, borderRadius: 16 },
+  titleCompact: { fontSize: 17 },
+  // The picked club's dates docked in the right pane
+  docked: { padding: 12, borderRadius: 14, backgroundColor: theme.colors.secondary, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.accent },
   budget: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: theme.colors.accentSoft, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.accent },
   budgetText: { fontSize: 12, fontWeight: "900", color: theme.colors.accent },
   hero: { flexDirection: "row", alignItems: "flex-start", gap: 12, padding: 14, borderRadius: 14, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },

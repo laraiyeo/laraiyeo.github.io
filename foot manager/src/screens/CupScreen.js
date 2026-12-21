@@ -2,6 +2,8 @@ import React, { useMemo, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import SplitPanes from "../components/SplitPanes";
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
@@ -10,16 +12,20 @@ import BracketView from "../components/BracketView";
 import { formatBonus } from "../utils/objectives";
 import { teamById } from "../utils/teamLookup";
 import { CompStats } from "../components/WorldLeaguesView";
+import SuperCupCard from "../components/SuperCupCard";
 import { tierName } from "../utils/world";
 import { countryTiers, TIER_BY_KEY, fictionalLeagueShort } from "../data/worldLeagues";
 
 // Short name for lists, unless it is only a made-up code ("SHE" for Sheffield United): then the name
+// Stats: every tie of the cup, the ones without the manager's league clubs played out (cupSim.js)
+const CUP_SOURCE = { kind: "domestic" };
 const listName = (t) => (t?.shortName && !/^[A-Z]{2,4}$/.test(t.shortName) ? t.shortName : t?.name || "?");
 
 /** Domestic cup: every round's draw and results, prize money and past winners. */
 export default function CupScreen({ navigation }) {
   const { state } = useGame();
   const insets = useSafeAreaInsets();
+  const { split } = useScreenSize();
   const ov = useMemo(() => cupOverview(state), [state]);
   const current = ov ? Math.max(0, ov.rounds.findIndex((r) => r.drawn && !r.done)) : 0;
   const [sel, setSel] = useState(null);
@@ -41,11 +47,13 @@ export default function CupScreen({ navigation }) {
     if (!tier) return `Div ${lv}`;
     return state.world?.realNames === false ? fictionalLeagueShort(tier) : tier.short || tierName(state.world, tier.key);
   };
-  const cupMatches = useMemo(() => (ov ? (state.matches || []).filter((m) => m.isCup && !m.isEuro && !m.isFriendly && m.season === ov.season) : []), [state.matches, ov?.season]);
   const statsTeam = (id) => {
     const t = team(id);
     return t ? { name: t.name, short: t.shortName, color: t.teamColor, logo: t.teamLogoUrl } : { name: "?" };
   };
+
+  const myCountry = state.world?.meta?.[state.world?.userLeague]?.country || null;
+  const inUefa = (state.world?.superCups?.list?.UEFA?.seeds || []).some((id) => String(id) === String(state.playerTeam));
 
   if (!ov) {
     return (
@@ -68,11 +76,12 @@ export default function CupScreen({ navigation }) {
         ? { text: `Bye into the ${ov.rounds[current + 1]?.name || "next round"}`, color: "#22C55E", icon: "checkmark-circle" }
         : { text: `Still in it — ${ov.rounds[current]?.name}`, color: "#22C55E", icon: "checkmark-circle" };
 
-  return (
-    <View style={styles.container}>
-      <Header insets={insets} navigation={navigation} title={ov.name} />
-      <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
-        <View style={styles.hero} testID="cup-status">
+  // The cup itself (status, rounds / bracket / stats) and what is around it
+  // (prize money, past winners, super cups): one column, or side by side in
+  // split screen (a phone on its side, a tablet)
+  const main = (
+      <>
+        <View style={[styles.hero]} testID="cup-status">
           <Ionicons name={status.icon} size={26} color={status.color} />
           <View style={{ flex: 1 }}>
             <Text style={[styles.heroText, { color: status.color }]}>{status.text}</Text>
@@ -103,13 +112,13 @@ export default function CupScreen({ navigation }) {
 
         {view === "stats" && (
           <View style={{ marginTop: 8 }}>
-            <CompStats state={state} matches={cupMatches} teamOf={statsTeam} testID="cup-stats" emptyText="No cup matches played yet." />
+            <CompStats state={state} source={CUP_SOURCE} teamOf={statsTeam} testID="cup-stats" emptyText="No cup matches played yet." />
           </View>
         )}
 
         {view === "rounds" && (
         <>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 10 }}>
+        <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingVertical: 10 }}>
           {ov.rounds.map((r, i) => (
             <TouchableOpacity key={r.index} testID={`cup-round-${i}`} style={[styles.chip, ri === i && styles.chipOn, !r.drawn && { opacity: 0.5 }]} onPress={() => setSel(i)}>
               <Text style={[styles.chipText, ri === i && { color: theme.colors.accent }]}>{r.name}</Text>
@@ -173,8 +182,12 @@ export default function CupScreen({ navigation }) {
         </View>
         </>
         )}
+      </>
+  );
 
-        <Text style={styles.section}>Prize money per round won</Text>
+  const extras = (
+      <>
+        <Text style={[styles.section, split && { marginTop: 0 }]}>Prize money per round won</Text>
         <View style={styles.card}>
           {ov.rounds.map((r, i) => (
             <View key={r.index} style={styles.prizeRow}>
@@ -196,19 +209,47 @@ export default function CupScreen({ navigation }) {
             </View>
           ))}
         </View>
-      </ScrollView>
+
+        {/* The country's super cup (and the UEFA Super Cup when the club is in it) — superCups.js */}
+        {!!myCountry && <SuperCupCard state={state} cupKey={myCountry} teamOf={bracketTeam} testID="cup-super-cup" />}
+        {inUefa && <SuperCupCard state={state} cupKey="UEFA" teamOf={bracketTeam} testID="cup-uefa-super-cup" />}
+      </>
+  );
+
+  return (
+    <View style={styles.container}>
+      <Header insets={insets} navigation={navigation} title={ov.name} />
+      {split ? (
+        <SplitPanes
+          testID="cup-split"
+          leftFlex={1.25}
+          left={<ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>{main}</ScrollView>}
+          right={<ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>{extras}</ScrollView>}
+        />
+      ) : (
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
+          {main}
+          {extras}
+        </ScrollView>
+      )}
     </View>
   );
 }
 
 function Header({ insets, navigation, title }) {
+  // A phone on its side: a slim bar (status bar / notch + 6)
+  const { compact, headerTop } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   return (
-    <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-      <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()} testID="cup-back">
+    <View style={[styles.header, compact && styles.headerCompact, { paddingTop: compact ? headerTop : insets.top + 8 }, headerEdge]}>
+      <TouchableOpacity style={[styles.iconBtn, compact && styles.iconBtnCompact]} onPress={() => navigation.goBack()} testID="cup-back">
         <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
       </TouchableOpacity>
-      <Text style={styles.title}>{title}</Text>
-      <View style={{ width: 40 }} />
+      <Text style={[styles.title, compact && styles.titleCompact]} numberOfLines={compact ? 1 : undefined}>{title}</Text>
+      {/* The draw room: replay this season's draws (cup rounds, Europe, super cups) */}
+      <TouchableOpacity style={[styles.iconBtn, compact && styles.iconBtnCompact]} onPress={() => navigation.navigate("Draw")} testID="cup-draw-room" accessibilityLabel="Draw room">
+        <Ionicons name="albums-outline" size={20} color={theme.colors.textPrimary} />
+      </TouchableOpacity>
     </View>
   );
 }
@@ -218,6 +259,9 @@ const styles = StyleSheet.create({
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingBottom: 12, backgroundColor: theme.colors.secondary },
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
   title: { fontSize: 19, fontWeight: "800", color: theme.colors.textPrimary },
+  headerCompact: { paddingBottom: 6 },
+  iconBtnCompact: { width: 34, height: 34, borderRadius: 17 },
+  titleCompact: { fontSize: 17, flexShrink: 1 },
   dim: { fontSize: 11, color: theme.colors.textTertiary },
   hero: { flexDirection: "row", alignItems: "center", gap: 12, padding: 14, borderRadius: 14, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   heroText: { fontSize: 16, fontWeight: "900" },

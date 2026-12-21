@@ -705,8 +705,8 @@ const EVENT_TEMPLATES = [
     title: "Pitch Damage",
     body: "Heavy rain has damaged the playing surface. The groundskeeper needs funds for emergency repairs.",
     choices: [
-      { label: "Pay for repairs", effect: { money: -400_000, morale: 3 }, tone: "neutral" },
-      { label: "Play on", effect: { morale: -4 }, tone: "negative" },
+      { label: "Pay for repairs", effect: { money: -400_000, pitch: 12, morale: 2 }, tone: "neutral" },
+      { label: "Play on", effect: { pitch: -10, morale: -2 }, tone: "negative" },
     ],
   },
   {
@@ -725,8 +725,8 @@ const EVENT_TEMPLATES = [
     title: "Fan Protest",
     body: "Supporters are unhappy with recent performances and have organised a protest outside the stadium.",
     choices: [
-      { label: "Meet the fans", effect: { morale: 4, money: -50_000 }, tone: "positive" },
-      { label: "Ignore them", effect: { morale: -5 }, tone: "negative" },
+      { label: "Meet the fans", effect: { fans: 4, money: -50_000 }, tone: "positive" },
+      { label: "Ignore them", effect: { fans: -6, morale: -2 }, tone: "negative" },
     ],
   },
   {
@@ -735,18 +735,18 @@ const EVENT_TEMPLATES = [
     title: "Television Offer",
     body: "A broadcaster wants to feature your club in a documentary series.",
     choices: [
-      { label: "Accept the deal", effect: { money: 1_200_000, morale: -2 }, tone: "positive" },
-      { label: "Decline politely", effect: { morale: 2 }, tone: "neutral" },
+      { label: "Accept the deal", effect: { money: 1_200_000, morale: -2, fans: 2 }, tone: "positive" },
+      { label: "Decline politely", effect: { morale: 2, fans: 1 }, tone: "neutral" },
     ],
   },
   {
     id: "injury_scare",
     weight: 7,
     title: "Training Ground Scare",
-    body: "Your star player took a heavy knock in training. The physio wants to send them for scans.",
+    body: "One of your best players took a heavy knock in training. The physio wants to send him for scans.",
     choices: [
-      { label: "Full medical work-up", effect: { money: -80_000, morale: 2 }, tone: "neutral" },
-      { label: "Rest and monitor", effect: { morale: -1 }, tone: "neutral" },
+      { label: "Full medical work-up", effect: { money: -80_000, scan: true }, tone: "neutral" },
+      { label: "Rest and monitor", effect: { injuryRisk: 0.4 }, tone: "neutral" },
     ],
   },
   {
@@ -785,8 +785,8 @@ const EVENT_TEMPLATES = [
     title: "Transfer Rumours",
     body: "Media reports link one of your key players with a move away.",
     choices: [
-      { label: "Publicly back the player", effect: { morale: 4 }, tone: "positive" },
-      { label: "Stay silent", effect: { morale: -2 }, tone: "neutral" },
+      { label: "Publicly back the player", effect: { playerMorale: 10, morale: 1 }, tone: "positive" },
+      { label: "Stay silent", effect: { playerMorale: -8 }, tone: "neutral" },
     ],
   },
 ];

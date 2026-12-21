@@ -16,12 +16,13 @@ import {
   tickConstruction, groundEffects, migrateStadium, recomputeStadium, priceStandChange, cornerCost, STAND_DEFS, STAND_KEYS,
   CORNER_KEYS, stadiumUpkeep, MAX_ROWS, quoteStand, withCosmetics, normalizeStand, buildingName, getStandType,
 } from "./groundBuilder";
-import { refreshOffers, migrateSponsor, weeklySponsorPayments, homeSponsorPayments, getSlot, getSlotFor, sponsorSlots, dealEveryWeeks, sponsorTrait } from "./sponsors";
-import { applyStaffDeparture } from "./dynamics";
+import { refreshOffers, migrateSponsor, weeklySponsorPayments, homeSponsorPayments, getSlot, getSlotFor, sponsorSlots, dealEveryWeeks, sponsorTrait, generateSlotOffer, sponsorBreakCost } from "./sponsors";
+import { applyStaffDeparture, staffDepartureImpact } from "./dynamics";
 import { createFans, migrateFans, computeAttendance, weeklyFans, matchdayMoodEffects, seasonFans, fansSentiment, nextHomeMatch, ordinal, weatherFor } from "./fans";
 import { generateMarket, hireFee, severance, courseCost, canTakeCourse, renewTerms, applyStaffWeek, boostIntake, candidateFor, enrichCandidate, staffWage, acceptChance, CHARACTERS, ROLE_BUDGET, WANTS, effStars, renewAnswer, raiseLabel, expiredStaffDecision } from "./staffSystem";
 import { staffSnap, sponsorSnap } from "./mailReport";
-import { startContract, tickContracts, jobOn, PAYMENT_PLAN } from "./construction";
+import { startContract, tickContracts, jobOn, PAYMENT_PLAN, owedOn, crewWeeksLeft, resumeContract, CREW_PATIENCE_WEEKS } from "./construction";
+import { growAcademyStats } from "./academy";
 import { defaultBudgets, budgetIndex, weeklyBudgetLines, budgetAmount, BUDGETS, YOUTH_SPEED, budgetChairEmpty, budgetsForNewChair } from "./budgets";
 import { createPitch, weeklyPitch, kitPrice, PITCH_KIT } from "./pitch";
 import { weeklyFollowers, initialFollowers } from "./media";
@@ -50,6 +51,7 @@ export const clubActions = {
   START_STAND_JOB: "START_STAND_JOB",
   APPLY_STAND_DRAFT: "APPLY_STAND_DRAFT",
   CANCEL_CONTRACT: "CANCEL_CONTRACT",
+  RESUME_CONTRACT: "RESUME_CONTRACT",
   SET_BUDGET: "SET_BUDGET",
   BUY_PITCH_KIT: "BUY_PITCH_KIT",
   BOOK_EVENT: "BOOK_EVENT",
@@ -128,14 +130,29 @@ const localCandidate = (s, role, rep) => scaleWage(candidateFor(role, rep), wage
 const marketFor = (s, n) => (n === undefined ? generateMarket(s) : generateMarket(s, n)).map((c) => scaleWage(c, wageScale(s)));
 
 const STARTER_ROLES = ["assistantManager", "physio", "groundsman", "scout", "fitnessCoach", "youthCoach"];
+// The rest of an established club's backroom, most common first
+const ESTABLISHED_ROLES = ["headCoach", "commercialManager", "financialManager", "goalkeepingCoach", "analyst", "mediaOfficer", "stadiumManager", "attackCoach", "defenceCoach", "secretary", "welfareOfficer", "pa"];
+
+/**
+ * How established the club is, 0 (a small club of a low division) … 1 (a giant
+ * of a top flight): reputation and the division it plays in.
+ */
+export function clubStature(rep = 60, level = 1) {
+  return Math.max(0, Math.min(1, (rep - 45) / 45 - (Math.max(1, level) - 1) * 0.18));
+}
+
 /** Six staff already at the club when you arrive: ability tracks the club's
- *  reputation and league (about 2–3½ stars), contracts of one or two seasons. */
-export function starterStaff(s, rep = 60, level = 1) {
+ *  reputation and league (about 2–3½ stars), contracts of one or two seasons.
+ *  `established` (a job at an existing club, not a new career): more of the
+ *  backroom is in place the bigger the club, and better. */
+export function starterStaff(s, rep = 60, level = 1, established = false) {
   const out = {};
-  STARTER_ROLES.forEach((role, i) => {
+  const st = clubStature(rep, level);
+  const roles = established ? [...STARTER_ROLES, ...ESTABLISHED_ROLES.slice(0, Math.round(2 + st * 10))] : STARTER_ROLES;
+  roles.forEach((role, i) => {
     const c = candidateFor(role, rep);
-    const target = 46 + (rep - 40) * 0.35 - (level - 1) * 3 + ((i * 7) % 9) - 4;
-    const rating = Math.round(Math.max(42, Math.min(74, target)));
+    const target = 46 + (rep - 40) * 0.35 - (level - 1) * 3 + ((i * 7) % 9) - 4 + (established ? st * 10 : 0);
+    const rating = Math.round(Math.max(42, Math.min(established ? 88 : 74, target)));
     out[role] = {
       ...enrichCandidate({ ...c, rating, wage: Math.round((staffWage(role, rating) * wageScale(s)) / 100) * 100, contract: 1 + (i % 2) }),
       morale: 62,
@@ -147,13 +164,64 @@ export function starterStaff(s, rep = 60, level = 1) {
   return out;
 }
 
-export function ensureClub(state, { fresh = false } = {}) {
+/**
+ * An established club's facility levels: the division it plays in and its
+ * reputation (a top-flight giant has most of them at 6–8, a small
+ * lower-division club 1–2), a little variation per facility.
+ */
+export function establishedFacilities(team, rep = 60, level = 1) {
+  const st = clubStature(rep, level);
+  const out = {};
+  Object.keys(FACILITY_DEFS).forEach((key) => {
+    const wobble = Math.round((hash01(`fac|${team?.id}|${key}`) - 0.5) * 2);
+    const lv = Math.round(1 + st * 5.5 + (level <= 1 ? 0.5 : 0)) + wobble;
+    out[key] = { level: Math.max(1, Math.min(FACILITY_DEFS[key].maxLevel || 10, lv)) };
+  });
+  return out;
+}
+
+/** Sponsors already on the books of an established club (no signing mails, no lump sums). */
+function establishedSponsors(s, st) {
+  const slots = sponsorSlots(s)
+    .filter((x) => !x.auto || st > 0.55)
+    .sort((a, b) => b.mult - a.mult);
+  const n = Math.min(slots.length, Math.round(1 + st * 6));
+  const deals = [];
+  const used = [];
+  for (const slot of slots.slice(0, n)) {
+    const o = generateSlotOffer(s, slot.id, used);
+    used.push(o.name);
+    const seasons = 1 + (deals.length % 2);
+    deals.push({
+      ...o,
+      structure: "standard",
+      upfrontTotal: 0,
+      signingBonus: 0,
+      seasons,
+      id: `sponsor_${slot.id}_${s.currentSeason}_${deals.length}`,
+      type: slot.id,
+      seasonsLeft: seasons,
+      signedSeason: s.currentSeason,
+      signedWeek: s.currentWeek,
+      baseCrowd: slot.pay === "home" ? computeAttendance(s, nextHomeMatch(s)).attendance : null,
+      upfront: false,
+      autoSigned: false,
+      inherited: true,
+      weeklyAmount: slot.pay === "weekly" ? o.amount : Math.round(o.amount / 2),
+    });
+  }
+  return deals;
+}
+
+export function ensureClub(state, { fresh = false, established = false } = {}) {
   if (!state?.playerTeam) return state;
   const team = myTeam(state);
   if (!team) return state;
   const rep = team.reputation ?? 60;
   let s = state;
   const level = leagueLevel(s);
+  // A job at an existing club: its facilities are already built up for its stature
+  if (fresh && established) s = { ...s, facilities: establishedFacilities(team, rep, level) };
   // The grading a new ground is built to: a real club's ground already meets
   // its own division's and the one above's (it could go up); a club the
   // manager created starts at its own level only (clubScale.js)
@@ -215,7 +283,28 @@ export function ensureClub(state, { fresh = false } = {}) {
   if (!s.clubMeta) s = { ...s, clubMeta: { lastWeekKey: null, pendingLines: [] } };
   // A new club comes with a skeleton backroom team (modest, on short deals);
   // the rest of the 18 roles are yours to fill from the market.
-  if (fresh && !Object.keys(s.staff || {}).length) s = { ...s, staff: starterStaff(s, rep, level) };
+  if (fresh && !Object.keys(s.staff || {}).length) s = { ...s, staff: starterStaff(s, rep, level, established) };
+  // ...and its commercial deals are running
+  if (fresh && established && !(s.sponsors || []).length) {
+    try {
+      const deals = establishedSponsors(s, clubStature(rep, level));
+      if (deals.length) {
+        const taken = new Set(deals.map((d) => d.slot));
+        s = { ...s, sponsors: deals, sponsorOffers: (s.sponsorOffers || []).filter((o) => !taken.has(o.slot)) };
+      }
+    } catch (e) {
+      console.warn("Inherited sponsors failed:", e);
+    }
+    const fac = Object.values(s.facilities || {}).map((f) => f?.level || 1);
+    const avg = fac.length ? fac.reduce((a, b) => a + b, 0) / fac.length : 1;
+    const staffN = Object.keys(s.staff || {}).length;
+    const lines = [
+      `Facilities: ${Object.entries(s.facilities || {}).map(([k, f]) => `${FACILITY_DEFS[k]?.name || k} Lv ${f.level}`).join(", ")} (average Lv ${avg.toFixed(1)}).`,
+      `Backroom: ${staffN} staff already at the club — ${Object.values(s.staff || {}).map((m) => `${STAFF_ROLES[m.role]?.name || m.role} ${m.name}`).filter(Boolean).slice(0, 8).join(", ")}${staffN > 8 ? "…" : ""}.`,
+      (s.sponsors || []).length ? `Sponsors: ${(s.sponsors || []).map((d) => `${d.name} (${getSlotFor(s, d.slot)?.name || d.slot}, ${d.seasonsLeft} season${d.seasonsLeft === 1 ? "" : "s"} left)`).join(", ")}.` : "Sponsors: none signed — every space is open.",
+    ];
+    s = addMail(s, mail(s, `mail_inherit_${team.id}`, `What you inherit at ${team.name}`, `${team.name} aren't starting from scratch: here's what is already in place.\n\n${lines.join("\n")}`, "general", { link: { screen: "Facilities" } }));
+  }
   return s;
 }
 
@@ -302,17 +391,37 @@ function signOffer(s, offer, auto = false) {
 function endSponsor(s, slotId) {
   const deal = (s.sponsors || []).find((x) => x.slot === slotId);
   if (!deal) return s;
-  const penalty = deal.upfront ? Math.round((deal.upfrontTotal || 0) * 0.3) : Math.round(deal.amount * (deal.pay === "home" ? 3 : 6));
+  // A little more than what is left on the deal (sponsors.sponsorBreakCost)
+  const penalty = sponsorBreakCost(s, deal).cost;
   let next = { ...s, sponsors: s.sponsors.filter((x) => x.slot !== slotId) };
   next = { ...next, sponsorOffers: refreshOffers(next) };
   return pay(next, -penalty, "sponsor", `Ended ${deal.name} deal early (${getSlotFor(s, slotId)?.name || slotId})`);
 }
 
-function hire(s, candidate) {
+/**
+ * What replacing `prev` with `candidate` costs and does, for the hire mail:
+ * { text, severance, fans, morale } (null when the chair was empty).
+ */
+export function replacementNote(s, prev, role, candidate) {
+  if (!prev) return null;
+  const sev = severance(prev);
+  const left = Math.max(1, prev.contract || 1);
+  const imp = staffDepartureImpact(s, prev, role, { replacement: candidate });
+  const hits = [imp?.fans ? `fan mood −${imp.fans}` : null, imp?.morale ? `squad morale −${imp.morale}` : null].filter(Boolean);
+  const pay = `Releasing ${prev.name} to make room cost ${formatMoney(sev)} (${left} season${left === 1 ? "" : "s"} left on their deal).`;
+  const mood = hits.length
+    ? `Mood: ${hits.join(", ")} — ${prev.name} was ${imp.why}, and not everyone is happy to see them go.${imp.softened === "upgrade" ? " It would have been worse, but most accept the new appointment is a step up." : ""}`
+    : `Mood: nobody is upset about ${prev.name} going — no change to fan mood or squad morale.`;
+  return { text: `${pay}\n${mood}`, severance: sev, fans: imp?.fans || 0, morale: imp?.morale || 0, replaced: prev.name };
+}
+
+function hire(s, candidate, { mail: withMail = true } = {}) {
   if (!candidate || !STAFF_ROLES[candidate.role]) return s;
   const fee = hireFee(candidate);
   if (budgetOf(s) < fee) return s;
   const prev = s.staff?.[candidate.role];
+  // Hired straight from the market over someone: the mail says what it cost and did
+  const note = withMail && prev ? replacementNote(s, prev, candidate.role, candidate) : null;
   // Filling an empty chair: their department starts from the minimum it ran on
   const base = prev ? s : budgetsForNewChair(s, candidate.role);
   let next = {
@@ -323,7 +432,11 @@ function hire(s, candidate) {
   if (prev) next = pay(next, -severance(prev), "staff", `Paid off ${prev.name} (${STAFF_ROLES[prev.role]?.name})`);
   // Key staff (long-serving or highly rated) going upsets fans and players
   if (prev) next = applyStaffDeparture(next, prev, candidate.role, { how: "replaced", replacement: candidate });
-  return pay(next, -fee, "staff", `Hired ${candidate.name} as ${STAFF_ROLES[candidate.role].name} (${staffStars(candidate.rating)}★)`);
+  next = pay(next, -fee, "staff", `Hired ${candidate.name} as ${STAFF_ROLES[candidate.role].name} (${staffStars(candidate.rating)}★)`);
+  if (note) {
+    next = addMail(next, mail(next, `mail_hire_${candidate.id}`, `${candidate.name} replaces ${prev.name}`, `${candidate.name} is the new ${STAFF_ROLES[candidate.role].name.toLowerCase()} (fee ${formatMoney(fee)}).\n\n${note.text}`, "staff", { link: { screen: "Office", params: { tab: "Staff" } }, data: { kind: "staffJoined", staffId: candidate.id, member: staffSnap(candidate), severance: note.severance, replaced: note.replaced, fans: note.fans, morale: note.morale } }));
+  }
+  return next;
 }
 
 function fire(s, role) {
@@ -478,9 +591,47 @@ function unwindContract(s, c) {
   return next;
 }
 
+/** Where the money for a stopped job could come from: the bank's loans and the club's usual week. */
+function fundingLines(s, short, weeksToWait) {
+  const lines = [];
+  const loans = ["small", "building", "big", "quick"].map((id) => loanTerms(s, id)).filter((l) => !l.blocked);
+  if (loans.length) {
+    lines.push("Loans you can take now (Club Office → Money):");
+    loans.forEach((l) => lines.push(`• ${l.name}: ${formatMoney(l.principal)}, repaid at ${formatMoney(l.weekly)} a week for ${l.weeks} weeks${l.principal >= short ? " — covers it" : ""}`));
+  } else lines.push("The bank won't lend the club any more right now.");
+  const net = Math.round(usualWeek(s).net || 0);
+  if (net > 0) {
+    const weeks = Math.ceil(short / net);
+    lines.push(`On your usual week (${formatMoney(net)} up), the bank has it in about ${weeks} week${weeks === 1 ? "" : "s"}${weeksToWait != null ? (weeks <= weeksToWait ? " — before the crew would leave." : ` — too late: the crew leaves in ${weeksToWait}.`) : "."}`);
+  } else lines.push(`Your usual week ${net < 0 ? `loses ${formatMoney(-net)}` : "breaks even"}, so the money won't come on its own: a loan, a grant or a sale is needed.`);
+  return lines;
+}
+
+function stoppedWorkBody(s, c, amount) {
+  const bank = budgetOf(s);
+  const short = Math.max(0, amount - bank);
+  const left = crewWeeksLeft(c);
+  const leaveWeek = (s.currentWeek || 1) + left;
+  return [
+    `${c.builderName} need the ${formatMoney(amount)} stage payment before they'll carry on with the ${c.label.toLowerCase()} (${Math.round(c.progress * 100)}% built). It goes out automatically as soon as the bank can cover it — the bank has ${formatMoney(bank)}, ${formatMoney(short)} short.`,
+    `You have ${left} week${left === 1 ? "" : "s"} (until week ${leaveWeek}) before the crew walks off to another job. If they go, the site stays exactly as it is — nothing comes down and nothing you've paid is lost — but a crew will only come back for the full ${formatMoney(owedOn(c))} still owed on the job, paid up front.`,
+    ...fundingLines(s, short, left),
+  ].join("\n\n");
+}
+
+function haltedBody(s, c) {
+  const owed = owedOn(c);
+  const short = Math.max(0, owed - budgetOf(s));
+  return [
+    `${CREW_PATIENCE_WEEKS} weeks without the stage payment and the crew has gone to another job. The ${c.label.toLowerCase()} stays as it is (${Math.round(c.progress * 100)}% built): nothing comes down and nothing you paid is lost.`,
+    `To bring ${c.builderName} back you need the full ${formatMoney(owed)} still owed, up front — then they pick up where they stopped after two weeks setting up. Resume it from the Works panel (Stadium), or call it off there.`,
+    ...(short > 0 ? fundingLines(s, short, null) : ["The bank can cover it now."]),
+  ].join("\n\n");
+}
+
 function cancelContract(s, id) {
   const c = (s.contracts || []).find((x) => x.id === id);
-  if (!c || (c.status !== "active" && c.status !== "stalled")) return s;
+  if (!c || (c.status !== "active" && c.status !== "stalled" && c.status !== "halted")) return s;
   const next = unwindContract(s, c);
   return { ...next, contracts: next.contracts.map((x) => (x.id === id ? { ...x, status: "cancelled" } : x)) };
 }
@@ -567,6 +718,12 @@ export function clubReducer(state, action) {
     case clubActions.START_STAND_JOB: return startStandJob(s, p.stand, p.draft, p.builder);
     case clubActions.APPLY_STAND_DRAFT: return applyStandDraft(s, p.stand, p.draft);
     case clubActions.CANCEL_CONTRACT: return cancelContract(s, p.id);
+    case clubActions.RESUME_CONTRACT: {
+      const r = resumeContract(s, p.id, pay);
+      if (r.error) return s;
+      const c = r.contract;
+      return addMail(r.state, mail(r.state, `mail_resume_${c.id}`, `Work restarted: ${c.label}`, `${c.builderName} have been paid everything still owed and are coming back. Give them ${2} weeks to set up again, then the ${c.label.toLowerCase()} picks up where it stopped (${Math.round(c.progress * 100)}% built).`, "general", { link: { screen: "Stadium", params: { panel: "works" } } }));
+    }
     case clubActions.SET_BUDGET: return setBudget(s, p.key, p.preset);
     case clubActions.BUY_PITCH_KIT: return buyKit(s, p.kit);
     case clubActions.BOOK_EVENT: return bookEvent(s, p.eventId, p.week ?? s.currentWeek, "you", pay);
@@ -641,6 +798,7 @@ export function answerMail(s, id, answer) {
           : t,
       ),
     };
+    outcome.push(`Squad fitness ${e.fitness > 0 ? "sharper" : "a little tired"} (${e.fitness > 0 ? "+" : ""}${e.fitness})`);
   }
   if (e.fans && next.fans) {
     const seg = {};
@@ -648,7 +806,10 @@ export function answerMail(s, id, answer) {
     next = { ...next, fans: { ...next.fans, segments: seg } };
     outcome.push(`The fans ${e.fans > 0 ? "happier" : "less happy"} (${e.fans > 0 ? "+" : ""}${e.fans})`);
   }
-  if (e.academy) next = { ...next, academyBoost: Math.max(0, (next.academyBoost || 0) + e.academy) };
+  if (e.academy) {
+    next = { ...next, academyBoost: Math.max(0, (next.academyBoost || 0) + e.academy) };
+    outcome.push(`Academy prospects develop faster for a while (+${e.academy * 5}%)`);
+  }
   // Expiring deals (contracts.js): renew the key players / everyone willing / nobody
   if (e.renew) {
     const r = applyRenewChoice(next, mail0, e.renew);
@@ -880,14 +1041,19 @@ function weeklyTick(prev, s0) {
       s = completeContract(s, c);
       if (c.kind === "stand" || c.kind === "corner") ctx.opened = ctx.opened || c;
     } else if (ev.type === "stalled") {
-      s = addMail(s, mail(s, `mail_stall_${c.id}`, `Work stopped: ${c.label}`, `${c.builderName} need the ${formatMoney(ev.amount)} stage payment before they'll carry on. It goes out automatically as soon as the bank can cover it.`, "general", { link: { screen: "Stadium", params: { panel: "works" } } }));
+      // Important: how long until the crew walks, what that means, and where the money could come from
+      s = addMail(s, mail(s, `mail_stall_${c.id}`, `Work stopped: ${c.label}`, stoppedWorkBody(s, c, ev.amount), "general", { link: { screen: "Stadium", params: { panel: "works" } }, data: { kind: "workStopped", essential: true, contractId: c.id, owed: ev.amount, weeksLeft: crewWeeksLeft(c) } }));
     } else if (ev.type === "warning") {
       ctx.contractWarning = c;
-    } else if (ev.type === "abandoned") {
-      s = unwindContract(s, c);
-      s = addMail(s, mail(s, `mail_abandon_${c.id}`, `${c.builderName} have left the site`, `Six weeks without the stage payment and the crew has gone to another job. The ${c.label.toLowerCase()} is off; what you paid is gone. Get new quotes when you have the money.`, "general"));
+    } else if (ev.type === "halted") {
+      // The site stays as it is: nothing comes down and nothing paid is lost
+      s = addMail(s, mail(s, `mail_abandon_${c.id}`, `${c.builderName} have left the site`, haltedBody(s, c), "general", { link: { screen: "Stadium", params: { panel: "works" } }, data: { kind: "workHalted", essential: true, contractId: c.id, owed: owedOn(c) } }));
     } else if (ev.type === "resumed") {
       s = addMail(s, mail(s, `mail_resume_${c.id}`, `Work restarted: ${c.label}`, `${c.builderName} have the money and are back on site.`, "general"));
+    } else if (ev.type === "onAccount") {
+      // Finished, but the completion payment couldn't be made: handed over, the bill on account
+      const l = ev.loan;
+      s = addMail(s, mail(s, `mail_onaccount_${c.id}`, `${c.label}: finished, final payment on account`, `${c.builderName} have finished and handed it over, but the bank couldn't cover the ${formatMoney(ev.amount)} completion payment. They've put it on account: ${formatMoney(l.weekly)} a week for ${l.weeks} weeks (${formatMoney(l.total)} in all), taken with the loan repayments. Clear it early from Office → Money to save the charge.`, "general", { link: { screen: "Office", params: { tab: "Money" } }, data: { kind: "workOnAccount", contractId: c.id, owed: ev.amount } }));
     }
   });
   const buildPaid = tc.events.filter((e) => e.type === "payment").reduce((a, e) => a + e.amount, 0);
@@ -955,7 +1121,8 @@ function weeklyTick(prev, s0) {
       const cur = p.exactOverall ?? p.overall;
       if (cur >= pot) return p;
       const ex = Math.min(pot, cur + (pot - cur) * 0.004 * youth * 10);
-      return { ...p, exactOverall: ex, overall: Math.round(ex) };
+      // His stats grow with him (academy.js)
+      return growAcademyStats({ ...p, exactOverall: ex, overall: Math.round(ex) }, ex - cur);
     }) })) };
   }
 
@@ -1047,8 +1214,10 @@ function staffWeek(s0, doneWeek, ctx, rep) {
     const fee = hireFee({ ...c, wage });
     if (yes && budgetOf(s) >= fee) {
       const hired = { ...c, wage, contract: c.offer.contract, promise: c.offer.promise !== "none" ? { type: c.offer.promise, budgetIdx: ROLE_BUDGET[c.role] ? budgetIndex(s, ROLE_BUDGET[c.role]) : null, season: s.currentSeason, week: s.currentWeek, weeksBelow: 0 } : null };
-      s = hire(s, hired);
-      s = addMail(s, mail(s, `mail_offer_${c.id}`, `${c.name} said yes`, `${c.name} joins as ${STAFF_ROLES[c.role]?.name.toLowerCase()} on ${formatMoney(wage)} a week for ${c.offer.contract} season${c.offer.contract > 1 ? "s" : ""}.${hired.promise ? ` You promised: ${WANTS[hired.promise.type].label.toLowerCase()}. Break it and they'll remember.` : ""}`, "staff", { link: { screen: "Office", params: { tab: "Staff" } }, data: { kind: "staffJoined", staffId: c.id, member: staffSnap(hired) } }));
+      // Taking someone's chair: what releasing them cost, and who minded
+      const note = replacementNote(s, s.staff?.[c.role], c.role, hired);
+      s = hire(s, hired, { mail: false });
+      s = addMail(s, mail(s, `mail_offer_${c.id}`, note ? `${c.name} said yes — replaces ${note.replaced}` : `${c.name} said yes`, `${c.name} joins as ${STAFF_ROLES[c.role]?.name.toLowerCase()} on ${formatMoney(wage)} a week for ${c.offer.contract} season${c.offer.contract > 1 ? "s" : ""} (fee ${formatMoney(fee)}).${hired.promise ? ` You promised: ${WANTS[hired.promise.type].label.toLowerCase()}. Break it and they'll remember.` : ""}${note ? `\n\n${note.text}` : ""}`, "staff", { link: { screen: "Office", params: { tab: "Staff" } }, data: { kind: "staffJoined", staffId: c.id, member: staffSnap(hired), ...(note ? { severance: note.severance, replaced: note.replaced, fans: note.fans, morale: note.morale } : {}) } }));
     } else {
       s = { ...s, staffMarket: s.staffMarket.filter((x) => x.id !== c.id) };
       s = addMail(s, mail(s, `mail_offer_${c.id}`, `${c.name} said no`, yes ? `${c.name} would have come, but the club couldn't cover the ${formatMoney(fee)} fee.` : `${c.name} has taken another job. One offer only: they're gone.`, "staff"));
@@ -1228,7 +1397,7 @@ export function clubHooks(prev, next, action) {
     const newClub = t === "INITIALIZE_GAME_WITH_DATA" || (t === "TAKE_JOB" && prev?.playerTeam !== next.playerTeam);
     // A new job: the old club's ground, fans, budgets, pitch, diary, builders,
     // bank loans and grants stay behind with it (they used to follow the manager)
-    if (newClub) s = ensureClub({ ...s, ground: null, fans: null, clubMeta: null, stadium: t === "INITIALIZE_GAME_WITH_DATA" ? s.stadium : null, ...(t === "TAKE_JOB" ? { budgets: null, pitch: null, calendar: null, contracts: null, loans: null, grants: null, groundPlan: null, sideIncome: null } : {}) }, { fresh: true });
+    if (newClub) s = ensureClub({ ...s, ground: null, fans: null, clubMeta: null, stadium: t === "INITIALIZE_GAME_WITH_DATA" ? s.stadium : null, ...(t === "TAKE_JOB" ? { budgets: null, pitch: null, calendar: null, contracts: null, loans: null, grants: null, groundPlan: null, sideIncome: null } : {}) }, { fresh: true, established: t === "TAKE_JOB" });
     else if (!s.ground || s.stadium?.v !== 2 || !s.fans || (s.fans.v || 1) < 2 || !s.clubMeta) s = ensureClub(s);
     if (t === "FINALIZE_MATCHDAY") {
       const m = s.matches?.find((x) => x.id === action.payload?.matchId);

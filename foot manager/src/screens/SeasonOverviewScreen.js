@@ -7,12 +7,14 @@
  * Home tab: Home is about what happens next, this is the season so far.
  */
 import React, { useMemo } from "react";
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, useWindowDimensions } from "react-native";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { TeamBadge, PlayerFace } from "../components/UI";
+import SplitPanes, { paneWidths } from "../components/SplitPanes";
 import { formatMoney, getStadiumCapacity } from "../utils/clubSystems";
 import { evaluateAllObjectives, formatBonus } from "../utils/objectives";
 import { getSeasonLength } from "../utils/weekFlow";
@@ -60,7 +62,9 @@ function Section({ icon, title, right, children, testID }) {
 export default function SeasonOverviewScreen({ navigation }) {
   const { state } = useGame();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  // headerTop: status bar / notch + 12 (6 on a phone on its side)
+  const { width, compact, split, headerTop } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const team = state.teams.find((t) => t.id === state.playerTeam);
 
   const data = useMemo(() => {
@@ -138,7 +142,8 @@ export default function SeasonOverviewScreen({ navigation }) {
   if (!team) return <View style={styles.container} />;
   // First-frame estimate (body 14 + section 12 padding each side); LineChart
   // then measures the section itself.
-  const chartW = width - 52;
+  // (split screen: the chart sits in the left column)
+  const chartW = (split ? paneWidths(width).left : width) - 52;
 
   // Win percentage after every game this season (league and cups), dots
   // coloured by that game's result.
@@ -147,22 +152,30 @@ export default function SeasonOverviewScreen({ navigation }) {
   const lastFive = winPoints.slice(-5);
   const winPct = (v) => `${Math.round(v)}%`;
 
-  return (
-    <View style={styles.container} testID="season-overview">
-      {/* Hero — stays pinned above the scrolling page */}
-      <View style={[styles.hero, { paddingTop: insets.top + 12 }]}>
-        <TeamBadge teamName={team.name} teamColor={team.teamColor} logoUrl={team.teamLogoUrl} size={46} />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.heroKicker}>SEASON {data.season} · {state.leagueData?.leagueName || "League"}</Text>
-          <Text style={styles.heroTitle} numberOfLines={1}>{team.name}</Text>
-        </View>
+  // Hero — stays pinned above the scrolling page
+  const heroEl = (
+      <View style={[styles.hero, compact && styles.heroCompact, { paddingTop: compact ? headerTop : insets.top + 12 }, headerEdge]}>
+        <TeamBadge teamName={team.name} teamColor={team.teamColor} logoUrl={team.teamLogoUrl} size={compact ? 30 : 46} />
+        {compact ? (
+          // A phone on its side: one slim row, the season beside the club's name
+          <View style={styles.heroInline}>
+            <Text style={[styles.heroTitle, styles.heroTitleCompact]} numberOfLines={1}>{team.name}</Text>
+            <Text style={styles.heroKicker} numberOfLines={1}>SEASON {data.season} · {state.leagueData?.leagueName || "League"}</Text>
+          </View>
+        ) : (
+          <View style={{ flex: 1 }}>
+            <Text style={styles.heroKicker}>SEASON {data.season} · {state.leagueData?.leagueName || "League"}</Text>
+            <Text style={styles.heroTitle} numberOfLines={1}>{team.name}</Text>
+          </View>
+        )}
         <TouchableOpacity style={styles.closeBtn} onPress={() => navigation.goBack()} testID="season-overview-back">
           <Ionicons name="close" size={18} color={theme.colors.textSecondary} />
         </TouchableOpacity>
       </View>
+  );
 
-      <ScrollView style={styles.scroll} contentContainerStyle={{ paddingBottom: insets.bottom + 30 }}>
-      <View style={styles.body}>
+  const leftEl = (
+      <>
         {/* Headline: where the season stands */}
         <View style={styles.headlineCard}>
           <Text style={styles.headlinePos}>{data.pos ? ord(data.pos) : "—"}</Text>
@@ -246,6 +259,11 @@ export default function SeasonOverviewScreen({ navigation }) {
           )}
         </Section>
 
+      </>
+  );
+
+  const rightEl = (
+      <>
         {/* Squad leaders */}
         <Section icon="people" title="Squad Leaders" testID="season-leaders">
           {[
@@ -368,8 +386,36 @@ export default function SeasonOverviewScreen({ navigation }) {
             ))}
           </Section>
         )}
-      </View>
-      </ScrollView>
+      </>
+  );
+  const scrollContent = { paddingBottom: insets.bottom + 30 };
+
+  return (
+    <View style={styles.container} testID="season-overview">
+      {heroEl}
+      {split ? (
+        // Split screen (a phone on its side, a tablet): where the club stands and the form | people, board and money
+        <SplitPanes
+          testID="season-split"
+          left={
+            <ScrollView showsVerticalScrollIndicator={false} style={styles.scroll} contentContainerStyle={scrollContent}>
+              <View style={styles.body}>{leftEl}</View>
+            </ScrollView>
+          }
+          right={
+            <ScrollView showsVerticalScrollIndicator={false} style={styles.scroll} contentContainerStyle={scrollContent}>
+              <View style={styles.body}>{rightEl}</View>
+            </ScrollView>
+          }
+        />
+      ) : (
+        <ScrollView showsVerticalScrollIndicator={false} style={styles.scroll} contentContainerStyle={scrollContent}>
+          <View style={styles.body}>
+            {leftEl}
+            {rightEl}
+          </View>
+        </ScrollView>
+      )}
     </View>
   );
 }
@@ -380,6 +426,10 @@ const styles = StyleSheet.create({
   hero: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingBottom: 12, backgroundColor: theme.colors.secondary, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder, zIndex: 2 },
   heroKicker: { fontSize: 10, fontWeight: "800", letterSpacing: 1.1, color: theme.colors.textTertiary },
   heroTitle: { fontSize: 22, fontWeight: "900", color: theme.colors.textPrimary },
+  // A phone on its side: one slim hero row
+  heroCompact: { paddingBottom: 6 },
+  heroInline: { flex: 1, flexDirection: "row", alignItems: "baseline", gap: 10 },
+  heroTitleCompact: { fontSize: 18, flexShrink: 1 },
   closeBtn: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
   body: { paddingHorizontal: 14, paddingTop: 12, gap: 10 },
   headlineCard: { flexDirection: "row", alignItems: "center", gap: 12, padding: 14, borderRadius: 14, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },

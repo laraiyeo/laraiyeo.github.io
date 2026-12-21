@@ -1,4 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from "react";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import SplitPanes from "../components/SplitPanes";
+import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import {
   View,
   Text,
@@ -16,6 +19,7 @@ import {
   Dimensions,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
 import { theme } from "../styles/theme";
@@ -25,6 +29,7 @@ import { usualWeek, debt } from "../utils/finance";
 import { reportForMail, analyseReport, playerForMail, LINE_LABEL, dataForMail, mailPreview } from "../utils/mailReport";
 import { getBoardObjective } from "../utils/weekFlow";
 import { MailDataView, MailTypeContext, MAIL_DATA_KINDS } from "../components/MailDetail";
+import ModalSides from "../components/ModalSides";
 
 const NATIVE_DRIVER = Platform.OS !== "web";
 const PLAYER_MAIL_TYPES = new Set(["transfer", "loan", "injury", "suspension"]);
@@ -57,6 +62,12 @@ const MAIL_TYPE_ICONS = {  suspension: { icon: "card-outline", color: "#FF3B30" 
  */
 export function MailSheet({ visible, onClose, header, footer, children }) {
   const height = Dimensions.get("window").height;
+  const insets = useSafeAreaInsets();
+  // In pixels, below the status bar / notch (the modal is statusBarTranslucent,
+  // so a percentage would reach under it), and the reply area gets at most
+  // ~45% so a long header plus many choices can't push it out of the sheet.
+  const sheetMax = Math.max(320, Math.min(height * 0.92, height - (insets.top || 0) - 12));
+  const footerMax = Math.round(sheetMax * 0.48);
   const translateY = useRef(new Animated.Value(height)).current;
   const fade = useRef(new Animated.Value(0)).current;
   const closing = useRef(false);
@@ -98,12 +109,12 @@ export function MailSheet({ visible, onClose, header, footer, children }) {
   ).current;
 
   return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={close} statusBarTranslucent>
+    <Modal supportedOrientations={MODAL_ORIENTATIONS} visible={visible} transparent animationType="none" onRequestClose={close} statusBarTranslucent><ModalSides>
       <View style={styles.sheetRoot}>
         <Animated.View style={[StyleSheet.absoluteFill, styles.sheetBackdrop, { opacity: fade }]}>
           <Pressable style={StyleSheet.absoluteFill} onPress={close} testID="mail-sheet-backdrop" />
         </Animated.View>
-        <Animated.View style={[styles.sheet, { transform: [{ translateY }] }]} testID="mail-sheet">
+        <Animated.View style={[styles.sheet, { maxHeight: sheetMax, paddingBottom: Math.max(insets.bottom || 0, Platform.OS === "ios" ? 28 : 14), transform: [{ translateY }] }]} testID="mail-sheet">
           <View {...pan.panHandlers} style={styles.sheetGrab}>
             <View style={styles.sheetHandle} />
             {header}
@@ -114,10 +125,16 @@ export function MailSheet({ visible, onClose, header, footer, children }) {
           <ScrollView style={styles.sheetScroll} contentContainerStyle={styles.sheetScrollContent} showsVerticalScrollIndicator={false}>
             {children}
           </ScrollView>
-          {footer ? <View style={styles.sheetFooter}>{footer}</View> : null}
+          {footer ? (
+            <View style={[styles.sheetFooter, { maxHeight: footerMax }]} testID="mail-sheet-footer">
+              <ScrollView style={styles.footerScroll} bounces={false} nestedScrollEnabled showsVerticalScrollIndicator={false}>
+                {footer}
+              </ScrollView>
+            </View>
+          ) : null}
         </Animated.View>
       </View>
-    </Modal>
+    </ModalSides></Modal>
   );
 }
 
@@ -358,7 +375,36 @@ export function BoardContext({ state }) {
   );
 }
 
+/**
+ * The open mail docked beside the list (split screen: a phone on its side, a
+ * tablet) — the same header, body and reply area as the bottom sheet.
+ */
+function MailPane({ header, footer, children, onClose }) {
+  return (
+    <View style={styles.pane} testID="mail-pane">
+      <View style={styles.paneHead}>
+        <View style={{ flex: 1 }}>{header}</View>
+        <TouchableOpacity style={styles.paneClose} onPress={onClose} testID="mail-pane-close">
+          <Ionicons name="close" size={18} color={theme.colors.textSecondary} />
+        </TouchableOpacity>
+      </View>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={[styles.sheetScrollContent, { paddingTop: 4 }]} showsVerticalScrollIndicator={false}>
+        {children}
+      </ScrollView>
+      {footer ? (
+        <View style={[styles.sheetFooter, styles.paneFooter]} testID="mail-pane-footer">
+          <ScrollView style={styles.footerScroll} bounces={false} nestedScrollEnabled showsVerticalScrollIndicator={false}>
+            {footer}
+          </ScrollView>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 const MailboxScreen = ({ navigation, route }) => {
+  const { headerTop, split } = useScreenSize(); // headerTop: status bar / notch + 12 (6 on a phone on its side)
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const { state, dispatch } = useGame();
   const [selectedMail, setSelectedMail] = useState(null);
   // The prose of a mail with a visual card stays folded away until asked for
@@ -445,8 +491,10 @@ const MailboxScreen = ({ navigation, route }) => {
           styles.mailItem,
           !mail.read && styles.mailItemUnread,
           needsReply && styles.mailItemMustRead,
+          split && selectedMail?.id === mail.id && styles.mailItemOpen,
         ]}
         onPress={() => handleOpenMail(mail)}
+        testID={`mail-row-${mail.id}`}
         activeOpacity={0.7}
       >
         <View style={[styles.mailIcon, { backgroundColor: typeInfo.color + "22" }]}>
@@ -485,68 +533,8 @@ const MailboxScreen = ({ navigation, route }) => {
     );
   };
 
-  return (
-    <View style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.backBtn}
-          onPress={() => navigation.goBack()}
-        >
-          <Ionicons name="chevron-back" size={24} color={theme.colors.textPrimary} />
-        </TouchableOpacity>
-        <View style={styles.headerCenter}>
-          <Text style={styles.headerTitle}>Mailbox</Text>
-          {unreadCount > 0 && (
-            <View style={styles.badge}>
-              <Text style={styles.badgeText}>{unreadCount}</Text>
-            </View>
-          )}
-        </View>
-        <TouchableOpacity
-          testID="mail-read-all"
-          style={[styles.readAllBtn, unreadCount === 0 && { opacity: 0.4 }]}
-          onPress={handleReadAll}
-          disabled={unreadCount === 0}
-        >
-          <Ionicons name="checkmark-done" size={15} color={theme.colors.accent} />
-          <Text style={styles.readAllText}>Read all</Text>
-        </TouchableOpacity>
-      </View>
-
-      {pending.length > 0 && (
-        <View style={styles.mustReadBanner}>
-          <Ionicons name="alert-circle" size={15} color="#FFC94A" />
-          <Text style={styles.mustReadText}>
-            {pending.length} message{pending.length === 1 ? "" : "s"} need{pending.length === 1 ? "s" : ""} a reply before the week can move on
-          </Text>
-        </View>
-      )}
-
-      {/* Mail list */}
-      {mailbox.length === 0 ? (
-        <View style={styles.emptyState}>
-          <Ionicons name="mail-open-outline" size={48} color={theme.colors.textTertiary} />
-          <Text style={styles.emptyText}>No messages yet</Text>
-          <Text style={styles.emptySubtext}>
-            You'll receive updates about suspensions, team of the week, transfers, and more.
-          </Text>
-        </View>
-      ) : (
-        <FlatList
-          data={mailbox}
-          renderItem={renderMailItem}
-          keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
-        />
-      )}
-
-      {/* Mail detail: a bottom sheet with the message and context by type */}
-      <MailSheet
-        visible={!!selectedMail}
-        onClose={handleCloseMail}
-        header={
+  // What an open mail shows: in the bottom sheet, or docked beside the list (split screen)
+  const mailHeader = (
           selectedMail ? (
             <View style={styles.sheetHeader}>
               {(() => {
@@ -558,15 +546,15 @@ const MailboxScreen = ({ navigation, route }) => {
                 );
               })()}
               <View style={{ flex: 1, paddingRight: 36 }}>
-                <Text style={styles.modalSubject} numberOfLines={3}>{selectedMail.subject}</Text>
+                <Text style={styles.modalSubject} numberOfLines={2}>{selectedMail.subject}</Text>
                 <Text style={styles.modalTime}>
                   {selectedMail.sender ? `From ${selectedMail.sender} · ` : ""}Season {selectedMail.season || "?"}, Week {selectedMail.week || "?"}
                 </Text>
               </View>
             </View>
           ) : null
-        }
-        footer={
+  );
+  const mailFooter = (
           liveMail && (liveMail.actions?.length || liveMail.answered || canAnswer || liveMail.link?.screen) ? (
             <View>
               {/* Actions */}
@@ -632,9 +620,8 @@ const MailboxScreen = ({ navigation, route }) => {
               ) : null}
             </View>
           ) : null
-        }
-      >
-        {liveMail ? (
+  );
+  const mailBody = liveMail ? (
           (() => {
             const nav = (screen, params) => handleAction({ navigate: screen, params: params || {} });
             // The visual card for this mail, if it has one: the match report, or
@@ -662,12 +649,15 @@ const MailboxScreen = ({ navigation, route }) => {
               }
             }
             // A question that needs an answer always shows its text
-            const textFirst = !rich || (liveMail.requiresReply && !liveMail.answered);
+            // (a draw invitation shows its own text in the invitation card)
+            const textFirst = (!rich && liveMail.draw?.status !== "pending") || (liveMail.requiresReply && !liveMail.answered);
+            // A mail whose card carries the detail (players, tournaments) leads with its short summary
+            const short = rich && liveMail.summary ? liveMail.summary : null;
             return (
               <>
-                {textFirst ? <Text style={styles.modalBody}>{liveMail.body}</Text> : null}
-                {rich || <MailContextFallback mail={liveMail} state={state} nav={nav} onPlayer={(hit) => handleAction({ navigate: "PlayerDetail", params: { player: hit.player, team: hit.team } })} />}
-                {!textFirst && liveMail.body ? (
+                {textFirst || short ? <Text style={styles.modalBody}>{short || liveMail.body}</Text> : null}
+                {rich || <MailContextFallback mail={liveMail} state={state} nav={nav} dispatch={dispatch} onPlayer={(hit) => handleAction({ navigate: "PlayerDetail", params: { player: hit.player, team: hit.team } })} />}
+                {(!textFirst || short) && liveMail.body ? (
                   <View>
                     <TouchableOpacity style={styles.detailsBtn} onPress={() => setShowText((v) => !v)} activeOpacity={0.75} testID="mail-details-toggle">
                       <Ionicons name="document-text-outline" size={13} color={theme.colors.textSecondary} />
@@ -680,21 +670,108 @@ const MailboxScreen = ({ navigation, route }) => {
               </>
             );
           })()
-        ) : null}
+        ) : null;
+
+  const listEl = (
+    <>
+      {mailbox.length === 0 ? (
+        <View style={styles.emptyState}>
+          <Ionicons name="mail-open-outline" size={48} color={theme.colors.textTertiary} />
+          <Text style={styles.emptyText}>No messages yet</Text>
+          <Text style={styles.emptySubtext}>
+            You'll receive updates about suspensions, team of the week, transfers, and more.
+          </Text>
+        </View>
+      ) : (
+        <FlatList
+          data={mailbox}
+          renderItem={renderMailItem}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.listContent}
+          showsVerticalScrollIndicator={false}
+        />
+      )}
+    </>
+  );
+
+  return (
+    <View style={styles.container}>
+      {/* Header */}
+      <View style={[styles.header, { paddingTop: headerTop }, headerEdge]}>
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={() => navigation.goBack()}
+        >
+          <Ionicons name="chevron-back" size={24} color={theme.colors.textPrimary} />
+        </TouchableOpacity>
+        <View style={styles.headerCenter}>
+          <Text style={styles.headerTitle}>Mailbox</Text>
+          {unreadCount > 0 && (
+            <View style={styles.badge}>
+              <Text style={styles.badgeText}>{unreadCount}</Text>
+            </View>
+          )}
+        </View>
+        <TouchableOpacity
+          testID="mail-read-all"
+          style={[styles.readAllBtn, unreadCount === 0 && { opacity: 0.4 }]}
+          onPress={handleReadAll}
+          disabled={unreadCount === 0}
+        >
+          <Ionicons name="checkmark-done" size={15} color={theme.colors.accent} />
+          <Text style={styles.readAllText}>Read all</Text>
+        </TouchableOpacity>
+      </View>
+
+      {pending.length > 0 && (
+        <View style={styles.mustReadBanner}>
+          <Ionicons name="alert-circle" size={15} color="#FFC94A" />
+          <Text style={styles.mustReadText}>
+            {pending.length} message{pending.length === 1 ? "" : "s"} need{pending.length === 1 ? "s" : ""} a reply before the week can move on
+          </Text>
+        </View>
+      )}
+
+      {/* Mail list; on a wide screen the open mail sits beside it, like an email app */}
+      {split ? (
+        <SplitPanes
+          testID="mail-split"
+          leftFlex={1}
+          rightFlex={1.25}
+          left={listEl}
+          right={
+            liveMail ? (
+              <MailPane header={mailHeader} footer={mailFooter} onClose={handleCloseMail}>
+                {mailBody}
+              </MailPane>
+            ) : (
+              <View style={styles.paneEmpty} testID="mail-pane-empty">
+                <Ionicons name="mail-open-outline" size={40} color={theme.colors.textTertiary} />
+                <Text style={styles.emptySubtext}>Pick a message to read it here.</Text>
+              </View>
+            )
+          }
+        />
+      ) : (
+        listEl
+      )}
+
+      <MailSheet visible={!split && !!selectedMail} onClose={handleCloseMail} header={mailHeader} footer={mailFooter}>
+        {mailBody}
       </MailSheet>
     </View>
   );
 };
 
 /** Context for mail without a visual card: the player, the books, the board, or live club context. */
-function MailContextFallback({ mail: liveMail, state, nav, onPlayer }) {
+function MailContextFallback({ mail: liveMail, state, nav, onPlayer, dispatch }) {
   if (PLAYER_MAIL_TYPES.has(liveMail.type)) {
     const hit = playerForMail(liveMail, state);
     return hit ? <PlayerContext hit={hit} state={state} onOpen={() => onPlayer(hit)} /> : null;
   }
   if (liveMail.type === "finance") return <FinanceContext state={state} />;
   if (liveMail.type === "board") return <BoardContext state={state} />;
-  return <MailTypeContext mail={liveMail} state={state} nav={nav} />;
+  return <MailTypeContext mail={liveMail} state={state} nav={nav} dispatch={dispatch} />;
 }
 
 const styles = StyleSheet.create({
@@ -705,7 +782,6 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: "row",
     alignItems: "center",
-    paddingTop: 60,
     paddingBottom: 16,
     paddingHorizontal: 16,
     backgroundColor: theme.colors.secondary,
@@ -913,7 +989,15 @@ const styles = StyleSheet.create({
   sheetHandle: { alignSelf: "center", width: 42, height: 5, borderRadius: 3, backgroundColor: theme.colors.borderStrong || "rgba(255,255,255,0.25)", marginBottom: 12 },
   sheetHeader: { flexDirection: "row", alignItems: "center", gap: 12 },
   sheetIcon: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
-  sheetScroll: { flexGrow: 0, flexShrink: 1 },
+  sheetScroll: { flexGrow: 0, flexShrink: 1, minHeight: 0 },
+  // Split screen: the open mail docked beside the list
+  pane: { flex: 1, backgroundColor: theme.colors.secondary },
+  paneHead: { flexDirection: "row", alignItems: "flex-start", paddingTop: 12, paddingBottom: 8, paddingLeft: 2 },
+  paneClose: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary, marginRight: 12 },
+  paneFooter: { maxHeight: "48%" },
+  paneEmpty: { flex: 1, alignItems: "center", justifyContent: "center", gap: 8, padding: 24 },
+  mailItemOpen: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accentSoft },
+  footerScroll: { flexGrow: 0, flexShrink: 1, minHeight: 0 },
   sheetScrollContent: { paddingHorizontal: 18, paddingBottom: 14, gap: 12 },
   sheetFooter: {
     paddingHorizontal: 18,

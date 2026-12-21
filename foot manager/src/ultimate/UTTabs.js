@@ -1,4 +1,5 @@
 import React, { useCallback, useMemo, useState } from "react";
+import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert, Modal } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
@@ -46,6 +47,7 @@ import {
   combineEligible,
   autoCombinePick,
 } from "./utCore";
+import ModalSides from "../components/ModalSides";
 
 const fmt = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K` : `${n}`);
 
@@ -147,7 +149,7 @@ export function SquadTab() {
 
   return (
     <View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingBottom: 8 }}>
+      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingBottom: 8 }}>
         {UT_FORMATIONS.map((f) => (
           <TouchableOpacity
             key={f}
@@ -222,7 +224,7 @@ export function SquadTab() {
               <Ionicons name="close" size={18} color={theme.colors.textSecondary} />
             </TouchableOpacity>
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
             {candidates.map(({ c, r, natural }) => (
               <TouchableOpacity key={c.uid} testID="ut-candidate" onPress={() => place(c.uid)} style={{ alignItems: "center" }}>
                 <UTCard card={c} size="sm" />
@@ -234,7 +236,7 @@ export function SquadTab() {
         </View>
       )}
       <Text style={styles.section}>Substitutes</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
         {ut.squad.bench.map((u) => ut.cards[u] && <UTCard key={u} card={ut.cards[u]} size="sm" />)}
       </ScrollView>
       <Text style={styles.dim}>
@@ -398,7 +400,7 @@ export function ClubTab() {
               : "No space in your club: quick sell, list or combine club players to make room — or quick sell / list these."}{" "}
             Packs and market buys stay locked until this is empty.
           </Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+          <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
             {pile.map((c) => (
               <TouchableOpacity key={c.uid} testID="ut-unassigned-card" onPress={() => { setSel(sel === c.uid ? null : c.uid); setListing(null); setCombine(null); }}>
                 <UTCard card={c} size="xs" selected={sel === c.uid} />
@@ -457,7 +459,7 @@ export function ClubTab() {
           </View>
         </View>
       )}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingBottom: 8 }}>
+      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingBottom: 8 }}>
         {["ALL", "GK", "DEF", "MID", "FWD", "DUPES"].map((f) => (
           <TouchableOpacity key={f} testID={`ut-filter-${f}`} style={[styles.chip, filter === f && styles.chipOn]} onPress={() => setFilter(f)}>
             <Text style={[styles.chipText, filter === f && { color: theme.colors.accent }]}>{f === "ALL" ? `All (${Object.keys(ut.cards).length})` : f === "DUPES" ? "Duplicates" : f}</Text>
@@ -537,9 +539,10 @@ export function ClubTab() {
                   <Text style={[styles.listOptLabel, on && { color: theme.colors.accent }]}>{o.label}</Text>
                   <Text style={styles.listOptPrice}>{fmt(price)}</Text>
                   <Text style={styles.listOptMeta}>you get {fmt(marketNet(price))}</Text>
-                  <Text style={styles.listOptMeta}>
-                    {exp.sellOdds >= 0.99 ? `~${Math.max(1, Math.round(exp.matches))} match` : `${Math.round(exp.sellOdds * 100)}% to sell`}
+                  <Text style={styles.listOptMeta} testID={`ut-list-odds-${o.key}`}>
+                    {Math.round(exp.sellOdds * 100)}% to sell
                   </Text>
+                  <Text style={styles.listOptMeta}>~{Math.max(1, Math.round(exp.matches))} match{Math.round(exp.matches) > 1 ? "es" : ""}</Text>
                 </TouchableOpacity>
               );
             })}
@@ -840,7 +843,7 @@ export function MarketTab({ onGoClub } = {}) {
             </View>
           ))}
       </View>
-      <Modal visible={!!sel} transparent animationType="fade" onRequestClose={() => setSelIdx(null)}>
+      <Modal supportedOrientations={MODAL_ORIENTATIONS} visible={!!sel} transparent animationType="fade" onRequestClose={() => setSelIdx(null)}><ModalSides>
         <TouchableOpacity activeOpacity={1} style={styles.modalBack} onPress={() => setSelIdx(null)}>
           {sel && selCard && (
             <TouchableOpacity activeOpacity={1} style={styles.modalCard} testID="market-detail">
@@ -863,7 +866,7 @@ export function MarketTab({ onGoClub } = {}) {
             </TouchableOpacity>
           )}
         </TouchableOpacity>
-      </Modal>
+      </ModalSides></Modal>
     </View>
   );
 }

@@ -1,6 +1,10 @@
 /**
  * jobSecurity.js — the board can lose patience.
  *
+ *  • Every board has its own limits (boardPatience: the club's standing in
+ *    its league, the division and the board's temperament), told to the
+ *    manager by mail on arrival and every season. The numbers below are the
+ *    defaults (REVIEW_THRESHOLD).
  *  • Board confidence below 45%: the manager's position goes "under review".
  *    He has the next 4 competitive matches (league, cup, Europe, play-offs —
  *    friendlies don't count, so pre-season / off-season weeks don't either)
@@ -17,16 +21,17 @@
  *    this season too): a good record brings stronger clubs, a poor one weaker
  *    ones. Offers are deterministic for a given state.
  *
- *  Only clubs of the manager's league are offered: other leagues of a world
- *  career are simulated without squads or fixtures, so `takeJob` cannot move
- *  the manager there mid-season.
+ *  World careers also get offers from other leagues and countries
+ *  (foreignOffers): taking one moves the career there mid-season
+ *  (foreignJob.switchLeague).
  */
 import { createDefaultFacilities, createDefaultStadium, generateStaffMarket } from "./clubSystems";
 import { defaultTicketing } from "./ticketing";
-import { generateAcademyPlayers } from "./academy";
+import { generateAcademyPlayers, academyCountry } from "./academy";
 import { sortStandings } from "./standings";
 import { endLoans } from "./loans";
 import { getBoardObjective } from "./weekFlow";
+import { leagueTable } from "./world";
 
 /**
  * What the old club keeps when the manager walks out mid-season: its European
@@ -69,7 +74,6 @@ export const REVIEW_THRESHOLD = 45;
 export const REVIEW_MATCHES = 5;
 export const NEW_CLUB_GRACE_WEEKS = 6;
 export const OFFER_COUNT = 5;
-const ULTIMATUM_AT = 25;
 
 const strength = (t) => {
   const top = [...(t?.players || [])].sort((a, b) => (b.overall || 0) - (a.overall || 0)).slice(0, 16);
@@ -146,7 +150,7 @@ export function managerRecord(state) {
   };
   const cupScore = (names, weight) => {
     names.forEach((name) => {
-      const euro = /champions league|europa|conference|european|uefa|super cup/i.test(name);
+      const euro = /champions league|europa|conference|european|uefa/i.test(name); // a domestic super cup counts as a cup
       score += (euro ? 1.3 : 0.8) * weight;
       highlights.push({ kind: euro ? "europe" : "cup", text: `Impressed by your ${name} win`, weight: euro ? 5 : 4 });
     });
@@ -219,7 +223,7 @@ const TIER_LABEL = { reach: "Ambitious move", fit: "Good fit", safe: "Safe optio
  * moved up by a good record and down by a poor one (and a little down for
  * the sacking). Deterministic for a given state.
  */
-export function jobOffers(state) {
+export function jobOffers(state, count = OFFER_COUNT) {
   const excludeId = state?.sacked?.teamId;
   const pool = offerPool(state, excludeId).map((t) => ({ t, s: strength(t) })).sort((a, b) => b.s - a.s || String(a.t.id).localeCompare(String(b.t.id)));
   if (!pool.length) return [];
@@ -241,7 +245,9 @@ export function jobOffers(state) {
   ];
   const used = new Set();
   const picks = [];
-  slots.slice(0, Math.min(OFFER_COUNT, pool.length)).forEach((slot) => {
+  // (three offers: the ambitious one, the middle one and the safe one)
+  const use = count >= slots.length ? slots : count === 3 ? [slots[0], slots[2], slots[4]] : slots.slice(0, count);
+  use.slice(0, Math.min(count, pool.length)).forEach((slot) => {
     let best = -1;
     let bestD = Infinity;
     pool.forEach((x, i) => {
@@ -298,14 +304,107 @@ export function jobOffers(state) {
   });
 }
 
-/** Offers that need regenerating (old saves: 3 offers, no reasons, clubs gone). */
+/** Clubs in the other leagues and countries of the world that would hire him (FOREIGN_COUNT, one per league). */
+export const FOREIGN_COUNT = 3;
+export function foreignOffers(state, count = FOREIGN_COUNT) {
+  const world = state?.world;
+  if (!world?.leagues || !world.teams) return [];
+  const myKey = world.userLeague;
+  const myMeta = world.meta?.[myKey] || {};
+  const me = (state.teams || []).find((t) => same(t.id, state.playerTeam));
+  const myStr = me ? strength(me) : 65;
+  const record = managerRecord(state);
+  // His level, moved by his record (a sacking costs a little)
+  const target = myStr + record.score * 1.2 - 1;
+  const cands = [];
+  for (const [key, lg] of Object.entries(world.leagues)) {
+    if (key === myKey || !(lg?.teams || []).length) continue;
+    const meta = world.meta?.[key];
+    if (!meta || meta.custom) continue;
+    const rows = leagueTable(state, key);
+    rows.forEach((r, i) => {
+      const c = world.teams[String(r.id)];
+      if (!c || same(r.id, state.sacked?.teamId)) return;
+      cands.push({ id: String(r.id), c, key, meta, pos: i + 1, n: rows.length, played: r.p || 0, rating: c.rating || 60 });
+    });
+  }
+  if (!cands.length) return [];
+  const rng = rngFrom(hashStr(`foreign|${state.currentSeason}|${state.currentWeek}|${state.playerTeam}`));
+  const slots = [
+    { tier: "reach", want: target + 3 },
+    { tier: "fit", want: target },
+    { tier: "safe", want: target - 3.5 },
+  ];
+  const picks = [];
+  const leagues = new Set();
+  const countries = new Set();
+  for (const slot of slots.slice(0, count)) {
+    let best = null;
+    let bestD = Infinity;
+    for (const x of cands) {
+      if (leagues.has(x.key) || picks.some((p) => p.id === x.id)) continue;
+      // Spread over countries: another club from a country already offered counts as further away
+      const d = Math.abs(x.rating - slot.want) + (countries.has(x.meta.country) ? 2 : 0) + rng() * 1.5;
+      if (d < bestD) {
+        bestD = d;
+        best = x;
+      }
+    }
+    if (!best) break;
+    picks.push({ ...best, tier: slot.tier });
+    leagues.add(best.key);
+    countries.add(best.meta.country);
+  }
+  const myLeague = myMeta.name || state.leagueData?.leagueName || "your league";
+  const highlights = [...record.highlights];
+  return picks
+    .sort((a, b) => b.rating - a.rating)
+    .map((x, k) => {
+      const abroad = x.meta.country !== myMeta.country;
+      const cands2 = [];
+      if (x.tier === "reach" && highlights.length) cands2.push(highlights.shift().text);
+      if (x.played >= 3 && x.pos >= x.n - 3) cands2.push("Need a manager to keep them up");
+      if (x.played >= 3 && x.pos <= 3) cands2.push("Want someone to see a title push through");
+      if (abroad) cands2.push(`Impressed by your work in the ${myLeague}`, `See you as the one to bring new ideas to ${x.meta.country}`);
+      else cands2.push(`Want a manager who knows ${x.meta.country}'s football`);
+      cands2.push(x.tier === "safe" ? "Promise patience and a long-term project" : "Willing to back you in the transfer market");
+      return {
+        teamId: x.id,
+        name: x.c.name,
+        strength: Math.round(x.rating),
+        position: x.played ? x.pos : 0,
+        league: x.meta.name,
+        leagueKey: x.key,
+        country: x.meta.country,
+        flag: x.meta.flag || "",
+        abroad,
+        foreign: true,
+        color: x.c.color || "",
+        logo: x.c.logo || "",
+        tier: x.tier,
+        tierLabel: TIER_LABEL[x.tier],
+        reason: cands2[k % Math.min(2, cands2.length)] || cands2[0],
+      };
+    });
+}
+
+/** Every offer after a sacking: clubs of his league, then clubs of the other leagues and countries (world careers). */
+export function allJobOffers(state) {
+  if (!state?.world?.leagues) return jobOffers(state);
+  const home = jobOffers(state, 3);
+  return [...home, ...foreignOffers(state, FOREIGN_COUNT)];
+}
+
+/** Offers that need regenerating (old saves: 3 offers, no reasons, clubs gone, none from abroad). */
 export function offersStale(state) {
   const sacked = state?.sacked;
   if (!sacked || !state.playerTeam) return false;
   const offers = Array.isArray(sacked.offers) ? sacked.offers : [];
-  const want = Math.min(OFFER_COUNT, offerPool(state, sacked.teamId).length);
-  if (offers.length < want) return true;
-  return offers.some((o) => !o || !o.reason || same(o.teamId, state.playerTeam) || !(state.teams || []).some((t) => same(t.id, o.teamId)));
+  const world = !!state.world?.leagues;
+  const want = Math.min(world ? 3 : OFFER_COUNT, offerPool(state, sacked.teamId).length);
+  if (offers.filter((o) => o && !o.foreign).length < want) return true;
+  if (world && !offers.some((o) => o?.foreign)) return true;
+  return offers.some((o) => !o || !o.reason || same(o.teamId, state.playerTeam) || (o.foreign ? !state.world?.teams?.[String(o.teamId)] : !(state.teams || []).some((t) => same(t.id, o.teamId))));
 }
 
 /** Old saves dismissed with the 3-offer system get the 5 offers (unchanged state otherwise). */
@@ -313,7 +412,70 @@ export function ensureSackedOffers(state) {
   if (!offersStale(state)) return state;
   const teamId = state.sacked.teamId ?? state.playerTeam;
   const s = { ...state, sacked: { ...state.sacked, teamId } };
-  return { ...s, sacked: { ...s.sacked, offers: jobOffers(s) } };
+  return { ...s, sacked: { ...s.sacked, offers: allJobOffers(s) } };
+}
+
+// ── Board patience: every club has its own limits ──────────────────────────
+/**
+ * How much a board will take: `review` (confidence below it: the position
+ * goes under review), `sackAt` (at or below it: dismissed on the spot) and
+ * `ultimatum` (the final-warning mail during a review). Big clubs — the
+ * strongest squads of their league, the top flight — demand more; small ones
+ * are more patient; every board also has its own temperament (a fixed trait
+ * of the club). Told to the manager by mail when he joins and every season.
+ */
+export function boardPatience(state, teamId = state?.playerTeam) {
+  const teams = (state?.teams || []).filter((t) => !t.guest);
+  const ranked = teams.map((t) => ({ id: String(t.id), s: strength(t) })).sort((a, b) => b.s - a.s);
+  const i = ranked.findIndex((x) => x.id === String(teamId));
+  const pct = ranked.length > 1 && i >= 0 ? i / (ranked.length - 1) : 0.5; // 0: the strongest squad
+  const level = state?.world?.meta?.[state.world.userLeague]?.level || state?.leagueData?.level || 1;
+  const h = hashStr(`board|${teamId}`);
+  const temper = ((h % 11) - 5) * 0.8; // −4 (patient) … +4 (impatient)
+  let review = 47 - pct * 14 + (level === 1 ? 2 : level >= 3 ? -3 : 0) + temper;
+  review = clamp(Math.round(review), 30, 50);
+  const sackAt = clamp(Math.round((review - 30) / 2 + (((h >>> 8) % 7) - 3)), 0, 20);
+  const ultimatum = clamp(Math.max(sackAt + 8, Math.round(review * 0.55)), sackAt + 1, review - 5);
+  const label = sackAt >= 12 || review >= 50 ? "Ruthless" : review >= 46 ? "Demanding" : review <= 37 ? "Patient" : "Measured";
+  const why =
+    pct <= 0.2 ? "one of the strongest squads in the league" : pct >= 0.8 ? "one of the league's smaller squads" : "a mid-table squad";
+  return { teamId: String(teamId), review, sackAt, ultimatum, label, why };
+}
+
+/** The current club's limits this season (fixed when the season starts or the manager arrives). */
+export function patienceOf(state) {
+  const b = state?.board;
+  if (b && same(b.teamId, state.playerTeam) && b.season === state.currentSeason) return b;
+  return boardPatience(state);
+}
+
+/**
+ * New club or new season: fix the board's limits for it and tell the manager
+ * (once per club and season).
+ */
+export function ensureBoardPatience(state) {
+  if (!state?.playerTeam || state.sacked) return state;
+  const b = state.board;
+  if (b && same(b.teamId, state.playerTeam) && b.season === state.currentSeason) return state;
+  const p = { ...boardPatience(state), season: state.currentSeason };
+  const team = state.teams.find((t) => same(t.id, state.playerTeam));
+  const name = team?.name || "The club";
+  const fresh = !b || !same(b.teamId, state.playerTeam);
+  const body =
+    `${fresh ? `The ${name} board have set out what they expect from you.` : `A new season, and the ${name} board's patience is the same as ever.`} ` +
+    `They are ${p.label.toLowerCase()} — ${p.why}, and a board that ${p.label === "Patient" ? "gives a manager time" : p.label === "Measured" ? "judges a manager over a run of games" : "expects results quickly"}.\n\n` +
+    `• Below ${p.review}% board confidence your position goes under review: ${REVIEW_MATCHES} competitive matches to get back above it.\n` +
+    `• At ${p.ultimatum}% or lower during a review you get a final warning.\n` +
+    `• ${p.sackAt > 0 ? `At ${p.sackAt}% or lower` : "At 0%"} you are dismissed on the spot.\n\n` +
+    "Confidence moves with every result, judged against the two squads: beating a stronger side earns far more than beating a weaker one, and a narrow defeat away at a giant costs little.";
+  return {
+    ...state,
+    board: p,
+    mailbox: [
+      { ...mail(state, `mail_board_${state.playerTeam}_${state.currentSeason}`, `${name} board: ${p.label.toLowerCase()} (review below ${p.review}%)`, body), data: { kind: "boardPatience", ...p, teamName: name } },
+      ...(state.mailbox || []),
+    ],
+  };
 }
 
 // ── Board review ────────────────────────────────────────────────────────────
@@ -322,7 +484,8 @@ export function boardReviewStatus(state) {
   const r = state?.jobReview;
   if (!r || state?.sacked) return null;
   const trust = state.managerTrust ?? 65;
-  return { matchesLeft: r.matchesLeft ?? REVIEW_MATCHES, target: REVIEW_THRESHOLD, trust, needed: Math.max(0, REVIEW_THRESHOLD - trust), lowest: r.lowest ?? trust };
+  const target = patienceOf(state).review;
+  return { matchesLeft: r.matchesLeft ?? REVIEW_MATCHES, target, trust, needed: Math.max(0, target - trust), lowest: r.lowest ?? trust, sackAt: patienceOf(state).sackAt };
 }
 
 function canStartReview(state) {
@@ -338,9 +501,9 @@ function canStartReview(state) {
 function sack(state, why) {
   const team = state.teams.find((t) => same(t.id, state.playerTeam));
   const base = { ...state, jobReview: null, sacked: { season: state.currentSeason, week: state.currentWeek, teamName: team?.name, teamId: state.playerTeam, reason: why } };
-  const offers = jobOffers(base);
+  const offers = allJobOffers(base);
   const trust = state.managerTrust ?? 0;
-  const lines = offers.map((o) => `• ${o.name} (${o.position ? `${ord(o.position)} in the table, ` : ""}squad ${o.strength} OVR) — ${o.reason}`);
+  const lines = offers.map((o) => `• ${o.name} (${o.foreign ? `${o.league}, ` : ""}${o.position ? `${ord(o.position)} in the table, ` : ""}squad ${o.strength} OVR) — ${o.reason}`);
   return {
     ...base,
     sacked: { ...base.sacked, offers },
@@ -349,8 +512,8 @@ function sack(state, why) {
         state,
         `mail_sacked_${state.currentSeason}_${state.currentWeek}`,
         `${team?.name} have relieved you of your duties`,
-        `${why === "review" ? `Your position was under review and board confidence is still ${trust}% after ${REVIEW_MATCHES} matches.` : "The board has lost all confidence in you."} Your contract has been terminated.${
-          offers.length ? `\n\n${offers.length} club${offers.length === 1 ? " has" : "s have"} been in touch about their vacancies — you must choose one:\n${lines.join("\n")}` : ""
+        `${why === "review" ? `Your position was under review and board confidence is still ${trust}% after ${REVIEW_MATCHES} matches.` : `Board confidence has fallen to ${trust}%${patienceOf(state).sackAt > 0 ? `, at or below the ${patienceOf(state).sackAt}% this board would accept` : ""}. The board has lost all confidence in you.`} Your contract has been terminated.${
+          offers.length ? `\n\n${offers.length} club${offers.length === 1 ? " has" : "s have"} been in touch about their vacancies — open the Job Centre (the Continue button) to choose one; the season can't go on until you do:\n${lines.join("\n")}` : ""
         }`,
       ),
       ...(state.mailbox || []),
@@ -362,7 +525,9 @@ function sack(state, why) {
 export function checkJobSecurity(state) {
   if (!state?.playerTeam || state.sacked) return state;
   const trust = state.managerTrust ?? 65;
-  if (trust <= 0) return sack(state, "zero");
+  const P = patienceOf(state);
+  const REVIEW_AT = P.review;
+  if (trust <= P.sackAt) return sack(state, "zero");
   const { currentSeason: season, currentWeek: week } = state;
   const prev = state.jobReview;
 
@@ -372,13 +537,13 @@ export function checkJobSecurity(state) {
     const delta = c.season === season ? Math.max(0, n - (c.n || 0)) : n;
     const played = (prev.matchesPlayed || 0) + delta;
     const review = { ...prev, matchesPlayed: played, matchesLeft: Math.max(0, REVIEW_MATCHES - played), counted: { season, n }, lowest: Math.min(prev.lowest ?? trust, trust) };
-    if (trust >= REVIEW_THRESHOLD) {
+    if (trust >= REVIEW_AT) {
       return {
         ...state,
         jobReview: null,
         jobReviewEnded: { season, week },
         mailbox: [
-          mail(state, `mail_review_over_${season}_${week}`, "The board review is over", `Board confidence is back to ${trust}%. The board are satisfied with the response and your position is no longer under review — keep it above ${REVIEW_THRESHOLD}%.`),
+          mail(state, `mail_review_over_${season}_${week}`, "The board review is over", `Board confidence is back to ${trust}%. The board are satisfied with the response and your position is no longer under review — keep it above ${REVIEW_AT}%.`),
           ...(state.mailbox || []),
         ],
       };
@@ -391,7 +556,7 @@ export function checkJobSecurity(state) {
       if (obj && obj.status === "on_track" && state.jobReprieve?.season !== season) {
         return {
           ...state,
-          managerTrust: Math.max(trust, REVIEW_THRESHOLD),
+          managerTrust: Math.max(trust, REVIEW_AT),
           jobReview: null,
           jobReviewEnded: { season, week },
           jobReprieve: { season, week },
@@ -400,7 +565,7 @@ export function checkJobSecurity(state) {
               state,
               `mail_review_reprieve_${season}_${week}`,
               "The board will stand by you, for now",
-              `Board confidence only reached ${trust}% during the review, but you are ${ord(obj.pos)} and on course for the season objective (${obj.label}). The board have decided to keep faith with you, and the review is over.\n\nThis is a one-off: if confidence falls below ${REVIEW_THRESHOLD}% again this season and doesn't recover, they won't be so patient.`,
+              `Board confidence only reached ${trust}% during the review, but you are ${ord(obj.pos)} and on course for the season objective (${obj.label}). The board have decided to keep faith with you, and the review is over.\n\nThis is a one-off: if confidence falls below ${REVIEW_AT}% again this season and doesn't recover, they won't be so patient.`,
             ),
             ...(state.mailbox || []),
           ],
@@ -409,7 +574,7 @@ export function checkJobSecurity(state) {
       return sack({ ...state, jobReview: review }, "review");
     }
     let s = state;
-    if (trust <= ULTIMATUM_AT && !review.ultimatum) {
+    if (trust <= P.ultimatum && !review.ultimatum) {
       review.ultimatum = true;
       s = {
         ...s,
@@ -418,7 +583,7 @@ export function checkJobSecurity(state) {
             state,
             `mail_ultimatum_${season}_${week}`,
             "Board ultimatum",
-            `Board confidence has fallen to ${trust}%. This is your final warning: get it back to ${REVIEW_THRESHOLD}% within ${review.matchesLeft} competitive match${review.matchesLeft === 1 ? "" : "es"} or you will be dismissed — and if it reaches 0% you will be dismissed immediately.`,
+            `Board confidence has fallen to ${trust}%. This is your final warning: get it back to ${REVIEW_AT}% within ${review.matchesLeft} competitive match${review.matchesLeft === 1 ? "" : "es"} or you will be dismissed — and if it reaches ${P.sackAt}% you will be dismissed immediately.`,
           ),
           ...(s.mailbox || []),
         ],
@@ -428,7 +593,7 @@ export function checkJobSecurity(state) {
     return changed ? { ...s, jobReview: review } : state;
   }
 
-  if (trust < REVIEW_THRESHOLD && canStartReview(state)) {
+  if (trust < REVIEW_AT && canStartReview(state)) {
     const review = {
       startedSeason: season,
       startedWeek: week,
@@ -437,7 +602,7 @@ export function checkJobSecurity(state) {
       matchesPlayed: 0,
       matchesLeft: REVIEW_MATCHES,
       counted: { season, n: competitivePlayed(state) },
-      ultimatum: trust <= ULTIMATUM_AT,
+      ultimatum: trust <= P.ultimatum,
     };
     return {
       ...state,
@@ -447,7 +612,7 @@ export function checkJobSecurity(state) {
           state,
           `mail_review_${season}_${week}`,
           "Your position is under review",
-          `Board confidence has dropped to ${trust}%, below the ${REVIEW_THRESHOLD}% the board will accept. Your position is now under review: get confidence back to ${REVIEW_THRESHOLD}% or more within the next ${REVIEW_MATCHES} competitive matches (friendlies don't count) or you will be dismissed. If it falls to 0% you will be dismissed immediately.\n\nWins, meeting your season objectives and good cup runs all help.`,
+          `Board confidence has dropped to ${trust}%, below the ${REVIEW_AT}% the board will accept. Your position is now under review: get confidence back to ${REVIEW_AT}% or more within the next ${REVIEW_MATCHES} competitive matches (friendlies don't count) or you will be dismissed. If it falls to ${P.sackAt}% you will be dismissed immediately.\n\nWins, meeting your season objectives and good cup runs all help.`,
         ),
         ...(state.mailbox || []),
       ],
@@ -473,14 +638,47 @@ export function appealBoard(state) {
   };
 }
 
-/** Take over another club in the same league mid-career. */
-export function takeJob(state, teamId) {
-  const team = state.teams.find((t) => same(t.id, teamId));
+/**
+ * Where the manager stood when leaving the current club (for the career
+ * timeline, ManagerCareerScreen): league, position and record so far, and
+ * whether the board sacked them.
+ */
+export function departureLine(state) {
+  const me = state?.playerTeam;
+  const table = [...(state?.league || [])].sort(
+    (a, b) => b.points - a.points || b.goalsFor - b.goalsAgainst - (a.goalsFor - a.goalsAgainst) || b.goalsFor - a.goalsFor,
+  );
+  const i = table.findIndex((e) => same(e.teamId, me));
+  const row = table[i];
+  const meta = state?.world?.meta?.[state.world.userLeague] || {};
+  const out = {
+    league: state?.leagueData?.leagueName || meta.name || null,
+    country: meta.country || null,
+    flag: meta.flag || null,
+    sacked: !!state?.sacked,
+    reason: state?.sacked?.reason || null,
+  };
+  // Silverware of this spell (the club may leave the career's teams: a move abroad)
+  const club = (state?.teams || []).find((t) => same(t.id, me));
+  const since = state?.jobStarted?.season ?? 0;
+  const won = (club?.trophies || []).filter((t) => t && (t.season ?? 0) >= since).map((t) => ({ season: t.season, name: t.name }));
+  if (won.length) out.trophies = won;
+  if (row && row.played > 0) Object.assign(out, { pos: i + 1, of: table.length, p: row.played, w: row.won || 0, d: row.drawn || 0, l: row.lost || 0, pts: row.points || 0 });
+  return out;
+}
+
+/** Take over another club mid-career (in the same league, or another: foreignJob.js). */
+export function takeJob(state, teamId, opts = {}) {
+  const team = state.teams.find((t) => same(t.id, teamId) && !t.guest);
   if (!team || same(team.id, state.playerTeam)) return state;
   const id = team.id;
-  const academyPlayers = team.academyPlayers?.length ? team.academyPlayers : generateAcademyPlayers(8).map((p) => ({ ...p, teamId: id, teamName: team.name }));
-  const old = state.teams.find((t) => same(t.id, state.playerTeam));
-  state = handOverOldClub(state);
+  const academyPlayers = team.academyPlayers?.length ? team.academyPlayers : generateAcademyPlayers(8, 1, { nationality: academyCountry(state) }).map((p) => ({ ...p, teamId: id, teamName: team.name }));
+  // (a move abroad has already sent the old club back to the world: foreignJob.js)
+  const old = opts.old || state.teams.find((t) => same(t.id, state.playerTeam));
+  const left = opts.left || departureLine(state);
+  // (a move to another league has handed the old club over already, and set up the new club's Europe)
+  const keepEuro = !!opts.handedOver;
+  if (!keepEuro) state = handOverOldClub(state);
   return {
     ...state,
     playerTeam: id,
@@ -502,7 +700,7 @@ export function takeJob(state, teamId) {
     dynamics: null,
     pendingEvent: null,
     teams: state.teams.map((t) => (t.id === id ? { ...t, academyPlayers } : t)),
-    managerHistory: [...(state.managerHistory || []), { teamId: old?.id, name: old?.name, until: { season: state.currentSeason, week: state.currentWeek } }],
+    managerHistory: [...(state.managerHistory || []), { teamId: old?.id, name: old?.name, until: { season: state.currentSeason, week: state.currentWeek }, left, to: { id, name: team.name } }],
     mailbox: [
       mail(state, `mail_newjob_${id}_${Date.now()}`, `Welcome to ${team.name}`, `You have been appointed manager of ${team.name}. The board expects a fresh start — check your new objectives, squad and facilities.`, "welcome"),
       ...(state.mailbox || []),

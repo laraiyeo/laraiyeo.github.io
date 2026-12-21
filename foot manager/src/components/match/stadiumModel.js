@@ -69,6 +69,12 @@ export function estimateCapacity(team) {
   return Math.round((base * (0.85 + jitter * 0.3)) / 100) * 100;
 }
 
+/** A neutral tournament venue (a host city's big ground): 40,000–80,000, the same every visit. */
+export function venueCapacity(venue) {
+  const r = makeRand(hashStr(`venue|${venue || ""}`))();
+  return Math.round((40000 + r * 40000) / 500) * 500;
+}
+
 // ── Models ───────────────────────────────────────────────────────────────────
 function splitRows(total, tiers) {
   if (tiers <= 1) return [Math.round(total)];

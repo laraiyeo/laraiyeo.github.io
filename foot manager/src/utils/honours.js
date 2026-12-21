@@ -11,7 +11,8 @@
  *  - state.playoff           the current/last promotion play-off
  */
 
-const EURO_RE = /champions league|europa|conference|european|uefa|super cup/i;
+// (a domestic super cup — "Turkish Super Cup" — is a cup; the UEFA / European Super Cup is European)
+const EURO_RE = /champions league|europa|conference|european|uefa/i;
 
 const same = (a, b) => a != null && b != null && String(a) === String(b);
 

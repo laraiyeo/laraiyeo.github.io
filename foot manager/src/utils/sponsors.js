@@ -245,6 +245,40 @@ export function generateSlotOffer(state, slotId, exclude = []) {
   };
 }
 
+// ── Breaking a deal ─────────────────────────────────────────────────────────
+// A broken contract costs a little more than what is still left on it, so it
+// costs less the nearer the deal is to its end. Money already paid up front
+// for seasons not yet given is handed back with a heavier premium.
+export const BREAK_PREMIUM = { recurring: 1.1, upfront: 1.25 };
+
+/** What is left of a deal: { seasons (fractional), share (0–1 of the whole deal) }. */
+export function dealRemaining(state, deal) {
+  const len = (state?.matches || []).reduce((mx, m) => (m.isCup || m.isEuro || m.isFriendly ? mx : Math.max(mx, m.week || 0)), 0) || 38;
+  const week = Math.max(1, state?.currentWeek || 1);
+  const thisSeason = Math.max(0, Math.min(1, (len - week + 1) / len));
+  const left = Math.max(1, deal?.seasonsLeft ?? deal?.seasons ?? 1);
+  const seasons = Math.max(0, left - 1 + thisSeason);
+  const total = Math.max(1, deal?.seasons || left);
+  return { seasons, share: Math.max(0, Math.min(1, seasons / total)) };
+}
+
+/**
+ * The cost of ending `deal` early: { cost, remaining, premium, upfront }.
+ *   up front   the unearned part of the lump sum × 1.25
+ *   per week / per home game   the payments still due × 1.1
+ */
+export function sponsorBreakCost(state, deal) {
+  if (!deal) return { cost: 0, remaining: 0, premium: 1, upfront: false };
+  const { seasons, share } = dealRemaining(state, deal);
+  const upfront = !!deal.upfront;
+  const remaining = upfront ? (deal.upfrontTotal || 0) * share : (deal.amount || 0) * (deal.pay === "home" ? 19 : 38) * seasons;
+  const premium = upfront ? BREAK_PREMIUM.upfront : BREAK_PREMIUM.recurring;
+  // (never quite nothing: a home game's or two weeks' worth at the very end)
+  const floor = upfront ? (deal.upfrontTotal || 0) * 0.03 : (deal.amount || 0) * (deal.pay === "home" ? 1 : 2);
+  const cost = Math.round(Math.max(floor, remaining * premium) / 1000) * 1000;
+  return { cost, remaining: Math.round(remaining), premium, upfront };
+}
+
 /** Three firms interested in every empty space, keeping still-valid offers. */
 export function refreshOffers(state, force = false) {
   const taken = new Set((state.sponsors || []).map((s) => s.slot));

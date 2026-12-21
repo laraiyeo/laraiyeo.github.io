@@ -5,13 +5,14 @@ import React, {
   useRef,
   useCallback,
 } from "react";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Dimensions,
   Animated,
   Alert,
   Modal,
@@ -52,7 +53,7 @@ import { getFormationSlots } from "../utils/formations";
 import { teamById } from "../utils/teamLookup";
 import { resolveMatchKits } from "../utils/kits";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-const { width: SCREEN_WIDTH } = Dimensions.get("window");
+import ModalSides from "../components/ModalSides";
 const TABS = ["Main", "Commentary", "Stats"];
 
 // ─── Formations (shared with TeamScreen) ──────────────────────────────────────
@@ -280,6 +281,7 @@ function ratingBgText(hex) {
 
 // ─── Gradient Components ──────────────────────────────────────────────────────
 function HeaderGradient({ homeColor, awayColor, headerWidth, headerHeight }) {
+  const SCREEN_WIDTH = useScreenSize().width;
   return (
     <View
       style={[
@@ -1134,7 +1136,7 @@ function PitchDisplay({
 // minute, smoothed into spells. Home pressure rises above the axis, away
 // pressure falls below it; goals are marked on the side that scored.
 function MomentumChart({ events, homeId, awayId, possession, homeColor, awayColor, homeName, awayName }) {
-  const CHART_W = SCREEN_WIDTH - 48;
+  const CHART_W = Math.min(useScreenSize().width, 820) - 48;
   const CHART_H = 132;
   const padX = 6;
   const padTop = 14;
@@ -1240,8 +1242,6 @@ function MomentumChart({ events, homeId, awayId, possession, homeColor, awayColo
 const HEAT_COLS = 32; // along the length of the pitch
 const HEAT_ROWS = 20; // across its width
 const HEAT_PITCH_H = 180;
-const HEAT_PITCH_W = SCREEN_WIDTH - 52;
-const HEAT_CELL_W = HEAT_PITCH_W / HEAT_COLS;
 const HEAT_CELL_H = HEAT_PITCH_H / HEAT_ROWS;
 const HEAT_RENDER_THRESHOLD = 0.07;
 
@@ -1414,6 +1414,10 @@ function heatColor(intensity) {
 }
 
 function PlayerHeatmap({ player, teamColor, matchEvents, match }) {
+  // Across the screen (re-measured on rotation), up to the 820 the page's cards reach
+  const cardW = Math.min(useScreenSize().width, 820) - 24;
+  const HEAT_PITCH_W = cardW - 28;
+  const HEAT_CELL_W = HEAT_PITCH_W / HEAT_COLS;
   const heat = useMemo(
     () => (player ? buildHeatCells(player, matchEvents, match) : { cells: [], played: false }),
     [player?.id, player?.position, player?.role, matchEvents, match?.id, match?.lineups],
@@ -1428,6 +1432,7 @@ function PlayerHeatmap({ player, teamColor, matchEvents, match }) {
     <View
       style={[
         styles.heatmapCard,
+        { width: cardW },
         {
           backgroundColor: theme.colors.surface,
           borderColor: theme.colors.cardBorder,
@@ -1675,12 +1680,12 @@ function PlayerDetailModal({
   ].filter((s) => s && s.value != null);
 
   return (
-    <Modal
+    <Modal supportedOrientations={MODAL_ORIENTATIONS}
       visible={visible}
       transparent
       animationType="slide"
       onRequestClose={onClose}
-    >
+    ><ModalSides>
       <View style={styles.modalBackdrop}>
         <TouchableOpacity
           style={styles.modalBackdropTap}
@@ -1897,7 +1902,7 @@ function PlayerDetailModal({
           </ScrollView>
         </View>
       </View>
-    </Modal>
+    </ModalSides></Modal>
   );
 }
 
@@ -2886,7 +2891,7 @@ function CommentarySection({
   return (
     <View style={cmStyles.sectionWrap}>
       {/* Filter chips */}
-      <ScrollView
+      <ScrollView showsVerticalScrollIndicator={false}
         horizontal
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={cmStyles.filterRow}
@@ -3184,6 +3189,9 @@ const MatchDetailScreen = ({ route, navigation }) => {
 };
 
 const MatchDetailBody = ({ route, navigation }) => {
+  const { compact } = useScreenSize(); // a phone on its side: the header and the sticky score bar slim down
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
+  const SCREEN_WIDTH = useScreenSize().width; // re-measured on rotation
   const { matchId, startSimulation } = route.params || {};
   const { state, dispatch } = useGame();
   const [activeTab, setActiveTab] = useState("Main");
@@ -3217,7 +3225,7 @@ const MatchDetailBody = ({ route, navigation }) => {
   const [headerH, setHeaderH] = useState(200);
   // Safe-area aware top spacing (notch / status bar), never tighter than 24pt
   const insets = useSafeAreaInsets();
-  const topInset = Math.max(24, insets.top || 0);
+  const topInset = compact ? insets.top || 0 : Math.max(24, insets.top || 0);
 
   const match = state.matches.find((m) => m.id === matchId);
 
@@ -4775,6 +4783,7 @@ const MatchDetailBody = ({ route, navigation }) => {
       state.playerTeam,
       finalMatch,
       state.teams,
+      state,
     );
     if (trustChange !== 0) {
       const n = Math.max(0, Math.min(100, state.managerTrust + trustChange));
@@ -5218,7 +5227,7 @@ const MatchDetailBody = ({ route, navigation }) => {
   });
   const stickyMiniHeight = scrollY.interpolate({
     inputRange: [threshold, threshold + 40],
-    outputRange: [0, 100 + Math.max(0, topInset - 30)],
+    outputRange: [0, compact ? 64 : 100 + Math.max(0, topInset - 30)],
     extrapolate: "clamp",
   });
 
@@ -5315,7 +5324,7 @@ const MatchDetailBody = ({ route, navigation }) => {
 
   const renderHeader = () => (
     <View
-      style={[styles.header, { backgroundColor: theme.colors.secondary, paddingTop: topInset + (navigation.canGoBack() ? 58 : 26) }]}
+      style={[styles.header, { backgroundColor: theme.colors.secondary, paddingTop: topInset + (compact ? 10 : navigation.canGoBack() ? 58 : 26) }, headerEdge]}
       onLayout={(e) => setHeaderH(e.nativeEvent.layout.height)}
     >
       <HeaderGradient
@@ -5331,7 +5340,7 @@ const MatchDetailBody = ({ route, navigation }) => {
           style={{
             position: "absolute",
             left: 14,
-            top: topInset + 10,
+            top: topInset + (compact ? 6 : 10),
             width: 38,
             height: 38,
             borderRadius: 19,
@@ -5379,6 +5388,23 @@ const MatchDetailBody = ({ route, navigation }) => {
           scoreOpacity={gameScoreOpacity}
         />
       </View>
+      {match.shootout && displayIsFinished ? (
+        // Decided on penalties: the same shootout the live view played (engine/shootout.js)
+        <View testID="detail-pens" style={{ alignItems: "center", marginTop: -2, marginBottom: 6 }}>
+          <Text style={{ color: "#FFB020", fontSize: 12, fontWeight: "900", letterSpacing: 0.5 }}>
+            {match.shootout.home} - {match.shootout.away} on penalties
+          </Text>
+          {Array.isArray(match.shootout.kicks) && match.shootout.kicks.length ? (
+            <View style={{ flexDirection: "row", gap: 14, marginTop: 3 }}>
+              {["home", "away"].map((sd) => (
+                <Text key={sd} style={{ color: theme.colors.textSecondary, fontSize: 11, fontWeight: "700", letterSpacing: 1 }}>
+                  {match.shootout.kicks.filter((k) => k.side === sd).map((k) => (k.scored ? "●" : "○")).join(" ")}
+                </Text>
+              ))}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
       {(groupedHome.length > 0 || groupedAway.length > 0) && (
         <View style={styles.scorersSection}>
           <View style={styles.scorersSideLeft}>
@@ -5473,7 +5499,7 @@ const MatchDetailBody = ({ route, navigation }) => {
               {(tObj?.name || "Team") + " \u2014 Substitutes"}
             </Text>
           </View>
-          <ScrollView
+          <ScrollView showsVerticalScrollIndicator={false}
             horizontal
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={{
@@ -5804,7 +5830,7 @@ const MatchDetailBody = ({ route, navigation }) => {
                 flexDirection: "row",
                 alignItems: "center",
                 justifyContent: "space-between",
-                transform: [{ translateY: 15 + Math.max(0, topInset - 30) / 2 }],
+                transform: [{ translateY: compact ? 10 : 15 + Math.max(0, topInset - 30) / 2 }],
               }}
             >
               <View style={[styles.miniSide, { justifyContent: "flex-start" }]}>
@@ -6140,7 +6166,6 @@ const styles = StyleSheet.create({
   retryBtnText: { fontSize: 14, fontWeight: "700", color: theme.colors.accent },
 
   header: {
-    paddingTop: 50,
     paddingBottom: 20,
     paddingHorizontal: 16,
     position: "relative",
@@ -6492,7 +6517,6 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     overflow: "hidden",
     alignSelf: "center",
-    width: SCREEN_WIDTH - 24,
   },
   heatmapHeader: {
     flexDirection: "row",

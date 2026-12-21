@@ -166,7 +166,8 @@ const fold = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
     const repRank = [...s.teams].sort((a, b) => b.reputation - a.reputation).findIndex((x) => x.id === mine.id) + 1;
     ok(repRank === s.teams.length, `${key}: last in the league by reputation (${repRank}/${s.teams.length})`);
     const board = WF.getBoardObjective(s);
-    ok(board.target === s.teams.length - 3 && /relegation/i.test(board.label), `${key}: board asks for survival (${board.label}, squad rank ${board.rank})`);
+    // (the bottom division has no drop: there the ask is to stay out of the bottom three)
+    ok(board.target === s.teams.length - 3 && (D.TIER_BY_KEY[key]?.lowest ? /bottom three/i : /relegation/i).test(board.label), `${key}: board asks for survival (${board.label}, squad rank ${board.rank})`);
     ok(s.seasonObjectives?.list?.[0]?.target === s.teams.length - 3, `${key}: season objective is ${s.seasonObjectives?.list?.[0]?.label}`);
     if (key === "ENG1") {
       const later = WF.getBoardObjective({ ...s, currentSeason: 2 });

@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from "react";
-import { View, Text, StyleSheet, FlatList, ScrollView, TouchableOpacity, useWindowDimensions } from "react-native";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import SplitPanes from "../components/SplitPanes";
+import { View, Text, StyleSheet, FlatList, ScrollView, TouchableOpacity } from "react-native";
 import { Ionicons, MaterialCommunityIcons, FontAwesome6 } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
@@ -9,7 +11,7 @@ import PitchPlayerTile, { PitchField, PitchRow } from "../components/PitchPlayer
 import { formatMoney } from "../utils/clubSystems";
 import { useSort, SortArrow } from "../components/SortControl";
 import { sortBy, sortA11yLabel } from "../utils/sorting";
-import { getFormationSlots, fitLevel, FIT_COLOR, bestFormationXI, playerForm, formSelectionScore } from "../utils/formations";
+import { getFormationSlots, fitLevel, FIT_COLOR, bestFormationXI, playerForm, careerForm, formSelectionScore } from "../utils/formations";
 import { overallToday } from "../utils/effectiveOverall";
 import { showYearBadge, yearBadge } from "../utils/aging";
 
@@ -107,15 +109,17 @@ function FieldView({ team, width, matches, season, onPressPlayer }) {
   const faceSize = Math.round(Math.max(38, Math.min(55, (pitchW / widest) * 0.6)));
   const pitchH = Math.max(420, rows.length * (faceSize + 58));
 
-  const forms = xi.map((e) => (e.player ? playerForm(e.player, season) : null)).filter((f) => f != null);
+  // Form follows the Career / Season switch like the stat bubbles
+  const formOf = (p) => (mode === "career" ? careerForm(p) : playerForm(p, season));
+  const forms = xi.map((e) => (e.player ? formOf(e.player) : null)).filter((f) => f != null);
   const avgForm = forms.length ? forms.reduce((a, b) => a + b, 0) / forms.length : null;
 
   return (
-    <ScrollView testID="squad-field-view" contentContainerStyle={{ paddingBottom: 20 }}>
+    <ScrollView showsVerticalScrollIndicator={false} testID="squad-field-view" contentContainerStyle={{ paddingBottom: 20 }}>
       <View style={styles.fieldHead}>
         <Ionicons name="easel" size={13} color={theme.colors.accent} />
         <Text style={styles.fieldTitle}>{formation}</Text>
-        <Text style={[styles.fieldMeta, { flex: 1 }]} numberOfLines={1}>In-form XI{avgForm != null ? ` · ${avgForm.toFixed(2)} avg form` : " · no ratings yet"}</Text>
+        <Text style={[styles.fieldMeta, { flex: 1 }]} numberOfLines={1}>In-form XI{avgForm != null ? ` · ${avgForm.toFixed(2)} avg ${mode === "career" ? "career " : ""}form` : " · no ratings yet"}</Text>
         {[["career", "Career"], ["season", "Season"]].map(([id, label]) => (
           <TouchableOpacity
             key={id}
@@ -133,7 +137,7 @@ function FieldView({ team, width, matches, season, onPressPlayer }) {
             <PitchRow key={`row-${r}`}>
               {row.map((e) => {
                 const p = e.player;
-                const form = p ? playerForm(p, season) : null;
+                const form = p ? formOf(p) : null;
                 const fit = p ? fitLevel(p, e.slot.role) : "natural";
                 const out = p && (p.injured > 0 || p.suspended > 0);
                 const totals = p ? statTotals(p, mode === "season" ? season : null) : {};
@@ -199,7 +203,8 @@ function FieldView({ team, width, matches, season, onPressPlayer }) {
 export default function SquadScreen({ navigation }) {
   const { state } = useGame();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, compact, split, headerTop } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const team = state.teams.find((t) => t.id === state.playerTeam);
   const [filter, setFilter] = useState("ALL");
   const { key: sort, dir: sortDir, onSort } = useSort("position", "asc", SORT_SPECS);
@@ -225,65 +230,30 @@ export default function SquadScreen({ navigation }) {
   const value = team.players.reduce((s, p) => s + (p.value || 0), 0);
   const avg = Math.round(team.players.reduce((s, p) => s + p.overall, 0) / Math.max(1, team.players.length));
 
-  return (
-    <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.kicker}>FIRST TEAM</Text>
-          <Text style={styles.title}>Squad</Text>
-        </View>
-        <TouchableOpacity testID="squad-tactics" style={styles.headerBtn} onPress={() => navigation.navigate("Tactics")}>
-          <Ionicons name="easel" size={15} color={theme.colors.accent} />
-          <Text style={styles.headerBtnText}>Tactics</Text>
+  const summaryItems = [
+    ["Players", team.players.length],
+    ["Avg OVR", avg],
+    ["Value", formatMoney(value)],
+    ["Wages/wk", formatMoney(wages)],
+  ];
+  const summaryCells = summaryItems.map(([l, v]) => (
+    <View key={l} style={styles.summaryItem}>
+      <Text style={styles.summaryVal}>{v}</Text>
+      <Text style={styles.summaryLabel}>{l}</Text>
+    </View>
+  ));
+  const openPlayer = (p) => navigation.navigate("PlayerDetail", { player: p, team });
+  const filtersEl = (
+    <View style={[styles.filters, compact && styles.filtersCompact]}>
+      {FILTERS.map((f) => (
+        <TouchableOpacity key={f} style={[styles.filter, filter === f && styles.filterActive]} onPress={() => setFilter(f)}>
+          <Text style={[styles.filterText, filter === f && { color: theme.colors.accent }]}>{f === "ALL" ? "All" : f}</Text>
         </TouchableOpacity>
-        <TouchableOpacity testID="squad-training" style={styles.headerBtn} onPress={() => navigation.navigate("Training")}>
-          <Ionicons name="barbell" size={15} color={theme.colors.amber} />
-          <Text style={styles.headerBtnText}>Training</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          testID="squad-view-toggle"
-          style={[styles.headerBtn, view === "field" && styles.headerBtnActive]}
-          onPress={() => setView((v) => (v === "list" ? "field" : "list"))}
-        >
-          <Ionicons name={view === "list" ? "grid" : "list"} size={15} color={theme.colors.accent} />
-          <Text style={styles.headerBtnText}>{view === "list" ? "Field" : "List"}</Text>
-        </TouchableOpacity>
-      </View>
-
-      <View style={styles.summary}>
-        {[
-          ["Players", team.players.length],
-          ["Avg OVR", avg],
-          ["Value", formatMoney(value)],
-          ["Wages/wk", formatMoney(wages)],
-        ].map(([l, v]) => (
-          <View key={l} style={styles.summaryItem}>
-            <Text style={styles.summaryVal}>{v}</Text>
-            <Text style={styles.summaryLabel}>{l}</Text>
-          </View>
-        ))}
-      </View>
-
-      {view !== "field" && (
-        <View style={styles.filters}>
-          {FILTERS.map((f) => (
-            <TouchableOpacity key={f} style={[styles.filter, filter === f && styles.filterActive]} onPress={() => setFilter(f)}>
-              <Text style={[styles.filterText, filter === f && { color: theme.colors.accent }]}>{f === "ALL" ? "All" : f}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-      )}
-
-      {view === "field" ? (
-        <FieldView
-          team={team}
-          width={width}
-          matches={state.matches}
-          season={state.currentSeason}
-          onPressPlayer={(p) => navigation.navigate("PlayerDetail", { player: p, team })}
-        />
-      ) : (
-        <>
+      ))}
+    </View>
+  );
+  const listEl = (
+    <>
       <View style={styles.colHead}>
         <TouchableOpacity
           style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 3 }}
@@ -310,7 +280,7 @@ export default function SquadScreen({ navigation }) {
         ))}
       </View>
 
-      <FlatList
+      <FlatList showsVerticalScrollIndicator={false}
         data={rows}
         keyExtractor={(r) => r.p.id}
         contentContainerStyle={{ paddingBottom: 20 }}
@@ -365,6 +335,61 @@ export default function SquadScreen({ navigation }) {
           );
         }}
       />
+    </>
+  );
+  // Split screen (a phone on its side, a tablet): the list and the field side by side
+  const right = split ? Math.max(300, Math.round(width * 0.46)) : width;
+
+  return (
+    <View style={styles.container}>
+      <View style={[styles.header, compact && styles.headerCompact, { paddingTop: compact ? headerTop : insets.top + 10 }, headerEdge]}>
+        <View style={compact ? null : { flex: 1 }}>
+          {!compact && <Text style={styles.kicker}>FIRST TEAM</Text>}
+          <Text style={[styles.title, compact && styles.titleCompact]}>Squad</Text>
+        </View>
+        {/* On a phone on its side the summary sits in the header row */}
+        {compact ? <View style={styles.summaryInline}>{summaryCells}</View> : null}
+        <TouchableOpacity testID="squad-tactics" style={styles.headerBtn} onPress={() => navigation.navigate("Tactics")}>
+          <Ionicons name="easel" size={15} color={theme.colors.accent} />
+          <Text style={styles.headerBtnText}>Tactics</Text>
+        </TouchableOpacity>
+        <TouchableOpacity testID="squad-training" style={styles.headerBtn} onPress={() => navigation.navigate("Training")}>
+          <Ionicons name="barbell" size={15} color={theme.colors.amber} />
+          <Text style={styles.headerBtnText}>Training</Text>
+        </TouchableOpacity>
+        {!split && (
+          <TouchableOpacity
+            testID="squad-view-toggle"
+            style={[styles.headerBtn, view === "field" && styles.headerBtnActive]}
+            onPress={() => setView((v) => (v === "list" ? "field" : "list"))}
+          >
+            <Ionicons name={view === "list" ? "grid" : "list"} size={15} color={theme.colors.accent} />
+            <Text style={styles.headerBtnText}>{view === "list" ? "Field" : "List"}</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+
+      {!compact && <View style={styles.summary}>{summaryCells}</View>}
+
+      {split ? (
+        <SplitPanes
+          testID="squad-split"
+          left={
+            <>
+              {filtersEl}
+              {listEl}
+            </>
+          }
+          leftFlex={width - right}
+          rightFlex={right}
+          right={<FieldView team={team} width={right} matches={state.matches} season={state.currentSeason} onPressPlayer={openPlayer} />}
+        />
+      ) : view === "field" ? (
+        <FieldView team={team} width={width} matches={state.matches} season={state.currentSeason} onPressPlayer={openPlayer} />
+      ) : (
+        <>
+          {filtersEl}
+          {listEl}
         </>
       )}
     </View>
@@ -376,6 +401,11 @@ const styles = StyleSheet.create({
   header: { flexDirection: "row", alignItems: "flex-end", gap: 8, paddingHorizontal: 14, paddingBottom: 10, backgroundColor: theme.colors.secondary },
   kicker: { fontSize: 10, fontWeight: "800", letterSpacing: 1.2, color: theme.colors.textTertiary },
   title: { fontSize: 26, fontWeight: "900", color: theme.colors.textPrimary, letterSpacing: -0.5 },
+  // A phone on its side: one slim header row (title · summary · buttons)
+  headerCompact: { alignItems: "center", paddingBottom: 6 },
+  titleCompact: { fontSize: 18 },
+  summaryInline: { flex: 1, flexDirection: "row" },
+  filtersCompact: { paddingVertical: 5 },
   headerBtn: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary },
   headerBtnText: { fontSize: 11, fontWeight: "800", color: theme.colors.textPrimary },
   summary: { flexDirection: "row", paddingHorizontal: 10, paddingVertical: 10, backgroundColor: theme.colors.secondary, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder },
@@ -396,7 +426,8 @@ const styles = StyleSheet.create({
   meta: { fontSize: 10, color: theme.colors.textTertiary, marginTop: 1 },
   cap: { fontSize: 9, fontWeight: "900", color: "#04120C", backgroundColor: theme.colors.gold, paddingHorizontal: 3, borderRadius: 3, overflow: "hidden" },
   retTag: { fontSize: 8, fontWeight: "900", color: theme.colors.textTertiary, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.textTertiary, paddingHorizontal: 2, borderRadius: 3, overflow: "hidden" },
-  yearBadge: { position: "absolute", top: -7, right: 0, zIndex: 2, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 5, paddingVertical: 1, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
+  // In the row's flow, on its own line above the name: it takes its own space and never covers the name
+  yearBadge: { alignSelf: "flex-start", marginBottom: 2, flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 5, paddingVertical: 1, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   yearAge: { fontSize: 8.5, fontWeight: "900", color: theme.colors.accent },
   yearOvr: { fontSize: 8.5, fontWeight: "900" },
   ovrToday: { fontSize: 12, fontWeight: "900", textAlign: "center" },

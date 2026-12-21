@@ -77,6 +77,8 @@ export function finalizeMatchday(state, result, helpers) {
       Object.entries(result.fitness || {}).map(([k, v]) => [k, Math.round(v)]),
     ),
     liveSimulated: true,
+    // The shootout the live view played (engine/shootout.js): resolveShootout keeps it
+    ...(result.shootout ? { shootout: result.shootout } : {}),
   };
   if (finalMatch.isCup) finalMatch = resolveShootout(finalMatch, state.teams);
 
@@ -171,7 +173,9 @@ export function finalizeMatchday(state, result, helpers) {
       });
   }
   // ── Board confidence ──
-  const trustChange = calculateTrustChange(state.playerTeam, finalMatch, state.teams);
+  // (a super cup is a curtain-raiser: half the weight of a competitive game)
+  const rawTrust = calculateTrustChange(state.playerTeam, finalMatch, state.teams, state);
+  const trustChange = finalMatch.isSuperCup ? Math.round(rawTrust / 2) : rawTrust;
   if (trustChange) {
     s = gameReducer(s, {
       type: gameActions.UPDATE_TRUST,

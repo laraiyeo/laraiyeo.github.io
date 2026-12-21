@@ -16,7 +16,7 @@ import { PITCH_KIT, kitPrice } from "./pitch";
 import { BUDGETS, budgetIndex } from "./budgets";
 import { STAFF_ROLES } from "./clubSystems";
 import { getBuilder } from "./construction";
-import { generateAcademyPlayers, academyCapacity } from "./academy";
+import { generateAcademyPlayers, academyCapacity, academyCountry } from "./academy";
 import { FAN_SEGMENT_KEYS } from "./groundBuilder";
 import { matchdayCapacities } from "./fans";
 
@@ -93,7 +93,7 @@ const DECK = [
     build: (s, c) => ({
       sender: c.builderName, type: "general", link: { screen: "Stadium", params: { panel: "works" } },
       subject: `${c.builderName}: about the ${c.label.toLowerCase()}`,
-      body: `We've been stood waiting three weeks for the ${fmt(c.owed)} stage payment. We can't keep the crane on hire for nothing: a few more weeks of this and the crew goes to another job.`,
+      body: `We've been stood waiting three weeks for the ${fmt(c.owed)} stage payment. We can't keep the crane on hire for nothing: three more weeks of this and the crew goes to another job. We'd leave the site as it is, but we'd only come back for everything still owed, up front.`,
       choices: [
         { label: "Take a quick loan", hint: "Quick lender, ~25% interest", primary: true, effect: { quickLoan: true } },
         { label: "Ask for patience", hint: "The crew waits — for now", effect: { npc: { key: "builder", delta: -1 } } },
@@ -388,7 +388,7 @@ export function pickLetter(state, ctx = {}) {
 /** A trialist for the academy from a trial day or tournament. */
 export function makeTrialist(state) {
   const lvl = state.facilities?.youthAcademy?.level || 1;
-  const [p] = generateAcademyPlayers(1, Math.min(10, lvl + 2));
+  const [p] = generateAcademyPlayers(1, Math.min(10, lvl + 2), { nationality: academyCountry(state) });
   return { ...p, id: `trial_${Date.now() % 1e7}_${Math.floor(Math.random() * 999)}`, trialist: true };
 }
 

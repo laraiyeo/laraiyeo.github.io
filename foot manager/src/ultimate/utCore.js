@@ -1200,17 +1200,52 @@ const hashStr = (s) => String(s || "").split("").reduce((h, ch) => (Math.imul(h,
 
 /** Asking price for a listing option (rounded like real prices). */
 export function listingPrice(card, mult = 1) {
-  return Math.max(150, Math.round((marketPrice(card) * mult) / 50) * 50);
+  const raw = marketPrice(card) * mult;
+  // Cheap cards round to 10 coins so Quick / Fair / Premium stay different prices
+  const step = raw < 2000 ? 10 : 50;
+  return Math.max(120, Math.round(raw / step) * step);
 }
 
 /** Coins actually received once a listing sells (after the 5% market tax). */
 export const marketNet = (price) => Math.round((price || 0) * (1 - MARKET_TAX));
 
-/** Chance a listing sells after each match: cheaper than value sells at once, overpriced rarely does. */
-export function listingSellChance(card, price) {
+/**
+ * How wanted a card is, 0..1: better, rarer cards have more buyers. A little
+ * per-card variety (by uid) so two listings of the same rating differ.
+ */
+export function cardDemand(card) {
+  const o = cardRating(card);
+  let d = (o - 58) / 32;
+  if (card?.rare) d += 0.12;
+  if (card?.special) d += 0.2;
+  d += ((hashStr(card?.uid || card?.pid) % 1000) / 1000 - 0.5) * 0.16;
+  return Math.max(0, Math.min(1, d));
+}
+
+/**
+ * Odds a listing sells before it expires (LISTING_MATCHES matches), by the
+ * asking price against the card's value: Quick (90%) 75-85%, Fair (100%)
+ * 45-75%, Premium (120%) 30-45%, the card's demand picking the spot in the
+ * range. Between the options it slides; dearer still falls towards 10%.
+ */
+export function listingSellOdds(card, price) {
   const value = marketPrice(card) || 1;
-  const ratio = (price || 0) / value;
-  return Math.max(0.05, Math.min(0.95, 0.95 - (ratio - 0.9) * 2.4));
+  const r = (price || 0) / value;
+  const d = cardDemand(card);
+  const quick = 0.75 + 0.1 * d;
+  const fair = 0.45 + 0.3 * d;
+  const prem = 0.3 + 0.15 * d;
+  const lerp = (a, b, t) => a + (b - a) * Math.max(0, Math.min(1, t));
+  if (r <= 0.9) return Math.min(0.95, quick + (0.9 - r) * 0.5);
+  if (r <= 1) return lerp(quick, fair, (r - 0.9) / 0.1);
+  if (r <= 1.2) return lerp(fair, prem, (r - 1) / 0.2);
+  return Math.max(0.1, lerp(prem, 0.1, (r - 1.2) / 0.3));
+}
+
+/** Chance a listing sells after each match (the per-match share of listingSellOdds). */
+export function listingSellChance(card, price) {
+  const odds = listingSellOdds(card, price);
+  return 1 - Math.pow(1 - odds, 1 / LISTING_MATCHES);
 }
 
 /** Expected matches until a listing sells (capped by the listing length). */

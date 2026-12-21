@@ -803,7 +803,7 @@ const HomeScreen = ({ navigation }) => {
           <Text style={styles.selectTitle}>Football Manager</Text>
           <Text style={styles.selectSubtitle}>Choose your team to begin</Text>
         </View>
-        <ScrollView contentContainerStyle={styles.selectGrid}>
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.selectGrid}>
           {state.teams.map((team) => (
             <TouchableOpacity
               key={team.id}

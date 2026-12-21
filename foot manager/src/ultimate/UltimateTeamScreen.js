@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, Alert, TextInput, Modal, useWindowDimensions } from "react-native";
+import { MODAL_ORIENTATIONS } from "../utils/orientation";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import SplitPanes from "../components/SplitPanes";
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, Alert, TextInput, Modal } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -41,6 +44,7 @@ import {
   unassignedCards,
 } from "./utCore";
 import { TiltCard } from "./UTCard";
+import ModalSides from "../components/ModalSides";
 
 const ZONE_COLOR = { promotion: "#22C55E", relegation: "#F0526B" };
 const OUTCOME_LABEL = { promoted: "Promoted!", relegated: "Relegated", champion: "Elite champions!", held: "Division held" };
@@ -298,7 +302,7 @@ function OddsModal({ pack, pool, onClose }) {
   // Band percentages are pre-rounded to one decimal so they add up to exactly 100
   const bandPct = (v) => (v >= 100 ? "100%" : `${v.toFixed(1)}%`);
   return (
-    <Modal visible={!!pack} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal supportedOrientations={MODAL_ORIENTATIONS} visible={!!pack} transparent animationType="fade" onRequestClose={onClose}><ModalSides>
       <TouchableOpacity activeOpacity={1} style={styles.modalBack} onPress={onClose}>
         {pack && odds && (
           <TouchableOpacity activeOpacity={1} style={styles.oddsCard} testID="ut-odds">
@@ -349,7 +353,7 @@ function OddsModal({ pack, pool, onClose }) {
           </TouchableOpacity>
         )}
       </TouchableOpacity>
-    </Modal>
+    </ModalSides></Modal>
   );
 }
 
@@ -367,7 +371,7 @@ const fmt = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K` : `
 
 export default function UltimateTeamScreen({ navigation }) {
   const insets = useSafeAreaInsets();
-  const { ut, dispatch, loaded, pool, loadPool, createClub } = useUT();
+  const { ut, dispatch, loaded, pool, loadPool, createClub, clubLogo, showCard } = useUT();
   const [tab, setTab] = useState("home");
   const [opening, setOpening] = useState(null);
   const [oddsPack, setOddsPack] = useState(null);
@@ -375,7 +379,8 @@ export default function UltimateTeamScreen({ navigation }) {
   const [busy, setBusy] = useState(false);
   // Dragging the best-pull card must not scroll the page
   const [scrollLock, setScrollLock] = useState(false);
-  const { width: winW } = useWindowDimensions();
+  const { width: winW, compact, split, headerTop } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
 
   useEffect(() => {
     loadPool();
@@ -408,7 +413,9 @@ export default function UltimateTeamScreen({ navigation }) {
     // (only what fits: the rest waits in the unassigned pile until the summary resolves it)
     const room = clubRoom(ut);
     dispatch({ type: "ADD_CARDS", cards, fromPack: true });
-    setOpening({ id: cards[0]?.uid || String(Date.now()), pack: PACK_BY_ID[packId], cards, owned, room, inClub: clubCount(ut) });
+    // The reveal and walkouts use the names shown everywhere else (real ones in a licensed career)
+    const shownCards = showCard ? cards.map(showCard) : cards;
+    setOpening({ id: cards[0]?.uid || String(Date.now()), pack: PACK_BY_ID[packId], cards: shownCards, owned, room, inClub: clubCount(ut) });
   };
 
   if (!loaded || !pool) {
@@ -420,15 +427,17 @@ export default function UltimateTeamScreen({ navigation }) {
     );
   }
 
-  const header = (
-    <LinearGradient colors={["#2A0D4A", "#0B1220"]} style={[styles.header, { paddingTop: insets.top + 8 }]}>
-      <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()} testID="ut-back">
+  // (a phone on its side: a slim header, the tabs in it)
+  const renderHeader = (inlineTabs = null) => (
+    <LinearGradient colors={["#2A0D4A", "#0B1220"]} style={[styles.header, compact && styles.headerCompact, { paddingTop: compact ? headerTop : insets.top + 8 }, headerEdge]}>
+      <TouchableOpacity style={[styles.iconBtn, compact && styles.iconBtnCompact]} onPress={() => navigation.goBack()} testID="ut-back">
         <Ionicons name="chevron-back" size={22} color="#FFFFFF" />
       </TouchableOpacity>
-      <View style={{ flex: 1 }}>
-        <Text style={styles.kicker}>ULTIMATE TEAM</Text>
-        <Text style={styles.title} numberOfLines={1}>{ut?.clubName || "Build your dream XI"}</Text>
+      <View style={inlineTabs ? styles.titleWrapCompact : { flex: 1 }}>
+        {!compact && <Text style={styles.kicker}>ULTIMATE TEAM</Text>}
+        <Text style={[styles.title, compact && styles.titleCompact]} numberOfLines={1}>{ut?.clubName || "Build your dream XI"}</Text>
       </View>
+      {inlineTabs}
       {ut?.created && (
         <View style={styles.coins} testID="ut-coins">
           <Ionicons name="logo-bitcoin" size={14} color={theme.colors.gold} />
@@ -441,8 +450,8 @@ export default function UltimateTeamScreen({ navigation }) {
   if (!ut?.created) {
     return (
       <View style={styles.container}>
-        {header}
-        <ScrollView contentContainerStyle={{ padding: 20, alignItems: "center" }}>
+        {renderHeader()}
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 20, alignItems: "center" }}>
           <Ionicons name="albums" size={64} color={theme.colors.gold} style={{ marginTop: 20 }} />
           <Text style={styles.introTitle}>Your Ultimate Team</Text>
           <Text style={styles.introText}>
@@ -487,25 +496,25 @@ export default function UltimateTeamScreen({ navigation }) {
   const clubFull = clubRoom(ut) <= 0;
   const capacityNote = capacityBlock(ut);
 
-  return (
-    <View style={styles.container}>
-      {header}
-      <View style={styles.tabs}>
-        {TABS.map((t) => (
-          <TouchableOpacity key={t.id} testID={`ut-tab-${t.id}`} style={[styles.tab, tab === t.id && styles.tabOn]} onPress={() => setTab(t.id)}>
-            <Ionicons name={t.icon} size={15} color={tab === t.id ? theme.colors.accent : theme.colors.textTertiary} />
-            <Text style={[styles.tabText, tab === t.id && { color: theme.colors.accent }]}>{t.label}</Text>
-            {t.id === "modes" && ut.myPlayer?.notice ? <View style={styles.badge}><Text style={styles.badgeText}>★</Text></View> : null}
-            {t.id === "store" && ut.unopened.length > 0 && <View style={styles.badge}><Text style={styles.badgeText}>{ut.unopened.length}</Text></View>}
-            {t.id === "club" && (pileCount > 0 || clubFull) && (
-              <View style={[styles.badge, { backgroundColor: theme.colors.gold }]} testID="ut-club-full-badge"><Text style={[styles.badgeText, { color: "#04120C" }]}>{pileCount || "!"}</Text></View>
-            )}
-          </TouchableOpacity>
-        ))}
-      </View>
+  const tabsEl = (
+    <View style={[styles.tabs, compact && styles.tabsInline]}>
+      {TABS.map((t) => (
+        <TouchableOpacity key={t.id} testID={`ut-tab-${t.id}`} style={[styles.tab, compact && styles.tabCompact, tab === t.id && styles.tabOn]} onPress={() => setTab(t.id)}>
+          <Ionicons name={t.icon} size={15} color={tab === t.id ? theme.colors.accent : theme.colors.textTertiary} />
+          <Text style={[styles.tabText, tab === t.id && { color: theme.colors.accent }]}>{t.label}</Text>
+          {t.id === "modes" && ut.myPlayer?.notice ? <View style={styles.badge}><Text style={styles.badgeText}>★</Text></View> : null}
+          {t.id === "store" && ut.unopened.length > 0 && <View style={styles.badge}><Text style={styles.badgeText}>{ut.unopened.length}</Text></View>}
+          {t.id === "club" && (pileCount > 0 || clubFull) && (
+            <View style={[styles.badge, { backgroundColor: theme.colors.gold }]} testID="ut-club-full-badge"><Text style={[styles.badgeText, { color: "#04120C" }]}>{pileCount || "!"}</Text></View>
+          )}
+        </TouchableOpacity>
+      ))}
+    </View>
+  );
 
-      <ScrollView scrollEnabled={!scrollLock} contentContainerStyle={{ padding: 14, paddingBottom: insets.bottom + 40 }}>
-        {tab === "home" && (
+  // Home: Division Rivals (card, table, last match) and the club's dailies, stats
+  // and history; side by side on a wide screen
+  const homeLeft = (
           <>
             <LinearGradient colors={["#3B1F7A", "#141B33"]} style={styles.rivals}>
               <View style={{ flexDirection: "row", alignItems: "center" }}>
@@ -590,7 +599,10 @@ export default function UltimateTeamScreen({ navigation }) {
             </View>
 
             <LastMatchCard ut={ut} />
-
+          </>
+  );
+  const homeRight = (
+          <>
             <TouchableOpacity
               testID="ut-free-pack"
               style={[styles.card, styles.freeRow, !freeAvailable && { opacity: 0.5 }]}
@@ -656,6 +668,28 @@ export default function UltimateTeamScreen({ navigation }) {
               <Text style={[styles.dim, { color: theme.colors.rose, marginTop: 0 }]}>Reset Ultimate Team</Text>
             </TouchableOpacity>
           </>
+  );
+  const pad = { padding: 14, paddingBottom: insets.bottom + 40 };
+
+  return (
+    <View style={styles.container}>
+      {renderHeader(compact ? tabsEl : null)}
+      {!compact && tabsEl}
+
+      {split && tab === "home" ? (
+        <SplitPanes
+          testID="ut-home-split"
+          left={<ScrollView showsVerticalScrollIndicator={false} scrollEnabled={!scrollLock} contentContainerStyle={pad}>{homeLeft}</ScrollView>}
+          right={<ScrollView showsVerticalScrollIndicator={false} scrollEnabled={!scrollLock} contentContainerStyle={pad}>{homeRight}</ScrollView>}
+        />
+      ) : (
+      <ScrollView showsVerticalScrollIndicator={false} scrollEnabled={!scrollLock} contentContainerStyle={pad}>
+        {tab === "home" && (
+          <>
+            {homeLeft}
+
+            {homeRight}
+          </>
         )}
 
         {tab === "store" && (
@@ -663,7 +697,7 @@ export default function UltimateTeamScreen({ navigation }) {
             {ut.unopened.length > 0 && (
               <>
                 <Text style={styles.section}>My packs</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
+                <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
                   {ut.unopened.map((id, i) => (
                     <TouchableOpacity key={`${id}${i}`} testID="ut-unopened" onPress={() => openPackNow(id, 0)}>
                       <LinearGradient colors={PACK_BY_ID[id].color} style={styles.miniPack}>
@@ -715,6 +749,7 @@ export default function UltimateTeamScreen({ navigation }) {
         {tab === "market" && <MarketTab onGoClub={() => setTab("club")} />}
         {tab === "modes" && <ModesTab />}
       </ScrollView>
+      )}
 
       <OddsModal pack={oddsPack} pool={pool} onClose={() => setOddsPack(null)} />
       <PackOpening
@@ -725,6 +760,7 @@ export default function UltimateTeamScreen({ navigation }) {
         ownedPids={opening?.owned || ownedPids}
         room={opening?.room}
         clubBefore={opening?.inClub}
+        clubLogo={clubLogo}
         onFinish={(cards, sellSet) => {
           const list = (cards || []).filter(Boolean);
           const keep = list.filter((c) => !sellSet?.has(c.uid));
@@ -747,6 +783,13 @@ const styles = StyleSheet.create({
   iconBtn: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.1)" },
   kicker: { fontSize: 10, fontWeight: "800", letterSpacing: 1.4, color: "rgba(255,255,255,0.6)" },
   title: { fontSize: 20, fontWeight: "900", color: "#FFFFFF" },
+  // A phone on its side: back · club · tabs · coins in one slim row
+  headerCompact: { paddingBottom: 4 },
+  iconBtnCompact: { width: 34, height: 34, borderRadius: 17 },
+  titleWrapCompact: { maxWidth: 170, flexShrink: 1 },
+  titleCompact: { fontSize: 17 },
+  tabsInline: { flex: 1, backgroundColor: "transparent", borderBottomWidth: 0 },
+  tabCompact: { paddingVertical: 4 },
   coins: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: "rgba(0,0,0,0.35)" },
   coinsText: { fontSize: 13, fontWeight: "900", color: theme.colors.gold },
   tabs: { flexDirection: "row", backgroundColor: theme.colors.secondary, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder },

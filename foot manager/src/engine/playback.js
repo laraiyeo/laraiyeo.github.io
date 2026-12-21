@@ -84,6 +84,7 @@ export function createPitchRefs() {
     holderRef: box(null),
     anchorRef: box({ x: PITCH_L / 2, y: PITCH_W / 2 }),
     onGoalRef: box(null),
+    onCueRef: box(null), // frame `cue`s for the screen (the shootout scoreboard)
     logRef: box(null), // set to [] to record every touch (tests)
     clockRef: box(0), // ms of pitch time, drives the off-ball movement
     idleRef: box(true), // false after the teams have walked off (HT / FT)
@@ -163,6 +164,8 @@ export function resumePitch(S, ctx, { side = null, ax = 45 } = {}) {
   return true;
 }
 
+const NO_IDLE = new Set(["halftime", "fulltime", "shootout_start", "shootout_kick", "shootout_end"]);
+
 /** Begin a script; `resolve` is called when it has finished playing. */
 export function startScript(S, script, ctx, resolve) {
   S.ctxRef.current = ctx;
@@ -179,7 +182,8 @@ export function startScript(S, script, ctx, resolve) {
     if (resolve) resolve();
     return;
   }
-  boxOf(S, "idleRef", true).current = script.kind !== "halftime" && script.kind !== "fulltime";
+  // After the teams walk off, and all through a shootout, nobody drifts back into shape between scripts
+  boxOf(S, "idleRef", true).current = !NO_IDLE.has(script.kind);
   S.playRef.current = {
     script,
     idx: -1,
@@ -418,6 +422,7 @@ function enterFrame(S, pl) {
   ov.carrier = f.carrier || pl.kicker || S.holderRef.current || null;
   if (f.flash) ov.flash = 1;
   if (f.goalFor && S.onGoalRef?.current) S.onGoalRef.current(f.goalFor);
+  if (f.cue && S.onCueRef?.current) S.onCueRef.current(f.cue);
 
   if (pl.kicker) {
     pl.phase = "gate";

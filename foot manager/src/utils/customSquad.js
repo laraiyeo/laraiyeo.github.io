@@ -245,9 +245,11 @@ export const squadPrice = (p) => Math.round((Number(p?.value ?? p?.value_eur) ||
  */
 export function leagueBudget(rows, playerRows) {
   const byTeam = new Map();
+  const wagesByTeam = new Map();
   for (const p of playerRows || []) {
     const k = String(p.team_id ?? p.teamId);
     byTeam.set(k, (byTeam.get(k) || 0) + (Number(p.value_eur ?? p.value) || 0));
+    wagesByTeam.set(k, (wagesByTeam.get(k) || 0) + (Number(p.wage_eur ?? p.wage) || 0));
   }
   const squadValue = (r) => {
     const v = byTeam.get(String(r.team_id));
@@ -259,8 +261,14 @@ export function leagueBudget(rows, playerRows) {
   const budget = values.length ? niceMoney(mean(values)) : 50_000_000;
   const cash = (rows || []).map((r) => Math.max(5_000_000, Math.round((Number(r.avg_overall) || 60) * 200_000)));
   const clubBudget = cash.length ? niceMoney(mean(cash)) : 10_000_000;
-  return { budget, clubBudget, clubs: (rows || []).length };
+  // Wages: no more a week than the league's richest club pays (its income can't carry more)
+  const bills = (rows || []).map((r) => wagesByTeam.get(String(r.team_id)) || (r.generated ? generatedSquadRows(r, r.nationality).reduce((s, p) => s + (p.wage_eur || 0), 0) : 0)).filter((v) => v > 0);
+  const wageBudget = bills.length ? Math.ceil(Math.max(...bills) / 1000) * 1000 : null;
+  return { budget, clubBudget, wageBudget, clubs: (rows || []).length };
 }
+
+/** The squad's weekly wage bill. */
+export const squadWages = (players) => (players || []).reduce((s, p) => s + (Number(p.wage) || 0), 0);
 
 /**
  * Cash the custom club starts with: a normal club's money plus what the squad
@@ -283,28 +291,31 @@ export const squadSpent = (players) => (players || []).reduce((s, p) => s + (p.s
  * Everything the builder's header and confirm button need.
  *   → { count, spent, left, positions, canConfirm, problems: [string], warnings: [string] }
  */
-export function squadSummary(players, budget) {
+export function squadSummary(players, budget, wageBudget = null) {
   const count = (players || []).length;
   const spent = squadSpent(players);
   const left = (budget || 0) - spent;
+  const wages = squadWages(players);
   const positions = positionCounts(players);
   const problems = [];
   if (count < SQUAD_MIN) problems.push(`Pick at least ${SQUAD_MIN} players (${SQUAD_MIN - count} more)`);
   if (count > SQUAD_MAX) problems.push(`At most ${SQUAD_MAX} players`);
   if (left < 0) problems.push("Over budget");
+  if (wageBudget > 0 && wages > wageBudget) problems.push("Wage bill over the league's limit");
   const ids = (players || []).map((p) => String(p.id));
   if (new Set(ids).size !== ids.length) problems.push("A player is in the squad twice");
   const warnings = [];
   if (!positions.GK) warnings.push("No goalkeeper");
   else if (positions.GK < 2 && count >= SQUAD_MIN) warnings.push("Only one goalkeeper");
   if (count && positions.DEF < 4) warnings.push("Fewer than 4 defenders");
-  return { count, spent, left, positions, canConfirm: !problems.length, problems, warnings };
+  return { count, spent, left, wages, wageBudget: wageBudget > 0 ? wageBudget : null, wagesLeft: wageBudget > 0 ? wageBudget - wages : null, positions, canConfirm: !problems.length, problems, warnings };
 }
 
-/** Can one more player at this price join? → null or the reason. */
-export function cannotAdd(players, budget, price) {
+/** Can one more player at this price (and wage) join? → null or the reason. */
+export function cannotAdd(players, budget, price, wage = 0, wageBudget = null) {
   if ((players || []).length >= SQUAD_MAX) return `Squad full (${SQUAD_MAX})`;
   if (squadSpent(players) + price > budget) return "Not enough budget";
+  if (wageBudget > 0 && squadWages(players) + (Number(wage) || 0) > wageBudget) return "Wage bill too high";
   return null;
 }
 
@@ -719,6 +730,20 @@ export function autoFill(pool, current, budget, target = 18, toPick = marketPick
     }, 0);
   };
 
+  // Wages (opts.wageBudget): the same idea — a share each, the cheapest kept back for the rest
+  const wageBudget = Number(opts.wageBudget) > 0 ? Number(opts.wageBudget) : null;
+  const wageOf = (p) => Number(p.wage) || 0;
+  const cheapestWage = {};
+  for (const pos of POSITIONS) cheapestWage[pos] = (byPos[pos] || []).map(wageOf).sort((a, b) => a - b);
+  const wageReserveFor = (rest) => {
+    const used = {};
+    return rest.reduce((s, sl) => {
+      const k = (used[sl.pos] = (used[sl.pos] || 0) + 1);
+      return s + (cheapestWage[sl.pos][k - 1] ?? 0);
+    }, 0);
+  };
+  let wagesLeft = wageBudget != null ? wageBudget - squadWages(picked) : Infinity;
+
   const out = [];
   let left = (budget || 0) - squadSpent(picked);
   for (let i = 0; i < open.length; i++) {
@@ -726,6 +751,8 @@ export function autoFill(pool, current, budget, target = 18, toPick = marketPick
     const rest = open.slice(i + 1);
     const share = (left * weight(slot)) / open.slice(i).reduce((s, x) => s + weight(x), 0);
     const cap = left - reserveFor(rest);
+    const wageShare = wageBudget != null ? (wagesLeft * weight(slot)) / open.slice(i).reduce((s, x) => s + weight(x), 0) : Infinity;
+    const wageCap = wageBudget != null ? wagesLeft - wageReserveFor(rest) : Infinity;
     const want = slot.starter ? T + 1.5 : T - 3;
     let choice = null;
     let bestScore = Infinity;
@@ -733,6 +760,8 @@ export function autoFill(pool, current, budget, target = 18, toPick = marketPick
       if (ids.has(String(p.id))) continue;
       const price = itemPrice(p);
       if (price > cap) continue;
+      const wage = wageOf(p);
+      if (wage > wageCap) continue;
       const d = (Number(p.overall) || 0) - want;
       let score = d < 0 ? -d : d * 0.35;
       score += autoAgePenalty(p.age);
@@ -740,6 +769,7 @@ export function autoFill(pool, current, budget, target = 18, toPick = marketPick
       const role = itemRole(p);
       if ((roleCount[role] || 0) >= (ROLE_CAP[role] ?? 2)) score += 3;
       score += (price / Math.max(1, share)) * 0.05; // cheaper breaks ties
+      if (wage > wageShare) score += Math.log2(wage / Math.max(1, wageShare)) * 3;
       if (score < bestScore) {
         bestScore = score;
         choice = p;
@@ -750,6 +780,7 @@ export function autoFill(pool, current, budget, target = 18, toPick = marketPick
     ids.add(String(pick.id));
     roleCount[itemRole(choice)] = (roleCount[itemRole(choice)] || 0) + 1;
     left -= pick.squadPrice ?? itemPrice(choice);
+    wagesLeft -= Number(pick.wage) || wageOf(choice);
     out.push(pick);
   }
   return out;
@@ -781,7 +812,7 @@ export function finalizeSquad(players, budget, clubBudget) {
   const list = assignShirtNumbers(players);
   const spent = squadSpent(list);
   const budgetLeft = (budget || 0) - spent;
-  return { players: list, spent, budgetLeft, budget, startingBudget: startingBudget(clubBudget, budgetLeft) };
+  return { players: list, spent, budgetLeft, budget, wages: squadWages(list), startingBudget: startingBudget(clubBudget, budgetLeft) };
 }
 
 export const squadAverageOverall = (players) => Math.round(mean((players || []).map((p) => Number(p.overall) || 50)) || 50);

@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { landscapeMatchLayout } from "../utils/orientation";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import {
   View,
   Text,
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  useWindowDimensions,
   BackHandler,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -56,7 +57,7 @@ import {
 import { getTrainingMatchBoost } from "../utils/training";
 import { homeAdvantage, computeAttendance } from "../utils/fans";
 import { getMatchLook } from "../utils/groundBuilder";
-import { estimateCapacity, generatedGroundModel, userGroundModel, hashStr } from "../components/match/stadiumModel";
+import { estimateCapacity, venueCapacity, generatedGroundModel, userGroundModel, hashStr } from "../components/match/stadiumModel";
 import { winBonusBoost } from "../utils/budgets";
 import { pitchInjuryMult } from "../utils/pitch";
 import { MENTALITIES as TAC_MENTALITIES, SLIDERS, TOGGLES, teamTactics } from "../utils/tactics";
@@ -192,6 +193,79 @@ const COMMENT_ICON = {
 };
 
 /** FM-style pre-match press conference: two questions, three answers each. */
+/** Three letters for a tight spot: the club's short name if it is one, else its initials ("Tottenham" → TOT). */
+function teamCode(t) {
+  const sn = String(t?.shortName || "").trim();
+  if (sn && sn.length <= 4) return sn.toUpperCase();
+  return String(t?.name || "???").replace(/[^A-Za-z]/g, "").slice(0, 3).toUpperCase();
+}
+
+/** Score of a shootout after its first `shown` kicks. */
+function shootoutTally(so, shown) {
+  const t = { home: 0, away: 0 };
+  (so?.kicks || []).slice(0, shown).forEach((k) => {
+    if (k.scored) t[k.side]++;
+  });
+  return t;
+}
+
+/**
+ * The shootout scoreboard over the pitch: each side's kicks so far (✓ / ✗,
+ * open circles for the five still to come), the running score and who is
+ * stepping up now — or who has won it.
+ */
+function ShootoutHud({ so, pens, homeName, awayName, homeColor, awayColor, fullName, style }) {
+  const shown = (so?.kicks || []).slice(0, pens.shown);
+  const tally = shootoutTally(so, pens.shown);
+  const row = (side) => {
+    const ks = shown.filter((k) => k.side === side);
+    const slots = Math.max(5, ks.length);
+    return Array.from({ length: slots }, (_, i) => {
+      const k = ks[i];
+      const bg = k ? (k.scored ? "#22C55E" : "#F0526B") : "transparent";
+      return (
+        <View key={i} testID={k ? `pens-dot-${side}-${k.scored ? "in" : "out"}` : undefined} style={[hud.dot, { backgroundColor: bg, borderColor: k ? bg : "rgba(255,255,255,0.45)" }]}>
+          {k ? <Text style={hud.dotMark}>{k.scored ? "✓" : "✕"}</Text> : null}
+        </View>
+      );
+    });
+  };
+  const cur = pens.current;
+  const lastShown = shown[shown.length - 1];
+  const showingResult = cur && lastShown && lastShown.n === cur.n;
+  let line;
+  if (pens.done) line = `${fullName[pens.done]} win ${Math.max(tally.home, tally.away)}-${Math.min(tally.home, tally.away)} on penalties`;
+  else if (cur && showingResult) line = `${cur.name} · ${lastShown.scored ? "scores" : lastShown.saved ? "saved!" : "misses!"}`;
+  else if (cur) line = `Taking: ${cur.name} (${fullName[cur.side]})${so.kicks[cur.n]?.sd ? " · sudden death" : ""}`;
+  else line = "Penalty shootout";
+  return (
+    <View pointerEvents="none" style={[hud.wrap, style]} testID="shootout-hud">
+      <View style={hud.row}>
+        <View style={[hud.chip, { backgroundColor: homeColor }]} />
+        <Text style={hud.name} numberOfLines={1}>{homeName}</Text>
+        <View style={hud.dots}>{row("home")}</View>
+        <Text style={hud.score} testID="pens-tally">{tally.home} - {tally.away}</Text>
+        <View style={[hud.dots, { justifyContent: "flex-end" }]}>{row("away")}</View>
+        <Text style={[hud.name, { textAlign: "right" }]} numberOfLines={1}>{awayName}</Text>
+        <View style={[hud.chip, { backgroundColor: awayColor }]} />
+      </View>
+      <Text style={hud.taker} numberOfLines={1} testID="pens-taker">{line}</Text>
+    </View>
+  );
+}
+
+const hud = StyleSheet.create({
+  wrap: { backgroundColor: "rgba(6,12,24,0.82)", borderRadius: 10, paddingVertical: 5, paddingHorizontal: 8, borderWidth: 1, borderColor: "rgba(255,176,32,0.5)" },
+  row: { flexDirection: "row", alignItems: "center" },
+  chip: { width: 4, height: 16, borderRadius: 2 },
+  name: { color: "#fff", fontSize: 11, fontWeight: "900", width: 34, marginHorizontal: 4 },
+  dots: { flex: 1, flexDirection: "row", flexWrap: "wrap", gap: 2 },
+  dot: { width: 11, height: 11, borderRadius: 6, borderWidth: 1.2, alignItems: "center", justifyContent: "center" },
+  dotMark: { color: "#06140D", fontSize: 7, fontWeight: "900", lineHeight: 9 },
+  score: { color: "#FFB020", fontSize: 16, fontWeight: "900", marginHorizontal: 6, minWidth: 40, textAlign: "center" },
+  taker: { color: "#E6ECF5", fontSize: 11, fontWeight: "700", textAlign: "center", marginTop: 3 },
+});
+
 function PressConference({ match, state, dispatch, underdog }) {
   const due = pressDue(state, match);
   const done = state.dynamics?.pressDone === match.id;
@@ -254,9 +328,17 @@ export default function MatchDayScreen({ route, navigation }) {
   const { matchId } = route.params || {};
   const { state, dispatch } = useGame();
   const insets = useSafeAreaInsets();
-  const { width: winW } = useWindowDimensions();
-  const width = Math.min(winW, 820);
-  const pitchH = Math.round(width * 0.6);
+  const { width: winW, height: winH, compact, edge } = useScreenSize();
+  // landscape: the scoreboard / controls column keeps clear of the rounded corner when it is the far side
+  const panelEdge = edge.right ? { borderRightWidth: edge.right, borderRightColor: "transparent" } : null;
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
+  // A phone on its side: the pitch on the left as big as the height allows,
+  // the scoreboard, controls and commentary in a column beside it
+  const side = compact ? landscapeMatchLayout(winW, winH - (insets.top || 0) - (insets.bottom || 0)) : null;
+  const width = side ? side.pitchW : Math.min(winW, 820);
+  const pitchH = side ? side.pitchH : Math.round(width * 0.6);
+  // Overlays on the pitch line up with it: centred in portrait, flush in the landscape column
+  const padX = side ? 0 : Math.max(0, (winW - width) / 2);
 
   const match = state.matches.find((m) => m.id === matchId);
   const homeTeam = teamById(state, match?.homeTeam);
@@ -288,6 +370,8 @@ export default function MatchDayScreen({ route, navigation }) {
   const [halfTime, setHalfTime] = useState(false);
   const [selectedOut, setSelectedOut] = useState(null);
   const [talkDone, setTalkDone] = useState(null);
+  // Penalty shootout on the pitch: { shown: kicks revealed, current: { n, side, name } | null, done: winning side | null }
+  const [pens, setPens] = useState(null);
 
   const engineRef = useRef(null);
   const pitchRef = useRef(null);
@@ -348,12 +432,17 @@ export default function MatchDayScreen({ route, navigation }) {
 
   // ── Stadium look & club boosts ──
   const isUserHome = userSide === "home";
-  const venueName = isUserHome
+  const venueName = match?.venue // a neutral tournament venue (utils/tournaments.js)
+    ? match.venue
+    : isUserHome
     ? state.stadium?.name || `${homeTeam?.name} Stadium`
     : `${homeTeam?.name} Stadium`;
-  // Same effective capacity the finances and ticketing use; other clubs' grounds scale with their standing
-  const capacity = isUserHome
-    ? Math.max(getStadiumCapacity(state.stadium) || 0, 20000 + getFacilityLevel(state.facilities, "stadium") * 8000)
+  // Your ground: the seats in its stands (what the gate is counted against).
+  // A neutral tournament venue: a host city's ground. Other clubs' grounds scale with their standing.
+  const capacity = match?.venue
+    ? venueCapacity(match.venue)
+    : isUserHome
+    ? getStadiumCapacity(state.stadium) || 20000 + getFacilityLevel(state.facilities, "stadium") * 8000
     : estimateCapacity(homeTeam);
 
   const look = useMemo(() => {
@@ -361,7 +450,7 @@ export default function MatchDayScreen({ route, navigation }) {
     const jitter = (hashStr(match?.id) % 1000) / 1000;
     const awayRep = awayTeam?.reputation ?? 60;
     const awayFill = clamp01(0.35 + (awayRep - 50) / 70 + jitter * 0.15);
-    if (isUserHome && state.stadium) {
+    if (isUserHome && state.stadium && !match?.venue) {
       // The ground you built: stands, roofs, lights, sponsor boards — and the pitch as it really is
       const base = getMatchLook(state.stadium, { staff: state.staff, sponsors: state.sponsors });
       const c = state.pitch?.condition;
@@ -445,11 +534,25 @@ export default function MatchDayScreen({ route, navigation }) {
     onPitch: { home: eng.home.onPitch, away: eng.away.onPitch },
     formations: { home: eng.home.formation, away: eng.away.formation },
     roster: rosterRef.current,
+    names: { home: eng.home.name, away: eng.away.name },
     ball: pitchRef.current?.getBall() || { x: 52.5, y: 34, z: 0 },
     positions: pitchRef.current?.getPositions() || {},
   }), []);
 
   const bump = useCallback(() => setDisplay((d) => ({ ...d, v: d.v + 1 })), []);
+
+  // The shootout scoreboard follows the pitch: a taker steps up, the kick goes in or not (frame cues)
+  const onPitchCue = useCallback((cue) => {
+    if (!cue || !cue.pens) return;
+    setPens((p) => {
+      const cur = p || { shown: 0, current: null, done: null };
+      if (cue.pens === "start") return { shown: 0, current: null, done: null };
+      if (cue.pens === "up") return { ...cur, current: { n: cue.n, side: cue.side, name: cue.name } };
+      if (cue.pens === "kick") return { ...cur, shown: Math.max(cur.shown, (cue.n ?? 0) + 1), current: { n: cue.n, side: cue.side, name: cue.name } };
+      if (cue.pens === "end") return { ...cur, current: null, done: cue.side || null };
+      return cur;
+    });
+  }, []);
 
   const finishMatch = useCallback(() => {
     if (finishedRef.current) return;
@@ -471,7 +574,8 @@ export default function MatchDayScreen({ route, navigation }) {
       const cEnd = eng.commentary.length;
       while (momentIdx < eng.moments.length) {
         const mo = eng.moments[momentIdx++];
-        mo.commentaryEnd = cEnd;
+        // (a shootout's moments carry their own, one kick's line each)
+        if (mo.commentaryEnd == null) mo.commentaryEnd = cEnd;
         mo.momentum = eng.momentum;
         queue.push(mo);
       }
@@ -554,6 +658,10 @@ export default function MatchDayScreen({ route, navigation }) {
       if (pitchRef.current) await pitchRef.current.play(script, ctx);
       else await sleep(110 / speedRef.current);
       if (!mounted.current) break;
+      // The scoreboard never lags the pitch (the cues normally got there first)
+      if (mo.kind === "shootout_start") onPitchCue({ pens: "up", n: 0, side: eng.shootout?.first, name: eng.shootout?.kicks?.[0]?.name });
+      if (mo.kind === "shootout_kick") onPitchCue({ pens: "kick", n: mo.n, side: mo.side, name: mo.takerName });
+      if (mo.kind === "shootout_end") onPitchCue({ pens: "end", side: mo.side });
       setDisplay((d) => ({
         ...d,
         commentary: Math.max(d.commentary, mo.commentaryEnd || eng.commentary.length),
@@ -561,7 +669,7 @@ export default function MatchDayScreen({ route, navigation }) {
       }));
     }
     loopRunning.current = false;
-  }, [finishMatch, makeCtx]);
+  }, [finishMatch, makeCtx, onPitchCue]);
 
   const kickOff = useCallback(() => {
     const userTeam = userSide === "home" ? homeTeam : awayTeam;
@@ -572,6 +680,7 @@ export default function MatchDayScreen({ route, navigation }) {
     finishedRef.current = false;
     ffRef.current = false;
     setFastForwarding(false);
+    setPens(null);
     setDisplay({ minute: 0, period: "1H", home: 0, away: 0, commentary: 0, v: 0 });
     setStage("live");
     setTimeout(() => {
@@ -673,78 +782,131 @@ export default function MatchDayScreen({ route, navigation }) {
     const userWin = userSide === "home" ? odds.home : odds.away;
     const userLoss = userSide === "home" ? odds.away : odds.home;
 
+    // The assistant's read of the odds, and what playing at home is worth
+    const preNotes = (
+      <>
+        <Text style={styles.assistant}>
+          <Ionicons name="chatbubble-ellipses" size={11} color={theme.colors.accent} />{"  "}
+          {userWin > 0.6
+            ? `Assistant: "We're clear favourites. Don't get complacent."`
+            : userLoss > 0.5
+              ? `Assistant: "Tough one. A compact shape could frustrate them."`
+              : `Assistant: "This is finely balanced — small details will decide it."`}
+        </Text>
+        {isUserHome && (() => {
+          let ha = null;
+          try {
+            ha = homeAdvantage(state, match);
+          } catch (e) {
+            ha = null;
+          }
+          return ha ? (
+            <Text style={[styles.assistant, { marginTop: 4 }]} testID="home-advantage">
+              <Ionicons name="home" size={11} color={theme.colors.gold} />{"  "}
+              Home advantage +{ha.total.toFixed(1)}: {ha.parts.filter((p) => Math.abs(p.value) >= 0.05).map((p) => `${p.label.toLowerCase()} ${p.value >= 0 ? "+" : ""}${p.value.toFixed(1)}`).join(" · ")}
+            </Text>
+          ) : null;
+        })()}
+      </>
+    );
+
     return (
       <View style={styles.container}>
-        <LinearGradient colors={["#0E1A2F", theme.colors.primary]} style={[styles.preHeader, { paddingTop: insets.top + 10 }]}>
-          <View style={styles.preTopRow}>
-            <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()}>
-              <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
+        {compact ? (
+          // A phone on its side: one slim row (back · home · competition + odds · away) so
+          // the mentality, team talk and line-up below get the height
+          <LinearGradient colors={["#0E1A2F", theme.colors.primary]} style={[styles.preSlim, { paddingTop: insets.top + 6 }, headerEdge]} testID="pre-header-slim">
+            <TouchableOpacity style={styles.iconBtnSm} onPress={() => navigation.goBack()}>
+              <Ionicons name="chevron-back" size={20} color={theme.colors.textPrimary} />
             </TouchableOpacity>
-            <View style={styles.preTitle}>
-              <Text style={[styles.kicker, styles.preKicker, match.isCup && { color: theme.colors.gold }]} numberOfLines={2}>{match.isCup ? `${match.competition} · ${match.round}`.toUpperCase() : `${(state.leagueData?.leagueName || "LEAGUE").toUpperCase()} · MATCHWEEK ${match.week}`}</Text>
-              <Text style={[styles.venue, { textAlign: "center" }]} numberOfLines={1}>{venueName} · {capacity.toLocaleString()} capacity</Text>
-            </View>
-            <View style={{ width: 40 }} />
-          </View>
-
-          <View style={styles.matchup}>
-            {[homeTeam, awayTeam].map((t, i) => (
-              <View key={t.id} style={styles.matchupSide}>
-                <TeamBadge teamName={t.name} teamColor={i === 0 ? kits.home : kits.away} logoUrl={t.teamLogoUrl} size={62} />
-                <Text style={styles.matchupName} numberOfLines={2}>{t.name}</Text>
-                {(() => {
-                  // Standing in THIS competition: league table, European league phase, or the cup run
-                  const cs = competitionStanding(state, match, t.id);
-                  return (
-                    <>
-                      <Text style={styles.matchupMeta} testID={`pre-standing-${i}`}>{cs?.primary || "—"} · OVR {avg(getMatchLineup(t).starters)}</Text>
-                      {cs?.secondary ? <Text style={styles.matchupSub} numberOfLines={1}>{cs.secondary}</Text> : null}
-                    </>
-                  );
-                })()}
-                <FormPills form={formOf(state.matches, t.id)} />
+            {[homeTeam, awayTeam].map((t, i) => {
+              const cs = competitionStanding(state, match, t.id);
+              const team = (
+                <View key={t.id} style={[styles.preSlimSide, i === 1 && { flexDirection: "row-reverse" }]}>
+                  <TeamBadge teamName={t.name} teamColor={i === 0 ? kits.home : kits.away} logoUrl={t.teamLogoUrl} size={34} />
+                  <View style={{ flex: 1, alignItems: i === 0 ? "flex-start" : "flex-end" }}>
+                    <Text style={styles.preSlimName} numberOfLines={1}>{t.name}</Text>
+                    <Text style={styles.preSlimMeta} numberOfLines={1} testID={`pre-standing-${i}`}>{cs?.primary || "—"} · OVR {avg(getMatchLineup(t).starters)}</Text>
+                  </View>
+                </View>
+              );
+              if (i === 0) return team;
+              return [
+                <View key="mid" style={styles.preSlimMid}>
+                  <Text style={[styles.kicker, styles.preKicker, match.isCup && { color: theme.colors.gold }]} numberOfLines={1}>{match.isCup ? `${match.competition} · ${match.round}`.toUpperCase() : `${(state.leagueData?.leagueName || "LEAGUE").toUpperCase()} · MW ${match.week}`}</Text>
+                  <View style={[styles.oddsBar, { marginTop: 4 }]}>
+                    <View style={{ flex: odds.home, backgroundColor: kits.home }} />
+                    <View style={{ flex: odds.draw, backgroundColor: "#3A4660" }} />
+                    <View style={{ flex: odds.away, backgroundColor: kits.away }} />
+                  </View>
+                  <View style={styles.oddsLabels}>
+                    <Text style={styles.oddsText}>{Math.round(odds.home * 100)}%</Text>
+                    <Text style={styles.oddsText}>{Math.round(odds.draw * 100)}% D</Text>
+                    <Text style={styles.oddsText}>{Math.round(odds.away * 100)}%</Text>
+                  </View>
+                </View>,
+                team,
+              ];
+            })}
+          </LinearGradient>
+        ) : (
+          <LinearGradient colors={["#0E1A2F", theme.colors.primary]} style={[styles.preHeader, { paddingTop: insets.top + 10 }, headerEdge]}>
+            <View style={styles.preTopRow}>
+              <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()}>
+                <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
+              </TouchableOpacity>
+              <View style={styles.preTitle}>
+                <Text style={[styles.kicker, styles.preKicker, match.isCup && { color: theme.colors.gold }]} numberOfLines={2}>{match.isCup ? `${match.competition} · ${match.round}`.toUpperCase() : `${(state.leagueData?.leagueName || "LEAGUE").toUpperCase()} · MATCHWEEK ${match.week}`}</Text>
+                <Text style={[styles.venue, { textAlign: "center" }]} numberOfLines={1}>{venueName} · {capacity.toLocaleString()} capacity</Text>
               </View>
-            ))}
-            <View style={styles.vsBubble}><Text style={styles.vsText}>VS</Text></View>
-          </View>
-
-          <View style={styles.oddsWrap}>
-            <View style={styles.oddsBar}>
-              <View style={{ flex: odds.home, backgroundColor: kits.home }} />
-              <View style={{ flex: odds.draw, backgroundColor: "#3A4660" }} />
-              <View style={{ flex: odds.away, backgroundColor: kits.away }} />
+              <View style={{ width: 40 }} />
             </View>
-            <View style={styles.oddsLabels}>
-              <Text style={styles.oddsText}>{Math.round(odds.home * 100)}% Home</Text>
-              <Text style={styles.oddsText}>{Math.round(odds.draw * 100)}% Draw</Text>
-              <Text style={styles.oddsText}>{Math.round(odds.away * 100)}% Away</Text>
-            </View>
-            <Text style={styles.assistant}>
-              <Ionicons name="chatbubble-ellipses" size={11} color={theme.colors.accent} />{"  "}
-              {userWin > 0.6
-                ? `Assistant: "We're clear favourites. Don't get complacent."`
-                : userLoss > 0.5
-                  ? `Assistant: "Tough one. A compact shape could frustrate them."`
-                  : `Assistant: "This is finely balanced — small details will decide it."`}
-            </Text>
-            {isUserHome && (() => {
-              let ha = null;
-              try {
-                ha = homeAdvantage(state, match);
-              } catch (e) {
-                ha = null;
-              }
-              return ha ? (
-                <Text style={[styles.assistant, { marginTop: 4 }]} testID="home-advantage">
-                  <Ionicons name="home" size={11} color={theme.colors.gold} />{"  "}
-                  Home advantage +{ha.total.toFixed(1)}: {ha.parts.filter((p) => Math.abs(p.value) >= 0.05).map((p) => `${p.label.toLowerCase()} ${p.value >= 0 ? "+" : ""}${p.value.toFixed(1)}`).join(" · ")}
-                </Text>
-              ) : null;
-            })()}
-          </View>
-        </LinearGradient>
 
-        <ScrollView contentContainerStyle={{ padding: 14, paddingBottom: 140 }}>
+            <View style={styles.matchup}>
+              {[homeTeam, awayTeam].map((t, i) => (
+                <View key={t.id} style={styles.matchupSide}>
+                  <TeamBadge teamName={t.name} teamColor={i === 0 ? kits.home : kits.away} logoUrl={t.teamLogoUrl} size={62} />
+                  <Text style={styles.matchupName} numberOfLines={2}>{t.name}</Text>
+                  {(() => {
+                    // Standing in THIS competition: league table, European league phase, or the cup run
+                    const cs = competitionStanding(state, match, t.id);
+                    return (
+                      <>
+                        <Text style={styles.matchupMeta} testID={`pre-standing-${i}`}>{cs?.primary || "—"} · OVR {avg(getMatchLineup(t).starters)}</Text>
+                        {cs?.secondary ? <Text style={styles.matchupSub} numberOfLines={1}>{cs.secondary}</Text> : null}
+                      </>
+                    );
+                  })()}
+                  <FormPills form={formOf(state.matches, t.id)} />
+                </View>
+              ))}
+              <View style={styles.vsBubble}><Text style={styles.vsText}>VS</Text></View>
+            </View>
+
+            <View style={styles.oddsWrap}>
+              <View style={styles.oddsBar}>
+                <View style={{ flex: odds.home, backgroundColor: kits.home }} />
+                <View style={{ flex: odds.draw, backgroundColor: "#3A4660" }} />
+                <View style={{ flex: odds.away, backgroundColor: kits.away }} />
+              </View>
+              <View style={styles.oddsLabels}>
+                <Text style={styles.oddsText}>{Math.round(odds.home * 100)}% Home</Text>
+                <Text style={styles.oddsText}>{Math.round(odds.draw * 100)}% Draw</Text>
+                <Text style={styles.oddsText}>{Math.round(odds.away * 100)}% Away</Text>
+              </View>
+              {preNotes}
+            </View>
+          </LinearGradient>
+        )}
+
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, paddingBottom: 140 }}>
+          {compact ? (
+            // The slim header leaves out the venue, the assistant's read and home advantage: they open the page instead
+            <View style={[styles.card, { marginBottom: 6 }]} testID="pre-notes">
+              <Text style={styles.venue} numberOfLines={1}>{venueName} · {capacity.toLocaleString()} capacity</Text>
+              {preNotes}
+            </View>
+          ) : null}
           {match.isCup && (() => {
             // What kind of cup match this is: a league-phase game, one leg of two, or a one-off knock-out
             const myId = userSide === "home" ? homeTeam.id : awayTeam.id;
@@ -755,6 +917,19 @@ export default function MatchDayScreen({ route, navigation }) {
             if (match.isFriendly) {
               title = "Friendly";
               body = "Doesn't count for the table, stats or awards — a run-out for minutes, sharpness and your shape. No extra time or penalties.";
+            } else if (match.isTournament) {
+              // Summer tournaments: one match each time, never two legs
+              const comp = match.competition || "the tournament";
+              if (match.stage === "group") {
+                title = "Group stage match";
+                body = `Three points for a win, one for a draw. A draw is a draw: no extra time or penalties. The top of each group go through to the knockout rounds of ${comp}.`;
+              } else if (match.isFinal) {
+                title = "The final";
+                body = `One match for the trophy. If it's level after 90 minutes it goes to penalties.`;
+              } else {
+                title = `${match.round || "Knock-out match"}`;
+                body = "One match, winner goes through. If it's level after 90 minutes it goes to penalties.";
+              }
             } else if (match.isEuro && match.euroStage === "md") {
               title = "League phase match";
               body = "Three points for a win, one for a draw. The top 8 go straight to the Round of 16, 9th–24th into the knockout play-offs.";
@@ -905,8 +1080,8 @@ export default function MatchDayScreen({ route, navigation }) {
 
     return (
       <View style={styles.container}>
-        <ScrollView contentContainerStyle={{ paddingBottom: 120 }}>
-          <LinearGradient colors={[theme.alpha(outcomeColor, 0.25), theme.colors.primary]} style={[styles.postHero, { paddingTop: insets.top + 18 }]}>
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 120 }}>
+          <LinearGradient colors={[theme.alpha(outcomeColor, 0.25), theme.colors.primary]} style={[styles.postHero, { paddingTop: insets.top + 18 }, headerEdge]}>
             <Text style={[styles.outcome, { color: outcomeColor }]} testID="post-outcome">{outcome}</Text>
             <View style={styles.finalRow}>
               <View style={styles.finalSide}>
@@ -931,6 +1106,22 @@ export default function MatchDayScreen({ route, navigation }) {
                 ))}
               </View>
             </View>
+            {so?.kicks?.length ? (
+              <View style={styles.postPens} testID="post-pens">
+                <Text style={styles.postPensTitle}>PENALTY SHOOTOUT · {so.home}-{so.away}</Text>
+                <View style={{ flexDirection: "row", gap: 10 }}>
+                  {["home", "away"].map((sd) => (
+                    <View key={sd} style={{ flex: 1, alignItems: sd === "home" ? "flex-start" : "flex-end" }}>
+                      {so.kicks.filter((k) => k.side === sd).map((k, i) => (
+                        <Text key={i} style={[styles.postPensKick, sd === "away" && { textAlign: "right" }]} numberOfLines={1}>
+                          {sd === "home" ? `${k.scored ? "✓" : "✗"} ${k.name}` : `${k.name} ${k.scored ? "✓" : "✗"}`}
+                        </Text>
+                      ))}
+                    </View>
+                  ))}
+                </View>
+              </View>
+            ) : null}
           </LinearGradient>
 
           <View style={{ paddingHorizontal: 14 }}>
@@ -1042,7 +1233,7 @@ export default function MatchDayScreen({ route, navigation }) {
   const st = eng?.stats;
   const poss = eng ? Math.round((eng.possession.home / Math.max(1, eng.possession.home + eng.possession.away)) * 100) : 50;
   const clock =
-    display.period === "HT" ? "HT" : display.period === "FT" ? "FT" : `${Math.min(display.minute, display.period === "1H" ? 45 : 90)}'${display.minute > (display.period === "1H" ? 45 : 90) ? `+${display.minute - (display.period === "1H" ? 45 : 90)}` : ""}`;
+    display.period === "HT" ? "HT" : display.period === "FT" ? "FT" : display.period === "PENS" ? "PENS" : `${Math.min(display.minute, display.period === "1H" ? 45 : 90)}'${display.minute > (display.period === "1H" ? 45 : 90) ? `+${display.minute - (display.period === "1H" ? 45 : 90)}` : ""}`;
   const shownGoals = eng ? eng.events.filter((e) => e.type === "goal") : [];
   const visibleGoalsHome = shownGoals.filter((g) => g.teamId === homeTeam.id).slice(0, display.home);
   const visibleGoalsAway = shownGoals.filter((g) => g.teamId === awayTeam.id).slice(0, display.away);
@@ -1050,15 +1241,20 @@ export default function MatchDayScreen({ route, navigation }) {
   // What the pitch has shown so far, not the engine's minute (it runs ahead)
   const momentum = display.momentum || 0;
 
-  return (
-    <View style={styles.container}>
-      <View style={[styles.scoreboard, { paddingTop: insets.top + 6 }]}>
+  const scoreboardEl = (
+    <>
+      <View style={[styles.scoreboard, { paddingTop: (side ? 0 : insets.top) + 6 }]}>
         <View style={styles.sbSide}>
           <TeamBadge teamName={homeTeam.name} teamColor={kits.home} logoUrl={homeTeam.teamLogoUrl} size={30} />
           <Text style={styles.sbName} numberOfLines={1}>{homeTeam.shortName || homeTeam.name.slice(0, 3).toUpperCase()}</Text>
         </View>
         <View style={styles.sbCenter}>
           <Text style={styles.sbScore} testID="live-score">{display.home} - {display.away}</Text>
+          {pens && eng?.shootout ? (
+            <Text style={styles.sbPens} testID="live-pens-score">
+              ({shootoutTally(eng.shootout, pens.shown).home} - {shootoutTally(eng.shootout, pens.shown).away} pens)
+            </Text>
+          ) : null}
           <View style={styles.sbClock}>
             {display.period !== "HT" && display.period !== "FT" && <View style={styles.liveDot} />}
             <Text style={styles.sbClockText} testID="live-clock">{clock}</Text>
@@ -1075,7 +1271,10 @@ export default function MatchDayScreen({ route, navigation }) {
           <Text style={[styles.goalStripText, { textAlign: "right" }]} numberOfLines={2}>{groupGoals(visibleGoalsAway).map((g) => `${g.name} ${g.minutes}`).join(" · ")}</Text>
         </View>
       )}
-
+    </>
+  );
+  const pitchEl = (
+    <>
       <View style={{ alignItems: "center" }}>
         <MatchPitch
           ref={pitchRef}
@@ -1091,15 +1290,28 @@ export default function MatchDayScreen({ route, navigation }) {
           camera={standsView ? "stands" : camera}
           standNames={standNames}
           onGoalShown={onGoalShown}
+          onCue={onPitchCue}
           active={!fastForwarding}
         />
+        {pens && eng?.shootout && !fastForwarding ? (
+          <ShootoutHud
+            so={eng.shootout}
+            pens={pens}
+            homeName={teamCode(homeTeam)}
+            awayName={teamCode(awayTeam)}
+            homeColor={kits.home}
+            awayColor={kits.away}
+            fullName={{ home: homeTeam.name, away: awayTeam.name }}
+            style={{ position: "absolute", top: 6, left: padX + 8, right: padX + 8 }}
+          />
+        ) : null}
         {/* Pitch / Stands switch — hidden with the pitch while fast-forwarding */}
         {!fastForwarding && (
-          <PitchStandsToggle value={standsView} onChange={setStandsView} style={{ position: "absolute", bottom: 8, right: Math.max(0, (winW - width) / 2) + 8 }} />
+          <PitchStandsToggle value={standsView} onChange={setStandsView} style={{ position: "absolute", bottom: 8, right: padX + 8 }} />
         )}
         {/* Key mode between key moments: a simplified view stands in for the pitch (kept mounted, render loop stopped) */}
         {fastForwarding && (
-          <View style={{ position: "absolute", top: 0, left: Math.max(0, (winW - width) / 2) }}>
+          <View style={{ position: "absolute", top: 0, left: padX }}>
             <FastForwardView
               width={width}
               height={pitchH}
@@ -1126,8 +1338,11 @@ export default function MatchDayScreen({ route, navigation }) {
         </View>
         <Text style={styles.momentumLabel}>MOMENTUM</Text>
       </View>
-
-      <View style={styles.controls}>
+    </>
+  );
+  const panelEl = (
+    <>
+      <View style={[styles.controls, side && styles.controlsWrap]}>
         <TouchableOpacity testID="pause-btn" style={styles.ctrlBtn} onPress={() => setPaused((p) => !p)}>
           <Ionicons name={paused ? "play" : "pause"} size={16} color={theme.colors.textPrimary} />
         </TouchableOpacity>
@@ -1178,7 +1393,7 @@ export default function MatchDayScreen({ route, navigation }) {
         ))}
       </View>
 
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12, paddingBottom: insets.bottom + 30 }}>
+      <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ padding: 12, paddingBottom: insets.bottom + 30 }}>
         {tab === "Commentary" && (
           comm.length === 0 ? (
             <Text style={styles.dim}>Waiting for kick-off…</Text>
@@ -1330,10 +1545,29 @@ export default function MatchDayScreen({ route, navigation }) {
           </View>
         )}
       </ScrollView>
+    </>
+  );
+
+  // One tree for both orientations: turning the phone mid-match only restyles
+  // it. (Swapping trees remounted MatchPitch: the players vanished and the
+  // match stalled waiting on the old pitch's script.) Each slot keeps its place:
+  // [scoreboard in portrait | pitch | panel (+ scoreboard in landscape)].
+  return (
+    <View style={styles.container}>
+      <View style={side ? [styles.landRow, { paddingTop: insets.top || 0 }] : styles.portCol} testID={side ? "live-landscape" : "live-portrait"}>
+        {side ? null : scoreboardEl}
+        <View style={side ? { width: side.pitchW, justifyContent: "center" } : null} testID="live-pitch-slot">{pitchEl}</View>
+        <View style={side ? [styles.landSide, panelEdge] : styles.portPanel}>
+          {side ? scoreboardEl : null}
+          {panelEl}
+        </View>
+      </View>
 
       {halfTime && eng && (
         <View style={styles.htOverlay} testID="halftime-panel">
           <View style={styles.htCard}>
+            {/* Scrolls when the screen is short (a phone on its side) */}
+            <ScrollView showsVerticalScrollIndicator={false} style={{ alignSelf: "stretch" }} contentContainerStyle={{ alignItems: "center" }} bounces={false}>
             <Text style={styles.kicker}>HALF TIME</Text>
             <Text style={styles.htScore}>{homeTeam.shortName || homeTeam.name} {eng.score.home} – {eng.score.away} {awayTeam.shortName || awayTeam.name}</Text>
             <View style={{ width: "100%", marginTop: 8 }}>
@@ -1360,6 +1594,7 @@ export default function MatchDayScreen({ route, navigation }) {
               <Ionicons name="arrow-forward" size={18} color="#04120C" />
             </TouchableOpacity>
             <Text style={[styles.dim, { marginTop: 6, textAlign: "center" }]}>Pick a team talk above, or advance to the second half without one.</Text>
+            </ScrollView>
           </View>
         </View>
       )}
@@ -1383,6 +1618,12 @@ const styles = StyleSheet.create({
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
   // pre
   preHeader: { paddingHorizontal: 14, paddingBottom: 14 },
+  preSlim: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingBottom: 8 },
+  iconBtnSm: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
+  preSlimSide: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 },
+  preSlimName: { fontSize: 14, fontWeight: "800", color: theme.colors.textPrimary },
+  preSlimMeta: { fontSize: 10, color: theme.colors.textSecondary, marginTop: 1 },
+  preSlimMid: { width: 210, flexShrink: 1 },
   preTopRow: { flexDirection: "row", alignItems: "center" },
   // Back button (40) on the left, a 40-wide spacer on the right: the title sits dead centre of the screen
   preTitle: { flex: 1, alignItems: "center", paddingHorizontal: 6 },
@@ -1438,6 +1679,10 @@ const styles = StyleSheet.create({
   sbName: { flex: 1, fontSize: 13, fontWeight: "900", color: theme.colors.textPrimary, letterSpacing: 0.5 },
   sbCenter: { alignItems: "center", paddingHorizontal: 8 },
   sbScore: { fontSize: 28, fontWeight: "900", color: theme.colors.textPrimary, letterSpacing: -0.5 },
+  sbPens: { fontSize: 10, fontWeight: "900", color: "#FFB020", marginTop: -2 },
+  postPens: { marginTop: 12, backgroundColor: "rgba(0,0,0,0.25)", borderRadius: 10, padding: 10 },
+  postPensTitle: { color: "#FFB020", fontSize: 11, fontWeight: "900", letterSpacing: 1, textAlign: "center", marginBottom: 6 },
+  postPensKick: { color: theme.colors.textPrimary, fontSize: 12, fontWeight: "600", marginVertical: 1 },
   sbClock: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary },
   sbClockText: { fontSize: 11, fontWeight: "900", color: theme.colors.accent },
   liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: theme.colors.live },
@@ -1472,8 +1717,13 @@ const styles = StyleSheet.create({
   statVal: { fontSize: 12, fontWeight: "900", color: theme.colors.textPrimary, minWidth: 30 },
   statLabel: { fontSize: 11, fontWeight: "700", color: theme.colors.textSecondary },
   statTrack: { flexDirection: "row", height: 6, borderRadius: 3, overflow: "hidden" },
+  landRow: { flex: 1, flexDirection: "row" },
+  portCol: { flex: 1 },
+  portPanel: { flex: 1 },
+  controlsWrap: { flexWrap: "wrap", rowGap: 6 },
+  landSide: { flex: 1, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: theme.colors.cardBorder },
   htOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(3,6,12,0.82)", alignItems: "center", justifyContent: "center", padding: 18 },
-  htCard: { width: "100%", maxWidth: 420, padding: 18, borderRadius: theme.borderRadius.lg, backgroundColor: theme.colors.cardBackground, alignItems: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.borderStrong },
+  htCard: { width: "100%", maxWidth: 420, maxHeight: "100%", padding: 18, borderRadius: theme.borderRadius.lg, backgroundColor: theme.colors.cardBackground, alignItems: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.borderStrong },
   htScore: { fontSize: 20, fontWeight: "900", color: theme.colors.textPrimary, marginTop: 6, textAlign: "center" },
   talkRow: { flexDirection: "row", gap: 8, alignSelf: "stretch" },
   talkBtn: { flex: 1, alignItems: "center", gap: 4, paddingVertical: 10, borderRadius: 10, backgroundColor: theme.colors.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.borderStrong },

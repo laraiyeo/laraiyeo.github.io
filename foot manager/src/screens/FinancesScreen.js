@@ -1,17 +1,19 @@
 import React, { useMemo, useState } from "react";
+import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import {
   View,
   Text,
   StyleSheet,
   FlatList,
+  ScrollView,
   TouchableOpacity,
   Pressable,
-  useWindowDimensions,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
+import SplitPanes, { paneWidths } from "../components/SplitPanes";
 import LineChart, { calloutLayout, segmentStarts } from "../components/Charts";
 import { weeklyFlow, USUAL_WEEK_SPAN } from "../utils/finance";
 import { formatMoney as money } from "../utils/clubSystems";
@@ -221,12 +223,18 @@ function UsualWeekCard({ state, estWidth }) {
 }
 
 const FinancesScreen = ({ navigation }) => {
+  // headerTop: status bar / notch + 12 (6 on a phone on its side)
+  const { headerTop, compact, split, width } = useScreenSize();
+  const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const { state } = useGame();
-  const { width } = useWindowDimensions();
   const playerTeam = state.teams.find((t) => t.id === state.playerTeam);
   const season = state.currentSeason;
+  // Split screen (a phone on its side, a tablet): budget, graph and a usual week | the ledger
+  const SPLIT = { leftFlex: 1.15, rightFlex: 1 };
+  // A phone on its side too narrow to split: the budget card shrinks to one row
+  const slimCard = compact && !split;
   // First-frame estimate only; LineChart measures the card it sits in.
-  const graphW = width - 56;
+  const graphW = (split ? paneWidths(width, SPLIT).left : width) - 56;
   const budget = playerTeam?.budget || 0;
   // The ledger resets every season, so the graph only shows this one.
   const finances = useMemo(
@@ -319,110 +327,146 @@ const FinancesScreen = ({ navigation }) => {
     );
   };
 
+  const summaryEl = (
+    <View style={[styles.summaryRow, slimCard && styles.summaryRowInline]}>
+      <View style={styles.summaryItem}>
+        <Text style={styles.summaryLabel}>Spent</Text>
+        <Text style={[styles.summaryValue, { color: "#FF3B30" }]}>
+          {money(
+            Math.abs(finances
+              .filter((f) => f.amount < 0)
+              .reduce((s, f) => s + f.amount, 0)),
+          )}
+        </Text>
+      </View>
+      <View style={styles.summaryItem}>
+        <Text style={styles.summaryLabel}>Earned</Text>
+        <Text style={[styles.summaryValue, { color: "#34C759" }]}>
+          {money(
+            finances
+              .filter((f) => f.amount > 0)
+              .reduce((s, f) => s + f.amount, 0),
+          )}
+        </Text>
+      </View>
+      <View style={styles.summaryItem}>
+        <Text style={styles.summaryLabel}>Transactions</Text>
+        <Text style={styles.summaryValue}>{finances.length}</Text>
+      </View>
+    </View>
+  );
+
+  {/* Budget Card */}
+  const budgetCardEl = playerTeam && (
+    <View style={[styles.budgetCard, slimCard && styles.budgetCardSlim, split && styles.budgetCardInPane]}>
+      <View style={styles.budgetRow}>
+        <TeamBadge
+          teamName={playerTeam.displayName || playerTeam.name}
+          teamColor={playerTeam.teamColor || theme.colors.accent}
+          logoUrl={playerTeam.teamLogoUrl}
+          size={slimCard ? 28 : 36}
+        />
+        <View style={slimCard ? { marginLeft: 10 } : { flex: 1, marginLeft: 10 }}>
+          <Text style={styles.budgetLabel}>Current Budget</Text>
+          <Text style={[styles.budgetValue, slimCard && styles.budgetValueSlim]}>
+            {money(playerTeam.budget)}
+          </Text>
+        </View>
+        {/* On a phone on its side the summary sits in the budget row */}
+        {slimCard ? summaryEl : null}
+      </View>
+      {/* Summary stats */}
+      {slimCard ? null : summaryEl}
+    </View>
+  );
+
+  const chartsEl = (
+    <>
+      {/* Weekly Funds Graph */}
+      {playerTeam && (
+        <View style={styles.graphCard} testID="finances-graph">
+          <View style={styles.graphHead}>
+            <Ionicons name="trending-up" size={14} color={theme.colors.accent} />
+            <Text style={styles.graphTitle}>Club Funds by Week</Text>
+            <Text style={styles.graphNote}>Season {season} only</Text>
+          </View>
+          <LineChart
+            points={weeklyFunds.points}
+            width={graphW}
+            height={170}
+            min={axisMax}
+            max={axisMin}
+            ticks={[trough, (trough + peak) / 2, peak].map((v) => Math.round(v))}
+            format={shortMoney}
+            color={budget >= 0 ? "#22C55E" : "#F0526B"}
+            testID="finances-graph-chart"
+            emptyLabel="Play a week to start the graph"
+          />
+          {weeklyFunds.hasData && (
+            <View style={styles.graphFoot}>
+              <Text style={styles.graphFootText}>Low {shortMoney(trough)}</Text>
+              <Text style={styles.graphFootText}>High {shortMoney(peak)}</Text>
+              <Text style={[styles.graphFootText, { color: "#22C55E" }]}>Now {shortMoney(budget)}</Text>
+            </View>
+          )}
+        </View>
+      )}
+      {/* Money in and out in a usual week */}
+      {playerTeam && <UsualWeekCard state={state} estWidth={graphW} />}
+    </>
+  );
+
   return (
     <View style={styles.container}>
       {/* Header */}
-      <View style={styles.header}>
+      <View style={[styles.header, compact && styles.headerCompact, { paddingTop: headerTop }, headerEdge]}>
         <TouchableOpacity
-          style={styles.backBtn}
+          style={[styles.backBtn, compact && styles.backBtnCompact]}
           onPress={() => navigation.goBack()}
         >
-          <Ionicons name="chevron-back" size={24} color={theme.colors.textPrimary} />
+          <Ionicons name="chevron-back" size={compact ? 20 : 24} color={theme.colors.textPrimary} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Finances</Text>
-        <View style={{ width: 40 }} />
+        <Text style={[styles.headerTitle, compact && styles.headerTitleCompact]}>Finances</Text>
+        <View style={{ width: compact ? 32 : 40 }} />
       </View>
 
-      {/* Budget Card */}
-      {playerTeam && (
-        <View style={styles.budgetCard}>
-          <View style={styles.budgetRow}>
-            <TeamBadge
-              teamName={playerTeam.displayName || playerTeam.name}
-              teamColor={playerTeam.teamColor || theme.colors.accent}
-              logoUrl={playerTeam.teamLogoUrl}
-              size={36}
+      {split ? (
+        <SplitPanes
+          testID="finances-split"
+          leftFlex={SPLIT.leftFlex}
+          rightFlex={SPLIT.rightFlex}
+          left={
+            <ScrollView contentContainerStyle={styles.listContent} showsVerticalScrollIndicator={false}>
+              {budgetCardEl}
+              {chartsEl}
+            </ScrollView>
+          }
+          right={
+            <FlatList
+              data={finances}
+              renderItem={renderFinanceItem}
+              keyExtractor={(item) => item.id}
+              contentContainerStyle={styles.listContent}
+              showsVerticalScrollIndicator={false}
+              ListEmptyComponent={<Text style={styles.ledgerEmpty}>No transactions yet this season.</Text>}
             />
-            <View style={{ flex: 1, marginLeft: 10 }}>
-              <Text style={styles.budgetLabel}>Current Budget</Text>
-              <Text style={styles.budgetValue}>
-                {money(playerTeam.budget)}
-              </Text>
-            </View>
-          </View>
-          {/* Summary stats */}
-          <View style={styles.summaryRow}>
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryLabel}>Spent</Text>
-              <Text style={[styles.summaryValue, { color: "#FF3B30" }]}>
-                {money(
-                  Math.abs(finances
-                    .filter((f) => f.amount < 0)
-                    .reduce((s, f) => s + f.amount, 0)),
-                )}
-              </Text>
-            </View>
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryLabel}>Earned</Text>
-              <Text style={[styles.summaryValue, { color: "#34C759" }]}>
-                {money(
-                  finances
-                    .filter((f) => f.amount > 0)
-                    .reduce((s, f) => s + f.amount, 0),
-                )}
-              </Text>
-            </View>
-            <View style={styles.summaryItem}>
-              <Text style={styles.summaryLabel}>Transactions</Text>
-              <Text style={styles.summaryValue}>{finances.length}</Text>
-            </View>
-          </View>
-        </View>
-      )}
+          }
+        />
+      ) : (
+        <>
+          {budgetCardEl}
 
-      {/* Transaction List */}
-      <FlatList
-        data={finances}
-        renderItem={renderFinanceItem}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.listContent}
-        showsVerticalScrollIndicator={false}
-        ListHeaderComponent={
-          <>
-            {/* Weekly Funds Graph */}
-            {playerTeam && (
-              <View style={styles.graphCard} testID="finances-graph">
-                <View style={styles.graphHead}>
-                  <Ionicons name="trending-up" size={14} color={theme.colors.accent} />
-                  <Text style={styles.graphTitle}>Club Funds by Week</Text>
-                  <Text style={styles.graphNote}>Season {season} only</Text>
-                </View>
-                <LineChart
-                  points={weeklyFunds.points}
-                  width={graphW}
-                  height={170}
-                  min={axisMax}
-                  max={axisMin}
-                  ticks={[trough, (trough + peak) / 2, peak].map((v) => Math.round(v))}
-                  format={shortMoney}
-                  color={budget >= 0 ? "#22C55E" : "#F0526B"}
-                  testID="finances-graph-chart"
-                  emptyLabel="Play a week to start the graph"
-                />
-                {weeklyFunds.hasData && (
-                  <View style={styles.graphFoot}>
-                    <Text style={styles.graphFootText}>Low {shortMoney(trough)}</Text>
-                    <Text style={styles.graphFootText}>High {shortMoney(peak)}</Text>
-                    <Text style={[styles.graphFootText, { color: "#22C55E" }]}>Now {shortMoney(budget)}</Text>
-                  </View>
-                )}
-              </View>
-            )}
-            {/* Money in and out in a usual week */}
-            {playerTeam && <UsualWeekCard state={state} estWidth={graphW} />}
-          </>
-        }
-      />
+          {/* Transaction List */}
+          <FlatList
+            data={finances}
+            renderItem={renderFinanceItem}
+            keyExtractor={(item) => item.id}
+            contentContainerStyle={styles.listContent}
+            showsVerticalScrollIndicator={false}
+            ListHeaderComponent={chartsEl}
+          />
+        </>
+      )}
     </View>
   );
 };
@@ -436,7 +480,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingTop: 60,
     paddingBottom: 16,
     paddingHorizontal: 16,
     backgroundColor: theme.colors.secondary,
@@ -454,6 +497,16 @@ const styles = StyleSheet.create({
     fontWeight: "800",
     color: theme.colors.textPrimary,
   },
+  // A phone on its side: a slim header, the budget card in one row
+  headerCompact: { paddingBottom: 6 },
+  backBtnCompact: { width: 32, height: 32 },
+  headerTitleCompact: { fontSize: 17 },
+  budgetCardSlim: { marginTop: 8, paddingVertical: 8, paddingHorizontal: 12 },
+  budgetValueSlim: { fontSize: 18, marginTop: 0 },
+  summaryRowInline: { flex: 1, marginTop: 0, paddingTop: 0, borderTopWidth: 0, marginLeft: 12 },
+  // In the left pane, whose content already pads 16 each side
+  budgetCardInPane: { marginHorizontal: 0, marginTop: 8 },
+  ledgerEmpty: { fontSize: 12, color: theme.colors.textTertiary, textAlign: "center", paddingVertical: 24 },
   budgetCard: {
     backgroundColor: theme.colors.surface,
     marginHorizontal: 16,

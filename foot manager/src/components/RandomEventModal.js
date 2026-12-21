@@ -1,19 +1,20 @@
 import React from "react";
+import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import {
   View,
   Text,
   StyleSheet,
   Modal,
   TouchableOpacity,
-  Dimensions,
+  ScrollView,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
 import { theme } from "../styles/theme";
+import ModalSides from "./ModalSides";
 
-const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
 const TONE_COLORS = {
   positive: theme.colors.accent,
@@ -28,6 +29,8 @@ const TONE_COLORS = {
 export default function RandomEventModal() {
   const { state, dispatch } = useGame();
   const event = state.pendingEvent;
+  const outcome = state.eventOutcome;
+  if (!event && outcome) return <OutcomeCard outcome={outcome} onClose={() => dispatch({ type: gameActions.CLEAR_EVENT_OUTCOME })} />;
   if (!event) return null;
 
   const handleChoice = (index) => {
@@ -38,9 +41,10 @@ export default function RandomEventModal() {
   };
 
   return (
-    <Modal visible transparent animationType="fade">
+    <Modal supportedOrientations={MODAL_ORIENTATIONS} visible transparent animationType="fade"><ModalSides>
       <View style={styles.backdrop}>
         <View style={styles.card}>
+          <ScrollView showsVerticalScrollIndicator={false} bounces={false}>
           <LinearGradient
             colors={theme.gradients.hero}
             start={{ x: 0, y: 0 }}
@@ -62,6 +66,7 @@ export default function RandomEventModal() {
               return (
                 <TouchableOpacity
                   key={i}
+                  testID={`event-choice-${i}`}
                   style={[styles.choice, { borderColor: theme.alpha(color, 0.5) }]}
                   onPress={() => handleChoice(i)}
                   activeOpacity={0.8}
@@ -84,7 +89,10 @@ export default function RandomEventModal() {
                       color={color}
                     />
                   </View>
-                  <Text style={styles.choiceText}>{choice.label}</Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.choiceText}>{choice.label}</Text>
+                    {!!choice.hint && <Text style={styles.choiceHint}>{choice.hint}</Text>}
+                  </View>
                   <Ionicons
                     name="chevron-forward"
                     size={16}
@@ -94,13 +102,56 @@ export default function RandomEventModal() {
               );
             })}
           </View>
+          </ScrollView>
         </View>
       </View>
-    </Modal>
+    </ModalSides></Modal>
+  );
+}
+
+/** What the choice actually did: shown once, after the decision. */
+function OutcomeCard({ outcome, onClose }) {
+  return (
+    <Modal supportedOrientations={MODAL_ORIENTATIONS} visible transparent animationType="fade" onRequestClose={onClose}><ModalSides>
+      <View style={styles.backdrop}>
+        <View style={styles.card} testID="event-outcome">
+          <ScrollView showsVerticalScrollIndicator={false} bounces={false}>
+          <View style={styles.outcomeHead}>
+            <Ionicons name="checkmark-circle" size={20} color={theme.colors.accent} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.kicker}>{outcome.title?.toUpperCase()}</Text>
+              <Text style={styles.outcomeChoice}>{outcome.choice}</Text>
+            </View>
+          </View>
+          <View style={styles.outcomeLines}>
+            {(outcome.lines || []).map((l, i) => (
+              <View key={i} style={styles.outcomeLine}>
+                <View style={styles.outcomeDot} />
+                <Text style={styles.outcomeText}>{l}</Text>
+              </View>
+            ))}
+          </View>
+          <TouchableOpacity style={styles.okBtn} onPress={onClose} activeOpacity={0.85} testID="event-outcome-ok">
+            <Text style={styles.okText}>OK</Text>
+          </TouchableOpacity>
+          </ScrollView>
+        </View>
+      </View>
+    </ModalSides></Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  choiceHint: { fontSize: 11, color: theme.colors.textTertiary, marginTop: 2 },
+  outcomeHead: { flexDirection: "row", alignItems: "center", gap: 10, padding: 16, paddingBottom: 8 },
+  outcomeChoice: { fontSize: 16, fontWeight: "800", color: theme.colors.textPrimary, marginTop: 2 },
+  outcomeLines: { paddingHorizontal: 16, paddingBottom: 8, gap: 6 },
+  outcomeLine: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
+  outcomeDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: theme.colors.accent, marginTop: 6 },
+  outcomeText: { flex: 1, fontSize: 13, lineHeight: 19, color: theme.colors.textSecondary },
+  okBtn: { margin: 16, marginTop: 8, paddingVertical: 12, borderRadius: theme.borderRadius.sm, backgroundColor: theme.colors.accentSoft, borderWidth: 1, borderColor: theme.colors.accent, alignItems: "center" },
+  okText: { fontSize: 14, fontWeight: "800", color: theme.colors.accent },
+
   backdrop: {
     flex: 1,
     backgroundColor: "rgba(3, 6, 12, 0.82)",
@@ -109,7 +160,10 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   card: {
-    width: Math.min(SCREEN_WIDTH - 40, 420),
+    // The backdrop pads 20: as wide as fits up to 420, and never taller than the screen (scrolls)
+    width: "100%",
+    maxWidth: 420,
+    maxHeight: "100%",
     backgroundColor: theme.colors.cardBackground,
     borderRadius: theme.borderRadius.lg,
     overflow: "hidden",
@@ -168,7 +222,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   choiceText: {
-    flex: 1,
     fontSize: 13,
     fontWeight: "700",
     color: theme.colors.textPrimary,

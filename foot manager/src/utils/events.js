@@ -1,7 +1,8 @@
 /**
  * events.js — the club calendar: fundraisers, community days and business.
  *
- * Local Hero's time economy: you (the manager) have 2 slots a week, the club
+ * Local Hero's time economy: you (the manager) have 2 slots a week (up to 6
+ * as the Club Offices grow, slotCapacity), the club
  * has a pool of helpers (staff and volunteers) whose energy runs down as they
  * put events on, events must be booked a few weeks ahead, can't be repeated
  * too often, and the bigger ones need the clubhouse renovated first. Results
@@ -10,15 +11,35 @@
  */
 import { moneyScale, niceMoney, absWeek, myTeam, hash01 } from "./clubScale";
 import { groundEffects, buildingLevel, BUILDINGS } from "./groundBuilder";
-import { staffStars } from "./clubSystems";
+import { staffStars, getFacilityLevel } from "./clubSystems";
 import { budgetAmount } from "./budgets";
 import { weatherFor, WEATHER } from "./fans";
 import { staffMember, staffRating } from "./staffRelativity";
 
-/** Events a week can hold in total (yours, the PA's and office business share them). */
+/** Events a week can hold with the first Club Offices (yours, the PA's and office business share them). */
 export const CHAIRMAN_SLOTS = 2;
+/** ...and with the Club Offices fully built. */
+export const MAX_SLOTS = 6;
 /** The PA fills at most this many of a week's slots, leaving the rest for you. */
 export const PA_SLOTS = 1;
+
+/** Club Offices level (the Commercial Dept building, 1-10). */
+export const officeLevel = (state) => Math.max(1, Number(getFacilityLevel(state?.facilities, "commercialDept")) || 1);
+
+/** A week's slots grow with the Club Offices: 2 at level 1-3, then one more every two levels, 6 at level 10. */
+export const slotsForLevel = (lv) => Math.min(MAX_SLOTS, CHAIRMAN_SLOTS + Math.floor(Math.max(0, (Number(lv) || 1) - 1) / 2.25));
+
+export const slotCapacity = (state) => slotsForLevel(officeLevel(state));
+
+/** The next Club Offices level that adds a slot (null when it can't grow any more). */
+export function nextSlotLevel(state) {
+  const now = slotCapacity(state);
+  for (let lv = officeLevel(state) + 1; lv <= 10; lv++) if (slotsForLevel(lv) > now) return lv;
+  return null;
+}
+
+/** The PA's share: one, two once the offices hold five or more. */
+export const paSlots = (state) => (slotCapacity(state) >= 5 ? 2 : PA_SLOTS);
 export const CALENDAR_WEEKS = 8;
 
 const CLUBHOUSE = BUILDINGS.clubhouse.levelNames;
@@ -115,7 +136,21 @@ const wk = (season, week) => season * 60 + week;
 const bookingsIn = (state, week, season = state.currentSeason) => (state.calendar?.bookings || []).filter((b) => b.status === "booked" && b.season === season && b.week === week);
 /** Every booking that takes up one of a week's slots (booked or already run). */
 export const weekBookings = (state, week, season = state.currentSeason) => (state.calendar?.bookings || []).filter((b) => b.status !== "cancelled" && b.season === season && b.week === week);
-export const weekSlotsFree = (state, week = state.currentWeek) => Math.max(0, CHAIRMAN_SLOTS - weekBookings(state, week).length);
+export const weekSlotsFree = (state, week = state.currentWeek) => Math.max(0, slotCapacity(state) - weekBookings(state, week).length);
+
+/**
+ * What takes up a week's slots, for the slot explainer: each booking with who
+ * put it there ("you", "pa"), its name and whether it has run.
+ */
+export function weekSlotUse(state, week = state.currentWeek, season = state.currentSeason) {
+  const pa = staffMember(state, "pa");
+  return weekBookings(state, week, season).map((b) => {
+    const ev = getEvent(b.eventId);
+    const name = b.label || ev?.name || (b.eventId === "business" ? "Office business" : "Event");
+    const byLabel = b.by === "pa" ? (pa ? `${pa.name} (PA)` : "Your PA") : "You";
+    return { id: b.id, name, by: b.by || "you", byLabel, kind: ev?.kind || (b.eventId === "business" ? "Office" : ""), icon: ev?.icon || "briefcase", status: b.status, booked: b.bookedWeek ?? null };
+  });
+}
 
 export const eventCost = (state, ev) => niceMoney((ev.cost || 0) * moneyScale(state));
 
@@ -150,8 +185,8 @@ export function cantBook(state, evId, week, by = "you") {
   // Lead-time cooldown also counts bookings that haven't happened yet
   const lastBooked = (state.calendar?.bookings || []).filter((b) => b.status === "booked" && b.eventId === evId).map((b) => wk(b.season, b.week));
   if (lastBooked.some((w) => Math.abs(wk(season, week) - w) < ev.cooldown)) return `Already booked within ${ev.cooldown} weeks`;
-  if (weekSlotsFree(state, week) <= 0) return `That week is full (${CHAIRMAN_SLOTS} events a week)`;
-  if (by === "pa" && that.filter((b) => b.by === "pa").length >= PA_SLOTS) return "The PA's diary is full that week";
+  if (weekSlotsFree(state, week) <= 0) return `That week is full (${slotCapacity(state)} events a week)`;
+  if (by === "pa" && that.filter((b) => b.by === "pa").length >= paSlots(state)) return "The PA's diary is full that week";
   const cost = eventCost(state, ev);
   const budget = myTeam(state)?.budget || 0;
   if (cost > budget) return "Costs more than the bank has";
@@ -274,7 +309,7 @@ export function paAutoBook(state, pay) {
       .filter((o) => o.v > 0)
       .sort((a, b) => b.v - a.v);
     for (const o of options) {
-      if (bookingsIn(s, week).filter((b) => b.by === "pa").length >= PA_SLOTS || weekSlotsFree(s, week) <= 0) break;
+      if (bookingsIn(s, week).filter((b) => b.by === "pa").length >= paSlots(s) || weekSlotsFree(s, week) <= 0) break;
       if (o.ev.helpers > room || cantBook(s, o.ev.id, week, "pa")) continue;
       s = bookEvent(s, o.ev.id, week, "pa", pay);
       room -= o.ev.helpers;
@@ -286,10 +321,12 @@ export function paAutoBook(state, pay) {
 /** "Every fundraiser is yours to book" / "Books two events a week…" */
 export function paSentence(state) {
   const pa = staffMember(state, "pa");
-  if (!pa) return `Nobody in the chair: every event is yours to book, ${CHAIRMAN_SLOTS} a week.`;
+  const total = slotCapacity(state);
+  if (!pa) return `Nobody in the chair: every event is yours to book, ${total} a week.`;
   const cap = budgetAmount(state, "events") * 4;
   const allowed = EVENTS.filter((e) => e.kind !== "Football" && eventCost(state, e) <= cap).length;
-  return `${pa.name.split(" ")[0]} fills ${PA_SLOTS === 1 ? "one" : PA_SLOTS} of each week's ${CHAIRMAN_SLOTS} slots up to 3 weeks ahead (the other stays yours), keeps the helpers willing, and can put on ${allowed} of the ${EVENTS.length - 2} events with this budget.`;
+  const mine = paSlots(state);
+  return `${pa.name.split(" ")[0]} fills ${mine === 1 ? "one" : "two"} of each week's ${total} slots up to 3 weeks ahead (the other${total - mine > 1 ? "s stay" : " stays"} yours), keeps the helpers willing, and can put on ${allowed} of the ${EVENTS.length - 2} events with this budget.`;
 }
 
 /** Season total raised (for the Clubhouse and the treasurer). */

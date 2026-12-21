@@ -5,10 +5,10 @@ import {
   StyleSheet,
   Animated,
   Easing,
-  Dimensions,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { theme } from "../styles/theme";
+import { useScreenSize } from "../utils/useScreenSize";
 import {
   buildInitialPositions,
   stepPositions,
@@ -16,11 +16,12 @@ import {
   makeRng,
 } from "../utils/matchChoreography";
 
-const { width: SCREEN_WIDTH } = Dimensions.get("window");
-
 const PITCH_ASPECT = 0.62; // height / width
-const PITCH_W = SCREEN_WIDTH - 24;
-const PITCH_H = PITCH_W * PITCH_ASPECT;
+/** Pitch size for the screen: full width less margins (up to 820); on a phone on its side, no taller than the screen. */
+export const pitchViewSize = ({ width, height, compact }) => {
+  const w = Math.max(160, Math.min(width - 24, 820, compact ? (height - 60) / PITCH_ASPECT : Infinity));
+  return { w, h: w * PITCH_ASPECT };
+};
 
 const PLAYER_SIZE = 15;
 const BALL_SIZE = 7;
@@ -57,6 +58,8 @@ export default function MatchPitchView({
   paused = false,
   highlight = null,
 }) {
+  // Re-measured on rotation (was read once at load)
+  const { w: PITCH_W, h: PITCH_H } = pitchViewSize(useScreenSize());
   const initial = useMemo(
     () =>
       buildInitialPositions(
@@ -182,7 +185,7 @@ export default function MatchPitchView({
       </View>
 
       {/* Pitch */}
-      <View style={[styles.pitch, { width: PITCH_W, height: PITCH_H }]}>
+      <View style={[styles.pitch, { width: PITCH_W, height: PITCH_H, alignSelf: "center" }]}>
         <LinearGradient
           colors={["#0F4A2A", "#0B3A20", "#0F4A2A"]}
           start={{ x: 0, y: 0 }}
@@ -208,7 +211,7 @@ export default function MatchPitchView({
         {/* Markings */}
         <View style={styles.touchline} />
         <View style={styles.halfwayLine} />
-        <View style={styles.centerCircle} />
+        <View style={[styles.centerCircle, { width: PITCH_H * 0.26, height: PITCH_H * 0.26, marginLeft: -(PITCH_H * 0.26) / 2, marginTop: -(PITCH_H * 0.26) / 2, borderRadius: PITCH_H * 0.13 }]} />
         <View style={styles.centerSpot} />
         <View style={[styles.penaltyBox, styles.penaltyBoxLeft]} />
         <View style={[styles.penaltyBox, styles.penaltyBoxRight]} />
@@ -366,11 +369,6 @@ const styles = StyleSheet.create({
     position: "absolute",
     left: "50%",
     top: "50%",
-    width: PITCH_H * 0.26,
-    height: PITCH_H * 0.26,
-    marginLeft: -(PITCH_H * 0.26) / 2,
-    marginTop: -(PITCH_H * 0.26) / 2,
-    borderRadius: PITCH_H * 0.13,
     borderWidth: 1.5,
     borderColor: "rgba(255,255,255,0.30)",
   },
@@ -389,7 +387,7 @@ const styles = StyleSheet.create({
     position: "absolute",
     top: "22%",
     height: "56%",
-    width: PITCH_W * 0.16,
+    width: "16%",
     borderWidth: 1.5,
     borderColor: "rgba(255,255,255,0.30)",
   },
@@ -399,7 +397,7 @@ const styles = StyleSheet.create({
     position: "absolute",
     top: "36%",
     height: "28%",
-    width: PITCH_W * 0.07,
+    width: "7%",
     borderWidth: 1.5,
     borderColor: "rgba(255,255,255,0.30)",
   },
