@@ -21,7 +21,6 @@ import {
   Share,
   Alert,
 } from "react-native";
-import { WebView } from "react-native-webview";
 import Svg, {
   Defs,
   LinearGradient,
@@ -38,11 +37,8 @@ import {
   useNavigation,
   useFocusEffect,
 } from "@react-navigation/native";
-import { useGamePresence } from "../../hooks/useGamePresence";
-import { useStreamingAccess } from "../../utils/streamingUtils";
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useTheme } from "../../context/ThemeContext";
-import StreamService from "../../services/StreamService";
 import ViewShot from "react-native-view-shot";
 
 const SERVER_BASE = "https://sportsheart-motorsports.up.railway.app/f1";
@@ -1931,15 +1927,6 @@ const RaceDetailsScreen = () => {
   const selectedSessionKeyRef = useRef(null);
   const sessionLiveRef = useRef(false);
 
-  // Streaming access check
-  const { isUnlocked: isStreamingUnlocked } = useStreamingAccess();
-
-  // Streaming state
-  const [streamModalVisible, setStreamModalVisible] = useState(false);
-  const [isStreamLoading, setIsStreamLoading] = useState(true);
-  const [selectedStream, setSelectedStream] = useState(3); // kept for layout compatibility
-  const [grandPrixStreamUrl, setGrandPrixStreamUrl] = useState(null); // URL for Grand Prix stream
-
   const sessionKey =
     route?.params?.sessionKey ||
     route?.params?.session_key ||
@@ -1960,8 +1947,6 @@ const RaceDetailsScreen = () => {
   useEffect(() => {
     selectedSessionKeyRef.current = selectedSessionKey;
   }, [selectedSessionKey]);
-
-  const { viewerData, isJoined } = useGamePresence(sessionKey || meetingKey);
 
   const fetchSessionByKey = async (sKey, options = {}) => {
     const { silent = false, cacheBust } = options;
@@ -4559,104 +4544,6 @@ const RaceDetailsScreen = () => {
     );
   };
 
-  // Helper to determine if streaming should be available
-  const isStreamingAvailable = useMemo(() => {
-    // First check if streaming code has been entered
-    if (!isStreamingUnlocked) {
-      return false;
-    }
-    // Use isSessionLive to check if session is currently live
-    return isSessionLive(session);
-  }, [isStreamingUnlocked, session]);
-
-  // Function to fetch the F1 stream from StreamFree.
-  // StreamFree's `racing` category carries the 24/7 "Sky Sports F1" channel
-  // rather than per-event streams, so we look for an F1-named channel first
-  // and fall back to the first racing stream that is live.
-  const fetchGrandPrixStream = async () => {
-    try {
-      console.log("Fetching F1 stream from StreamFree...");
-
-      const byName = await StreamService.findStreamByName({
-        sport: "f1",
-        nameIncludes: "f1",
-      });
-      if (byName.match) {
-        const keys = Object.keys(byName.sources);
-        if (keys.length) {
-          const url = byName.sources[keys[0]].url;
-          console.log("F1 stream URL:", url);
-          return url;
-        }
-      }
-
-      // Fallback: any live racing stream
-      const streams = await StreamService.getStreamsForCategory("racing");
-      const live = streams.find((s) => s && s.iframe);
-      if (!live) {
-        console.log("No F1 stream found");
-        return null;
-      }
-      console.log("F1 fallback stream:", live.name);
-      return live.iframe;
-    } catch (error) {
-      console.error("Failed to fetch F1 stream:", error);
-      return null;
-    }
-  };
-
-  // Stream modal functions
-  const openStreamModal = async () => {
-    console.log("Stream icon clicked! Opening stream modal...");
-
-    if (!isStreamingAvailable) {
-      console.log("Stream not available, showing alert");
-      if (!isStreamingUnlocked) {
-        Alert.alert(
-          "Stream Unavailable",
-          "Please unlock streaming access in Settings first.",
-        );
-      } else {
-        Alert.alert(
-          "Stream Unavailable",
-          "Streaming is only available during live sessions.",
-        );
-      }
-      return;
-    }
-
-    console.log("Stream available, opening modal");
-    setStreamModalVisible(true);
-    setIsStreamLoading(true);
-
-    // Fetch Grand Prix stream URL in the background
-    fetchGrandPrixStream()
-      .then((url) => {
-        setGrandPrixStreamUrl(url);
-      })
-      .catch((error) => {
-        console.error("Failed to fetch Grand Prix stream in modal:", error);
-      });
-
-    // Simulate loading time for stream
-    setTimeout(() => {
-      setIsStreamLoading(false);
-    }, 2000);
-  };
-
-  const closeStreamModal = () => {
-    setStreamModalVisible(false);
-    setIsStreamLoading(true);
-    setGrandPrixStreamUrl(null); // Reset Grand Prix stream URL
-  };
-
-  // Refs for UI state to avoid stale closures inside interval callbacks
-  const streamModalVisibleRef = useRef(streamModalVisible);
-
-  useEffect(() => {
-    streamModalVisibleRef.current = streamModalVisible;
-  }, [streamModalVisible]);
-
   if (loading) {
     return (
       <View style={[styles.centered, { backgroundColor: theme.background }]}>
@@ -4702,33 +4589,6 @@ const RaceDetailsScreen = () => {
               {meeting?.country_name || session?.country_name || ""}
             </Text>
           </View>
-          {isSessionLive(session) && isStreamingAvailable ? (
-            <TouchableOpacity
-              onPress={openStreamModal}
-              style={{
-                alignItems: "center",
-                justifyContent: "center",
-                marginLeft: 10,
-              }}
-              activeOpacity={0.7}
-            >
-              <MaterialCommunityIcons
-                name="radio-tower"
-                size={30}
-                color={theme.error}
-              />
-              <Text
-                style={{
-                  color: theme.error,
-                  fontSize: 12,
-                  fontWeight: "600",
-                  marginTop: 4,
-                }}
-              >
-                STREAM
-              </Text>
-            </TouchableOpacity>
-          ) : null}
         </View>
       </View>
 
@@ -7151,253 +7011,6 @@ const RaceDetailsScreen = () => {
         </View>
       </Modal>
 
-      {/* Stream Modal - Only render when streaming is unlocked */}
-      {isStreamingUnlocked && (
-        <Modal
-          animationType="slide"
-          transparent={true}
-          visible={streamModalVisible}
-          onRequestClose={closeStreamModal}
-        >
-          <View style={styles.streamModalOverlay}>
-            <View
-              style={[
-                styles.streamModalContainer,
-                { backgroundColor: theme.surface },
-              ]}
-            >
-              {/* Modal Header */}
-              <View
-                style={[
-                  styles.streamModalHeader,
-                  {
-                    backgroundColor: theme.surfaceSecondary,
-                    borderBottomColor: theme.border,
-                  },
-                ]}
-              >
-                <Text
-                  allowFontScaling={false}
-                  style={[styles.streamModalTitle, { color: colors.primary }]}
-                >
-                  F1 Live Stream
-                </Text>
-                <TouchableOpacity
-                  style={[
-                    styles.streamCloseButton,
-                    { backgroundColor: theme.surfaceSecondary },
-                  ]}
-                  onPress={closeStreamModal}
-                >
-                  <Text
-                    allowFontScaling={false}
-                    style={[styles.streamCloseText, { color: colors.primary }]}
-                  >
-                    ×
-                  </Text>
-                </TouchableOpacity>
-              </View>
-
-              {/* Stream Selection Buttons */}
-              <View
-                style={[
-                  styles.streamSelectorContainer,
-                  {
-                    backgroundColor: theme.surfaceSecondary,
-                    borderBottomColor: theme.border,
-                  },
-                ]}
-              >
-                <TouchableOpacity
-                  style={[
-                    styles.streamSelectorButton,
-                    {
-                      backgroundColor: colors.primary,
-                    },
-                  ]}
-                  onPress={() => setSelectedStream(3)}
-                >
-                  <Text
-                    allowFontScaling={false}
-                    style={[styles.streamSelectorText, { color: "#fff" }]}
-                  >
-                    F1 {!grandPrixStreamUrl ? "⏳" : ""}
-                  </Text>
-                </TouchableOpacity>
-              </View>
-
-              {/* Stream Content */}
-              <View style={styles.streamContent}>
-                {(isStreamLoading || !grandPrixStreamUrl) && (
-                  <View style={styles.streamLoadingContainer}>
-                    <ActivityIndicator size="large" color={colors.primary} />
-                    <Text
-                      allowFontScaling={false}
-                      style={[styles.streamLoadingText, { color: theme.text }]}
-                    >
-                      Loading F1 Stream...
-                    </Text>
-                  </View>
-                )}
-
-                {/* Show error message if the stream failed to load */}
-                {!isStreamLoading && !grandPrixStreamUrl && (
-                  <View style={styles.streamLoadingContainer}>
-                    <Text
-                      allowFontScaling={false}
-                      style={[
-                        styles.streamLoadingText,
-                        { color: theme.textSecondary },
-                      ]}
-                    >
-                      F1 stream not available right now
-                    </Text>
-                    <Text
-                      allowFontScaling={false}
-                      style={[
-                        styles.streamLoadingText,
-                        {
-                          color: theme.textSecondary,
-                          fontSize: 12,
-                          marginTop: 8,
-                        },
-                      ]}
-                    >
-                      Streams appear shortly before the session starts
-                    </Text>
-                  </View>
-                )}
-
-                {/* F1 Stream WebView */}
-                {grandPrixStreamUrl && (
-                  <WebView
-                    ref={(ref) => {
-                      if (ref) {
-                        ref.clearCache?.(true);
-                      }
-                    }}
-                    source={{
-                      uri:
-                        Platform.OS === "web"
-                          ? `${grandPrixStreamUrl}${grandPrixStreamUrl.includes("?") ? "&" : "?"}_nocache=${Date.now()}`
-                          : grandPrixStreamUrl,
-                    }}
-                    key={grandPrixStreamUrl}
-                    style={[
-                      styles.streamWebView,
-                      {
-                        opacity: isStreamLoading ? 0 : 1,
-                      },
-                    ]}
-                    javaScriptEnabled={true}
-                    domStorageEnabled={true}
-                    startInLoadingState={true}
-                    scalesPageToFit={true}
-                    mixedContentMode="compatibility"
-                    allowsInlineMediaPlayback={true}
-                    mediaPlaybackRequiresUserAction={false}
-                    incognito={true}
-                    cacheEnabled={false}
-                    thirdPartyCookiesEnabled={false}
-                    onLoadStart={() => setIsStreamLoading(true)}
-                    onLoadEnd={() => setIsStreamLoading(false)}
-                    onError={(error) => {
-                      console.error("F1 WebView error:", error);
-                      setIsStreamLoading(false);
-                    }}
-                    userAgent="Mozilla/5.0 (iPhone; CPU iPhone OS 14_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/14.0 Mobile/15E148 Safari/604.1"
-                    injectedJavaScript={`(function(){
-                      function post(obj){ try{ window.ReactNativeWebView.postMessage(JSON.stringify(obj)); }catch(e){} }
-                      post({type:'instrumentation', event:'init'});
-                      window.addEventListener('load', function(){ post({type:'lifecycle', event:'load', href:location.href}); });
-                      document.addEventListener('DOMContentLoaded', function(){ post({type:'lifecycle', event:'domcontent', href:location.href}); });
-                      try{ const origAssign = Location.prototype.assign; Location.prototype.assign = function(url){ post({type:'nav', method:'assign', url:url}); return origAssign.call(this, url); }; }catch(e){}
-                      try{ const origReplace = Location.prototype.replace; Location.prototype.replace = function(url){ post({type:'nav', method:'replace', url:url}); return origReplace.call(this, url); }; }catch(e){}
-                      try{ const hrefDesc = Object.getOwnPropertyDescriptor(Location.prototype,'href')||{}; if(hrefDesc && hrefDesc.set){ const origHrefSet = hrefDesc.set; Object.defineProperty(Location.prototype,'href',{ set:function(url){ post({type:'nav', method:'href', url:url}); return origHrefSet.call(this,url); }, get: hrefDesc.get }); } }catch(e){}
-                      try{ const origOpen = window.open; window.open = function(url,target,features){ post({type:'nav', method:'window.open', url:url, target:target}); return origOpen.call(this,url,target,features); }; }catch(e){}
-                      try{ const observer = new MutationObserver(function(muts){ muts.forEach(m=>{ m.addedNodes && m.addedNodes.forEach(n=>{ if(n.nodeType===1){ const tag=n.tagName.toLowerCase(); if(tag==='video'||tag==='iframe'||(n.querySelector&&(n.querySelector('video')||n.querySelector('iframe')))){ post({type:'dom', action:'added', tag:tag, html:n.outerHTML?(n.outerHTML.substring(0,200)):null, href:location.href}); } } }); m.removedNodes && m.removedNodes.forEach(n=>{ if(n.nodeType===1){ const tag=n.tagName.toLowerCase(); if(tag==='video'||tag==='iframe'||(n.querySelector&&(n.querySelector('video')||n.querySelector('iframe')))){ post({type:'dom', action:'removed', tag:tag, href:location.href}); } } }); }); }); observer.observe(document.documentElement||document.body,{ childList:true, subtree:true }); post({type:'instrumentation', event:'observer_started'}); }catch(e){ post({type:'instrumentation', event:'observer_error', error:String(e)}); }
-                      function instrumentExistingVideos(){ const videos=document.querySelectorAll('video'); videos.forEach(v=>{ if(!v.__instrumented){ v.__instrumented=true; v.addEventListener('play',()=>post({type:'video', event:'play', src:v.currentSrc||v.src, href:location.href})); v.addEventListener('pause',()=>post({type:'video', event:'pause', src:v.currentSrc||v.src, href:location.href})); v.addEventListener('ended',()=>post({type:'video', event:'ended', src:v.currentSrc||v.src, href:location.href})); } }); }
-                      setInterval(instrumentExistingVideos,1000);
-                      true; })();`}
-                    onMessage={(event) => {
-                      try {
-                        const data = JSON.parse(event.nativeEvent.data);
-                        console.log("WebView instrumentation:", data);
-                      } catch (e) {
-                        console.log(
-                          "WebView message (raw):",
-                          event.nativeEvent.data,
-                        );
-                      }
-                    }}
-                    onNavigationStateChange={(navState) => {
-                      console.log("WebView navigation state change:", {
-                        url: navState.url,
-                        title: navState.title,
-                        loading: navState.loading,
-                      });
-                    }}
-                    // Block popup navigation within the WebView
-                    onShouldStartLoadWithRequest={(request) => {
-                      console.log(
-                        "F1 WebView navigation request:",
-                        request.url,
-                      );
-
-                      // Allow the initial stream URL to load
-                      const streamUrl = grandPrixStreamUrl;
-                      if (request.url === streamUrl) {
-                        return true;
-                      }
-
-                      const popupKeywords = [
-                        "popup",
-                        "ad",
-                        "ads",
-                        "click",
-                        "redirect",
-                        "promo",
-                      ];
-                      const urlLower = request.url.toLowerCase();
-                      const hasPopupKeywords = popupKeywords.some((keyword) =>
-                        urlLower.includes(keyword),
-                      );
-
-                      const currentDomain = new URL(streamUrl).hostname;
-                      let requestDomain = "";
-                      try {
-                        requestDomain = new URL(request.url).hostname;
-                      } catch (e) {
-                        if (
-                          urlLower.startsWith("about:blank") ||
-                          urlLower.startsWith("data:")
-                        ) {
-                          return true;
-                        }
-                        return false;
-                      }
-
-                      const isSameDomain = currentDomain === requestDomain;
-                      const shouldBlock = hasPopupKeywords || !isSameDomain;
-
-                      if (shouldBlock) {
-                        console.log(
-                          "Blocking WebView navigation:",
-                          request.url,
-                        );
-                        return false;
-                      }
-
-                      return true;
-                    }}
-                  />
-                )}
-              </View>
-            </View>
-          </View>
-        </Modal>
-      )}
-
       {/* Session picker overlay + floating button */}
       {pickerOpen &&
         selectedSessionKey !== null &&
@@ -8317,100 +7930,6 @@ const styles = StyleSheet.create({
     textTransform: "uppercase",
     letterSpacing: 0.3,
     marginTop: 4,
-  },
-  // Stream Modal Styles
-  streamModalOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.8)",
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 20,
-  },
-  streamModalContainer: {
-    backgroundColor: "#fff",
-    borderRadius: 12,
-    width: "95%",
-    maxWidth: 800,
-    height: "85%",
-    maxHeight: 325,
-    overflow: "hidden",
-    shadowColor: "#000",
-    shadowOffset: {
-      width: 0,
-      height: 10,
-    },
-    shadowOpacity: 0.5,
-    shadowRadius: 20,
-    elevation: 20,
-  },
-  streamModalHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    padding: 15,
-    backgroundColor: "#f8f9fa",
-    borderBottomWidth: 1,
-    borderBottomColor: "#dee2e6",
-  },
-  streamModalTitle: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: "#FF1E00",
-  },
-  streamCloseButton: {
-    width: 35,
-    height: 35,
-    borderRadius: 17.5,
-    backgroundColor: "#e9ecef",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  streamCloseText: {
-    fontSize: 20,
-    color: "#FF1E00",
-    fontWeight: "bold",
-  },
-  streamContent: {
-    flex: 1,
-    position: "relative",
-  },
-  streamLoadingContainer: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: "rgba(0,0,0,0.8)",
-    justifyContent: "center",
-    alignItems: "center",
-    zIndex: 1000,
-  },
-  streamLoadingText: {
-    color: "#fff",
-    marginTop: 10,
-    fontSize: 16,
-  },
-  streamWebView: {
-    flex: 1,
-  },
-  streamSelectorContainer: {
-    flexDirection: "row",
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    justifyContent: "center",
-    borderBottomWidth: 1,
-  },
-  streamSelectorButton: {
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 8,
-    marginHorizontal: 8,
-    minWidth: 80,
-    alignItems: "center",
-  },
-  streamSelectorText: {
-    fontSize: 14,
-    fontWeight: "600",
   },
 });
 

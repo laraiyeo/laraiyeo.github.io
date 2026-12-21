@@ -12,12 +12,11 @@ import {
 import { Image } from "expo-image";
 import { useFocusEffect } from "@react-navigation/native";
 import { useTheme } from "../../../context/ThemeContext";
-import { useBetSlip } from "../../../context/BetSlipContext";
+import { usePro } from "../../../context/ProContext";
 import { BannerAdWrapper } from "../../../services/ads";
 import Top5ServiceEnhanced, {
   getMatchStatusType,
 } from "../../../services/soccer/Top5ServiceEnhanced";
-import { LiveViewerBadge } from "../../../components/ViewerCounter";
 import Svg, { Defs, LinearGradient, Stop, Rect } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -1019,12 +1018,6 @@ const Top5GridCard = React.memo(
               {`AGG: ${agg.homeAgg} - ${agg.awayAgg}`}
             </Text>
           )}
-          <LiveViewerBadge
-            gameId={String(match.id)}
-            status={si.isLive ? "live" : si.isFinished ? "final" : "pre"}
-            scale={0.7}
-            style={soccerGridStyles.cardBadge}
-          />
         </View>
 
         {/* Teams side by side */}
@@ -1591,11 +1584,6 @@ const Top5ListRow = ({
           ) : null}
         </View>
         <View style={styles.gameFooterRight}>
-          <LiveViewerBadge
-            gameId={String(match.id)}
-            status={si.isLive ? "live" : si.isFinished ? "final" : "pre"}
-            style={styles.viewerBadge}
-          />
         </View>
       </View>
 
@@ -1877,7 +1865,7 @@ const Top5ScoreboardScreen = ({
   embeddedBottomInset = 0,
 }) => {
   const { colors, theme, isDarkMode } = useTheme();
-  const { isPro } = useBetSlip();
+  const { isPro } = usePro();
   const AD_SPACE = 80;
   const bottomPadHeight =
     (embedded || isPro ? 32 : 32 + AD_SPACE) + embeddedBottomInset;

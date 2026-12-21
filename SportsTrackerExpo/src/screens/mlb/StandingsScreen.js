@@ -22,7 +22,7 @@ import { useNavigation } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../context/ThemeContext";
 import { MLBService } from "../../services/MLBService";
-import { useBetSlip } from "../../context/BetSlipContext";
+import { usePro } from "../../context/ProContext";
 import { BannerAdWrapper } from "../../services/ads";
 import sportsFavs from "../../services/sports-favs";
 import Svg, { Defs, LinearGradient, Stop, Rect } from "react-native-svg";
@@ -940,7 +940,7 @@ const TeamRow = ({
 const StandingsScreen = ({ route }) => {
   const navigation = useNavigation();
   const { theme, colors, getTeamLogoUrl } = useTheme();
-  const { isPro } = useBetSlip();
+  const { isPro } = usePro();
   const AD_SPACE = 80;
   const [sportsFavIds, setSportsFavIds] = useState(new Set());
   const [standings, setStandings] = useState(null);

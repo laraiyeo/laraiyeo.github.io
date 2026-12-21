@@ -2,7 +2,6 @@ import React, { useState, useEffect, useRef } from "react";
 import {
   NavigationContainer,
   getFocusedRouteNameFromRoute,
-  useFocusEffect,
   StackActions,
 } from "@react-navigation/native";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
@@ -51,16 +50,7 @@ import SplashScreen from "./src/components/SplashScreen";
 // Import theme context
 import { ThemeProvider, useTheme } from "./src/context/ThemeContext";
 import { FavoritesProvider } from "./src/context/FavoritesContext";
-import { ChatProvider } from "./src/context/ChatContext";
-import { EmoteProvider } from "./src/context/EmoteContext";
-import { MutedUsersProvider } from "./src/context/MutedUsersContext";
-import { BetSlipProvider } from "./src/context/BetSlipContext";
-import {
-  AppSettingsProvider,
-  useAppSettings,
-} from "./src/context/AppSettingsContext";
-import { BetDataProvider } from "./src/context/BetDataContext";
-import { OddsDisplayProvider } from "./src/context/OddsDisplayContext";
+import { ProProvider, usePro } from "./src/context/ProContext";
 import {
   OnboardingProvider,
   useOnboarding,
@@ -91,15 +81,8 @@ import UpdateService from "./src/services/UpdateService";
 // Import Cache Janitor (prunes unbounded AsyncStorage caches on launch)
 import CacheJanitor from "./src/services/CacheJanitor";
 
-// Import Emote Service for preloading
-import EmoteService from "./src/services/EmoteService";
 // Prefetch helper removed — home layout is static; no import needed.
 
-// Import PresenceService for viewer tracking
-import { PresenceService } from "./src/services/PresenceService";
-
-// Import streaming utils
-import { useStreamingAccess } from "./src/utils/streamingUtils";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   initPurchases,
@@ -107,7 +90,6 @@ import {
   getCustomerInfo,
   isEntitled,
 } from "./src/services/revenuecat";
-import { useBetSlip } from "./src/context/BetSlipContext";
 import { supabase } from "./src/config/supabase";
 import { initAds } from "./src/services/ads";
 
@@ -140,7 +122,6 @@ import HomeScreen from "./src/screens/HomeScreen";
 import FavoritesScreen from "./src/screens/FavoritesScreen";
 import SettingsScreen from "./src/screens/SettingsScreen";
 import FavoritesManagementScreen from "./src/screens/FavoritesManagementScreen";
-import MutedUsersScreen from "./src/screens/MutedUsersScreen";
 
 // NFL specific screens
 import NFLScoreboardScreen from "./src/screens/nfl/ScoreboardScreen";
@@ -267,17 +248,8 @@ import LOLMatchDetailsScreen from "./src/screens/esports/lol/LOLMatchDetailsScre
 import LOLGameDetailsScreen from "./src/screens/esports/lol/LOLGameDetailsScreen";
 import LOLTournamentScreen from "./src/screens/esports/lol/LOLTournamentScreen";
 
-// Betting screens
-import BetTabNavigator from "./src/screens/bet/BetTabNavigator";
-import BetLoginScreen from "./src/screens/bet/BetLoginScreen";
-import BetEntryScreen from "./src/screens/bet/BetEntryScreen";
-import ProSplashScreen from "./src/screens/bet/ProSplashScreen";
-import BetGameDetailScreen from "./src/screens/bet/BetGameDetailScreen";
-import BetGameStatsScreen from "./src/screens/bet/BetGameStatsScreen";
-import BetQuickHitsScreen from "./src/screens/bet/BetQuickHitsScreen";
-import BetPlayerPropsScreen from "./src/screens/bet/BetPlayerPropsScreen";
-import BetGameLinesScreen from "./src/screens/bet/BetGameLinesScreen";
-import BetAthleteScreen from "./src/screens/bet/BetAthleteScreen";
+import LoginScreen from "./src/screens/LoginScreen";
+import ProSplashScreen from "./src/screens/ProSplashScreen";
 import OnboardingScreen from "./src/screens/onboarding/OnboardingScreen";
 
 // Italy enhanced screens
@@ -451,18 +423,7 @@ const Top5TabNavigator = () => {
 // Home Tab Navigator (for main app navigation)
 const HomeTabNavigator = () => {
   const { theme, colors } = useTheme();
-  const { isUnlocked, checkStatus } = useStreamingAccess();
-  const { isPro } = useBetSlip();
   const insets = useSafeAreaInsets();
-
-  const showTab = false; //Show Tab for Picks
-
-  // Refresh streaming status when this navigator comes into focus
-  useFocusEffect(
-    React.useCallback(() => {
-      checkStatus();
-    }, [checkStatus]),
-  );
 
   return (
     <Tab.Navigator
@@ -476,8 +437,6 @@ const HomeTabNavigator = () => {
             iconName = "grid";
           } else if (route.name === "Favorites") {
             iconName = "star";
-          } else if (route.name === "Picks") {
-            iconName = "cash";
           } else if (route.name === "Settings") {
             iconName = "settings";
           }
@@ -541,21 +500,6 @@ const HomeTabNavigator = () => {
           headerTitle: (props) => <HeaderTitle {...props} />,
         }}
       />
-      {isPro && showTab && (
-        <Tab.Screen
-          name="Picks"
-          component={BetEntryScreen}
-          options={{
-            title: "Picks",
-            headerShown: true,
-            headerStyle: {
-              backgroundColor: colors.primary,
-            },
-            headerTintColor: "#fff",
-            headerTitle: (props) => <HeaderTitle {...props} />,
-          }}
-        />
-      )}
       <Tab.Screen
         name="Settings"
         component={SettingsScreen}
@@ -2373,30 +2317,10 @@ const MainStackNavigator = ({ initialRouteName }) => {
         }}
       />
       <Stack.Screen
-        name="MutedUsers"
-        component={MutedUsersScreen}
-        options={{
-          headerShown: false, // We're handling the header in the component
-        }}
-      />
-      <Stack.Screen
-        name="BetLogin"
-        component={BetLoginScreen}
+        name="Login"
+        component={LoginScreen}
         options={{
           headerShown: false,
-        }}
-      />
-      <Stack.Screen
-        name="BetMain"
-        component={BetTabNavigator}
-        options={{
-          title: "SportsHeart Picks",
-          headerShown: true,
-          headerStyle: {
-            backgroundColor: colors.primary,
-          },
-          headerTintColor: "#fff",
-          headerTitle: (props) => <HeaderTitle {...props} />,
         }}
       />
       <Stack.Screen
@@ -2405,59 +2329,6 @@ const MainStackNavigator = ({ initialRouteName }) => {
         options={{
           headerShown: false,
           animationEnabled: false,
-        }}
-      />
-      <Stack.Screen
-        name="BetGameDetail"
-        component={BetGameDetailScreen}
-        options={{
-          headerStyle: {
-            backgroundColor: colors.primary,
-          },
-          headerTintColor: "#fff",
-          headerTitle: "",
-        }}
-      />
-      <Stack.Screen
-        name="BetGameStats"
-        component={BetGameStatsScreen}
-        options={{
-          headerShown: false,
-        }}
-      />
-      <Stack.Screen
-        name="BetQuickHits"
-        component={BetQuickHitsScreen}
-        options={{
-          headerShown: false,
-        }}
-      />
-      <Stack.Screen
-        name="BetPlayerProps"
-        component={BetPlayerPropsScreen}
-        options={{
-          headerShown: false,
-        }}
-      />
-      <Stack.Screen
-        name="BetGameLines"
-        component={BetGameLinesScreen}
-        options={{
-          headerShown: false,
-        }}
-      />
-      <Stack.Screen
-        name="BetAthlete"
-        component={BetAthleteScreen}
-        options={{
-          headerShown: true,
-          headerStyle: {
-            backgroundColor: colors.primary,
-          },
-          headerTintColor: "#fff",
-          headerTitle: (props) => (
-            <HeaderTitle {...props}>Player Details</HeaderTitle>
-          ),
         }}
       />
     </Stack.Navigator>
@@ -2472,7 +2343,7 @@ const GateStackNavigator = ({ initialRouteName }) => (
     <GateStack.Screen name="Onboarding" component={OnboardingScreen} />
     <GateStack.Screen
       name="OnboardingLogin"
-      component={BetLoginScreen}
+      component={LoginScreen}
       initialParams={{ onboarding: true }}
     />
   </GateStack.Navigator>
@@ -2519,7 +2390,7 @@ const withTimeout = (promise, ms, fallback = null) =>
   ]);
 
 const AppContent = () => {
-  const { setIsPro, isPro } = useBetSlip();
+  const { setIsPro, isPro } = usePro();
   const { currentColorPalette, changeColorPalette, isDarkMode, theme } =
     useTheme();
   const [showSplash, setShowSplash] = useState(Platform.OS === "ios");
@@ -2721,18 +2592,6 @@ const AppContent = () => {
         if (__DEV__)
           console.warn("Analytics init failed:", err?.message || err);
       });
-
-    // Preload emotes in background
-    EmoteService.getAllEmotes().catch((err) => {
-      if (__DEV__) console.warn("Emote preload failed:", err);
-    });
-
-    // Initialize PresenceService
-    try {
-      PresenceService.init();
-    } catch (error) {
-      if (__DEV__) console.warn("PresenceService init failed:", error);
-    }
 
     // Ensure we have profile / isPro information before initializing RevenueCat
     let isProFromProfile = false;
@@ -3188,23 +3047,11 @@ export default function App() {
   return (
     <ThemeProvider>
       <FavoritesProvider>
-        <ChatProvider>
-          <EmoteProvider>
-            <MutedUsersProvider>
-              <BetSlipProvider>
-                <AppSettingsProvider>
-                  <OddsDisplayProvider>
-                    <BetDataProvider>
-                      <OnboardingProvider>
-                        <AppContent />
-                      </OnboardingProvider>
-                    </BetDataProvider>
-                  </OddsDisplayProvider>
-                </AppSettingsProvider>
-              </BetSlipProvider>
-            </MutedUsersProvider>
-          </EmoteProvider>
-        </ChatProvider>
+        <ProProvider>
+          <OnboardingProvider>
+            <AppContent />
+          </OnboardingProvider>
+        </ProProvider>
       </FavoritesProvider>
     </ThemeProvider>
   );

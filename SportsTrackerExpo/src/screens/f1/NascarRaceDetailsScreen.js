@@ -29,7 +29,6 @@ import Svg, {
 } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../context/ThemeContext";
-import { useGamePresence } from "../../hooks/useGamePresence";
 
 const { width } = Dimensions.get("window");
 
@@ -2305,9 +2304,6 @@ const NascarRaceDetailsScreen = ({ route }) => {
   const [raceCopyCardVisible, setRaceCopyCardVisible] = useState(false);
   const [selectedDriverForRace, setSelectedDriverForRace] = useState(null);
 
-  const { viewerData, isJoined } = useGamePresence(
-    raceId + "-" + params.runType,
-  );
 
   const cacheKey = useMemo(
     () => `${NASCAR_CACHE_PREFIX}${raceId}:${resolvedStatus}`,

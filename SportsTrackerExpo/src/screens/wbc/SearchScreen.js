@@ -13,13 +13,13 @@ import {
 import { useTheme } from "../../context/ThemeContext";
 import WBCService from "../../services/WBCService";
 import { loadWBCSearchData } from "../../services/WBCSearchCache";
-import { useBetSlip } from "../../context/BetSlipContext";
+import { usePro } from "../../context/ProContext";
 import { BannerAdWrapper } from "../../services/ads";
 
 const SearchScreen = ({ route, navigation }) => {
   const { sport } = route.params;
   const { theme, colors, isDarkMode } = useTheme();
-  const { isPro } = useBetSlip();
+  const { isPro } = usePro();
   const AD_SPACE = 80;
 
   const [searchQuery, setSearchQuery] = useState("");

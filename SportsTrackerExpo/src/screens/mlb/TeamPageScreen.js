@@ -2240,7 +2240,7 @@ const TeamPageScreen = ({ route, navigation }) => {
             {
               text: "Sign In",
               onPress: () =>
-                navigation.navigate("BetLogin", {
+                navigation.navigate("Login", {
                   returnTo: "TeamPage",
                   params: { teamId: resolvedId },
                 }),

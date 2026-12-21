@@ -21,7 +21,6 @@ import { useFocusEffect } from "@react-navigation/native";
 import { SpainServiceEnhanced } from "../../../services/soccer/SpainServiceEnhanced";
 import { useTheme } from "../../../context/ThemeContext";
 import { useFavorites } from "../../../context/FavoritesContext";
-import { LiveViewerBadge } from "../../../components/ViewerCounter";
 import LiveTrackerService from "../../../services/liveTrackerService";
 
 const { width } = Dimensions.get("window");
@@ -762,7 +761,6 @@ const SpainScoreboardScreen = ({ navigation, route }) => {
             },
           ]}
         >
-          <LiveViewerBadge gameId={competition.id} status={matchStatus.text} />
         </View>
       </TouchableOpacity>
     );

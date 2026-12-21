@@ -7,13 +7,13 @@ import FinderScreen from "../FinderScreen";
 import TransactionsScreen from "./TransactionsScreen";
 import InjuriesScreen from "./InjuriesScreen";
 import DraftScreen from "./DraftScreen";
-import { useBetSlip } from "../../context/BetSlipContext";
+import { usePro } from "../../context/ProContext";
 import { BannerAdWrapper } from "../../services/ads";
 
 const MoreScreen = ({ navigation, route }) => {
   const { colors, theme } = useTheme();
   const [selected, setSelected] = useState("menu");
-  const { isPro } = useBetSlip();
+  const { isPro } = usePro();
   const AD_SPACE = 80;
 
   const sport = (route?.params?.sport || "nba").toLowerCase();

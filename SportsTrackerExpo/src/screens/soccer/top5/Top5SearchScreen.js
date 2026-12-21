@@ -16,7 +16,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Ionicons } from "@expo/vector-icons";
 import { useNavigation } from "@react-navigation/native";
 import { useTheme } from "../../../context/ThemeContext";
-import { useBetSlip } from "../../../context/BetSlipContext";
+import { usePro } from "../../../context/ProContext";
 import { BannerAdWrapper } from "../../../services/ads";
 
 const FOOTBALL_BASE = "https://sportsheart-football.up.railway.app";
@@ -240,7 +240,7 @@ function PlayerAvatar({ item, theme }) {
 
 export default function Top5SearchScreen() {
   const { theme, colors, isDarkMode } = useTheme();
-  const { isPro } = useBetSlip();
+  const { isPro } = usePro();
   const AD_SPACE = 80;
   const [searchData, setSearchData] = useState({
     leagues: [],

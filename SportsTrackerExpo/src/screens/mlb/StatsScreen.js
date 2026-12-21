@@ -10,14 +10,14 @@ import {
 import { Image } from "expo-image";
 import { useNavigation } from "@react-navigation/native";
 import { useTheme } from "../../context/ThemeContext";
-import { useBetSlip } from "../../context/BetSlipContext";
+import { usePro } from "../../context/ProContext";
 import { BannerAdWrapper } from "../../services/ads";
 import WBCService from "../../services/WBCService";
 
 const StatsScreen = ({ route }) => {
   const { sport } = route.params;
   const { theme, colors, getTeamLogoUrl } = useTheme();
-  const { isPro } = useBetSlip();
+  const { isPro } = usePro();
   const AD_SPACE = 80;
   const navigation = useNavigation();
 

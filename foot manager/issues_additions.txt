@@ -1,4 +1,18 @@
-- Following edits are for landscape mode
-For fixtures screen, tiles per row should be 3
-For transfers screen, change it to be split view. For the bar at the bottom, find new way to position the pagination. Get rid of the style view switch and button to view loan. View should force grid view. Left will be players available and right will show clicked on players info and all (like it does when I click their bubble in bubble view). For portrait mode, grid view click should function like bubble view click. As it is now, when in grid mode and I click on player, it immediately shows offer pop up instead of first showing the player pop up with button to make offer 
-For pre match screen view, the sticky header takes up practicaly the entire view and the scrollable area is extremely miniscule
+- For players that aren't in my league, their league/cup/europe championships aren't being added to their honors for the season
+- For the ground, it always shows out of 5, but there are more than 5 requirements for each league
+- There are times when changing my match mentality from balanced to all out (even Pos or Att) reduces my win percentage and increases the other teams percentage. Why is that?
+- When a stand is under construction, during match sim, it properly shows it as empty, but I can still sit there in stands view
+- For the instructions of tactics, if it activates, but then I now get out of the activation clause (like I have instruction for down by 1, I go down, but then level it), it should go back to the way it was before the instruction
+- If money is negative, then all places it shows my current funds, the color should be red
+- If account stays negative at the end of the season, I will have the option of choosing players to sell immediately, or join a new team (with lowered starting board confidence) (after board objectives, player honor bonuses, etc. are given)
+- For clubhouse events, they should be free to organize. The only thing it consumes is the helpers which will be used over the 8 week period. Helpers amount increases with clubhouse bar
+- For pop up events (and events in mail), I'm still able to select the one that will use funds if I have a negative balance. This shouldn't be possible
+- For win bonus budget, make it so that if your team has been playing with a certain budget for a while and you reduce it, they play a little worse for the next few games depending on how drastic the change is
+- When actively in a continental tournament, players that weren't on my team/league only show their country stats and not club season stats too. Also field view in squad tab for career filter shows all players (except mine and the ones in my league) as blank
+- I noticed something strange. I was in championship, I could see players stats from premier league (through clicking their profile in golden ball of honors), but when I got promoted to premier league and clicked those same players, all their club season stats are gone and only country stats are showing
+- For player screen, in career tab, if they went out on loan, then the arrow in transfers section should be purple. Underneath should say Loan Start and when they return, it should say Loan End under the arrow. Also, loan offers should come from different teams across different leagues and countries. Not just my own league. As well, more than 1 offer (up to 3 when available) should be presented
+- I'm into the game a couple seasons now, but opening the awards tab after every week now takes some times
+- For academy, add option to enable auto graduate for specific players (graduates chosen players from academy as soon as available)
+- For all the top leagues, they should give you a bonus depending on your finish (see how real premier league does it and do something similar)
+
+- For landscape mode, the screen to pick players for continental cup/creating team, nothing on the screen is scrollable as the entire top section is sticky so I can't see the player bubbles

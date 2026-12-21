@@ -14,7 +14,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useTheme } from "../../../context/ThemeContext";
-import { useBetSlip } from "../../../context/BetSlipContext";
+import { usePro } from "../../../context/ProContext";
 import { BannerAdWrapper } from "../../../services/ads";
 
 const FOOTBALL_BASE = "https://sportsheart-football.up.railway.app";
@@ -95,7 +95,7 @@ function ordinal(n) {
 
 export default function Top5TeamsScreen({ navigation }) {
   const { theme, colors, isDarkMode } = useTheme();
-  const { isPro } = useBetSlip();
+  const { isPro } = usePro();
   const [teams, setTeams] = useState([]);
   const [ranks, setRanks] = useState([]);
   const [loading, setLoading] = useState(true);

@@ -10,7 +10,7 @@ import {
 import { Image } from "expo-image";
 import { useNavigation } from "@react-navigation/native";
 import { useTheme } from "../../context/ThemeContext";
-import { useBetSlip } from "../../context/BetSlipContext";
+import { usePro } from "../../context/ProContext";
 import { BannerAdWrapper } from "../../services/ads";
 import { useFavorites } from "../../context/FavoritesContext";
 import { NFLService } from "../../services/NFLService";
@@ -394,7 +394,7 @@ const NFLStandingsScreen = () => {
   const navigation = useNavigation();
   const { theme, colors, getTeamLogoUrl, isDarkMode } = useTheme();
   const { isFavorite } = useFavorites();
-  const { isPro } = useBetSlip();
+  const { isPro } = usePro();
   const AD_SPACE = 80;
 
   const [loading, setLoading] = useState(true);

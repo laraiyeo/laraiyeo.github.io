@@ -13,7 +13,7 @@ import {
 import { useNavigation } from "@react-navigation/native";
 import { useTheme } from "../../context/ThemeContext";
 import WBCService from "../../services/WBCService";
-import { useBetSlip } from "../../context/BetSlipContext";
+import { usePro } from "../../context/ProContext";
 import { BannerAdWrapper } from "../../services/ads";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -142,7 +142,7 @@ const StatsScreen = ({ route }) => {
   const { sport } = route.params;
   const { theme, colors, isDarkMode } = useTheme();
   const navigation = useNavigation();
-  const { isPro } = useBetSlip();
+  const { isPro } = usePro();
   const AD_SPACE = 80;
 
   const [selectedTab, setSelectedTab] = useState("Players");

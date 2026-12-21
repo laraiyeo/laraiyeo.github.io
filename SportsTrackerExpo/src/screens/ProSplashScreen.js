@@ -12,22 +12,21 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useTheme } from "../../context/ThemeContext";
-import { supabase } from "../../config/supabase";
-import { useBetSlip } from "../../context/BetSlipContext";
-import { getUserProfile } from "../../services/betService";
+import { useTheme } from "../context/ThemeContext";
+import { supabase } from "../config/supabase";
+import { usePro, fetchProfileProStatus } from "../context/ProContext";
 import {
   initPurchases,
   getOfferings,
   restorePurchases,
-} from "../../services/revenuecat";
+} from "../services/revenuecat";
 
 const PRO_SPLASH_KEY = "@pro_splash_seen";
 const REVENUECAT_TEST_KEY = "test_zIyIvYPWDDodfFczflsLbJvDfLt";
 
 const ProSplashScreen = ({ navigation }) => {
   const { theme, colors } = useTheme();
-  const { isPro, setIsPro } = useBetSlip();
+  const { isPro, setIsPro } = usePro();
   const [monthlyPackage, setMonthlyPackage] = useState(null);
   const [yearlyPackage, setYearlyPackage] = useState(null);
   const [lifetimePackage, setLifetimePackage] = useState(null);
@@ -182,15 +181,12 @@ const ProSplashScreen = ({ navigation }) => {
       );
 
       try {
-        const refreshed = await getUserProfile();
-        if (refreshed && refreshed.success && refreshed.profile) {
-          const proFlag = !!refreshed.profile.is_pro;
-          try {
-            await AsyncStorage.setItem("@is_pro", proFlag ? "1" : "0");
-            if (setIsPro) setIsPro(proFlag);
-          } catch (e) {}
-          setProStatusLabel("You now have SportsHeart Pro.");
-        }
+        const proFlag = await fetchProfileProStatus();
+        try {
+          await AsyncStorage.setItem("@is_pro", proFlag ? "1" : "0");
+          if (setIsPro) setIsPro(proFlag);
+        } catch (e) {}
+        setProStatusLabel("You now have SportsHeart Pro.");
       } catch (e) {}
     } catch (e) {
       Alert.alert("Purchase failed", e?.message || "Unknown error");
@@ -205,13 +201,10 @@ const ProSplashScreen = ({ navigation }) => {
       console.log("Restore result", restored);
       Alert.alert("Restore complete", "Your subscription is now restored.");
       try {
-        const refreshed = await getUserProfile();
-        if (refreshed && refreshed.success && refreshed.profile) {
-          const proFlag = !!refreshed.profile.is_pro;
-          await AsyncStorage.setItem("@is_pro", proFlag ? "1" : "0");
-          if (setIsPro) setIsPro(proFlag);
-          setProStatusLabel("You now have SportsHeart Pro.");
-        }
+        const proFlag = await fetchProfileProStatus();
+        await AsyncStorage.setItem("@is_pro", proFlag ? "1" : "0");
+        if (setIsPro) setIsPro(proFlag);
+        setProStatusLabel("You now have SportsHeart Pro.");
       } catch (e) {}
     } catch (e) {
       Alert.alert("Restore failed", e?.message || "Unknown error");
@@ -238,12 +231,6 @@ const ProSplashScreen = ({ navigation }) => {
       color: "#FFC107",
     },
     {
-      title: "Access to SportsHeart Picks",
-      desc: "Unlock the full Picks experience.",
-      icon: "cash",
-      color: "#4CAF50",
-    },
-    {
       title: "Support the Creator",
       desc: "Help keep the project growing.",
       icon: "person",
@@ -267,7 +254,7 @@ const ProSplashScreen = ({ navigation }) => {
             style={[styles.logoCircle, { backgroundColor: colors.primary }]}
           >
             <Image
-              source={require("../../../assets/33115791.png")}
+              source={require("../../assets/33115791.png")}
               style={styles.logoImage}
               resizeMode="contain"
             />

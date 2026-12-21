@@ -19,11 +19,10 @@ import {
 import { Image } from "expo-image";
 import { useFocusEffect } from "@react-navigation/native";
 import { useTheme } from "../../context/ThemeContext";
-import { useBetSlip } from "../../context/BetSlipContext";
+import { usePro } from "../../context/ProContext";
 import { BannerAdWrapper } from "../../services/ads";
 import { MLBService } from "../../services/MLBService";
 import sportsFavs from "../../services/sports-favs";
-import { LiveViewerBadge } from "../../components/ViewerCounter";
 import WBCService from "../../services/WBCService";
 import Svg, { Defs, LinearGradient, Stop, Rect } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
@@ -239,11 +238,6 @@ const HomeRunDerbyTile = ({
           </Text>
           <Ionicons name="chevron-forward" size={12} color={colors.primary} />
         </View>
-                        <LiveViewerBadge
-                          gameId={eventData.id}
-                          status="Final"
-                          style={[styles.viewerBadge, { marginTop: 8 }]}
-                        />
       </View>
     </TouchableOpacity>
   );
@@ -1184,12 +1178,6 @@ const MLBGridCard = ({
             </Text>
           </Text>
         )}
-        <LiveViewerBadge
-          gameId={game.id}
-          status={game.status}
-          scale={0.7}
-          style={mlbGridStyles.cardBadge}
-        />
       </View>
 
       {/* Teams side by side */}
@@ -2160,11 +2148,6 @@ const ScoreboardSection = ({
                         ) : null}
                       </View>
                       <View style={styles.gameFooterRight}>
-                        <LiveViewerBadge
-                          gameId={game.id}
-                          status={game.status}
-                          style={styles.viewerBadge}
-                        />
                       </View>
                     </View>
 
@@ -2196,7 +2179,7 @@ const MLBScoreboardScreen = ({
   forceMilbMode = null,
 }) => {
   const { colors, theme, isDarkMode, getTeamLogoUrl } = useTheme();
-  const { isPro } = useBetSlip();
+  const { isPro } = usePro();
   const AD_SPACE = 80;
 
   const [sportsFavIds, setSportsFavIds] = useState(new Set());

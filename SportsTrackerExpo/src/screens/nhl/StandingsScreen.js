@@ -16,7 +16,7 @@ import { useNavigation } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../../context/ThemeContext";
 import { useFavorites } from "../../context/FavoritesContext";
-import { useBetSlip } from "../../context/BetSlipContext";
+import { usePro } from "../../context/ProContext";
 import { BannerAdWrapper } from "../../services/ads";
 import { NHLService } from "../../services/NHLService";
 import Svg, { Defs, LinearGradient, Stop, Rect } from "react-native-svg";
@@ -835,7 +835,7 @@ const NHLStandingsScreen = () => {
   const navigation = useNavigation();
   const { theme, colors, getTeamLogoUrl, isDarkMode } = useTheme();
   const { isFavorite } = useFavorites();
-  const { isPro } = useBetSlip();
+  const { isPro } = usePro();
   const AD_SPACE = 80;
 
   const [loading, setLoading] = useState(false);

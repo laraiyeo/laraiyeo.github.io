@@ -11,10 +11,9 @@ import {
   RefreshControl,
 } from "react-native";
 import { useTheme } from "../../context/ThemeContext";
-import { useBetSlip } from "../../context/BetSlipContext";
+import { usePro } from "../../context/ProContext";
 import { BannerAdWrapper } from "../../services/ads";
 import WBCService from "../../services/WBCService";
-import { LiveViewerBadge } from "../../components/ViewerCounter";
 import Svg, { Defs, LinearGradient, Stop, Rect } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -291,12 +290,6 @@ const WBCGridCard = ({ game, navigation, theme, colors, isDarkMode }) => {
             {time} <Text style={{ color: theme.textTertiary }}>{ampm}</Text>
           </Text>
         )}
-        <LiveViewerBadge
-          gameId={game.gamePk}
-          status={game.status?.detailedState}
-          scale={0.7}
-          style={gridStyles.cardBadge}
-        />
       </View>
 
       {/* Teams side by side */}
@@ -855,11 +848,6 @@ const UpcomingMatchesSection = ({
                     </Text>
                   </View>
                   <View style={styles.gameFooterRight}>
-                    <LiveViewerBadge
-                      gameId={game.gamePk}
-                      status={game.status.detailedState}
-                      style={styles.viewerBadge}
-                    />
                   </View>
                 </View>
 
@@ -884,7 +872,7 @@ const UpcomingMatchesSection = ({
 
 const ScoreboardScreen = ({ navigation, route }) => {
   const { colors, theme, isDarkMode } = useTheme();
-  const { isPro } = useBetSlip();
+  const { isPro } = usePro();
   const AD_SPACE = 80;
   const [groups, setGroups] = useState([]);
   const [loading, setLoading] = useState(true); // initial mount only

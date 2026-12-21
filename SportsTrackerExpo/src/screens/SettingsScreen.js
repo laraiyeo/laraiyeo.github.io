@@ -18,9 +18,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import { useFavorites } from "../context/FavoritesContext";
 import { useTheme } from "../context/ThemeContext";
-import { useChat } from "../context/ChatContext";
 import UpdateService from "../services/UpdateService";
-import ImageCache from "../services/ImageCache";
 import { supabase } from "../config/supabase";
 import { useOnboarding } from "../context/OnboardingContext";
 
@@ -62,8 +60,7 @@ try {
   ReanimatedColorPicker = null;
 }
 
-import { useBetSlip } from "../context/BetSlipContext";
-import { useAppSettings } from "../context/AppSettingsContext";
+import { usePro } from "../context/ProContext";
 
 const SettingsScreen = ({ navigation }) => {
   const {
@@ -77,23 +74,10 @@ const SettingsScreen = ({ navigation }) => {
     updateCustomPalette,
     getCurrentAppIcon,
   } = useTheme();
-  const { isPro, setIsPro } = useBetSlip();
-  const { showBetTab, setShowBetTab } = useAppSettings();
+  const { isPro, setIsPro } = usePro();
   const { resetOnboarding } = useOnboarding();
   const { favorites, removeFavorite, getFavoriteTeams, clearAllFavorites } =
     useFavorites();
-  const {
-    userName,
-    userColor,
-    updateUserName,
-    updateUserColor,
-    nameColors,
-    resetChatProfile,
-  } = useChat();
-
-  const [isEditingUsername, setIsEditingUsername] = useState(false);
-  const [tempUsername, setTempUsername] = useState(userName);
-  const [colorModalVisible, setColorModalVisible] = useState(false);
   // Custom palette modal state
   const [customModalVisible, setCustomModalVisible] = useState(false);
   const [customTempColors, setCustomTempColors] = useState({
@@ -124,15 +108,6 @@ const SettingsScreen = ({ navigation }) => {
     }
   };
 
-  // Username change restriction state
-  const [lastUsernameChange, setLastUsernameChange] = useState(null);
-  const [canChangeUsername, setCanChangeUsername] = useState(true);
-  const [daysUntilNextChange, setDaysUntilNextChange] = useState(0);
-
-  // Streaming code state
-  const [streamingCode, setStreamingCode] = useState("");
-  const [isStreamingUnlocked, setIsStreamingUnlocked] = useState(false);
-  const [confirmClickCount, setConfirmClickCount] = useState(0);
   const [bannerAnimation] = useState(new Animated.Value(-100));
   const [showBanner, setShowBanner] = useState(false);
   const [bannerMessage, setBannerMessage] = useState("");
@@ -141,10 +116,6 @@ const SettingsScreen = ({ navigation }) => {
   // Update check state
   const [isCheckingForUpdates, setIsCheckingForUpdates] = useState(false);
   const [debugInfo, setDebugInfo] = useState(null);
-
-  // Cache management state
-  const [cacheStats, setCacheStats] = useState(null);
-  const [isClearingCache, setIsClearingCache] = useState(false);
 
   // Pro / promo state
   const [promoCodeInput, setPromoCodeInput] = useState("");
@@ -242,53 +213,6 @@ const SettingsScreen = ({ navigation }) => {
     return iconMap[iconKey] || iconMap["dark_red"]; // fallback to default
   };
 
-  // Cache management functions
-  const loadCacheStats = async () => {
-    try {
-      const stats = await ImageCache.getCacheStats();
-      setCacheStats(stats);
-    } catch (error) {
-      console.error("Error loading cache stats:", error);
-    }
-  };
-
-  const handleClearCache = () => {
-    if (cacheStats?.platform === "web") {
-      showBannerMessage(
-        "Cache clearing not available on web platform",
-        "error",
-      );
-      return;
-    }
-
-    Alert.alert(
-      "Clear Emote Cache",
-      `This will clear ${
-        cacheStats?.formattedSize || "0 B"
-      } of cached emotes. They will be re-downloaded when needed. Continue?`,
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Clear Cache",
-          style: "destructive",
-          onPress: async () => {
-            setIsClearingCache(true);
-            try {
-              await ImageCache.clearAllCache();
-              await loadCacheStats(); // Refresh stats
-              showBannerMessage("Cache cleared successfully!", "success");
-            } catch (error) {
-              console.error("Error clearing cache:", error);
-              showBannerMessage("Error clearing cache", "error");
-            } finally {
-              setIsClearingCache(false);
-            }
-          },
-        },
-      ],
-    );
-  };
-
   const loadSupabaseProfile = async () => {
     setProfileLoading(true);
     try {
@@ -303,7 +227,7 @@ const SettingsScreen = ({ navigation }) => {
 
       const { data: profileRow } = await supabase
         .from("profiles")
-        .select("id,username,is_pro,pro_product_id,pro_expires_at,credits")
+        .select("id,username,is_pro,pro_product_id,pro_expires_at")
         .eq("id", user.id)
         .maybeSingle();
 
@@ -354,73 +278,6 @@ const SettingsScreen = ({ navigation }) => {
     };
   }, []);
 
-  // Check streaming unlock status on component mount
-  useEffect(() => {
-    checkStreamingUnlockStatus();
-    checkUsernameChangeRestriction();
-    loadCacheStats();
-  }, []);
-
-  const checkStreamingUnlockStatus = async () => {
-    try {
-      const unlocked = await AsyncStorage.getItem("streamingUnlocked");
-      setIsStreamingUnlocked(unlocked === "true");
-    } catch (error) {
-      console.error("Error checking streaming unlock status:", error);
-    }
-  };
-
-  const checkUsernameChangeRestriction = async () => {
-    try {
-      const lastChange = await AsyncStorage.getItem("lastUsernameChange");
-      if (lastChange) {
-        const lastChangeDate = new Date(lastChange);
-        const currentDate = new Date();
-        const daysDifference = Math.floor(
-          (currentDate - lastChangeDate) / (1000 * 60 * 60 * 24),
-        );
-        const daysRemaining = 30 - daysDifference;
-
-        if (daysRemaining > 0) {
-          setCanChangeUsername(false);
-          setDaysUntilNextChange(daysRemaining);
-        } else {
-          setCanChangeUsername(true);
-          setDaysUntilNextChange(0);
-        }
-        setLastUsernameChange(lastChangeDate);
-      } else {
-        setCanChangeUsername(true);
-        setDaysUntilNextChange(0);
-      }
-    } catch (error) {
-      console.error("Error checking username change restriction:", error);
-    }
-  };
-
-  const handleUsernameChange = async (newUsername) => {
-    if (!canChangeUsername) {
-      showBannerMessage(
-        `You can change your username in ${daysUntilNextChange} days`,
-        "error",
-      );
-      return;
-    }
-
-    try {
-      const currentDate = new Date().toISOString();
-      await AsyncStorage.setItem("lastUsernameChange", currentDate);
-      updateUserName(newUsername);
-      setCanChangeUsername(false);
-      setDaysUntilNextChange(30);
-      setLastUsernameChange(new Date(currentDate));
-      showBannerMessage("Username changed successfully!", "success");
-    } catch (error) {
-      console.error("Error saving username change date:", error);
-      showBannerMessage("Error updating username", "error");
-    }
-  };
-
   const showBannerMessage = (message, type = "success") => {
     setBannerMessage(message);
     setBannerType(type);
@@ -445,60 +302,6 @@ const SettingsScreen = ({ navigation }) => {
     }, 3000);
   };
 
-  const handleStreamingCodeSubmit = async () => {
-    // If text input is not yet unlocked, increment click count
-    if (confirmClickCount < 3) {
-      const newClickCount = confirmClickCount + 1;
-      setConfirmClickCount(newClickCount);
-    }
-
-    // Original code submission logic (only runs when text input is unlocked)
-    const correctCode = "20250417";
-
-    if (streamingCode === correctCode) {
-      try {
-        await AsyncStorage.setItem("streamingUnlocked", "true");
-        setIsStreamingUnlocked(true);
-        setStreamingCode("");
-        showBannerMessage("Success! Streaming is unlocked.", "success");
-      } catch (error) {
-        console.error("Error saving streaming unlock status:", error);
-        showBannerMessage("Error saving unlock status.", "error");
-      }
-    } else {
-      showBannerMessage("Wrong answer. Try again.", "error");
-      setStreamingCode("");
-    }
-  };
-
-  const handleResetStreamingAccess = () => {
-    Alert.alert(
-      "Reset Special Access",
-      "This will remove your special access. Are you sure you want to continue?",
-      [
-        {
-          text: "Cancel",
-          style: "cancel",
-        },
-        {
-          text: "Confirm",
-          style: "destructive",
-          onPress: async () => {
-            try {
-              await AsyncStorage.removeItem("streamingUnlocked");
-              setIsStreamingUnlocked(false);
-              setStreamingCode("");
-              setConfirmClickCount(0); // Reset click count
-              showBannerMessage("Special access has been reset.", "error");
-            } catch (error) {
-              console.error("Error resetting streaming access:", error);
-            }
-          },
-        },
-      ],
-    );
-  };
-
   const handleAppLogout = async () => {
     setProfileLoading(true);
     try {
@@ -507,7 +310,6 @@ const SettingsScreen = ({ navigation }) => {
         await AsyncStorage.removeItem("bet_credentials_v1");
         await AsyncStorage.removeItem("@bet_token");
       } catch (e) {}
-      await resetChatProfile();
       setSupabaseProfile(null);
       setSupabaseUser(null);
       showBannerMessage("Logged out", "success");
@@ -933,7 +735,7 @@ const SettingsScreen = ({ navigation }) => {
                 onPress={() => {
                   if (profileLoading) return;
                   if (!supabaseUser) {
-                    navigation.navigate("BetLogin", {
+                    navigation.navigate("Login", {
                       returnTo: "Home",
                     });
                     return;
@@ -1543,275 +1345,6 @@ const SettingsScreen = ({ navigation }) => {
               </View>
             </Modal>
           </View>
-
-          {/* Streaming Code Section */}
-          <View
-            style={[
-              styles.section,
-              { backgroundColor: theme.surface, borderColor: theme.border },
-            ]}
-          >
-            <View
-              style={[
-                styles.sectionHeader,
-                { borderBottomColor: theme.surface },
-              ]}
-            >
-              <Text
-                allowFontScaling={false}
-                style={[styles.sectionTitle, { color: theme.text }]}
-              >
-                Special Access
-              </Text>
-              <Text
-                allowFontScaling={false}
-                style={[styles.sectionSubtitle, { color: theme.textSecondary }]}
-              >
-                {isStreamingUnlocked
-                  ? "Streaming is currently unlocked"
-                  : "Unlock special features"}
-              </Text>
-            </View>
-
-            {!isStreamingUnlocked && (
-              <>
-                {/* The Challenge Question */}
-                <View style={styles.challengeQuestion}>
-                  <Text
-                    allowFontScaling={false}
-                    style={[
-                      styles.challengeQuestionText,
-                      { color: theme.text },
-                    ]}
-                  >
-                    You're in a universe where causality flows backward, and a
-                    species communicates using Fibonacci-encoded qubits. They
-                    challenge you to send back the first English word whose
-                    letters match the numbers 8, 5, 1, 18, 20 (one of the most
-                    important organs), with A=1, B=2, ..., Z=26. What word do
-                    you send?
-                  </Text>
-                </View>
-
-                {/* Code Input */}
-                <View style={styles.codeInputContainer}>
-                  <Text
-                    allowFontScaling={false}
-                    style={[styles.codeLabel, { color: theme.text }]}
-                  >
-                    Code
-                  </Text>
-                  <TextInput
-                    style={[
-                      styles.codeInput,
-                      {
-                        backgroundColor: theme.surfaceSecondary,
-                        borderColor: theme.border,
-                        color:
-                          confirmClickCount >= 3
-                            ? theme.text
-                            : theme.textTertiary,
-                        opacity: confirmClickCount >= 3 ? 1 : 0.6,
-                      },
-                    ]}
-                    value={streamingCode}
-                    onChangeText={
-                      confirmClickCount >= 3 ? setStreamingCode : undefined
-                    }
-                    placeholder={
-                      confirmClickCount >= 3
-                        ? "Enter your answer"
-                        : "Coming Soon!"
-                    }
-                    placeholderTextColor={theme.textTertiary}
-                    editable={confirmClickCount >= 3}
-                    selectTextOnFocus={confirmClickCount >= 3}
-                  />
-                </View>
-
-                {/* Buttons */}
-                <View style={styles.streamingButtonContainer}>
-                  <TouchableOpacity
-                    style={[
-                      styles.confirmButton,
-                      { backgroundColor: colors.secondary },
-                    ]}
-                    onPress={handleStreamingCodeSubmit}
-                  >
-                    <Text
-                      allowFontScaling={false}
-                      style={styles.confirmButtonText}
-                    >
-                      Confirm
-                    </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[
-                      styles.resetButton,
-                      {
-                        backgroundColor: theme.surfaceSecondary,
-                        borderColor: theme.border,
-                      },
-                    ]}
-                    onPress={handleResetStreamingAccess}
-                  >
-                    <Text
-                      allowFontScaling={false}
-                      style={[
-                        styles.resetButtonTextSymbol,
-                        { color: theme.text },
-                      ]}
-                    >
-                      ⟲
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-
-                {/* Discord Reference */}
-                <Text
-                  allowFontScaling={false}
-                  style={[styles.discordText, { color: theme.textTertiary }]}
-                >
-                  Check Discord
-                </Text>
-              </>
-            )}
-
-            {isStreamingUnlocked && (
-              <View style={styles.streamingUnlockedContainer}>
-                <Text
-                  allowFontScaling={false}
-                  style={[
-                    styles.streamingUnlockedText,
-                    { color: colors.accent },
-                  ]}
-                >
-                  ✓ Streaming features are unlocked
-                </Text>
-                <TouchableOpacity
-                  style={[
-                    styles.resetButton,
-                    {
-                      backgroundColor: theme.surfaceSecondary,
-                      borderColor: theme.border,
-                      marginTop: 10,
-                    },
-                  ]}
-                  onPress={handleResetStreamingAccess}
-                >
-                  <Text
-                    allowFontScaling={false}
-                    style={[styles.resetButtonText]}
-                  >
-                    <Text style={{ color: theme.text, fontSize: 25 }}>⟲</Text>
-                    <Text style={{ color: theme.text }}> Reset Access</Text>
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            )}
-          </View>
-
-          {/* Chat Settings Section */}
-          {supabaseUser ? (
-            <View
-              style={[
-                styles.section,
-                { backgroundColor: theme.surface, borderColor: theme.border },
-              ]}
-            >
-              <View
-                style={[
-                  styles.sectionHeader,
-                  { borderBottomColor: theme.border },
-                ]}
-              >
-                <Text
-                  allowFontScaling={false}
-                  style={[styles.sectionTitle, { color: theme.text }]}
-                >
-                  Chat Settings
-                </Text>
-                <Text
-                  allowFontScaling={false}
-                  style={[
-                    styles.sectionSubtitle,
-                    { color: theme.textSecondary },
-                  ]}
-                >
-                  Customize your chat appearance
-                </Text>
-              </View>
-
-              {/* Name Color Setting */}
-              <View style={styles.settingRow}>
-                <View style={styles.settingInfo}>
-                  <Text
-                    allowFontScaling={false}
-                    style={[styles.settingLabel, { color: theme.text }]}
-                  >
-                    Name Color
-                  </Text>
-                  <Text
-                    allowFontScaling={false}
-                    style={[
-                      styles.settingDescription,
-                      { color: theme.textSecondary },
-                    ]}
-                  >
-                    Choose your name color in chat
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={[
-                    styles.colorPreviewButton,
-                    { backgroundColor: userColor },
-                  ]}
-                  onPress={() => setColorModalVisible(true)}
-                  activeOpacity={0.7}
-                >
-                  <View
-                    style={[styles.colorDot, { backgroundColor: userColor }]}
-                  />
-                </TouchableOpacity>
-              </View>
-
-              {/* Muted Users Setting */}
-              <View style={styles.settingRow}>
-                <View style={styles.settingInfo}>
-                  <Text
-                    allowFontScaling={false}
-                    style={[styles.settingLabel, { color: theme.text }]}
-                  >
-                    Muted Users
-                  </Text>
-                  <Text
-                    allowFontScaling={false}
-                    style={[
-                      styles.settingDescription,
-                      { color: theme.textSecondary },
-                    ]}
-                  >
-                    Manage users you've muted in chat
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={[
-                    styles.openSettingsButton,
-                    { backgroundColor: colors.secondary },
-                  ]}
-                  onPress={() => navigation.navigate("MutedUsers")}
-                  activeOpacity={0.7}
-                >
-                  <Text
-                    allowFontScaling={false}
-                    style={styles.openSettingsButtonText}
-                  >
-                    Manage
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          ) : null}
 
           {/* Favorites Section */}
           <View
@@ -2569,142 +2102,6 @@ const SettingsScreen = ({ navigation }) => {
         </View>
       </Modal>
 
-      {/* Username Edit Modal */}
-      <Modal
-        visible={isEditingUsername}
-        transparent={true}
-        animationType="fade"
-        onRequestClose={() => setIsEditingUsername(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View
-            style={[styles.modalContent, { backgroundColor: theme.surface }]}
-          >
-            <Text
-              allowFontScaling={false}
-              style={[styles.modalTitle, { color: theme.text }]}
-            >
-              Edit Username
-            </Text>
-
-            <TextInput
-              style={[
-                styles.usernameInput,
-                {
-                  backgroundColor: theme.background,
-                  color: theme.text,
-                  borderColor: theme.border,
-                },
-              ]}
-              value={tempUsername}
-              onChangeText={setTempUsername}
-              placeholder="Enter username"
-              placeholderTextColor={theme.textSecondary}
-              maxLength={20}
-              autoFocus={true}
-            />
-
-            <View style={styles.modalButtons}>
-              <TouchableOpacity
-                style={[styles.modalButton, { backgroundColor: theme.border }]}
-                onPress={() => setIsEditingUsername(false)}
-              >
-                <Text
-                  allowFontScaling={false}
-                  style={[styles.modalButtonText, { color: theme.text }]}
-                >
-                  Cancel
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[
-                  styles.modalButton,
-                  { backgroundColor: colors.primary },
-                ]}
-                onPress={() => {
-                  if (tempUsername.trim()) {
-                    handleUsernameChange(tempUsername.trim());
-                  }
-                  setIsEditingUsername(false);
-                }}
-              >
-                <Text
-                  allowFontScaling={false}
-                  style={[styles.modalButtonText, { color: "#fff" }]}
-                >
-                  Save
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Color Selection Modal */}
-      <Modal
-        visible={colorModalVisible}
-        transparent={true}
-        animationType="fade"
-        onRequestClose={() => setColorModalVisible(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View
-            style={[styles.modalContent, { backgroundColor: theme.surface }]}
-          >
-            <Text
-              allowFontScaling={false}
-              style={[styles.modalTitle, { color: theme.text }]}
-            >
-              Choose Name Color
-            </Text>
-
-            <View style={styles.colorGrid}>
-              {nameColors.map((color, index) => (
-                <TouchableOpacity
-                  key={index}
-                  style={[
-                    styles.colorOption,
-                    {
-                      backgroundColor: color,
-                      borderColor: userColor === color ? "#fff" : "transparent",
-                      borderWidth: userColor === color ? 3 : 0,
-                    },
-                  ]}
-                  onPress={() => {
-                    updateUserColor(color);
-                    setColorModalVisible(false);
-                  }}
-                >
-                  {userColor === color && (
-                    <Text
-                      allowFontScaling={false}
-                      style={styles.selectedColorCheck}
-                    >
-                      ✓
-                    </Text>
-                  )}
-                </TouchableOpacity>
-              ))}
-            </View>
-
-            <TouchableOpacity
-              style={[
-                styles.colorModalCloseButton,
-                { backgroundColor: theme.border, alignSelf: "center" },
-              ]}
-              onPress={() => setColorModalVisible(false)}
-            >
-              <Text
-                allowFontScaling={false}
-                style={[styles.modalButtonText, { color: theme.text }]}
-              >
-                Close
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
     </View>
   );
 };
@@ -2996,20 +2393,6 @@ const styles = StyleSheet.create({
   },
 
   /* Close button in color modal should be compact and centered */
-  colorModalCloseButton: {
-    height: 44,
-    minWidth: 120,
-    paddingHorizontal: 18,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
-    alignSelf: "center",
-  },
-  selectedColorCheck: {
-    color: "#fff",
-    fontSize: 20,
-    fontWeight: "bold",
-  },
   appIconPreview: {
     width: 44,
     height: 44,
@@ -3023,7 +2406,6 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
   },
-  // Streaming Code Styles
   bannerContainer: {
     position: "absolute",
     top: 0,
@@ -3041,22 +2423,6 @@ const styles = StyleSheet.create({
     fontWeight: "bold",
     textAlign: "center",
   },
-  challengeQuestion: {
-    marginBottom: 16,
-    padding: 16,
-    borderRadius: 8,
-    backgroundColor: "rgba(255, 255, 255, 0.05)",
-    marginHorizontal: 12,
-  },
-  challengeQuestionText: {
-    fontSize: 14,
-    lineHeight: 20,
-    textAlign: "justify",
-  },
-  codeInputContainer: {
-    marginBottom: 16,
-    marginHorizontal: 12,
-  },
   codeLabel: {
     fontSize: 16,
     fontWeight: "bold",
@@ -3068,56 +2434,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 16,
-  },
-  streamingButtonContainer: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginBottom: 12,
-    marginHorizontal: 12,
-  },
-  confirmButton: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 8,
-    alignItems: "center",
-    marginRight: 10,
-  },
-  confirmButtonText: {
-    color: "#FFFFFF",
-    fontSize: 16,
-    fontWeight: "bold",
-  },
-  resetButton: {
-    paddingHorizontal: 5,
-    paddingVertical: 5,
-    borderRadius: 8,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    minWidth: 45,
-  },
-  resetButtonTextSymbol: {
-    fontSize: 35,
-    fontWeight: "bold",
-  },
-  resetButtonText: {
-    fontSize: 16,
-    fontWeight: "bold",
-  },
-  discordText: {
-    fontSize: 14,
-    textAlign: "center",
-    fontStyle: "italic",
-    marginBottom: 16,
-  },
-  streamingUnlockedContainer: {
-    alignItems: "center",
-    padding: 16,
-  },
-  streamingUnlockedText: {
-    marginTop: -6,
-    fontSize: 16,
-    fontWeight: "bold",
   },
   contactRow: {
     flexDirection: "column",

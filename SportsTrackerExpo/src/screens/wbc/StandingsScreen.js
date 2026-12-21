@@ -10,7 +10,7 @@ import {
 } from "react-native";
 import { useTheme } from "../../context/ThemeContext";
 import WBCService from "../../services/WBCService";
-import { useBetSlip } from "../../context/BetSlipContext";
+import { usePro } from "../../context/ProContext";
 import { BannerAdWrapper } from "../../services/ads";
 
 // Expected-record helper: find the xWinLoss entry
@@ -155,7 +155,7 @@ const TeamRow = ({ teamRecord, isDarkMode, theme, route, navigation }) => {
 // ─── Main screen ──────────────────────────────────────────────────────────────
 const WBCStandingsScreen = ({ route, navigation }) => {
   const { theme, colors, isDarkMode } = useTheme();
-  const { isPro } = useBetSlip();
+  const { isPro } = usePro();
   const AD_SPACE = 80;
   const [selectedLeague, setSelectedLeague] = useState("WBC");
   const [standings, setStandings] = useState(null);

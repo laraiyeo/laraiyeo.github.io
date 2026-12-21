@@ -21,7 +21,6 @@ import { useFocusEffect } from "@react-navigation/native";
 import { EnglandServiceEnhanced } from "../../../services/soccer/EnglandServiceEnhanced";
 import { useTheme } from "../../../context/ThemeContext";
 import { useFavorites } from "../../../context/FavoritesContext";
-import { LiveViewerBadge } from "../../../components/ViewerCounter";
 import LiveTrackerService from "../../../services/liveTrackerService";
 
 const { width } = Dimensions.get("window");
@@ -744,7 +743,6 @@ const EnglandScoreboardScreen = ({ navigation, route }) => {
 
         {/* Viewer Count Section - Bottom placement as requested */}
         <View style={[styles.viewerSection, { borderTopColor: theme.border }]}>
-          <LiveViewerBadge gameId={game.id} status={matchStatus.text} style={styles.viewerBadge} />
         </View>
       </TouchableOpacity>
     );

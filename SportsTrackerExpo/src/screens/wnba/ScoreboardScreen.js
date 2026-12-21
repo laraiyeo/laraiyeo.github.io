@@ -12,10 +12,9 @@ import {
 import { Image } from "expo-image";
 import { useFocusEffect } from "@react-navigation/native";
 import { useTheme } from "../../context/ThemeContext";
-import { useBetSlip } from "../../context/BetSlipContext";
+import { usePro } from "../../context/ProContext";
 import { BannerAdWrapper } from "../../services/ads";
 import { useFavorites } from "../../context/FavoritesContext";
-import { LiveViewerBadge } from "../../components/ViewerCounter";
 import { WNBAService } from "../../services/WNBAService";
 import Svg, { Defs, LinearGradient, Stop, Rect } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
@@ -716,12 +715,6 @@ const WNBAGridCard = ({
             </Text>
           ) : null}
         </Text>
-        <LiveViewerBadge
-          gameId={game.id}
-          status={{ isCompleted: game.isCompleted, status: game.gameStatus }}
-          scale={0.7}
-          style={wnbaGridStyles.cardBadge}
-        />
       </View>
 
       <View style={wnbaGridStyles.teamsRow}>
@@ -1482,14 +1475,6 @@ const ScoreboardSection = ({
                       ) : null}
                     </View>
                     <View style={styles.gameFooterRight}>
-                      <LiveViewerBadge
-                        gameId={game.id}
-                        status={{
-                          isCompleted: game.isCompleted,
-                          status: game.gameStatus,
-                        }}
-                        style={styles.viewerBadge}
-                      />
                     </View>
                   </View>
                 </TouchableOpacity>
@@ -1509,7 +1494,7 @@ const WNBAScoreboardScreen = ({
   embeddedBottomInset = 0,
 }) => {
   const { colors, theme, getTeamLogoUrl, isDarkMode } = useTheme();
-  const { isPro } = useBetSlip();
+  const { isPro } = usePro();
   const { isFavorite } = useFavorites();
 
   const [groups, setGroups] = useState([]);

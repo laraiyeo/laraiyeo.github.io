@@ -21,7 +21,6 @@ import { useFocusEffect } from "@react-navigation/native";
 import { ChampionsLeagueServiceEnhanced } from "../../../services/soccer/ChampionsLeagueServiceEnhanced";
 import { useTheme } from "../../../context/ThemeContext";
 import { useFavorites } from "../../../context/FavoritesContext";
-import { LiveViewerBadge } from "../../../components/ViewerCounter";
 import LiveTrackerService from "../../../services/liveTrackerService";
 
 const { width } = Dimensions.get("window");
@@ -757,10 +756,6 @@ const UCLScoreboardScreen = ({ navigation, route }) => {
 
         {/* Live Viewer Section */}
         <View style={[styles.viewerSection, { borderTopColor: theme.border }]}>
-          <LiveViewerBadge
-            gameId={competition.id}
-            status={competition.status.type.state}
-          />
         </View>
       </TouchableOpacity>
     );

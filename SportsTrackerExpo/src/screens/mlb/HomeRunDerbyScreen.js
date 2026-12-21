@@ -37,7 +37,6 @@ import * as Sharing from "expo-sharing";
 import { useTheme } from "../../context/ThemeContext";
 import { MLBService } from "../../services/MLBService";
 import WBCService from "../../services/WBCService";
-import { useGamePresence } from "../../hooks/useGamePresence";
 
 const { width } = Dimensions.get("window");
 
@@ -2288,7 +2287,6 @@ const HomeRunDerbyScreen = ({ navigation, route }) => {
   const [shareHitData, setShareHitData] = useState(null);
   const [expandedResultKey, setExpandedResultKey] = useState(null);
   const [expandedHitIdx, setExpandedHitIdx] = useState(0);
-    const { viewerData, isJoined } = useGamePresence(eventId);
 
   // Reset expanded result when tab changes
   useEffect(() => {

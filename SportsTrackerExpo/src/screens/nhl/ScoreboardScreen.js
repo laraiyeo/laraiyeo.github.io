@@ -12,10 +12,9 @@ import {
 import { Image } from "expo-image";
 import { useFocusEffect } from "@react-navigation/native";
 import { useTheme } from "../../context/ThemeContext";
-import { useBetSlip } from "../../context/BetSlipContext";
+import { usePro } from "../../context/ProContext";
 import { BannerAdWrapper } from "../../services/ads";
 import { useFavorites } from "../../context/FavoritesContext";
-import { LiveViewerBadge } from "../../components/ViewerCounter";
 import { NHLService } from "../../services/NHLService";
 import Svg, { Defs, LinearGradient, Stop, Rect } from "react-native-svg";
 import { Ionicons, FontAwesome6 } from "@expo/vector-icons";
@@ -716,12 +715,6 @@ const NHLGridCard = ({
             </Text>
           ) : null}
         </Text>
-        <LiveViewerBadge
-          gameId={game.id}
-          status={game.gameState}
-          scale={0.7}
-          style={nhlGridStyles.cardBadge}
-        />
       </View>
 
       <View style={nhlGridStyles.teamsRow}>
@@ -1379,11 +1372,6 @@ const ScoreboardSection = ({
                         ) : null}
                       </View>
                       <View style={styles.gameFooterRight}>
-                        <LiveViewerBadge
-                          gameId={game.id}
-                          status={game.gameState}
-                          style={styles.viewerBadge}
-                        />
                       </View>
                     </View>
 
@@ -1412,7 +1400,7 @@ const NHLScoreboardScreen = ({
   embeddedBottomInset = 0,
 }) => {
   const { colors, theme, isDarkMode } = useTheme();
-  const { isPro } = useBetSlip();
+  const { isPro } = usePro();
   const { isFavorite } = useFavorites();
 
   const [groups, setGroups] = useState([]);

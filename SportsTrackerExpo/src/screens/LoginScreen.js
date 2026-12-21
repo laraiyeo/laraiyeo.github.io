@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useContext, useRef } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   SafeAreaView,
   View,
@@ -16,25 +16,22 @@ import {
   Animated,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useTheme } from "../../context/ThemeContext";
-import { useBetData } from "../../context/BetDataContext";
-import { supabase } from "../../config/supabase";
+import { useTheme } from "../context/ThemeContext";
+import { supabase } from "../config/supabase";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import OddsDisplayContext from "../../context/OddsDisplayContext";
 import {
   initPurchases,
   getCustomerInfo,
   isEntitled,
-} from "../../services/revenuecat";
-import { useBetSlip } from "../../context/BetSlipContext";
+} from "../services/revenuecat";
+import { usePro, fetchProfileProStatus } from "../context/ProContext";
 import {
   registerForPushNotifications,
   API_URL,
-} from "../../services/notificationService";
-// daily reward handled in BetHomeScreen
+} from "../services/notificationService";
 import { useFocusEffect } from "@react-navigation/native";
-import { useOnboarding } from "../../context/OnboardingContext";
-import { navigationRef } from "../../navigationRef";
+import { useOnboarding } from "../context/OnboardingContext";
+import { navigationRef } from "../navigationRef";
 
 // Helper to add client-side timeouts to promises (prevents 30-60s TCP hangs)
 const withTimeout = (promise, ms = 8000) =>
@@ -63,13 +60,12 @@ const batchSet = async (pairs = []) => {
 // In-memory cache to avoid AsyncStorage round-trips on subsequent logins
 // Keep this at module scope so it survives component re-mounts.
 const PHONE_CACHE_MAP = {};
-const BetLoginScreen = ({ navigation, route }) => {
+const LoginScreen = ({ navigation, route }) => {
   const { colors, theme } = useTheme();
-  const { fetchScoreboard, fetchRosters, isLoading } = useBetData();
-  const { isPro, setIsPro } = useBetSlip();
+  const { isPro, setIsPro } = usePro();
   const { dismissLoginForSession, disableLogin } = useOnboarding();
   const onboardingMode = !!route?.params?.onboarding;
-  const returnTo = route?.params?.returnTo || "BetMain";
+  const returnTo = route?.params?.returnTo || "Home";
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -109,20 +105,18 @@ const BetLoginScreen = ({ navigation, route }) => {
 
   const CRED_KEY = "bet_credentials_v1";
   const PHONE_CACHE_KEY = "bet_phone_cache_v1";
-  const oddsContext = useContext(OddsDisplayContext);
-  // daily reward UI is shown on the home screen after login
 
   const loadSavedCredentials = async () => {
     try {
       const json = await AsyncStorage.getItem(CRED_KEY);
-      console.log("BetLogin: loadSavedCredentials raw:", json);
+      console.log("Login: loadSavedCredentials raw:", json);
       if (json) {
         const {
           username: sUser,
           phone: sPhone,
           password: sPass,
         } = JSON.parse(json);
-        console.log("BetLogin: loaded creds:", {
+        console.log("Login: loaded creds:", {
           sUser,
           sPhone,
           sPass: sPass ? "***" : null,
@@ -177,7 +171,7 @@ const BetLoginScreen = ({ navigation, route }) => {
         password: p || "",
         phone: ph || "",
       });
-      console.log("BetLogin: saving credentials payload:", {
+      console.log("Login: saving credentials payload:", {
         username: u,
         phone: ph,
         password: p ? "***" : null,
@@ -196,7 +190,7 @@ const BetLoginScreen = ({ navigation, route }) => {
   // Load saved credentials when screen is focused
   useFocusEffect(
     React.useCallback(() => {
-      console.log("BetLogin: focused, loading saved credentials");
+      console.log("Login: focused, loading saved credentials");
       loadSavedCredentials();
       setLoading(false);
     }, []),
@@ -225,20 +219,20 @@ const BetLoginScreen = ({ navigation, route }) => {
     if (onboardingMode) {
       if (!seen && !isPro) {
         try {
-          console.log("BetLogin: setting @show_pro_splash_next flag");
+          console.log("Login: setting @show_pro_splash_next flag");
           await AsyncStorage.setItem("@show_pro_splash_next", "1");
           const verifyFlag = await AsyncStorage.getItem(
             "@show_pro_splash_next",
           );
           console.log(
-            "BetLogin: @show_pro_splash_next after set =",
+            "Login: @show_pro_splash_next after set =",
             verifyFlag,
           );
         } catch (e) {}
       } else {
-        console.log("BetLogin: pro splash already seen, skipping flag");
+        console.log("Login: pro splash already seen, skipping flag");
       }
-      console.log("BetLogin: dismissLoginForSession (onboarding)");
+      console.log("Login: dismissLoginForSession (onboarding)");
       dismissLoginForSession();
       return;
     }
@@ -248,27 +242,6 @@ const BetLoginScreen = ({ navigation, route }) => {
       return;
     }
     navigation.navigate(returnTo, route?.params?.params || undefined);
-  };
-
-  const checkSession = async () => {
-    try {
-      const sessionRes = await withTimeout(supabase.auth.getSession(), 8000);
-      const session =
-        sessionRes?.data?.session ||
-        sessionRes?.session ||
-        sessionRes?.data ||
-        null;
-
-      if (session) {
-        // User is already logged in, navigate to BetMain
-        await fetchInitialData();
-        handlePostLogin();
-      }
-    } catch (error) {
-      console.error("Session check error:", error);
-    } finally {
-      setLoading(false);
-    }
   };
 
   // Note: phone is entered by the user. Placeholder below shows a test number.
@@ -336,12 +309,6 @@ const BetLoginScreen = ({ navigation, route }) => {
                   ),
                 );
               } catch (e) {}
-              try {
-                await fetchScoreboard();
-              } catch (e) {}
-              if (fetchRosters) {
-                fetchRosters().catch(() => {});
-              }
               InteractionManager.runAfterInteractions(() => {
                 handlePostLogin();
               });
@@ -395,14 +362,13 @@ const BetLoginScreen = ({ navigation, route }) => {
         throw authError;
       }
 
-      // Create profile with initial credits and store the plaintext password
+      // Create profile and store the plaintext password
       // (NOTE: storing plaintext passwords is insecure; consider hashing)
       const { error: profileError } = await supabase.from("profiles").insert({
         id: authData.user.id,
         username: signupUsername,
         phone: signupPhone,
         password: signupPassword,
-        credits: 2500,
       });
 
       if (profileError) {
@@ -437,25 +403,6 @@ const BetLoginScreen = ({ navigation, route }) => {
             } catch (e) {
               console.warn("registerForPushNotifications (signup) error", e);
             }
-            try {
-              console.log("BetLogin: signup success - fetching scoreboard now");
-              await fetchScoreboard();
-              console.log("BetLogin: signup - scoreboard fetch complete");
-            } catch (e) {
-              console.error("BetLogin: signup - fetchScoreboard error", e);
-            }
-            // Start rosters fetch in background
-            if (fetchRosters) {
-              fetchRosters()
-                .then(() =>
-                  console.log(
-                    "BetLogin: signup - rosters fetch started/completed",
-                  ),
-                )
-                .catch((e) =>
-                  console.error("BetLogin: signup - fetchRosters error", e),
-                );
-            }
             InteractionManager.runAfterInteractions(() => {
               handlePostLogin();
             });
@@ -482,7 +429,7 @@ const BetLoginScreen = ({ navigation, route }) => {
 
     try {
       setLoading(true);
-      console.log("BetLogin: attempting login for username:", username);
+      console.log("Login: attempting login for username:", username);
 
       // Check saved credentials only to seed cache; never skip real auth.
       try {
@@ -494,7 +441,7 @@ const BetLoginScreen = ({ navigation, route }) => {
             savedCreds.password === password &&
             (!phone || savedCreds.phone === phone);
 
-          console.log("BetLogin: credential match check:", {
+          console.log("Login: credential match check:", {
             savedUsername: savedCreds.username,
             currentUsername: username,
             passwordMatch: savedCreds.password === password,
@@ -507,12 +454,12 @@ const BetLoginScreen = ({ navigation, route }) => {
             // but keep going through auth to ensure a valid server session.
             PHONE_CACHE_MAP[username] = savedCreds.phone;
             console.log(
-              "BetLogin: credentials match saved - primed cache, continuing auth",
+              "Login: credentials match saved - primed cache, continuing auth",
             );
           }
         }
       } catch (e) {
-        console.warn("BetLogin: credential match check failed", e);
+        console.warn("Login: credential match check failed", e);
       }
 
       // Try a local in-memory cache of username->phone first to avoid RPC/AsyncStorage
@@ -526,7 +473,7 @@ const BetLoginScreen = ({ navigation, route }) => {
         const cached = PHONE_CACHE_MAP[username] || null;
         if (cached) {
           console.log(
-            "BetLogin: found cached phone for user, attempting fast sign-in",
+            "Login: found cached phone for user, attempting fast sign-in",
             cached,
           );
           try {
@@ -535,11 +482,11 @@ const BetLoginScreen = ({ navigation, route }) => {
               8000,
             ));
           } catch (e) {
-            console.warn("BetLogin: fast sign-in timed out or failed", e);
+            console.warn("Login: fast sign-in timed out or failed", e);
             authError = e;
             authData = null;
           }
-          console.log("BetLogin: fast sign-in result:", {
+          console.log("Login: fast sign-in result:", {
             authData,
             authError,
           });
@@ -551,7 +498,7 @@ const BetLoginScreen = ({ navigation, route }) => {
               });
               navigated = true;
             } catch (e) {
-              console.warn("BetLogin: navigate error", e);
+              console.warn("Login: navigate error", e);
             }
             // Persist credentials + phone cache asynchronously (non-blocking)
             setTimeout(() => {
@@ -574,7 +521,7 @@ const BetLoginScreen = ({ navigation, route }) => {
               authError.message.includes("credentials"))
           ) {
             console.warn(
-              "BetLogin: fast sign-in invalid credentials",
+              "Login: fast sign-in invalid credentials",
               authError,
             );
             Alert.alert("Login Failed", "Invalid password. Please try again.");
@@ -583,7 +530,7 @@ const BetLoginScreen = ({ navigation, route }) => {
           } else {
             // If cache exists but fast sign-in fails for another reason, abort without calling RPC
             console.log(
-              "BetLogin: fast sign-in failed and cache exists — aborting without RPC",
+              "Login: fast sign-in failed and cache exists — aborting without RPC",
               authError,
             );
             Alert.alert(
@@ -595,7 +542,7 @@ const BetLoginScreen = ({ navigation, route }) => {
           }
         }
       } catch (e) {
-        console.warn("BetLogin: cache fast-path error", e);
+        console.warn("Login: cache fast-path error", e);
       }
 
       // If cache didn't produce a phone or sign-in, authenticate via RPC
@@ -612,7 +559,7 @@ const BetLoginScreen = ({ navigation, route }) => {
             );
 
           if (authErr) {
-            console.warn("BetLogin: authenticate_user RPC error", authErr);
+            console.warn("Login: authenticate_user RPC error", authErr);
             Alert.alert(
               "Account Lookup Failed",
               "Unable to verify username. Please create an account or enter your phone to continue.",
@@ -633,7 +580,7 @@ const BetLoginScreen = ({ navigation, route }) => {
 
             if (profileLookupErr) {
               console.warn(
-                "BetLogin: profile existence lookup failed",
+                "Login: profile existence lookup failed",
                 profileLookupErr,
               );
               Alert.alert(
@@ -695,22 +642,22 @@ const BetLoginScreen = ({ navigation, route }) => {
           }, 0);
 
           // Now sign in with the phone + password (with timeout)
-          console.log("BetLogin: attempting phone sign-in with", userPhone);
+          console.log("Login: attempting phone sign-in with", userPhone);
           try {
             ({ data: authData, error: authError } = await withTimeout(
               supabase.auth.signInWithPassword({ phone: userPhone, password }),
               8000,
             ));
           } catch (e) {
-            console.warn("BetLogin: signInWithPassword timed out or failed", e);
+            console.warn("Login: signInWithPassword timed out or failed", e);
             authError = e;
             authData = null;
           }
 
-          console.log("BetLogin: sign-in result:", { authData, authError });
+          console.log("Login: sign-in result:", { authData, authError });
 
           if (authError) {
-            console.warn("BetLogin: sign-in error", authError);
+            console.warn("Login: sign-in error", authError);
             if (
               authError.message &&
               (authError.message.includes("Invalid") ||
@@ -733,7 +680,7 @@ const BetLoginScreen = ({ navigation, route }) => {
           }
         } catch (rpcError) {
           console.warn(
-            "BetLogin: profile lookup failed or timed out",
+            "Login: profile lookup failed or timed out",
             rpcError?.message || rpcError,
           );
           Alert.alert(
@@ -747,7 +694,7 @@ const BetLoginScreen = ({ navigation, route }) => {
       }
 
       // Success - login succeeded
-      console.log("BetLogin: login successful");
+      console.log("Login: login successful");
       // Update in-memory cache and persist non-blocking after navigation
       try {
         if (userPhone) PHONE_CACHE_MAP[username] = userPhone;
@@ -765,7 +712,7 @@ const BetLoginScreen = ({ navigation, route }) => {
       try {
         if (!navigated) handlePostLogin();
       } catch (e) {
-        console.warn("BetLogin: navigate error", e);
+        console.warn("Login: navigate error", e);
       }
 
       // Defer RevenueCat initialization out of the critical login path.
@@ -784,11 +731,11 @@ const BetLoginScreen = ({ navigation, route }) => {
                 initPurchases("appl_mdoICWLxVPeKJjUzLbFUKhMrXAT", userId),
                 10000,
               );
-              console.log("BetLogin: RevenueCat identify called", userId);
+              console.log("Login: RevenueCat identify called", userId);
               try {
                 const info = await withTimeout(getCustomerInfo(), 8000);
                 const entitled = isEntitled(info, "SportsHeart Pro");
-                console.log("BetLogin: RevenueCat entitlement:", !!entitled);
+                console.log("Login: RevenueCat entitlement:", !!entitled);
                 if (entitled) {
                   // persist quick-lookup and set context to true
                   await batchSet([["@is_pro", "1"]]);
@@ -810,16 +757,14 @@ const BetLoginScreen = ({ navigation, route }) => {
                     );
                     // attempt to refresh profile from server
                     try {
-                      const prof = await getUserProfile();
-                      if (prof && prof.success && prof.profile) {
-                        if (setIsPro) setIsPro(!!prof.profile.is_pro);
-                        await batchSet([
-                          ["@is_pro", prof.profile.is_pro ? "1" : "0"],
-                        ]).catch(() => {});
-                      }
+                      const proFlag = await fetchProfileProStatus();
+                      if (setIsPro) setIsPro(proFlag);
+                      await batchSet([
+                        ["@is_pro", proFlag ? "1" : "0"],
+                      ]).catch(() => {});
                     } catch (e) {
                       console.warn(
-                        "BetLogin: failed to refresh profile after RevenueCat not-entitled",
+                        "Login: failed to refresh profile after RevenueCat not-entitled",
                         e?.message || e,
                       );
                     }
@@ -829,19 +774,19 @@ const BetLoginScreen = ({ navigation, route }) => {
                 }
               } catch (e) {
                 console.warn(
-                  "BetLogin: getCustomerInfo failed",
+                  "Login: getCustomerInfo failed",
                   e?.message || e,
                 );
               }
             } catch (e) {
               console.warn(
-                "BetLogin: RevenueCat identify failed",
+                "Login: RevenueCat identify failed",
                 e?.message || e,
               );
             }
           } catch (e) {
             console.warn(
-              "BetLogin: initPurchases identify error",
+              "Login: initPurchases identify error",
               e?.message || e,
             );
           }
@@ -878,7 +823,7 @@ const BetLoginScreen = ({ navigation, route }) => {
               ["@last_server_auth", String(Date.now())],
             ]);
             console.log(
-              "BetLogin: stored server auth token",
+              "Login: stored server auth token",
               (body.token || "").length,
             );
             try {
@@ -887,57 +832,13 @@ const BetLoginScreen = ({ navigation, route }) => {
               console.error("Push registration after login failed:", e);
             }
           } else {
-            console.log("BetLogin: server exchange returned no token", {
+            console.log("Login: server exchange returned no token", {
               status: res.status,
               body,
             });
           }
         } catch (err) {
-          console.error("BetLogin: server auth exchange error", err);
-        }
-      })();
-
-      // Start scoreboard and rosters in background; do not await before navigation
-      // Start scoreboard fetch in next tick so it cannot block UI/navigation
-      setTimeout(() => {
-        (async () => {
-          try {
-            await fetchScoreboard();
-            console.log("BetLogin: background fetchScoreboard completed");
-          } catch (e) {
-            console.error("BetLogin: background fetchScoreboard error", e);
-          }
-        })();
-      }, 0);
-
-      if (fetchRosters) {
-        // Defer rosters fetch to avoid any chance of blocking the login flow/UI
-        setTimeout(() => {
-          fetchRosters()
-            .then(() =>
-              console.log("BetLogin: background fetchRosters completed"),
-            )
-            .catch((e) =>
-              console.error("BetLogin: background fetchRosters error", e),
-            );
-        }, 0);
-      }
-
-      // Initialize odds display in background
-      (async () => {
-        try {
-          const stored = await AsyncStorage.getItem("@odds_display");
-          if (stored === "decimal" || stored === "american") {
-            if (oddsContext && oddsContext.setOddsDisplay) {
-              oddsContext.setOddsDisplay(stored);
-              console.log(
-                "BetLogin: initialized OddsDisplayContext to",
-                stored,
-              );
-            }
-          }
-        } catch (e) {
-          console.error("BetLogin: error initializing odds display context", e);
+          console.error("Login: server auth exchange error", err);
         }
       })();
 
@@ -962,7 +863,7 @@ const BetLoginScreen = ({ navigation, route }) => {
             }
           }
         } catch (e) {
-          console.warn("BetLogin: failed to refresh is_pro", e);
+          console.warn("Login: failed to refresh is_pro", e);
         }
       })();
 
@@ -1049,7 +950,7 @@ const BetLoginScreen = ({ navigation, route }) => {
                 { backgroundColor: colors.primary },
               ]}
             >
-              <Ionicons name="cash" size={48} color="white" />
+              <Ionicons name="person" size={48} color="white" />
             </View>
 
             <Text style={[styles.title, { color: theme.text }]}>
@@ -1306,4 +1207,4 @@ const styles = StyleSheet.create({
   },
 });
 
-export default BetLoginScreen;
+export default LoginScreen;

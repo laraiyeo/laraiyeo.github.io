@@ -15,7 +15,6 @@ import { useNavigation } from "@react-navigation/native";
 import { useTheme } from "../../../context/ThemeContext";
 import { useFocusEffect } from "@react-navigation/native";
 import { useFavorites } from "../../../context/FavoritesContext";
-import { LiveViewerBadge } from "../../../components/ViewerCounter";
 import { FIFAWorldServiceEnhanced } from "../../../services/soccer/FIFAWorldServiceEnhanced";
 import { FIFACompetitionState } from "../../../services/soccer/FIFACompetitionState";
 
@@ -907,7 +906,6 @@ const FIFAWorldScoreboardScreen = ({ navigation, route }) => {
             },
           ]}
         >
-          <LiveViewerBadge gameId={competition.id} status={matchStatus.text} />
         </View>
       </TouchableOpacity>
     );

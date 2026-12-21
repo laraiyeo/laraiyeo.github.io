@@ -6,12 +6,12 @@ import NHLStatsScreen from "./StatsScreen";
 import FinderScreen from "../FinderScreen";
 import TransactionsScreen from './TransactionsScreen';
 import InjuriesScreen from './InjuriesScreen';
-import { useBetSlip } from "../../context/BetSlipContext";
+import { usePro } from "../../context/ProContext";
 
 const MoreScreen = ({ navigation, route }) => {
   const { colors, theme } = useTheme();
   const [selected, setSelected] = useState("menu");
-  const { isPro } = useBetSlip();
+  const { isPro } = usePro();
 
   const sport = (route?.params?.sport || "nhl").toLowerCase();
 

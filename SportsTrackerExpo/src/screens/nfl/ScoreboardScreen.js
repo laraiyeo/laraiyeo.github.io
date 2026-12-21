@@ -12,10 +12,9 @@ import {
 import { Image } from "expo-image";
 import { useFocusEffect } from "@react-navigation/native";
 import { useTheme } from "../../context/ThemeContext";
-import { useBetSlip } from "../../context/BetSlipContext";
+import { usePro } from "../../context/ProContext";
 import { BannerAdWrapper } from "../../services/ads";
 import { useFavorites } from "../../context/FavoritesContext";
-import { LiveViewerBadge } from "../../components/ViewerCounter";
 import { NFLService } from "../../services/NFLService";
 import Svg, { Defs, LinearGradient, Stop, Rect } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
@@ -700,12 +699,6 @@ const NFLGridCard = ({
             </Text>
           ) : null}
         </Text>
-        <LiveViewerBadge
-          gameId={game.id}
-          status={{ isCompleted: game.isCompleted, status: game.gameStatus }}
-          scale={0.7}
-          style={nflGridStyles.cardBadge}
-        />
       </View>
 
       <View style={nflGridStyles.teamsRow}>
@@ -1513,14 +1506,6 @@ const ScoreboardSection = ({
                       ) : null}
                     </View>
                     <View style={styles.gameFooterRight}>
-                      <LiveViewerBadge
-                        gameId={game.id}
-                        status={{
-                          isCompleted: game.isCompleted,
-                          status: game.gameStatus,
-                        }}
-                        style={styles.viewerBadge}
-                      />
                     </View>
                   </View>
                 </TouchableOpacity>
@@ -1540,7 +1525,7 @@ const NFLScoreboardScreen = ({
   embeddedBottomInset = 0,
 }) => {
   const { colors, theme, isDarkMode, getTeamLogoUrl } = useTheme();
-  const { isPro } = useBetSlip();
+  const { isPro } = usePro();
   const { isFavorite } = useFavorites();
 
   const [groups, setGroups] = useState([]);

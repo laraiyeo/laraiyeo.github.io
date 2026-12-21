@@ -28,7 +28,6 @@ import Svg, {
 } from "react-native-svg";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useTheme } from "../../context/ThemeContext";
-import { LiveViewerBadge } from "../../components/ViewerCounter";
 
 const { width } = Dimensions.get("window");
 
@@ -344,12 +343,6 @@ const GameFooterRight = ({
           )}
         </View>
       ) : null}
-      <LiveViewerBadge
-        gameId={gameId}
-        status={viewerStatus}
-        scale={scale}
-        style={{ marginTop: 2, marginLeft: isNascar ? 8 : 0 }}
-      />
     </View>
   );
 };

@@ -11,7 +11,7 @@ import {
 } from "react-native";
 import { Image } from "expo-image";
 import { useTheme } from "../../context/ThemeContext";
-import { useBetSlip } from "../../context/BetSlipContext";
+import { usePro } from "../../context/ProContext";
 import { BannerAdWrapper } from "../../services/ads";
 import WBCService from "../../services/WBCService";
 import { MLBService } from "../../services/MLBService";
@@ -20,7 +20,7 @@ import sportsFavs from "../../services/sports-favs";
 const SearchScreen = ({ route, navigation }) => {
   const { sport } = route.params;
   const { theme, colors, getTeamLogoUrl, isDarkMode } = useTheme();
-  const { isPro } = useBetSlip();
+  const { isPro } = usePro();
   const AD_SPACE = 80;
 
   const [searchQuery, setSearchQuery] = useState("");

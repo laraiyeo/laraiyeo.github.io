@@ -13,7 +13,7 @@ import {
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useTheme } from "../../../context/ThemeContext";
-import { useBetSlip } from "../../../context/BetSlipContext";
+import { usePro } from "../../../context/ProContext";
 import { BannerAdWrapper } from "../../../services/ads";
 
 const FOOTBALL_BASE = "https://sportsheart-football.up.railway.app";
@@ -42,7 +42,7 @@ function titleCaseHyphen(str) {
 
 export default function Top5LeaguesScreen({ navigation }) {
   const { theme, colors, isDarkMode } = useTheme();
-  const { isPro } = useBetSlip();
+  const { isPro } = usePro();
   const [leagues, setLeagues] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);

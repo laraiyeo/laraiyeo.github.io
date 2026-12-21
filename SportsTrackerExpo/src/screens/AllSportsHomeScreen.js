@@ -27,7 +27,7 @@ import Svg, {
 } from "react-native-svg";
 
 import { useTheme } from "../context/ThemeContext";
-import { useBetSlip } from "../context/BetSlipContext";
+import { usePro } from "../context/ProContext";
 import { BannerAdWrapper } from "../services/ads";
 import analyticsService from "../services/AnalyticsService";
 import UpdateService from "../services/UpdateService";
@@ -144,7 +144,7 @@ const HeaderGradient = ({ id, color, isDark }) => (
 
 const AllSportsHomeScreen = ({ navigation }) => {
   const { theme, colors, isDarkMode } = useTheme();
-  const { isPro } = useBetSlip();
+  const { isPro } = usePro();
   const insets = useSafeAreaInsets();
 
   const [activeSport, setActiveSport] = useState("mlb");

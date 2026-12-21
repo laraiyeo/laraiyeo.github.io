@@ -98,10 +98,10 @@ export async function registerForPushNotificationsAsync(serverUrl, authToken) {
 // Optional: handle notification response (tapping)
 export function setupNotificationResponseHandler(navigation) {
   Notifications.addNotificationResponseReceivedListener((response) => {
-    // Navigate to Bet Login screen when notification tapped
+    // Navigate to Login screen when notification tapped
     try {
       if (navigation && navigation.navigate) {
-        navigation.navigate("BetLogin");
+        navigation.navigate("Login");
       }
     } catch (e) {
       console.error("Notification response handler error", e);

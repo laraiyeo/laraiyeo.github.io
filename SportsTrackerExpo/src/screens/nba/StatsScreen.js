@@ -12,7 +12,7 @@ import {
 import { Image } from "expo-image";
 import { useNavigation } from "@react-navigation/native";
 import { useTheme } from "../../context/ThemeContext";
-import { useBetSlip } from "../../context/BetSlipContext";
+import { usePro } from "../../context/ProContext";
 import { BannerAdWrapper } from "../../services/ads";
 import { NBAService } from "../../services/NBAService";
 import StatsPodium from "../../components/StatsPodium";
@@ -94,7 +94,7 @@ const ATHLETE_SECTIONS = [
 const StatsScreen = () => {
   const { theme, colors, isDarkMode } = useTheme();
   const navigation = useNavigation();
-  const { isPro } = useBetSlip();
+  const { isPro } = usePro();
 
   const [selectedType, setSelectedType] = useState("ATHLETES");
   const [loading, setLoading] = useState(true);

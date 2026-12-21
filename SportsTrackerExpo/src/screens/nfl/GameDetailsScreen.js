@@ -22,19 +22,13 @@ import {
   Share,
 } from "react-native";
 import { Ionicons, FontAwesome6 } from "@expo/vector-icons";
-import { WebView } from "react-native-webview";
 import { captureRef } from "react-native-view-shot";
 import * as Sharing from "expo-sharing";
 import * as MediaLibrary from "expo-media-library";
 import * as Clipboard from "expo-clipboard";
 import { NFLService } from "../../services/NFLService";
-import StreamService from "../../services/StreamService";
 import { useTheme } from "../../context/ThemeContext";
 import { useFavorites } from "../../context/FavoritesContext";
-import ChatComponent from "../../components/ChatComponent";
-import useIsLoggedIn from "../../hooks/useIsLoggedIn";
-import { useStreamingAccess } from "../../utils/streamingUtils";
-import { useGamePresence } from "../../hooks/useGamePresence";
 import GameShareCardModal from "../../components/GameShareCard";
 import { buildNflShareModel } from "../../utils/gameShareModels";
 import Svg, {
@@ -2557,17 +2551,6 @@ const GameDetailsScreen = ({ route }) => {
   const [updateInterval, setUpdateInterval] = useState(null);
   const [lastUpdateHash, setLastUpdateHash] = useState("");
   const [lastSituationHash, setLastSituationHash] = useState("");
-  // Game presence tracking
-  const { viewerData, isJoined } = useGamePresence(gameId);
-
-  // Stream-related state variables
-  const [streamModalVisible, setStreamModalVisible] = useState(false);
-  const [currentStreamType, setCurrentStreamType] = useState("alpha");
-  const [availableStreams, setAvailableStreams] = useState({});
-  const [streamUrl, setStreamUrl] = useState("");
-  const [isStreamLoading, setIsStreamLoading] = useState(true);
-  const [chatModalVisible, setChatModalVisible] = useState(false);
-  const isLoggedIn = useIsLoggedIn();
 
   // Share card state
   const [shareCardPlay, setShareCardPlay] = useState(null);
@@ -2596,159 +2579,10 @@ const GameDetailsScreen = ({ route }) => {
     [gameDetails, colors, getTeamLogoUrl, isDarkMode],
   );
 
-  // Streaming access check
-  const { isUnlocked: isStreamingUnlocked } = useStreamingAccess();
   const scrollY = useMemo(() => new Animated.Value(0), []);
   const [headerH, setHeaderH] = useState(190);
   const [linescoreAvailableW, setLinescoreAvailableW] = useState(0);
   const [teamPositionFilter, setTeamPositionFilter] = useState("ALL");
-
-  // Stream API functions (StreamFree)
-  const STREAM_SPORT = "nfl";
-
-  // Team name normalization for NFL
-  const normalizeNFLTeamName = (teamName) =>
-    StreamService.normalizeTeamName(teamName);
-
-  const findNFLMatchStreams = async (homeTeamName, awayTeamName) => {
-    try {
-      return await StreamService.findMatchStreams({
-        homeTeamName,
-        awayTeamName,
-        sport: STREAM_SPORT,
-      });
-    } catch (error) {
-      console.error("Error in findNFLMatchStreams:", error);
-      return { sources: {}, match: null };
-    }
-  };
-
-  // Stream modal functions
-  const openStreamModal = async () => {
-    try {
-      // Check if streaming is unlocked
-      if (!isStreamingUnlocked) {
-        Alert.alert(
-          "Streaming Locked",
-          "Please enter the streaming code in Settings to access live streams.",
-          [{ text: "OK" }],
-        );
-        return;
-      }
-
-      // Try to locate the competition object in several common locations
-      const competition =
-        gameDetails?.header?.competitions?.[0] ||
-        gameDetails?.competitions?.[0] ||
-        formattedGameData?.competitions?.[0];
-
-      if (!competition) {
-        console.warn("openStreamModal: competition not found on gameDetails");
-        Alert.alert("Error", "Game information not available");
-        return;
-      }
-
-      // Competitor extraction with multiple fallbacks
-      const competitors = competition?.competitors || competition?.teams || [];
-
-      // Find home and away competitors by common keys
-      let homeComp =
-        competitors.find(
-          (c) => c.homeAway === "home" || c.side === "home" || c.isHome,
-        ) || null;
-      let awayComp =
-        competitors.find(
-          (c) =>
-            c.homeAway === "away" ||
-            c.side === "away" ||
-            (!c.homeAway && !c.side && !c.isHome),
-        ) || null;
-
-      // If still missing, try alternate heuristics (by order)
-      if (!homeComp && competitors.length === 2) {
-        homeComp =
-          competitors[0]?.homeAway === "home" ? competitors[0] : competitors[1];
-      }
-      if (!awayComp && competitors.length === 2) {
-        awayComp =
-          competitors[0] === homeComp ? competitors[1] : competitors[0];
-      }
-
-      const homeTeam =
-        homeComp?.team ||
-        homeComp?.team?.team ||
-        homeComp?.home ||
-        homeComp?.teamData ||
-        null;
-      const awayTeam =
-        awayComp?.team ||
-        awayComp?.team?.team ||
-        awayComp?.away ||
-        awayComp?.teamData ||
-        null;
-
-      if (!awayTeam || !homeTeam) {
-        console.warn("openStreamModal: team info missing after fallbacks");
-        Alert.alert("Error", "Team information not available");
-        return;
-      }
-
-      // Show modal immediately so user sees something while we fetch
-      setAvailableStreams({});
-      setStreamUrl("");
-      setCurrentStreamType("");
-      setStreamModalVisible(true);
-      setIsStreamLoading(true);
-
-      // Fetch available streams
-      const homeName =
-        homeTeam.displayName ||
-        homeTeam.name ||
-        homeTeam.fullName ||
-        homeTeam.abbreviation ||
-        "";
-      const awayName =
-        awayTeam.displayName ||
-        awayTeam.name ||
-        awayTeam.fullName ||
-        awayTeam.abbreviation ||
-        "";
-
-      const { sources } = await findNFLMatchStreams(homeName, awayName);
-      setAvailableStreams(sources || {});
-
-      const streamKeys = Object.keys(sources || {});
-      if (streamKeys.length > 0) {
-        const initialStreamType = streamKeys[0];
-        setCurrentStreamType(initialStreamType);
-        setStreamUrl(sources[initialStreamType].url);
-      } else {
-        setCurrentStreamType("");
-        setStreamUrl("");
-      }
-      setIsStreamLoading(false);
-    } catch (err) {
-      console.error("openStreamModal: caught error", err);
-      setIsStreamLoading(false);
-      Alert.alert("Error", err?.message || "Failed to open stream");
-    }
-  };
-
-  const switchStream = (streamType) => {
-    const entry = availableStreams[streamType];
-    if (!entry) return;
-    setCurrentStreamType(streamType);
-    setIsStreamLoading(true);
-    setStreamUrl(entry.url);
-    setTimeout(() => setIsStreamLoading(false), 1000);
-  };
-
-  const closeStreamModal = () => {
-    setStreamModalVisible(false);
-    setStreamUrl("");
-    setCurrentStreamType("");
-    setAvailableStreams({});
-  };
 
   // getNFLTeamAbbreviation and getNFLTeamId are now module-level (see top of file)
 
@@ -2830,11 +2664,6 @@ const GameDetailsScreen = ({ route }) => {
 
     if (isLiveGame) {
       const interval = setInterval(() => {
-        // Skip update if stream modal is open
-        if (streamModalVisible) {
-          return;
-        }
-
         const statusDesc = status?.type?.description?.toLowerCase();
         const isScheduled = statusDesc?.includes("scheduled");
 
@@ -2891,24 +2720,6 @@ const GameDetailsScreen = ({ route }) => {
       }
     }
   }, [drivesData, driveModalVisible, selectedDrive?.id]);
-
-  // Fetch immediately when stream modal closes
-  useEffect(() => {
-    if (streamModalVisible === false && gameDetails) {
-      const competition =
-        gameDetails.header?.competitions?.[0] || gameDetails.competitions?.[0];
-      const status = competition?.status || gameDetails.header?.status;
-      const statusDesc = status?.type?.description?.toLowerCase();
-      const isScheduled = statusDesc?.includes("scheduled");
-
-      loadGameDetails(true);
-
-      if (!isScheduled) {
-        loadDrives(true);
-        loadGameSituation(true);
-      }
-    }
-  }, [streamModalVisible]);
 
   const loadGameSituation = async (silentUpdate = false) => {
     try {
@@ -7484,7 +7295,7 @@ const GameDetailsScreen = ({ route }) => {
                                       const parts = stat
                                         ? stat.split(" ")
                                         : ["—"];
-                                      const value = parts.shift() || "—";
+                                      const value = parts.shift() || "";
                                       const label = parts.join(" ");
                                       return (
                                         <View
@@ -7514,7 +7325,7 @@ const GameDetailsScreen = ({ route }) => {
                                               color: theme.textSecondary,
                                             }}
                                           >
-                                            {label || "STAT"}
+                                            {label || ""}
                                           </Text>
                                         </View>
                                       );
@@ -8406,34 +8217,6 @@ const GameDetailsScreen = ({ route }) => {
                 theme={theme}
                 colors={colors}
               />
-
-              {isGameLive && isStreamingUnlocked && (
-                <TouchableOpacity
-                  style={[
-                    nflHeaderStyles.streamBtn,
-                    { borderColor: colors.primary },
-                  ]}
-                  onPress={openStreamModal}
-                  activeOpacity={0.8}
-                >
-                  <View style={nflHeaderStyles.streamBtnInner}>
-                    <View
-                      style={[
-                        nflHeaderStyles.streamBtnDot,
-                        { backgroundColor: colors.primary },
-                      ]}
-                    />
-                    <Text
-                      style={[
-                        nflHeaderStyles.streamBtnText,
-                        { color: colors.primary },
-                      ]}
-                    >
-                      Stream
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-              )}
             </View>
 
             <NflTeamSide
@@ -11107,6 +10890,7 @@ const GameDetailsScreen = ({ route }) => {
                                     ).map((stat, idx) => {
                                       const parsed = parseStatItem(stat);
                                       return (
+                                        parsed.value !== "—" && (
                                         <View
                                           key={`${stat}-${idx}`}
                                           style={{
@@ -11138,6 +10922,7 @@ const GameDetailsScreen = ({ route }) => {
                                             {parsed.label || "STAT"}
                                           </Text>
                                         </View>
+                                        )
                                       );
                                     })}
                                   </View>
@@ -11284,337 +11069,7 @@ const GameDetailsScreen = ({ route }) => {
             </View>
           </View>
         </Modal>
-
-        {/* Stream Modal - Only render when streaming is unlocked */}
-        {isStreamingUnlocked && (
-          <Modal
-            animationType="fade"
-            transparent={true}
-            visible={streamModalVisible}
-            onRequestClose={closeStreamModal}
-          >
-            <View style={styles.streamModalOverlay}>
-              <View
-                style={[
-                  styles.streamModalContainer,
-                  { backgroundColor: theme.surface },
-                ]}
-              >
-                {/* Modal Header */}
-                <View
-                  style={[
-                    styles.streamModalHeader,
-                    {
-                      backgroundColor: theme.surfaceSecondary,
-                      borderBottomColor: theme.border,
-                    },
-                  ]}
-                >
-                  <Text
-                    allowFontScaling={false}
-                    style={[styles.streamModalTitle, { color: colors.primary }]}
-                  >
-                    Live Stream
-                  </Text>
-                  <TouchableOpacity
-                    style={[
-                      styles.streamCloseButton,
-                      { backgroundColor: theme.surfaceSecondary },
-                    ]}
-                    onPress={closeStreamModal}
-                  >
-                    <Text
-                      allowFontScaling={false}
-                      style={[
-                        styles.streamCloseText,
-                        {
-                          color: colors.primary,
-                          fontSize: 26,
-                          fontWeight: "bold",
-                        },
-                      ]}
-                    >
-                      ×
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-
-                {/* Stream Buttons - Show all available stream types */}
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  style={[
-                    styles.streamButtonsContainer,
-                    {
-                      backgroundColor: theme.surfaceSecondary,
-                      borderBottomColor: theme.border,
-                    },
-                  ]}
-                  contentContainerStyle={styles.streamButtonsContent}
-                >
-                  {Object.keys(availableStreams).map((streamKey, index) => {
-                    const entry = availableStreams[streamKey] || {};
-                    const label = entry.label || streamKey;
-                    const quality = entry.quality ? ` · ${entry.quality}` : "";
-
-                    return (
-                      <TouchableOpacity
-                        key={streamKey}
-                        style={[
-                          styles.streamTypeButton,
-                          {
-                            backgroundColor:
-                              currentStreamType === streamKey
-                                ? colors.primary
-                                : theme.surfaceSecondary,
-                          },
-                          { borderColor: theme.border },
-                        ]}
-                        onPress={() => switchStream(streamKey)}
-                      >
-                        <Text
-                          allowFontScaling={false}
-                          style={[
-                            styles.streamTypeButtonText,
-                            {
-                              color:
-                                currentStreamType === streamKey
-                                  ? "#fff"
-                                  : colors.primary,
-                            },
-                          ]}
-                        >
-                          {label}
-                          {quality}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-
-                  {/* Show message if no streams are available */}
-                  {Object.keys(availableStreams).length === 0 && (
-                    <View style={styles.noStreamsMessage}>
-                      <Text
-                        allowFontScaling={false}
-                        style={[
-                          styles.noStreamsText,
-                          { color: theme.textSecondary },
-                        ]}
-                      >
-                        No live streams found for this game
-                      </Text>
-                    </View>
-                  )}
-                </ScrollView>
-
-                {/* WebView Container */}
-                <View style={styles.webViewContainer}>
-                  {isStreamLoading && (
-                    <View style={styles.streamLoadingOverlay}>
-                      <ActivityIndicator size="large" color={colors.primary} />
-                      <Text
-                        allowFontScaling={false}
-                        style={[styles.streamLoadingText, { color: "#fff" }]}
-                      >
-                        Loading stream...
-                      </Text>
-                    </View>
-                  )}
-                  {streamUrl ? (
-                    <WebView
-                      source={{ uri: streamUrl }}
-                      style={styles.streamWebView}
-                      javaScriptEnabled={true}
-                      domStorageEnabled={true}
-                      startInLoadingState={true}
-                      scalesPageToFit={true}
-                      mixedContentMode="compatibility"
-                      allowsInlineMediaPlayback={true}
-                      mediaPlaybackRequiresUserAction={false}
-                      onLoadStart={() => setIsStreamLoading(true)}
-                      onLoadEnd={() => setIsStreamLoading(false)}
-                      onError={() => setIsStreamLoading(false)}
-                      userAgent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
-                      injectedJavaScript={`(function(){
-                        function post(obj){ try{ window.ReactNativeWebView.postMessage(JSON.stringify(obj)); }catch(e){} }
-                        post({type:'instrumentation', event:'init'});
-                        window.addEventListener('load', function(){ post({type:'lifecycle', event:'load', href:location.href}); });
-                        document.addEventListener('DOMContentLoaded', function(){ post({type:'lifecycle', event:'domcontent', href:location.href}); });
-                        try{ const origAssign = Location.prototype.assign; Location.prototype.assign = function(url){ post({type:'nav', method:'assign', url:url}); return origAssign.call(this, url); }; }catch(e){}
-                        try{ const origReplace = Location.prototype.replace; Location.prototype.replace = function(url){ post({type:'nav', method:'replace', url:url}); return origReplace.call(this, url); }; }catch(e){}
-                        try{ const hrefDesc = Object.getOwnPropertyDescriptor(Location.prototype,'href')||{}; if(hrefDesc && hrefDesc.set){ const origHrefSet = hrefDesc.set; Object.defineProperty(Location.prototype,'href',{ set:function(url){ post({type:'nav', method:'href', url:url}); return origHrefSet.call(this,url); }, get: hrefDesc.get }); } }catch(e){}
-                        try{ const origOpen = window.open; window.open = function(url,target,features){ post({type:'nav', method:'window.open', url:url, target:target}); return origOpen.call(this,url,target,features); }; }catch(e){}
-                        try{ const observer = new MutationObserver(function(muts){ muts.forEach(m=>{ m.addedNodes && m.addedNodes.forEach(n=>{ if(n.nodeType===1){ const tag=n.tagName.toLowerCase(); if(tag==='video'||tag==='iframe'||(n.querySelector&&(n.querySelector('video')||n.querySelector('iframe')))){ post({type:'dom', action:'added', tag:tag, html:n.outerHTML?(n.outerHTML.substring(0,200)):null, href:location.href}); } } }); m.removedNodes && m.removedNodes.forEach(n=>{ if(n.nodeType===1){ const tag=n.tagName.toLowerCase(); if(tag==='video'||tag==='iframe'||(n.querySelector&&(n.querySelector('video')||n.querySelector('iframe')))){ post({type:'dom', action:'removed', tag:tag, href:location.href}); } } }); }); }); observer.observe(document.documentElement||document.body,{ childList:true, subtree:true }); post({type:'instrumentation', event:'observer_started'}); }catch(e){ post({type:'instrumentation', event:'observer_error', error:String(e)}); }
-                        function instrumentExistingVideos(){ const videos=document.querySelectorAll('video'); videos.forEach(v=>{ if(!v.__instrumented){ v.__instrumented=true; v.addEventListener('play',()=>post({type:'video', event:'play', src:v.currentSrc||v.src, href:location.href})); v.addEventListener('pause',()=>post({type:'video', event:'pause', src:v.currentSrc||v.src, href:location.href})); v.addEventListener('ended',()=>post({type:'video', event:'ended', src:v.currentSrc||v.src, href:location.href})); } }); }
-                        setInterval(instrumentExistingVideos,1000);
-                        true; })();`}
-                      onMessage={(event) => {
-                        try {
-                          const data = JSON.parse(event.nativeEvent.data);
-                        } catch (e) {}
-                      }}
-                      onNavigationStateChange={(navState) => {}}
-                      // Block popup navigation within the WebView
-                      onShouldStartLoadWithRequest={(request) => {
-                        // Allow the initial stream URL to load
-                        if (request.url === streamUrl) {
-                          return true;
-                        }
-
-                        // Keywords that often indicate popups/ads
-                        const popupKeywords = [
-                          "popup",
-                          "ad",
-                          "ads",
-                          "click",
-                          "redirect",
-                          "promo",
-                        ];
-                        const urlLower = request.url.toLowerCase();
-                        const hasPopupKeywords = popupKeywords.some((keyword) =>
-                          urlLower.includes(keyword),
-                        );
-
-                        const currentDomain = new URL(streamUrl).hostname;
-                        let requestDomain = "";
-                        try {
-                          requestDomain = new URL(request.url).hostname;
-                        } catch (e) {
-                          if (
-                            urlLower.startsWith("about:blank") ||
-                            urlLower.startsWith("data:")
-                          ) {
-                            return true;
-                          }
-                          return false;
-                        }
-
-                        const sameRootDomain =
-                          requestDomain === currentDomain ||
-                          requestDomain.endsWith(`.${currentDomain}`) ||
-                          currentDomain.endsWith(`.${requestDomain}`);
-
-                        const allowPatterns = [
-                          "/embed/",
-                          "/embed-noads/",
-                          "/player/",
-                          ".html",
-                          ".m3u8",
-                          ".mpd",
-                          "about:blank",
-                          "data:",
-                        ];
-                        const allowIfEmbed = allowPatterns.some((p) =>
-                          urlLower.includes(p),
-                        );
-
-                        if (hasPopupKeywords && !allowIfEmbed) {
-                          return false;
-                        }
-
-                        if (sameRootDomain || allowIfEmbed) {
-                          return true;
-                        }
-                        return false;
-                      }}
-                      onOpenWindow={() => false}
-                    />
-                  ) : (
-                    <View style={styles.noStreamContainer}>
-                      <Text
-                        allowFontScaling={false}
-                        style={styles.noStreamText}
-                      >
-                        Select a stream to watch
-                      </Text>
-                    </View>
-                  )}
-                </View>
-              </View>
-            </View>
-          </Modal>
-        )}
       </Animated.ScrollView>
-
-      {isLoggedIn && (
-        <>
-          {/* Floating Chat Button */}
-          <TouchableOpacity
-            style={[
-              styles.floatingChatButton,
-              { backgroundColor: colors.primary },
-            ]}
-            onPress={() => setChatModalVisible(true)}
-            activeOpacity={0.8}
-          >
-            <Ionicons
-              name="chatbubble-ellipses-outline"
-              size={24}
-              color="#fff"
-            />
-          </TouchableOpacity>
-
-          {/* Chat Modal */}
-          <Modal
-            animationType="slide"
-            transparent={true}
-            visible={chatModalVisible}
-            onRequestClose={() => setChatModalVisible(false)}
-            presentationStyle="pageSheet"
-          >
-            <View style={styles.chatModalOverlay}>
-              <View
-                style={[
-                  styles.chatModalContent,
-                  { backgroundColor: theme.surface, paddingBottom: 20 },
-                ]}
-              >
-                {/* Chat Modal Header */}
-                <View
-                  style={[
-                    styles.chatModalHeader,
-                    { borderBottomColor: theme.border },
-                  ]}
-                >
-                  <Text
-                    allowFontScaling={false}
-                    style={[styles.chatModalTitle, { color: theme.text }]}
-                  >
-                    {gameDetails
-                      ? `${
-                          gameDetails.header.competitions[0].competitors.find(
-                            (c) => c.homeAway === "away",
-                          )?.team.name || "Away"
-                        } vs ${
-                          gameDetails.header.competitions[0].competitors.find(
-                            (c) => c.homeAway === "home",
-                          )?.team.name || "Home"
-                        }`
-                      : "Chat"}
-                  </Text>
-                  <TouchableOpacity
-                    style={styles.chatModalCloseButton}
-                    onPress={() => setChatModalVisible(false)}
-                  >
-                    <Ionicons name="close" size={24} color={theme.text} />
-                  </TouchableOpacity>
-                </View>
-
-                {/* Chat Content */}
-                <View style={styles.chatModalBody}>
-                  {gameDetails && (
-                    <ChatComponent
-                      gameId={gameId}
-                      gameData={gameDetails}
-                      hideHeader={true}
-                    />
-                  )}
-                </View>
-              </View>
-            </View>
-          </Modal>
-        </>
-      )}
     </View>
   );
 };
@@ -13173,204 +12628,6 @@ const styles = StyleSheet.create({
     textAlign: "center",
     marginTop: 2,
   },
-  // Stream styles
-  streamButton: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 12,
-    marginVertical: 8,
-    borderRadius: 8,
-    elevation: 2,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-  },
-  streamButtonText: {
-    color: "white",
-    fontSize: 16,
-    fontWeight: "600",
-  },
-  streamModalOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.8)",
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 20,
-  },
-  streamModalContainer: {
-    width: "95%",
-    maxWidth: 800,
-    height: "85%",
-    maxHeight: 325,
-    borderRadius: 12,
-    overflow: "hidden",
-    shadowColor: "#000",
-    shadowOffset: {
-      width: 0,
-      height: 10,
-    },
-    shadowOpacity: 0.5,
-    shadowRadius: 20,
-    elevation: 20,
-  },
-  streamModalHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    padding: 16,
-    borderBottomWidth: 1,
-  },
-  streamModalTitle: {
-    fontSize: 20,
-    fontWeight: "600",
-  },
-  streamModalCloseButton: {
-    padding: 8,
-  },
-  streamModalCloseText: {
-    fontSize: 26,
-    fontWeight: "bold",
-  },
-  streamButtonsContainer: {
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    maxHeight: 60,
-  },
-  streamButtonsContent: {
-    paddingHorizontal: 10,
-    gap: 10,
-    alignItems: "center",
-  },
-  streamSourceButton: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 8,
-    borderWidth: 1,
-    minWidth: 80,
-    alignItems: "center",
-    marginHorizontal: 5,
-  },
-  streamSourceButtonText: {
-    fontSize: 12,
-    fontWeight: "600",
-    textTransform: "capitalize",
-  },
-  webViewContainer: {
-    flex: 1,
-    position: "relative",
-  },
-  streamLoadingOverlay: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    justifyContent: "center",
-    alignItems: "center",
-    backgroundColor: "rgba(0, 0, 0, 0.8)",
-    zIndex: 1,
-  },
-  streamTypeContainer: {
-    paddingVertical: 12,
-  },
-  streamTypeScrollView: {
-    paddingHorizontal: 16,
-  },
-  streamTypeButton: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    marginRight: 12,
-    borderRadius: 20,
-    borderWidth: 1,
-    alignItems: "center",
-  },
-  streamTypeButtonText: {
-    fontSize: 14,
-    fontWeight: "600",
-  },
-  streamQualityText: {
-    fontSize: 12,
-    marginTop: 2,
-  },
-  streamContent: {
-    flex: 1,
-  },
-  streamLoadingContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  streamLoadingText: {
-    marginTop: 16,
-    fontSize: 16,
-  },
-  streamWebView: {
-    flex: 1,
-  },
-  noStreamContainer: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  noStreamText: {
-    fontSize: 16,
-    textAlign: "center",
-  },
-  // Floating Chat Button
-  floatingChatButton: {
-    position: "absolute",
-    bottom: 30,
-    left: 20,
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    justifyContent: "center",
-    alignItems: "center",
-    elevation: 8,
-    shadowColor: "#000",
-    shadowOffset: {
-      width: 0,
-      height: 4,
-    },
-    shadowOpacity: 0.3,
-    shadowRadius: 4.65,
-  },
-  // Chat Modal Styles
-  chatModalOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0)",
-    justifyContent: "flex-end",
-  },
-  chatModalContent: {
-    height: "85%",
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    overflow: "hidden",
-  },
-  chatModalHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: 20,
-    paddingVertical: 16,
-    borderBottomWidth: 1,
-  },
-  chatModalTitle: {
-    fontSize: 18,
-    fontWeight: "bold",
-    flex: 1,
-    textAlign: "center",
-    marginRight: -20,
-  },
-  chatModalCloseButton: {
-    padding: 4,
-  },
-  chatModalBody: {
-    flex: 1,
-  },
-
   // Injury card styles
   injuryStatusBadge: {
     fontSize: 13,
@@ -13827,19 +13084,6 @@ const nflHeaderStyles = StyleSheet.create({
     textAlign: "center",
     marginTop: 2,
   },
-  streamBtn: {
-    paddingVertical: 6,
-    paddingHorizontal: 6,
-    borderRadius: 8,
-    minWidth: 80,
-    alignItems: "center",
-    borderWidth: 1,
-    marginHorizontal: 5,
-    marginTop: 6,
-  },
-  streamBtnInner: { flexDirection: "row", alignItems: "center", gap: 8 },
-  streamBtnDot: { width: 8, height: 8, borderRadius: 4 },
-  streamBtnText: { fontWeight: "700", fontSize: 12 },
   downDistanceRow: {
     flexDirection: "row",
     alignItems: "center",
