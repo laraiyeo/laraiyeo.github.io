@@ -47,13 +47,13 @@ const src = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
   const pf = { statistics: { 1: { matchRating: 7.0 * 10, matchRatingCount: 10 }, 2: { matchRating: 8.0 * 30, matchRatingCount: 30 } } };
   ok(Math.abs(F.careerForm(pf) - 7.75) < 1e-9 && F.careerForm({}) === null, `career form over every season (${F.careerForm(pf)})`);
   const sq = src("src/screens/SquadScreen.js");
-  ok(/mode === "career" \? careerForm\(p\)/.test(sq) && /formOf\(p\)/.test(sq) && /avg \$\{mode === "career" \? "career " : ""\}form/.test(sq), "the Career filter uses it on the tiles and the average");
+  ok(/mode === "career" \? (\(worldCareer\(p\) \? worldCareer\(p\)\.form : )?careerForm\(p\)/.test(sq) && /formOf\(p\)/.test(sq) && /avg \$\{mode === "career" \? "career " : ""\}form/.test(sq), "the Career filter uses it on the tiles and the average");
 
   // ── Honours label, regen transfers ────────────────────────────────────────
   console.log("== player screen");
   const ps = src("src/screens/PlayerScreen.js");
   ok(/· Season \$\{g\.season\}/.test(ps) && !/Summer \$\{/.test(ps), "national-team honours say Season N");
-  ok(/t\.playerId != null \? String\(t\.playerId\) === pid/.test(ps), "transfer history matched by id (a returned regen starts afresh)");
+  ok(/t\.playerId != null \? String\(t\.playerId\) === pid/.test(src("src/utils/loans.js")) && /careerMoves\(state, player\)/.test(ps), "transfer history matched by id (a returned regen starts afresh; loans.careerMoves)");
 
   // ── Recent transfers ──────────────────────────────────────────────────────
   console.log("== recent transfers");

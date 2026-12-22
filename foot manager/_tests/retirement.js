@@ -99,7 +99,16 @@ const seeded = (seed) => { let s = seed >>> 0 || 1; return () => { s ^= s << 13;
   ok(!(n.freeAgents || []).some((p) => p.formerOf?.id === myVet.id), "the season right after: no regen on the market yet");
   const waiting = (n.pendingRegens || []).find((p) => p.formerOf?.id === myVet.id);
   ok(!!waiting && waiting.formerOf.returnSeason === n.currentSeason + 1, `…he waits a season (back for season ${waiting?.formerOf?.returnSeason}, now season ${n.currentSeason})`);
-  ok((n.pendingRegens || []).length === flagged.filter((p) => !p.isLoan).length, "one waiting regen per retiree");
+  // One regen per retiree: the squad players who announced it, plus any veteran
+  // an AI club released into the free pool during the season who retired from there
+  {
+    const regens = n.pendingRegens || [];
+    const squadIds = new Set(flagged.filter((p) => !p.isLoan).map((p) => String(p.id)));
+    const poolIds = new Set((s.freeAgents || []).map((p) => String(p.id)));
+    const per = {};
+    regens.forEach((r) => (per[String(r.formerOf?.id)] = (per[String(r.formerOf?.id)] || 0) + 1));
+    ok([...squadIds].every((id) => per[id] === 1) && regens.every((r) => squadIds.has(String(r.formerOf?.id)) || poolIds.has(String(r.formerOf?.id))) && Object.values(per).every((c) => c === 1), `one waiting regen per retiree (${squadIds.size} from squads, ${regens.length - squadIds.size} from the free pool)`);
+  }
   ok(/season \d+/.test(retiredMail.find((m) => m.playerId === myVet.id)?.body || "") && !/has since appeared/.test(retiredMail[0]?.body || ""), "the retirement mail says when he'll be back");
   ok((n.retiredIds || []).includes(String(myVet.id)) && (n.retiredIds || []).includes(String(aiVet.id)), "retired ids recorded (the database market drops them)");
   n = await h.nextSeason(n);

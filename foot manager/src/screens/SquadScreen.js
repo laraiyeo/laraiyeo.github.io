@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import SplitPanes from "../components/SplitPanes";
 import { View, Text, StyleSheet, FlatList, ScrollView, TouchableOpacity } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons, MaterialCommunityIcons, FontAwesome6 } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
@@ -14,6 +16,8 @@ import { sortBy, sortA11yLabel } from "../utils/sorting";
 import { getFormationSlots, fitLevel, FIT_COLOR, bestFormationXI, playerForm, careerForm, formSelectionScore } from "../utils/formations";
 import { overallToday } from "../utils/effectiveOverall";
 import { showYearBadge, yearBadge } from "../utils/aging";
+import { worldSimPlayer, worldPoolVersion, onWorldPool } from "../utils/worldSim";
+import { careerTables, intlOf } from "../utils/intlStats";
 
 const FILTERS = ["ALL", "GK", "DEF", "MID", "FWD"];
 // Column sorts: tap a column for its natural order, tap again to reverse.
@@ -53,6 +57,44 @@ function statTotals(player, season) {
 }
 
 /**
+ * Career totals for the players of a summer tournament's side who don't play
+ * in the career's league: their club seasons are the world's (worldSim.js) —
+ * the same Season Stats + Country Stats their player screen adds up — so the
+ * field view's Career bubbles aren't blank for them. Map(id → totals + form).
+ */
+export function worldCareerTotals(state, players) {
+  const out = new Map();
+  const club = state?.clubState;
+  if (!club || !players?.length) return out;
+  const career = new Set();
+  for (const t of club.teams || []) if (!t.guest) for (const p of t.players || []) career.add(String(p.id));
+  for (const p of players) {
+    if (!p || career.has(String(p.id))) continue;
+    try {
+      const wp = worldSimPlayer(club, p);
+      const tb = careerTables(wp, intlOf(wp, state));
+      // (man of the match: the world's seasons count theirs in the lines)
+      let motm = tb.totals.motm || 0;
+      for (const lines of Object.values(wp.compStats || {})) for (const l of lines || []) if (l.sim) motm += l.motm || 0;
+      const own = statTotals(p, null);
+      out.set(String(p.id), {
+        goals: tb.totals.g,
+        assists: tb.totals.a,
+        cleanSheets: tb.totals.cs,
+        appearances: tb.totals.ap,
+        yellowCards: own.yellowCards,
+        redCards: own.redCards,
+        motm,
+        form: tb.totals.rating,
+      });
+    } catch (e) {
+      // (no world record: his own stats stand)
+    }
+  }
+  return out;
+}
+
+/**
  * Old-save fallback for man of the match. New results carry a persistent
  * `motm` stat (and flag the winning match_rating event with `motm: true`);
  * this-season matches played before that existed have no flag, so their MOTM
@@ -81,7 +123,7 @@ function legacyMotmCounts(matches) {
  * average rating), the ring around the headshot his fit in that role, and
  * the bubbles his career or season stats. Tap a tile to open the player.
  */
-function FieldView({ team, width, matches, season, onPressPlayer }) {
+function FieldView({ team, width, matches, season, onPressPlayer, careerOf }) {
   const [mode, setMode] = useState("career");
   const best = useMemo(
     () => bestFormationXI(team.players, { score: (p, slot) => formSelectionScore(p, slot, season) }),
@@ -110,7 +152,9 @@ function FieldView({ team, width, matches, season, onPressPlayer }) {
   const pitchH = Math.max(420, rows.length * (faceSize + 58));
 
   // Form follows the Career / Season switch like the stat bubbles
-  const formOf = (p) => (mode === "career" ? careerForm(p) : playerForm(p, season));
+  // (a tournament side's players from other leagues: their world career, worldCareerTotals)
+  const worldCareer = (p) => (mode === "career" ? careerOf?.get(String(p.id)) || null : null);
+  const formOf = (p) => (mode === "career" ? (worldCareer(p) ? worldCareer(p).form : careerForm(p)) : playerForm(p, season));
   const forms = xi.map((e) => (e.player ? formOf(e.player) : null)).filter((f) => f != null);
   const avgForm = forms.length ? forms.reduce((a, b) => a + b, 0) / forms.length : null;
 
@@ -140,7 +184,7 @@ function FieldView({ team, width, matches, season, onPressPlayer }) {
                 const form = p ? formOf(p) : null;
                 const fit = p ? fitLevel(p, e.slot.role) : "natural";
                 const out = p && (p.injured > 0 || p.suspended > 0);
-                const totals = p ? statTotals(p, mode === "season" ? season : null) : {};
+                const totals = p ? worldCareer(p) || statTotals(p, mode === "season" ? season : null) : {};
                 return (
                   <PitchPlayerTile
                     key={`${e.slot.id}-${e.i}`}
@@ -206,6 +250,14 @@ export default function SquadScreen({ navigation }) {
   const { width, compact, split, headerTop } = useScreenSize();
   const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const team = state.teams.find((t) => t.id === state.playerTeam);
+  // A summer tournament's side: players from other leagues get their world careers (worldCareerTotals)
+  const [poolV, setPoolV] = useState(worldPoolVersion());
+  useEffect(() => onWorldPool(setPoolV), []);
+  const careerOf = useMemo(
+    () => (state.clubState ? worldCareerTotals(state, team?.players) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [team?.players, state.clubState, state.tournament, poolV],
+  );
   const [filter, setFilter] = useState("ALL");
   const { key: sort, dir: sortDir, onSort } = useSort("position", "asc", SORT_SPECS);
   const [view, setView] = useState("list");
@@ -382,10 +434,10 @@ export default function SquadScreen({ navigation }) {
           }
           leftFlex={width - right}
           rightFlex={right}
-          right={<FieldView team={team} width={right} matches={state.matches} season={state.currentSeason} onPressPlayer={openPlayer} />}
+          right={<FieldView team={team} width={right} matches={state.matches} season={state.currentSeason} onPressPlayer={openPlayer} careerOf={careerOf} />}
         />
       ) : view === "field" ? (
-        <FieldView team={team} width={width} matches={state.matches} season={state.currentSeason} onPressPlayer={openPlayer} />
+        <FieldView team={team} width={width} matches={state.matches} season={state.currentSeason} onPressPlayer={openPlayer} careerOf={careerOf} />
       ) : (
         <>
           {filtersEl}
@@ -396,7 +448,7 @@ export default function SquadScreen({ navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   header: { flexDirection: "row", alignItems: "flex-end", gap: 8, paddingHorizontal: 14, paddingBottom: 10, backgroundColor: theme.colors.secondary },
   kicker: { fontSize: 10, fontWeight: "800", letterSpacing: 1.2, color: theme.colors.textTertiary },
@@ -447,6 +499,6 @@ const styles = StyleSheet.create({
   legendItem: { flexDirection: "row", alignItems: "center", gap: 4 },
   legendRing: { width: 9, height: 9, borderRadius: 5, borderWidth: 2 },
   legendBadge: { borderRadius: 3, paddingHorizontal: 3, paddingVertical: 0.5 },
-  legendBadgeText: { fontSize: 8, fontWeight: "800", color: "#04120C" },
+  legendBadgeText: { fontSize: 8, fontWeight: "800", color: "#111111" },
   legendText: { fontSize: 9, color: theme.colors.textTertiary },
 });

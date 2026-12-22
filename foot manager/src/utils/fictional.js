@@ -291,11 +291,18 @@ const SUFFIX = /^(jr\.?|j[uú]nior|sr\.?|filho|neto|ii|iii|iv)$/i;
  * The output keeps the real name's shape (initial + surname, full name, or a
  * single name).
  */
+// (pure, and asked for the same few thousand players by every world replay and awards race)
+const FAKE_NAMES = new Map();
 export function fakePlayerName(name, nationality) {
   if (!name) return name;
+  const key = `${name}|${nationality || ""}`;
+  const hit = FAKE_NAMES.get(key);
+  if (hit !== undefined) return hit;
   const p = fakePlayerParts(name, nationality);
-  if (p.single) return p.last;
-  return p.initialOnly ? `${p.given[0]}. ${p.last}` : `${p.given} ${p.last}`;
+  const out = p.single ? p.last : p.initialOnly ? `${p.given[0]}. ${p.last}` : `${p.given} ${p.last}`;
+  if (FAKE_NAMES.size > 40000) FAKE_NAMES.clear();
+  FAKE_NAMES.set(key, out);
+  return out;
 }
 
 /** Generated { given, last } for a real name, plus the shape of that name. */

@@ -13,6 +13,8 @@
  */
 import React, { useEffect, useMemo, useRef } from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../../styles/theme";
 import { DRAW_MODES, buildDrawSpec, drawActions, drawRefForMail, getDrawMode, resolveDrawRef } from "../../utils/draws";
@@ -141,7 +143,7 @@ export function DrawSettingsCard({ state, dispatch }) {
   );
 }
 
-const s = StyleSheet.create({
+const s = trackStyles({
   card: { marginTop: 10, padding: 14, borderRadius: 14, backgroundColor: C.surface, borderWidth: 1, borderColor: C.goldSoft },
   head: { flexDirection: "row", alignItems: "center", gap: 6 },
   headText: { fontSize: 11, fontWeight: "900", color: C.gold, letterSpacing: 1, flex: 1 },

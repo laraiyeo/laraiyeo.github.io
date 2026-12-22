@@ -8,6 +8,8 @@ import {
   ScrollView,
   TouchableOpacity,
 } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import {
   Ionicons,
   MaterialCommunityIcons,
@@ -903,7 +905,7 @@ function getOrdinal(n) {
   return s[(v - 20) % 10] || s[v] || s[0];
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
 
   // Header
@@ -1225,7 +1227,7 @@ const styles = StyleSheet.create({
   scopeBtn: { flex: 1, alignItems: "center", paddingVertical: 7, borderRadius: 9 },
   scopeBtnOn: { backgroundColor: theme.colors.accent },
   scopeText: { fontSize: 12, fontWeight: "800", color: theme.colors.textSecondary },
-  scopeTextOn: { color: "#04120C" },
+  scopeTextOn: { color: "#FFFFFF" },
   statChip: {
     paddingHorizontal: 12,
     paddingVertical: 7,

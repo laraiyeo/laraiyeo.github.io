@@ -630,6 +630,24 @@ const routeComponent = {}; // route name → module path
 // ─────────────────────────────────────────────────────────────────────────────
 // App modules (loaded through h.req once the stubs are in)
 installConsole();
+// As index.js does: StyleSheet.create remembers theme colours (dark / light
+// switch from Settings), and the mode is set before any screen loads
+// (SWEEP_THEME=light runs the whole sweep in light mode)
+const TH = h.req("src/styles/theme.js");
+TH.installStyleTracking();
+{
+  const RNs = RN;
+  h.req("src/styles/lightText.js").installLightModeText({ Text: RNs.Text, AnimatedText: RNs.Animated?.Text, flatten: RNs.StyleSheet?.flatten, React });
+}
+if (process.env.SWEEP_THEME) {
+  TH.applyThemeMode(process.env.SWEEP_THEME);
+  // the sweep presses the Appearance toggle too: keep the audited mode pinned
+  const TM = h.req("src/utils/themeMode.js");
+  const pinned = process.env.SWEEP_THEME;
+  for (const k of ["setThemeMode", "toggleThemeMode"]) {
+    try { Object.defineProperty(TM, k, { configurable: true, writable: true, value: async () => pinned }); } catch {}
+  }
+}
 const gs = h.req("src/utils/gameState.js");
 const A = gs.gameActions;
 const EL = h.req("src/utils/errorLog.js");
@@ -922,9 +940,96 @@ function fireLayouts() {
 /** Raw text outside <Text> anywhere in the committed tree. */
 const COVERAGE = !!process.env.SWEEP_COVERAGE;
 const rendered = new Set(); // component names seen (SWEEP_COVERAGE)
+// ── Readability (SWEEP_CONTRAST=1): text too close to the colour behind it,
+// and surfaces still in the old navy design. Listed at the end, not failures.
+const CONTRAST = !!process.env.SWEEP_CONTRAST;
+const contrastFindings = new Map();
+const lumOf = (c) => {
+  const f = (v) => {
+    v /= 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+};
+const contrastRatio = (a, b) => {
+  const x = lumOf(a);
+  const y = lumOf(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+};
+const blendOver = (top, under) => ({ r: top.r * top.a + under.r * (1 - top.a), g: top.g * top.a + under.g * (1 - top.a), b: top.b * top.a + under.b * (1 - top.a), a: 1 });
+const ownerOf = (f) => {
+  for (let o = f.return; o; o = o.return) if (typeof o.type === "function" && !o.type.__rnHost) return o.type.displayName || o.type.name || "?";
+  return "?";
+};
+/** What's behind a fiber: the nearest solid background (translucent ones blended over it), or null over a picture / drawing. */
+let backdropFrom = "";
+function backdropOf(f) {
+  const layers = [];
+  backdropFrom = "screen";
+  for (let p = f; p; p = p.return) {
+    const n = p.type?.__rnHost;
+    if (!n) continue;
+    if (/^(Svg|Image|ImageBackground|Rect|Path|G|Circle|Polygon|Ellipse)$/.test(n)) return null;
+    const props = p.memoizedProps || {};
+    let c = null;
+    if (n === "LinearGradient" && Array.isArray(props.colors)) c = TH.parseColor(String(props.colors[0]));
+    else c = TH.parseColor(String(flatStyle(props.style).backgroundColor ?? ""));
+    if (!c || c.a <= 0.02) continue;
+    if (c.a >= 0.95) {
+      backdropFrom = `${n === "LinearGradient" ? "gradient " : ""}${props.testID || ownerOf(p)}`;
+      let out = { ...c, a: 1 };
+      for (let i = layers.length - 1; i >= 0; i--) out = blendOver(layers[i], out);
+      return out;
+    }
+    layers.push(c);
+  }
+  let out = { ...TH.parseColor(TH.theme.colors.primary), a: 1 };
+  for (let i = layers.length - 1; i >= 0; i--) out = blendOver(layers[i], out);
+  return out;
+}
+const hexOf = (c) => "#" + [c.r, c.g, c.b].map((v) => Math.round(v).toString(16).padStart(2, "0")).join("").toUpperCase();
+function checkContrast(rf) {
+  for (const f of fibers(rf)) {
+    const n = f.type?.__rnHost;
+    if (!n) continue;
+    const props = f.memoizedProps || {};
+    const st = flatStyle(props.style);
+    if (n === "Text" || n === "Animated.Text") {
+      // Its own words only (nested <Text> is checked on its own)
+      const own = (Array.isArray(props.children) ? props.children : [props.children]).filter((x) => typeof x === "string" || typeof x === "number").join("").trim();
+      if (!/[A-Za-z0-9]/.test(own)) continue;
+      if (st.opacity != null && st.opacity < 0.5) continue;
+      let colour = st.color;
+      for (let p = f.return; colour == null && p; p = p.return) if (p.type?.__rnHost === "Text" || p.type?.__rnHost === "Animated.Text") colour = flatStyle(p.memoizedProps?.style).color;
+      const c = TH.parseColor(String(colour ?? "#000000"));
+      if (!c || c.a < 0.35) continue;
+      const bg = backdropOf(f);
+      if (!bg) continue;
+      const fg = blendOver(c, bg);
+      const r = contrastRatio(fg, bg);
+      if (r < 2.2) {
+        const k = `text|${ctx.screen}|${ownerOf(f)}|${hexOf(fg)}|${hexOf(bg)}`;
+        if (!contrastFindings.has(k)) contrastFindings.set(k, { kind: "text", screen: ctx.screen, owner: ownerOf(f), fg: hexOf(fg), bg: hexOf(bg), ratio: r.toFixed(2), sample: own.slice(0, 30), raw: String(colour), via: `${st.fontSize || "?"}px over ${backdropFrom}${process.env.SWEEP_VERBOSE ? ` · ${JSON.stringify(st).slice(0, 160)}` : ""}` });
+      }
+    } else {
+      const c = TH.parseColor(String(st.backgroundColor ?? ""));
+      if (!c || c.a < 0.6) continue;
+      // Navy: blue hue, dark, saturated (the old design's surfaces)
+      const mx = Math.max(c.r, c.g, c.b) / 255;
+      const mn = Math.min(c.r, c.g, c.b) / 255;
+      const l = (mx + mn) / 2;
+      const s = mx === mn ? 0 : (mx - mn) / (1 - Math.abs(2 * l - 1));
+      if (c.b > c.r + 12 && c.b >= c.g && l < 0.24 && s > 0.25) {
+        const k = `navy|${ctx.screen}|${ownerOf(f)}|${hexOf(c)}`;
+        if (!contrastFindings.has(k)) contrastFindings.set(k, { kind: "navy", screen: ctx.screen, owner: ownerOf(f), fg: hexOf(c), raw: String(st.backgroundColor) });
+      }
+    }
+  }
+}
 function checkTree() {
   const rf = rootFiber();
   if (!rf) return;
+  if (CONTRAST) checkContrast(rf);
   for (const f of fibers(rf)) {
     if (COVERAGE && typeof f.type === "function") rendered.add(f.type.displayName || f.type.name);
     else if (COVERAGE && f.type?.type) rendered.add(f.type.type.displayName || f.type.type.name || f.type.displayName);
@@ -1122,8 +1227,9 @@ function toNextMatch(s) {
   for (let g = 0; g < 8; g++) {
     const a = WF.getContinueAction(s);
     if (a.type === "match") return { s, matchId: a.matchId };
-    if (a.type === "event") s = gs.gameReducer(s, { type: A.RESOLVE_EVENT, payload: { event: s.pendingEvent, choiceIndex: 0 } });
-    else if (a.type === "mail") s = gs.gameReducer(s, { type: A.ANSWER_MAIL, payload: { id: a.mailId, answer: s.mailbox.find((m) => m.id === a.mailId)?.choices?.[0]?.label || "OK" } });
+    if (a.type === "insolvency") s = h.resolveInsolvency(s);
+    else if (a.type === "event") s = gs.gameReducer(s, { type: A.RESOLVE_EVENT, payload: { event: s.pendingEvent, choiceIndex: h.openChoice(s, s.pendingEvent?.choices, "event") } });
+    else if (a.type === "mail") { const ml = s.mailbox.find((m) => m.id === a.mailId); s = gs.gameReducer(s, { type: A.ANSWER_MAIL, payload: { id: a.mailId, answer: ml?.choices?.[h.openChoice(s, ml?.choices, "mail")]?.label || "OK" } }); }
     else if (a.type === "advance") s = gs.gameReducer(s, { type: A.ADVANCE_WEEK });
     else break;
   }
@@ -1219,7 +1325,7 @@ async function customCareer(withImage) {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // A scenario: every start screen, then every screen a press navigated to
-const START = ["Home", "Squad", "Fixtures", "Transfers", "Club", "Tactics", "Settings", "Mailbox", "Finances", "Academy", "TeamManagement", "Facilities", "Stadium", "Staff", "Sponsors", "Clubhouse", "Office", "Scout", "LeagueTable", "Training", "ClubOverview", "Objectives", "Awards", "Cup", "HeadToHead", "ManagerCareer", "Friendlies", "Dynamics", "ClubLook", "UltimateTeam"];
+const START = ["Home", "Squad", "Fixtures", "Transfers", "Club", "Tactics", "Settings", "Mailbox", "Finances", "Academy", "TeamManagement", "Facilities", "Stadium", "Staff", "Sponsors", "Clubhouse", "Office", "Scout", "LeagueTable", "Training", "ClubOverview", "Objectives", "Awards", "Cup", "HeadToHead", "ManagerCareer", "ChangeClub", "Friendlies", "Dynamics", "ClubLook", "UltimateTeam"];
 const paramKey = (p) => JSON.stringify(p || {}, (k, v) => (v && typeof v === "object" && !Array.isArray(v) && k && (v.id != null || v.team_id != null) ? `#${v.id ?? v.team_id}` : Array.isArray(v) && v.length > 6 ? `[${v.length}]` : v)).slice(0, 200);
 // Screens reached by a press that deserve a longer look than the default follow-up budget
 const FOLLOW_BUDGET = { CustomTeam: 160, LeagueSelect: 60, MatchDay: 60, PlayerDetail: 45, UTMatch: 60 };
@@ -1330,6 +1436,14 @@ async function playThrough(state, label, continues) {
     }
     // Modals first: a random event, the sacking
     if (st.pendingEvent && (await tap(find(fromComp("RandomEventModal")), "event choice"))) continue;
+    // In the red at the season's end (InsolvencyModal): quick sales, or move on
+    if (st.insolvency) {
+      await fire(() => h.req("src/components/InsolvencyModal.js").openInsolvency());
+      await advance(60);
+      if (await tap(find((p) => /^insolvency-sell-/.test(p.testID || "")), "quick sale")) continue;
+      if (await tap(find((p) => p.testID === "insolvency-leave"), "move on")) await tap(find((p) => p.testID === "insolvency-leave-confirm"), "move on: confirm");
+      continue;
+    }
     if (st.sacked) {
       // The Job Centre opens from the Continue button (components/jobCentre.js)
       await fire(() => JobCentre.openJobCentre());
@@ -1561,7 +1675,7 @@ async function matchDayRun(state, matchId, label) {
 
 // ─────────────────────────────────────────────────────────────────────────────
 async function sweepMain() {
-  const want = (process.env.SWEEP || "fresh,world,matchday,custom,oldsave,sacked,playthrough,seasonend,rollover").split(",");
+  const want = (process.env.SWEEP || "fresh,world,matchday,weather,custom,oldsave,sacked,playthrough,seasonend,rollover").split(",");
   const tBuild = wall();
   // (a) fresh database career, Premier League, week 1
   const fresh = await h.career("Premier League", "Tottenham");
@@ -1604,6 +1718,12 @@ async function sweepMain() {
     });
   }
   if (want.includes("matchday") && wm.matchId) await matchDayRun(world, wm.matchId, "match day (world career)");
+  // The same match in rain, snow and fog at night (weather layer, sky, kits in the stands)
+  if (want.includes("weather") && wm.matchId)
+    for (const weather of ["heavyRain", "snow", "fog"]) {
+      const ws = { ...world, matches: world.matches.map((m) => (m.id === wm.matchId ? { ...m, weather, kickoff: 1200 } : m)) };
+      await matchDayRun(ws, wm.matchId, `match day (${weather}, night)`);
+    }
   if (want.includes("custom")) {
     const CUSTOM_SCREENS = ["Home", "Squad", "Fixtures", "Club", "ClubLook", "LeagueTable", "Stadium", "Clubhouse", "Office", "Tactics", "Transfers", "Cup", "HeadToHead", "Friendlies", "Mailbox", "Finances"];
     for (const img of [true, false]) {
@@ -1672,6 +1792,20 @@ async function sweepMain() {
     console.log(`\ncomponents never rendered:\n  ${never.join("\n  ")}`);
   }
   Object.assign(console, quiet);
+  if (CONTRAST) {
+    const list = [...contrastFindings.values()];
+    const byOwner = new Map();
+    for (const f of list) {
+      const k = `${f.kind}|${f.owner}|${f.fg}|${f.bg || ""}`;
+      const e = byOwner.get(k) || { ...f, screens: new Set() };
+      e.screens.add(f.screen);
+      byOwner.set(k, e);
+    }
+    console.log(`\nreadability (${TH.getThemeMode()} mode): ${byOwner.size} finding(s)`);
+    [...byOwner.values()].sort((a, b) => a.kind.localeCompare(b.kind) || a.owner.localeCompare(b.owner)).forEach((f) =>
+      console.log(f.kind === "text" ? `  [text ${f.ratio}] ${f.owner}: ${f.fg} (${f.raw}) on ${f.bg} [${f.via}] "${f.sample}"  — ${[...f.screens].slice(0, 3).join(", ")}` : `  [navy] ${f.owner}: ${f.fg} (${f.raw})  — ${[...f.screens].slice(0, 3).join(", ")}`),
+    );
+  }
   const WARN = new Set(["key", "color"]);
   const crashes = findings.filter((f) => !WARN.has(f.kind));
   const keys = findings.filter((f) => WARN.has(f.kind));

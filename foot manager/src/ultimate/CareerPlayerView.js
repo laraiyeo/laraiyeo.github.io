@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, TextInput, Alert } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { theme } from "../styles/theme";
@@ -164,7 +166,7 @@ function CreatePlayer() {
       <LookPicker look={look} onChange={setLook} seed={faceSeed} />
       {full && <Text style={[styles.dim, { color: theme.colors.rose }]}>Your club is full ({CLUB_LIMIT}/{CLUB_LIMIT}): make room for him first.</Text>}
       <TouchableOpacity testID="mp-create-btn" style={[styles.bigBtn, (!name.trim() || full) && { opacity: 0.5 }]} onPress={create}>
-        <Ionicons name="person-add" size={16} color="#04120C" />
+        <Ionicons name="person-add" size={16} color="#FFFFFF" />
         <Text style={styles.bigBtnText}>Sign {name.trim() || "your player"}</Text>
       </TouchableOpacity>
       <Text style={styles.dim}>Position and play style are permanent. You can rename him or change his look later.</Text>
@@ -288,7 +290,7 @@ export default function CareerPlayerView() {
           {!maxed && <Ionicons name="arrow-forward" size={18} color={theme.colors.textTertiary} />}
           {!maxed && <Text style={[styles.bigOvr, { color: theme.colors.accent }]}>{ovr + 1}</Text>}
           <TouchableOpacity testID="mp-upgrade" disabled={!canUp} onPress={() => dispatch({ type: "MYPLAYER_UPGRADE" })} style={[styles.upBtn, !canUp && { opacity: 0.45 }]}>
-            <Ionicons name="star" size={14} color="#04120C" />
+            <Ionicons name="star" size={14} color="#111111" />
             <Text style={styles.upText}>{maxed ? "Maxed out" : `+1 OVR · ${cost}★`}</Text>
           </TouchableOpacity>
         </View>
@@ -393,7 +395,7 @@ export default function CareerPlayerView() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   hero: { borderRadius: 16, padding: 14 },
   profile: { borderRadius: 16, padding: 12, flexDirection: "row", gap: 12, alignItems: "center" },
   kicker: { fontSize: 10, fontWeight: "800", letterSpacing: 1.4, color: "rgba(255,255,255,0.6)" },
@@ -427,7 +429,7 @@ const styles = StyleSheet.create({
   swatch: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: "transparent" },
   swatchOn: { borderColor: theme.colors.accent, transform: [{ scale: 1.12 }] },
   bigBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginTop: 14, paddingVertical: 13, borderRadius: 12, backgroundColor: theme.colors.accent },
-  bigBtnText: { fontSize: 14, fontWeight: "900", color: "#04120C" },
+  bigBtnText: { fontSize: 14, fontWeight: "900", color: "#FFFFFF" },
   ghostBtn: { paddingHorizontal: 16, justifyContent: "center", borderRadius: 12, backgroundColor: theme.colors.surfaceSecondary },
   ghostText: { fontSize: 13, fontWeight: "800", color: theme.colors.textPrimary },
   statLine: { flexDirection: "row", gap: 4, marginTop: 8 },
@@ -444,7 +446,7 @@ const styles = StyleSheet.create({
   editText: { fontSize: 11, fontWeight: "800", color: "#FFFFFF" },
   bigOvr: { fontSize: 30, fontWeight: "900", color: theme.colors.textPrimary },
   upBtn: { marginLeft: "auto", flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 12, backgroundColor: theme.colors.gold },
-  upText: { fontSize: 13, fontWeight: "900", color: "#04120C" },
+  upText: { fontSize: 13, fontWeight: "900", color: "#111111" },
   bands: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 10 },
   band: { paddingHorizontal: 8, paddingVertical: 5, borderRadius: 8, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: "transparent" },
   bandOn: { borderColor: theme.colors.accent },

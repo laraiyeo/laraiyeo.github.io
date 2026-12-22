@@ -9,6 +9,8 @@
  */
 import React, { useMemo } from "react";
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useScreenSize } from "../utils/useScreenSize";
@@ -81,7 +83,7 @@ export default function DrawScreen({ navigation, route }) {
   );
 }
 
-const s = StyleSheet.create({
+const s = trackStyles({
   root: { flex: 1, backgroundColor: C.primary },
   header: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 10 },
   back: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: C.surface },

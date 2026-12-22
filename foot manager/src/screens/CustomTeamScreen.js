@@ -26,6 +26,8 @@ import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import SplitPanes from "../components/SplitPanes";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Alert, Image, ActivityIndicator, Modal, Platform } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as ImagePicker from "expo-image-picker";
@@ -303,8 +305,8 @@ export default function CustomTeamScreen({ navigation, route }) {
   const nextBar = (label, onPress, disabled, testID) => (
     <View style={[styles.footer, compact && styles.footerCompact, { paddingBottom: (compact ? 6 : 12) + insets.bottom }, headerEdge]}>
       <TouchableOpacity style={[styles.nextBtn, compact && styles.nextBtnCompact, disabled && styles.nextBtnOff]} onPress={onPress} testID={testID} activeOpacity={0.85}>
-        <Text style={styles.nextText}>{label}</Text>
-        <Ionicons name="chevron-forward" size={18} color="#04120C" />
+        <Text style={[styles.nextText, disabled && { color: theme.colors.textSecondary }]}>{label}</Text>
+        <Ionicons name="chevron-forward" size={18} color="#FFFFFF" />
       </TouchableOpacity>
     </View>
   );
@@ -526,10 +528,10 @@ function PhotoAccessSheet({ visible, onChoose }) {
   if (!visible) return null;
   const Opt = ({ icon, title, sub, mode, strong }) => (
     <TouchableOpacity style={[styles.sheetOpt, strong && styles.sheetOptStrong]} onPress={() => onChoose(mode)} testID={`ct-photos-${mode}`} activeOpacity={0.85}>
-      <Ionicons name={icon} size={20} color={strong ? "#04120C" : theme.colors.textPrimary} />
+      <Ionicons name={icon} size={20} color={strong ? "#FFFFFF" : theme.colors.textPrimary} />
       <View style={{ flex: 1 }}>
-        <Text style={[styles.sheetOptTitle, strong && { color: "#04120C" }]}>{title}</Text>
-        {sub ? <Text style={[styles.sheetOptSub, strong && { color: "#04120C" }]}>{sub}</Text> : null}
+        <Text style={[styles.sheetOptTitle, strong && { color: "#FFFFFF" }]}>{title}</Text>
+        {sub ? <Text style={[styles.sheetOptSub, strong && { color: "#FFFFFF" }]}>{sub}</Text> : null}
       </View>
     </TouchableOpacity>
   );
@@ -557,7 +559,7 @@ function StepBar({ step, steps = STEPS, compact = false, inline = false }) {
         return (
           <View key={s.id} style={styles.stepItem}>
             <View style={[styles.stepDot, done && styles.stepDotDone, on && styles.stepDotOn]}>
-              {done ? <Ionicons name="checkmark" size={11} color="#04120C" /> : <Text style={[styles.stepNum, on && { color: "#04120C" }]}>{i + 1}</Text>}
+              {done ? <Ionicons name="checkmark" size={11} color="#FFFFFF" /> : <Text style={[styles.stepNum, on && { color: "#FFFFFF" }]}>{i + 1}</Text>}
             </View>
             <Text style={[styles.stepLabel, (on || done) && { color: theme.colors.textPrimary }]}>{s.label}</Text>
             {i < steps.length - 1 ? <View style={[styles.stepLine, done && { backgroundColor: theme.colors.accent }]} /> : null}
@@ -568,7 +570,7 @@ function StepBar({ step, steps = STEPS, compact = false, inline = false }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   center: { justifyContent: "center", alignItems: "center" },
   dim: { color: theme.colors.textSecondary, marginTop: 12 },
@@ -677,8 +679,8 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     backgroundColor: theme.colors.accent,
   },
-  nextBtnOff: { backgroundColor: theme.colors.surfaceTertiary },
-  nextText: { fontSize: 15, fontWeight: "800", color: "#04120C" },
+  nextBtnOff: { backgroundColor: theme.colors.disabled },
+  nextText: { fontSize: 15, fontWeight: "800", color: "#FFFFFF" },
   sheetBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)" },
   sheet: {
     position: "absolute",

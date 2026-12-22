@@ -9,6 +9,8 @@ import React, { useEffect, useState } from "react";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import SplitPanes from "../components/SplitPanes";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useGame } from "../context/GameContext";
@@ -200,7 +202,7 @@ export default function SponsorsScreen({ navigation }) {
             <Text style={styles.infoText}>A new firm comes along for an empty space about every {plural(every, "week")}.</Text>
           </View>
           <View style={styles.infoRow}>
-            <Ionicons name={cm ? "person" : "person-outline"} size={16} color={cm ? C.accent : C.amber} />
+            <Ionicons name={cm ? "person" : "person-outline"} size={16} color={cm ? C.success : C.amber} />
             <Text style={styles.infoText}>
               {cm
                 ? `${cm.name} is selling for you: the boards, the matchday and the training ground get signed without you. The shirt and naming rights are your call.`
@@ -462,7 +464,7 @@ function EmptySlot({ slot, offers, now, every, open, onToggle, onSign }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: C.primary },
   header: {
     flexDirection: "row",

@@ -83,7 +83,7 @@ const src = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
   const old = { id: "y1", position: "MID", overall: 60, pace: 60, shooting: 55, passing: 70, defending: 50, dribbling: 66, physical: 58, academyGraduate: true };
   const fixed = AC.withAcademyIdentity(old, { nationality: "Spain" });
   ok(/^[A-Z]{2,3}/.test(fixed.originalPositions) && !/^MID/.test(fixed.originalPositions) && fixed.nationality === "Spain" && Object.keys(fixed.positionRatings || {}).length, `an old save's graduate is given a position (${fixed.originalPositions}) and a country`);
-  ok(/withAcademyIdentity\(player/.test(src("src/screens/AcademyScreen.js")), "promotion keeps the position and country");
+  ok(/withAcademyIdentity\(player/.test(src("src/utils/academyInsights.js")) && /seniorFromAcademy\(/.test(src("src/screens/AcademyScreen.js")), "promotion keeps the position and country (academyInsights.seniorFromAcademy)");
 
   // ── Venue capacity, ground colours ────────────────────────────────────────
   console.log("== venue capacity and ground colours");

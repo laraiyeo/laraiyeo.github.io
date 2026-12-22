@@ -1,5 +1,7 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 
 export const Card = ({ children, style }) => (
   <View style={[styles.card, style]}>{children}</View>
@@ -52,7 +54,7 @@ export const LoadingSpinner = ({ size = 'large' }) => (
   </View>
 );
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   card: {
     backgroundColor: 'white',
     borderRadius: 8,

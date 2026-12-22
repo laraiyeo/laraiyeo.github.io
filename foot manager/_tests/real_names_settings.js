@@ -90,6 +90,8 @@ async function checkConverted(label, before, after, { byTeam }) {
   // (a look-alike name can also be some other player's real name: those are fine)
   const protectedNames = new Set();
   [...after.teams, ...(after.euroTeams || [])].forEach((t) => t.players.forEach((p) => protectedNames.add(p.name)));
+  // (academy kids get random names from the country's pool: one can match a look-alike by chance)
+  after.teams.forEach((t) => (t.academyPlayers || []).forEach((p) => protectedNames.add(p.name)));
   const left = strings(after).filter(([path, v]) => !/\.(body|subject|text|message|headline|title|desc|description)$/.test(path) && !protectedNames.has(v) && (fakeTeams.has(v) || fakePlayers.has(v)));
   ok(left.length === 0, `no look-alike names left (${left.length}) ${left.slice(0, 5).map(([p, v]) => `${p}=${v}`).join("; ")}`);
   const hist = after.teams.flatMap((t) => t.players.flatMap((p) => p.teamHistory || [])).filter((e) => byTeam.has(String(e.teamId)) && !keep.has(String(e.teamId)));

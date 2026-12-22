@@ -12,6 +12,8 @@
  */
 import React from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons, MaterialCommunityIcons, FontAwesome6 } from "@expo/vector-icons";
 import { theme } from "../styles/theme";
 import { PlayerFace } from "./UI";
@@ -203,7 +205,7 @@ export default function PitchPlayerTile({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   pitchContainer: { position: "relative", overflow: "hidden", backgroundColor: "#1a5c2a" },
   pitchMarkings: { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 },
   pitchHalfwayLine: { position: "absolute", top: "50%", left: 0, right: 0, height: 1.5, backgroundColor: "rgba(255,255,255,0.3)" },
@@ -255,8 +257,9 @@ const styles = StyleSheet.create({
   posBottomLeft: { bottom: -3 },
   posTopLeft: { top: -2 },
   cardIcon: { position: "absolute", top: 0, transform: [{ rotate: "90deg" }] },
-  flag: { position: "absolute", top: -3, width: 16, height: 16, borderRadius: 8, backgroundColor: "rgba(8,16,28,0.85)", alignItems: "center", justifyContent: "center" },
+  flag: { position: "absolute", top: -3, width: 16, height: 16, borderRadius: 8, backgroundColor: "rgba(17,17,17,0.85)", alignItems: "center", justifyContent: "center" },
   metaRow: { marginTop: 3, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, maxWidth: "100%" },
-  lastName: { fontSize: 10, fontWeight: "600", lineHeight: 12, color: theme.colors.textPrimary, textAlign: "center", maxWidth: 76 },
+  // (on the pitch: white in both modes)
+  lastName: { fontSize: 10, fontWeight: "600", lineHeight: 12, color: "#FFFFFF", textAlign: "center", maxWidth: 76 },
   subtitle: { fontSize: 9, fontWeight: "800", lineHeight: 11, color: "rgba(255,255,255,0.7)", letterSpacing: 0.4, textAlign: "center", marginTop: 1 },
 });

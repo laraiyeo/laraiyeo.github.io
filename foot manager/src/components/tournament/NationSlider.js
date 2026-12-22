@@ -5,6 +5,8 @@
  */
 import React, { memo, useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, TouchableOpacity, FlatList } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../../styles/theme";
 import { theme } from "../../styles/theme";
 import { TeamBadge } from "../UI";
 import { flagEmoji } from "../../utils/flags";
@@ -70,7 +72,7 @@ export default function NationSlider({ items = [], selectedId, onSelect, clubs =
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   row: { paddingHorizontal: 12, paddingVertical: 8, gap: GAP },
   card: {
     width: CARD_W,

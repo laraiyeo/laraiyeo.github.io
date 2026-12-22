@@ -5,6 +5,8 @@
  */
 import React, { useState } from "react";
 import { View, Text, TouchableOpacity, StyleSheet } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../../styles/theme";
 import { formatMoney } from "../../utils/clubSystems";
@@ -29,7 +31,7 @@ export default function QuotePicker({ state, job, onStart, onCancel, sandbox = f
             </TouchableOpacity>
           )}
           <TouchableOpacity style={styles.go} onPress={() => onStart(null)} testID="quote-start">
-            <Ionicons name="flash" size={14} color="#04120C" />
+            <Ionicons name="flash" size={14} color="#FFFFFF" />
             <Text style={styles.goText}>Build it now</Text>
           </TouchableOpacity>
         </View>
@@ -74,7 +76,7 @@ export default function QuotePicker({ state, job, onStart, onCancel, sandbox = f
           </TouchableOpacity>
         )}
         <TouchableOpacity style={[styles.go, short > 0 && styles.goOff]} disabled={short > 0} onPress={() => onStart(q.builder)} testID="quote-start">
-          <Ionicons name="hammer" size={14} color="#04120C" />
+          <Ionicons name="hammer" size={14} color="#FFFFFF" />
           <Text style={styles.goText}>{startLabel} {formatMoney(q.deposit)}</Text>
         </TouchableOpacity>
       </View>
@@ -82,7 +84,7 @@ export default function QuotePicker({ state, job, onStart, onCancel, sandbox = f
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   box: { gap: 8 },
   kicker: { fontSize: 9, fontWeight: "900", letterSpacing: 1.1, color: theme.colors.textTertiary },
   quote: { flexDirection: "row", alignItems: "center", gap: 10, padding: 10, borderRadius: 12, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: "transparent" },
@@ -100,7 +102,7 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", gap: 8 },
   go: { flex: 1, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", paddingVertical: 11, borderRadius: 999, backgroundColor: theme.colors.accent },
   goOff: { opacity: 0.4 },
-  goText: { fontSize: 13, fontWeight: "900", color: "#04120C" },
+  goText: { fontSize: 13, fontWeight: "900", color: "#FFFFFF" },
   ghost: { paddingVertical: 11, paddingHorizontal: 18, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary },
   ghostText: { fontSize: 13, fontWeight: "800", color: theme.colors.textSecondary },
 });

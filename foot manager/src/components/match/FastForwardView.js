@@ -1,5 +1,7 @@
 import React, { memo } from "react";
 import { View, Text, StyleSheet } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { theme } from "../../styles/theme";
@@ -27,7 +29,7 @@ function FastForwardView({ width, height, clock, homeName, awayName, homeColor, 
   const ph = Math.max(0, Math.min(100, Math.round(possHome)));
   return (
     <LinearGradient
-      colors={["#0E1A2F", theme.colors.primary]}
+      colors={[theme.gradients.hero[0], theme.colors.primary]}
       style={[styles.wrap, { width, height }]}
       testID="fast-forward-view"
       accessibilityLabel={`Fast-forwarding to the next key moment. ${clock}, ${homeName} ${homeScore}, ${awayName} ${awayScore}`}
@@ -80,7 +82,7 @@ function FastForwardView({ width, height, clock, homeName, awayName, homeColor, 
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   wrap: { alignItems: "center", justifyContent: "space-evenly", paddingVertical: 8, overflow: "hidden" },
   badge: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 9, paddingVertical: 3, borderRadius: 999, backgroundColor: theme.colors.accentSoft, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.accent },
   badgeText: { fontSize: 9, fontWeight: "900", letterSpacing: 1.2, color: theme.colors.accent },

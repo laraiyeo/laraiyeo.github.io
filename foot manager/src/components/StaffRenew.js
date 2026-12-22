@@ -12,6 +12,8 @@
  */
 import React, { useState } from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../styles/theme";
 import { STAFF_ROLES, halfStars, formatMoney } from "../utils/clubSystems";
@@ -50,7 +52,7 @@ export function StaffBubble({ member: m, role, right, sub, style, testID }) {
   );
 }
 
-const chanceTone = (p) => (p >= 0.8 ? C.win : p >= 0.55 ? C.accent : p >= 0.3 ? C.draw : C.loss);
+const chanceTone = (p) => (p >= 0.8 ? C.win : p >= 0.55 ? C.success : p >= 0.3 ? C.draw : C.loss);
 
 /**
  * Pick a pay rise and a length, then offer. `onOffer(raise, years)` dispatches.
@@ -148,7 +150,7 @@ export function RenewPicker({ state, member: m, onOffer, onCancel, budget, expir
           onPress={() => onOffer && onOffer(raise, years)}
           testID={`${testID}-offer`}
         >
-          <Text style={[s.btnText, { color: blocked || short || allBlocked ? C.textTertiary : "#04140C" }]} numberOfLines={1}>
+          <Text style={[s.btnText, { color: blocked || short || allBlocked ? C.textTertiary : "#FFFFFF" }]} numberOfLines={1}>
             {short ? `Needs ${formatMoney(offer.fee)}` : submitLabel || `Offer ${raiseLabel(raise)} · ${years} yr${years > 1 ? "s" : ""}`}
           </Text>
         </TouchableOpacity>
@@ -157,7 +159,7 @@ export function RenewPicker({ state, member: m, onOffer, onCancel, budget, expir
   );
 }
 
-const s = StyleSheet.create({
+const s = trackStyles({
   bubbleHead: { flexDirection: "row", alignItems: "center" },
   roleIcon: { width: 38, height: 38, borderRadius: 12, alignItems: "center", justifyContent: "center" },
   roleName: { fontSize: 10, fontWeight: "900", letterSpacing: 0.6, textTransform: "uppercase" },

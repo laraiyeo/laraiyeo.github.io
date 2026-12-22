@@ -154,21 +154,32 @@ export function gradingStatus(state, { projected = true } = {}) {
   return { stats, stay, up, inspectionWeek: inspectionWeek(state), inspected: !!result, result };
 }
 
-/** League position + grading in one line (Local Hero's Promotion meter). */
+/**
+ * League position + grading in one line (Local Hero's Promotion meter).
+ * The bar counts the grading requirements met for the level that matters
+ * (the one above while there is one to go up to, else this one): one segment
+ * per requirement, so a top-flight ground shows "9 of 11", not "of 5".
+ * { segments, filled, ratio, tone: "good"|"mid"|"bad", label, grading, top }
+ */
 export function promotionMeter(state) {
   const g = gradingStatus(state);
   const table = state.league || [];
   const pos = table.findIndex((e) => e.teamId === state.playerTeam) + 1;
-  const n = table.length || 20;
   const ord = (p) => `${p}${p % 10 === 1 && p % 100 !== 11 ? "st" : p % 10 === 2 && p % 100 !== 12 ? "nd" : p % 10 === 3 && p % 100 !== 13 ? "rd" : "th"}`;
+  const tally = (lv, filled) => {
+    const total = Math.max(1, lv.total);
+    const met = Math.max(0, Math.min(total, filled));
+    const ratio = met / total;
+    return { segments: total, filled: met, ratio, tone: ratio >= 0.999 ? "good" : ratio >= 0.6 ? "mid" : "bad" };
+  };
   if (!g.up) {
     const stayTxt = g.stay.ok ? "Ground meets the league's grading" : `Ground ${g.stay.short} short of this league's grading`;
-    return { segments: 5, filled: Math.max(0, 5 - Math.min(5, g.stay.short)), label: pos ? `${stayTxt}, team ${ord(pos)}` : stayTxt, grading: g, top: true };
+    return { ...tally(g.stay, g.stay.met), label: pos ? `${stayTxt}, team ${ord(pos)}` : stayTxt, grading: g, top: true };
   }
-  const groundPart = g.up.ok ? 2.5 : 2.5 * (g.up.met / g.up.total);
-  const posPart = pos ? 2.5 * Math.max(0, 1 - (pos - 1) / Math.max(1, n - 1)) : 1.25;
+  // Once inspected, a pass fills the bar; a fail shows where the ground stands now
+  const passed = g.result ? g.result.passedUp !== false : false;
   const groundTxt = g.result ? (g.result.passedUp ? "Ground passed" : "Ground failed") : g.up.ok ? "Ground ready" : `Ground ${g.up.short} short`;
-  return { segments: 5, filled: Math.round(groundPart + posPart), label: `${groundTxt}${pos ? `, team ${ord(pos)}` : ", season to come"}`, grading: g, top: false };
+  return { ...tally(g.up, passed ? g.up.total : g.up.met), label: `${groundTxt}${pos ? `, team ${ord(pos)}` : ", season to come"}`, grading: g, top: false };
 }
 
 /**

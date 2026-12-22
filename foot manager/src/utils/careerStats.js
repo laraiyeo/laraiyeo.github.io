@@ -42,6 +42,7 @@ import { teamById } from "./teamLookup";
 import { hashStr } from "./fictional";
 import { seeded } from "./sim";
 import { worldPoolReady, worldPlayerLines } from "./worldSim";
+import { withAlumni } from "./leagueAlumni";
 
 export const COMP_KIND_ORDER = { L: 0, P: 1, C: 2, E: 3, X: 4 };
 export const COMP_KIND_LABEL = { L: "League", P: "Play-offs", C: "Cup", E: "Europe", X: "Other" };
@@ -571,6 +572,8 @@ export function worldCareerLines(state, player, clubId) {
  * for that club are left alone, so a second signing never doubles them).
  */
 export function withWorldHistory(state, player, clubId) {
+  // Back in the league after a spell away: his seasons here before (leagueAlumni.js)
+  if (player) player = withAlumni(state, player);
   if (!player || clubId == null || !state?.world?.teams?.[String(clubId)]) return player;
   // A club of the manager's league has real stats, never estimates
   if ((state.teams || []).some((t) => !t.guest && String(t.id) === String(clubId))) return player;

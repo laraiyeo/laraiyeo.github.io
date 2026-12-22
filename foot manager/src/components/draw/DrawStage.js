@@ -10,11 +10,17 @@
  */
 import React, { memo, useMemo } from "react";
 import { View, Text, StyleSheet, Animated } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../../styles/theme";
 import Svg, { Defs, LinearGradient, Stop, Rect, Path, Circle, G } from "react-native-svg";
 import { theme } from "../../styles/theme";
 import DrawCrest from "./DrawCrest";
 
 const C = theme.colors;
+// The stage is dark in both modes (a TV studio): its words stay light
+const STAGE_TEXT = "#F4F4F4";
+const STAGE_DIM = "#C8C8C8";
+const STAGE_FAINT = "#A0A0A0";
 export const STAGE_HEIGHT = 270;
 const CENTER_Y = 96;
 const R = 22; // ball radius before it is lifted (scale 1.5 at the top)
@@ -257,7 +263,7 @@ function DrawStage({ spec, width, phase, step, anim, remaining }) {
                 ]}
               >
                 <DrawCrest team={t} size={Math.min(28, fanW - 6)} />
-                <Text style={[st.fanHA, { color: o.home ? C.accent : C.textSecondary }]}>{o.home ? "H" : "A"}</Text>
+                <Text style={[st.fanHA, { color: o.home ? C.accent : STAGE_DIM }]}>{o.home ? "H" : "A"}</Text>
                 <Text style={[st.fanName, spec.mine === o.id && { color: C.accent }]} numberOfLines={1}>
                   {t?.short || t?.name}
                 </Text>
@@ -277,11 +283,11 @@ function DrawStage({ spec, width, phase, step, anim, remaining }) {
   );
 }
 
-const st = StyleSheet.create({
+const st = trackStyles({
   stage: { overflow: "hidden", backgroundColor: "#04070F" },
   bowl: { position: "absolute", alignItems: "center" },
-  bowlName: { marginTop: 2, fontSize: 9.5, lineHeight: 11, fontWeight: "800", color: C.textSecondary, letterSpacing: 0.4, textTransform: "uppercase", textAlign: "center" },
-  bowlCount: { fontSize: 9, fontWeight: "700", color: C.textTertiary },
+  bowlName: { marginTop: 2, fontSize: 9.5, lineHeight: 11, fontWeight: "800", color: STAGE_DIM, letterSpacing: 0.4, textTransform: "uppercase", textAlign: "center" },
+  bowlCount: { fontSize: 9, fontWeight: "700", color: STAGE_FAINT },
   ball: { position: "absolute", width: R * 2, height: R * 2 },
   ballNum: { position: "absolute", left: 0, top: 0, width: R * 2, height: R * 2, alignItems: "center", justifyContent: "center" },
   ballNumText: { fontSize: 13, fontWeight: "900", color: "#1B2233" },
@@ -306,11 +312,11 @@ const st = StyleSheet.create({
   fan: { position: "absolute", left: 0, right: 0, flexDirection: "row", justifyContent: "center" },
   fanItem: { alignItems: "center" },
   fanHA: { fontSize: 9, fontWeight: "900", marginTop: 1 },
-  fanName: { fontSize: 8.5, fontWeight: "800", color: C.textPrimary },
+  fanName: { fontSize: 8.5, fontWeight: "800", color: STAGE_TEXT },
   introCard: { position: "absolute", left: 20, right: 20, top: 52, alignItems: "center" },
   introComp: { fontSize: 11, fontWeight: "900", letterSpacing: 2 },
-  introTitle: { marginTop: 6, fontSize: 24, fontWeight: "900", color: C.textPrimary, textAlign: "center", letterSpacing: -0.4 },
-  introSub: { marginTop: 6, fontSize: 12, fontWeight: "600", color: C.textSecondary, textAlign: "center" },
+  introTitle: { marginTop: 6, fontSize: 24, fontWeight: "900", color: STAGE_TEXT, textAlign: "center", letterSpacing: -0.4 },
+  introSub: { marginTop: 6, fontSize: 12, fontWeight: "600", color: STAGE_DIM, textAlign: "center" },
 });
 
 export default memo(DrawStage);

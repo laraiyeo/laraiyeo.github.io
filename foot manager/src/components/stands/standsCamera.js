@@ -61,12 +61,21 @@ export function availableSeats(model, standNames = null) {
       return;
     }
     if (!stands[id]) return;
+    // The whole stand shut for building work: nobody sits there (you can still see it, empty)
+    if ((stands[id].closed || 0) >= 1) return;
     const end = id === "east" || id === "west";
-    out.push({ id, kind: end ? "end" : "side", label: standNames?.[id] || STAND_DEFS[id]?.name || id, sub: end ? "Behind the goal" : "Halfway line" });
+    const part = (stands[id].closed || 0) > 0;
+    out.push({ id, kind: end ? "end" : "side", label: standNames?.[id] || STAND_DEFS[id]?.name || id, sub: `${end ? "Behind the goal" : "Halfway line"}${part ? " · part closed for works" : ""}` });
   });
   // Nothing built at all: you watch from the touchline
   if (!out.length) out.push({ id: "pitchside", kind: "side", label: "Pitchside", sub: "On the touchline" });
   return out;
+}
+
+/** Stands shut for building work (no seats there this match): [{ id, label }] */
+export function closedStands(model, standNames = null) {
+  const stands = model?.stands || {};
+  return SEAT_ORDER.filter((id) => id.length !== 2 && stands[id] && (stands[id].closed || 0) >= 1).map((id) => ({ id, label: standNames?.[id] || STAND_DEFS[id]?.name || id }));
 }
 
 /** Next / previous seat (dir +1 = to your right). */
@@ -395,7 +404,7 @@ function dashFor(R, coverage, unit) {
  *   back = ground, pitch, boards, the other stands / corners, floodlights (behind the players)
  *   fg   = the rows of your own stand in front of you (over the players' feet)
  */
-export function buildBackdrop(model, cam, { homeColor = "#00B36E", awayColor = "#E63946", pitchQuality = 2, boardColors = null } = {}) {
+export function buildBackdrop(model, cam, { homeColor = "#00B36E", awayColor = "#E63946", pitchQuality = 2, boardColors = null, surface = null } = {}) {
   const Wr = writer(cam);
   const { P, poly, line } = Wr;
   const R = makeRand((model?.seed || 1) * 31 + 5);
@@ -418,6 +427,8 @@ export function buildBackdrop(model, cam, { homeColor = "#00B36E", awayColor = "
     const x1 = (PITCH_L / nStripe) * (i + 1);
     poly(back, [[x0, 0, 0], [x1, 0, 0], [x1, PITCH_W, 0], [x0, PITCH_W, 0]], "#FFFFFF", { op: 0.05 });
   }
+  // Snow lying / water on the grass (utils/matchConditions surfaceTint)
+  if (surface) poly(back, [[-F, -F, 0], [PITCH_L + F, -F, 0], [PITCH_L + F, PITCH_W + F, 0], [-F, PITCH_W + F, 0]], surface.fill, { op: surface.opacity });
   // Markings
   const LC = "rgba(255,255,255,0.8)";
   const lw = 1.1;

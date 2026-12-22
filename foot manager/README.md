@@ -5,6 +5,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
 ## 🎮 Features
 
 ### 🏆 Complete Team Management
+
 - Manage a squad of up to 30 players with realistic attributes
 - Set team formation and tactics (3-3-4, 3-4-3, 3-5-2, 4-3-3, 4-4-2, 4-5-1, 5-3-2, 5-4-1, 5-2-3)
 - View detailed player statistics and manage contracts
@@ -12,6 +13,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
 - Save and load custom lineups
 
 ### 🛠️ Create a Club (`screens/CustomTeamScreen.js`, `screens/customTeam/`)
+
 - Name, badge and kits, then the squad: the budget is an average club's squad
   value in the chosen league; sign players for 75% of their value (from the
   league, the country or the world) and/or create your own (age, role,
@@ -24,6 +26,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   auto-fill stays inside it
 
 ### ⚽ Match Day (live 2.5D match engine)
+
 - **Incremental live engine** (`src/engine/liveMatchEngine.js`) simulates the
   match minute by minute from real player attributes, fitness, mentality,
   staff/training boosts and home crowd advantage
@@ -57,6 +60,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
 - **Penalty shootouts you can watch**: a knockout tie level at full time (on aggregate for a second leg) goes to penalties live — the teams come back out of the tunnel and line up on halfway, each taker walks up while the keepers swap between the goal and the side of the net, a scoreboard over the pitch shows who's taking and every kick so far, and the winners celebrate together in a corner. The result screens, match detail and tournaments keep that same shootout, kick by kick.
 
 ### 🏆 Domestic Cup (FA Cup, Copa del Rey, Coppa Italia, DFB-Pokal, …)
+
 - Every league club enters; the strongest sides get byes past the first round
 - Single-match knock-out ties as midweek fixtures, straight to penalties if level
 - Live draws posted to the inbox, one tie per round picked for live TV
@@ -73,6 +77,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   semi-finals, and a draw room (Cup screen) to replay the season's draws
 
 ### 🌍 International tournaments (`utils/tournaments.js`, `screens/tournament/`)
+
 - World Cup (2026, 2030, …), EURO and Copa América (2028, …), AFCON, Asian Cup
   and Gold Cup (odd years) and the Club World Cup (2029, …; 32 clubs, groups
   then knockouts, as in 2025) are played in the summer after the season
@@ -110,6 +115,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   squad view
 
 ### 🗣️ Dressing Room (dynamics)
+
 - Squad status (Star Player → Hot Prospect) with playing-time expectations
 - Weekly morale driven by results, minutes, promises and team leaders;
   morale feeds the match engine
@@ -119,6 +125,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
 - Long-unhappy players hand in transfer requests
 
 ### 💼 Job Security
+
 - **Board confidence judges the matchup** (`gameState.calculateTrustChange`):
   the result against what the two squads should produce — each side's best XI
   of available players (injured and suspended left out), home advantage, the
@@ -150,6 +157,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   with its real results and plays on without you.
 
 ### 👔 Manager Career (Settings → Manager Career)
+
 - Your whole career year by year (`utils/managerCareer.careerTimeline`):
   every club and league you managed, the league finish (or where you stood
   when you left or were sacked), each cup, European and play-off run (winners,
@@ -161,6 +169,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   sackings, plus a club-by-club strip
 
 ### 🎯 Board Objectives
+
 - One main objective plus two secondary ones each season (league finish,
   cash per goal / win / clean sheet / assist, goal targets, U21 minutes, …)
 - Secondary objectives can be renegotiated before the first league match
@@ -173,6 +182,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   of the bottom three rather than to avoid relegation
 
 ### 🏅 End-of-Season Awards
+
 - Golden Ball, Golden Boot, Playmaker, Golden Glove, Defender and Young Player
 - **Golden Ball points** (`awards.GOLDEN_BALL_RULES`): league goal +1 / assist
   +0.7, domestic cup goal +0.7 / assist +0.4, European goal +1.6 / assist +1,
@@ -191,10 +201,12 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   value and potential. Past winners and player career honours are kept
 
 ### 🎟️ Ticketing
+
 - Auto (league-appropriate) or custom ticket and food & drink prices with
   live attendance / revenue projections
 
 ### 🃏 Ultimate Team (offline minigame)
+
 - Packs of real players, chemistry, squad builder, SBCs, transfer market,
   daily objectives and Division Rivals from Division 10 to Elite
 - Full division standings with promotion and relegation zones (top 3 up,
@@ -216,6 +228,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   sell — quick about 75–85%, fair 45–75%, premium 30–45% — by the card's demand
 
 ### 💰 Transfer Market System
+
 - Buy and sell players with dynamic pricing
 - Budget management and financial planning
 - Full database-driven player pool (18,000+ players)
@@ -254,6 +267,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   season away, not the season straight after.
 
 ### 📊 League Competition & the World
+
 - Every league runs alongside yours; the Standings screen opens on **World**
   (Leagues / Europe / Cups), with Teams, Stats and Team of the Week tabs.
 - Fixtures alternate home and away (never more than two in a row) and the
@@ -327,12 +341,14 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   everything still owed is paid up front from Stadium → Works.
 
 ### 🏥 Injury System
+
 - Realistic injury generation after matches
 - Injury severity levels: Minor, Moderate, Serious, Severe
 - Players recover over time (1-24 games depending on severity)
 - Match intensity affects injury probability
 
 ### 📈 Player Development & Aging
+
 - Young players (18-23) grow rapidly (+1-4 points per season)
 - Prime players (24-28) grow steadily (+0-2 points)
 - **Potential and minutes matter** (`aging.potentialGrowth`): up to 24, the
@@ -366,6 +382,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   World Cup record is still there at the next tournament
 
 ### 🏅 Badge System
+
 - 12 unique badges across shooting, passing, defending, goalkeeping, physical, and leadership
 - 4 tiers: Bronze → Silver → Gold → Diamond
 - Stat boosts from earned badges
@@ -374,6 +391,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   (32 of 50 → 64%), never 100% before the tier is earned
 
 ### 🏟️ The Ground (Local Hero–style chairman systems)
+
 - **2.5D ground map** (`src/components/ground/`): your whole ground on a 9×9 plot grid — drag to move
   around, pinch / mouse-wheel / +− to zoom, rotate a quarter-turn at a time, day/night (floodlight glow),
   crowd view, Plan overlay (owned plots, land for sale with prices) and a **Sandbox** mode (unlimited money,
@@ -402,6 +420,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   It feeds home advantage, injuries and the match-day pitch
 
 ### 🍺 Clubhouse (fans, prices, events)
+
 - Fan groups (ultras, core, families, casuals, corporate) with moods, what moved them, followers and fan base
 - Every home match broken down: **why they came and why some stayed away** (form, table, opponent, price,
   comfort, weather, followers, heritage, promotions…), food queues, toilets, takings incl. stewarding
@@ -412,12 +431,13 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
 - **Home advantage** is now named parts — crowd, atmosphere, pitch, dressing rooms — shown before kick-off
 
 ### 💼 Club Office (staff, budgets, money)
+
 - 18 staff roles incl. the Local Hero four: **Personal Assistant** (books events for you within the
   events budget), **Media Team** (followers), **Club Secretary** (stewarding costs) and **Community Officer**
 - **Slots grow with the office**: 2 weekly slots at first, up to 6 as the commercial department is upgraded.
   Tap the slot dots (Club Office or the Clubhouse week) to see what's using each slot this week —
   your events, interviews and the PA's bookings — and when the next slot comes
-- **Hiring by interview**: shortlists show a star *range*; an interview (uses a slot) reveals the truth,
+- **Hiring by interview**: shortlists show a star _range_; an interview (uses a slot) reveals the truth,
   character and what they want; one offer only (wage, contract, promise) with a live acceptance chance.
   Promises are obligations — break one and staff morale crashes and candidates remember. Rivals poach staff
 - Every role shows one concrete sentence of what it's doing for the club, computed from the real model
@@ -427,6 +447,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   community work and grading shortfalls help; cooldowns) and a treasurer's "usual week"
 
 ### 🤝 Sponsors (Local Hero spaces)
+
 - Shirt, kit and sleeve pay every week; naming rights, pitch boards, matchday and training ground pay **only
   at home games**, scaled by the crowd. Board spaces come from the boards you build (LED worth 2.5×)
 - Three firms per space with a personality (friendly / neutral / tough — tough ones are sometimes late) and a
@@ -437,12 +458,14 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   nearer the deal is to its end
 
 ### ✉️ Letters 2.0
+
 - State-triggered decisions with memory: toilets and food queues after big crowds (promises with deadlines),
   the groundsman when the pitch drops below 40 (quoting the date he first asked), builders after three unpaid
   weeks, stand openings, neighbours and weather on site, community requests, a burger van, staff poaching,
   trialists from trial days, the season's prices. Answers show **What happened** and link to the right screen
 
 ### 🏗️ Club Infrastructure
+
 - 8 upgradeable facilities (levels 1-10): Stadium, Training Ground, Youth Academy,
   Medical Centre, Scouting Network, Commercial Dept, Club Shop, Hospitality
 - Each level has a concrete gameplay effect (capacity, development speed,
@@ -452,6 +475,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   you upgrade them
 
 ### 🏟️ Stadium Builder
+
 - Four individually expandable stands (North, South, East, West), each up to
   level 10 with real seat counts
 - Seat tiers: Basic Plastic → Padded → Premium Leather → Executive
@@ -464,17 +488,20 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
 - Capacity and revenue multiplier feed directly into weekly matchday income
 
 ### 👔 Staff
+
 - 7 staff roles: Head Coach, Assistant Manager, Chief Scout, Fitness Coach,
   Head Physio, Financial Manager, Youth Coach
 - Hire from a rotating market, release with severance
 - Staff ratings feed directly into team strength, income and development
 
 ### 💼 Sponsorships
+
 - Four deal types: Shirt, Stadium Naming, Sleeve, Training Kit
 - Weekly income scaled by club reputation and Commercial Dept level
 - Sign, hold and refresh offers from the Sponsors screen
 
 ### 💵 Weekly Finances
+
 - Every week the club earns matchday, merchandise, hospitality, sponsor,
   TV/broadcasting and league-merit income, and pays player + staff wages
 - End of season pays a final-position merit prize plus any European
@@ -485,6 +512,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   budget so it always reconciles; the ledger and graph reset each season
 
 ### 📬 Mailbox & Must-Read Mail
+
 - Gmail-style list with unread badges and type icons; a mail opens in a sheet
   that slides up (drag down or tap outside to close) with context: match
   reports show the stats, best and weakest players and a suggestion; transfer
@@ -494,6 +522,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   Letters are paced (about one week in three); urgent ones arrive at once
 
 ### 📊 Season Overview
+
 - The Club tab's **Season** page is a single-page wrap-up of the campaign:
   league record, a form chart, squad leaders (goals/assists/appearances/rating),
   board confidence and objective progress, off-pitch money and crowds, and
@@ -501,6 +530,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
 - Deliberately separate from the Home tab, which is about what happens next
 
 ### 🎲 Random Events
+
 - 10 narrative events (sponsor bonuses, pitch damage, youth prodigies, fan
   protests, TV deals, board reviews, …) with player-facing choices
 - Every choice does something and says so: each shows a hint, and an outcome
@@ -512,6 +542,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   and money is scaled to the league
 
 ### 🏆 Competition Reasoning
+
 - League position resolves to UEFA Champions League (1-4), Europa League (5-6),
   Conference League (7) or relegation, honouring the league's own
   `league_destinations` data when present
@@ -519,6 +550,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
 - Season history recorded for every completed campaign
 
 ### 🏋️ Training
+
 - Weekly focus (balanced, attacking, defending, possession, fitness,
   tactical, recovery) and intensity (light / normal / hard). A recovery week
   sets its own pace (`fitness.RECOVERY_FOCUS`): intensity is locked while it
@@ -534,6 +566,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
 - Weekly training report in the inbox
 
 ### 💾 Save & Load System
+
 - Automatic save (debounced) whenever the career changes — once the screen
   has been left alone for 2.5 s (15 s at most), like the awards race
   warm-up (4 s), so background work never holds up a tap (`utils/idle.js`)
@@ -542,16 +575,254 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
 - Manual save slots and persistent state across sessions
 
 ### 🎯 Manager Trust System
+
 - Dynamic trust rating (0-100) based on match results
 - Context-aware: beating stronger teams earns more trust
 - Team reputation affects expectations
 - Risk of being sacked if trust drops too low
 
 ### 🏆 Season Summary
+
 - End-of-season review with final position
 - Top scorer and top assister awards
 - Prize money distribution based on league position
 - Seamless transition to next season with player aging
+
+### 💸 Money, Loans & the Wider World
+
+**Money matters.** Your balance shows in red wherever it appears once you're
+overdrawn. While you're in the red, any event or mail choice that costs money
+is locked, with the reason shown; a free answer always stays open. Clubhouse
+events are free to put on, but each one ties up helpers until it has run: more
+helpers come from renovating the clubhouse (+3 per level), your stadium manager
+and welfare officer, and the events budget. A new win bonus applies from your next
+game, not when you pick it, so switching presets in the menu does nothing on
+its own. Play a game on less than the squad have got used to (4 games on a
+level) and they lose the bonus's edge altogether (not even the lower level's),
+squad morale drops (−9 for Big → None), and they play a little below par for a
+few games, more so the bigger the cut. You're warned first. Paying the old
+level again for a game ends the dip; the morale hit stays. Each win is paid at
+the level that game was played on. Top flights pay a
+Premier-League-style merit payment for your final position: each place up the
+table is worth the same, and Finances shows what your current place would
+earn. Still in the red after all the season's payouts? Sell players straight
+away at 75% of their value, or move on to a new club whose board starts out
+less sure of you.
+
+**Players outside your league.** Other leagues' champions, other nations' cup
+winners and European trophy winners get the trophy in their Honours (only those
+who played their part). Clubs coming into your league keep their players'
+earlier seasons; players who leave your league (relegated, released, sold
+abroad, or left behind when you take a job abroad) keep their seasons with you,
+and get them back if they return. During a summer tournament the Squad field
+view's Career totals include players from other leagues. The Awards race is
+carried forward week by week, so the tab stays quick in a long career.
+
+**Loans.** List a player for loan on your terms: his role there (starter, sub,
+or a reserve at a bigger club), where (anywhere, your league, your country,
+abroad, or one country or league), the length (half or full season), a
+minimum fee and share of his wages, and how many weeks he stays on the market
+(1–8). The form counts the clubs that fit as you go. Every week on the market
+brings new offers from clubs that meet your terms, from different leagues
+where possible, and they stay open until the listing closes, so you pick the
+one you want (the rest lapse). Stricter terms mean fewer offers: not every club
+will meet the fee or the wages. Loan fees follow the player: about a fifth of
+what he's worth for a full season (his value, or what his OVR, age and potential
+say when the value lags behind), more for a young player with growing to do,
+and more from a bigger club. A player loaned abroad plays his weeks there
+(appearances, goals, assists and ratings go on his record), ages at the New
+Year, and comes home with a report. On the Career tab, loans show with a purple
+arrow: "Loan Start" when he goes, "Loan End" when he comes back.
+
+**Academy.** Auto-graduate is offered for prospects under 17: switch it on and
+he joins the senior squad the week he turns 17, with a mail (if the squad is
+full, you're told once and he goes up the first week there's room). At 17 or
+older it's the Promote button. The Graduates tab keeps everyone who came
+through, wherever they go: in your squad, at another club in the league, on
+loan (at home or abroad), and those who left the league (sold abroad,
+released, retired), with where they went.
+
+**Club World Cup on the player screen.** It's a club competition, so on the
+Career tab its games sit in the club's season row (in the dropdown with the
+league and cups) and its medals in that season's honours for the club, not in
+rows of their own.
+
+**Ground grading.** The Grading/Promotion meter has one bar per requirement of
+the league that matters (the one above while you can go up): "9 of 11" in the
+top flight, "of 10" a level down, "of 7" below that.
+
+**Mentality and the odds.** Attacking raises your chances _and_ theirs: you
+leave space behind. Against a stronger side an open game suits them, and a side
+set up to counter-attack gets more joy when you commit men forward, so going
+forward can lower your win chance. When it does, the assistant says so under
+the mentality buttons, with the numbers.
+
+**Match plan conditions** only hold while they're true: "if 1 down → All-out"
+goes back to how you were set up once you equalise (and applies again if you
+fall behind). A change you made yourself in between stays. Two conditions hand
+over to each other (1 down → Attacking, 2 down → All-out, back to 1 down →
+Attacking).
+
+**Stands view.** A stand shut for building work has no seats: the arrows skip
+it and your seat tag says it's closed. Part-closed stands keep their open seats.
+
+**Landscape squad picker** (custom team and tournament squads): on a wide phone
+the summary, tabs and Confirm sit on the left and the players on the right; on a
+narrower one only the title and tabs stay put and everything else scrolls with
+the list.
+
+### 🔁 Transfers, Youth & Staff (round 25)
+
+**Transfer talks.** Each player takes three offers. The count is kept in the
+save, so leaving the screen or reloading doesn't reset it. After the third
+offer he won't talk for two weeks. Buying and loan-in talks share the same
+count. The wage matters as much as the fee: offer under 85% of what he expects
+and he refuses whatever you pay his club.
+
+**Season review.** Once the league season is over, Transfers → Recent →
+**Season review** lists every league club's signings and departures, with fees
+and net spend. It stays locked mid-season.
+
+**True figures.** Players who have been through any of your clubs (signed,
+loaned in or out, or from an earlier job) always show their true figures. A
+player who leaves for a club abroad keeps the figures you knew.
+
+**Selling.** Sell opens your terms:
+
+- an asking price;
+- an optional sell-on clause (10–25% of his next sale);
+- where the buyer may play;
+- 1–8 weeks on the market.
+
+Clubs from any league and country that can afford him bid every week, and bids
+stay open until the listing closes. Being up for sale hurts his morale, a little
+more each week; some comes back when he comes off the list. With a sell-on
+clause you're paid your share by mail when his new club sells him on.
+
+When a player you loaned out comes back, the club he was at may make one offer
+to keep him. New signings are tagged NEW in Sell & Loan for two weeks, and
+players out on loan open their player screen.
+
+**Youth intakes at every club.** Every computer-run club brings through
+youngsters each summer:
+
+| Division         | Per club | Age   | Quality                         |
+| ---------------- | -------- | ----- | ------------------------------- |
+| Top flight       | 6        | 17–18 | wonderkids and top prospects    |
+| Middle divisions | 3        | 17–18 | good prospects or squad players |
+| Lowest division  | 1        | 17    | squad player                    |
+
+Squads are trimmed to 32 by letting the weakest go; the decent ones join the
+free agents. Youngsters at clubs abroad show up on the transfer market for four
+seasons. A promoted club brings its youngsters with it. With the intakes the
+market settles at about 27,000 players, below the roughly 35,000 where it would
+start to feel slow on a phone.
+
+**Staff approaches** can come from clubs in other leagues and countries. Only
+clubs where your staff member would still rate 2½★ or better make an approach,
+and bigger clubs offer up to 70% more pay.
+
+**New kits every season.** In Club Look you can choose new kits every season,
+separately for home, away and keeper. New careers start with all three on;
+older saves keep their kits until you switch it on. The home shirt keeps the
+club's colours, no kit clashes with another, and a mail shows last season's kit
+beside the new one.
+
+**Loan games abroad** now appear in the player's Game Log, marked LOAN, with the
+loan club's real league opponent and score.
+
+### 🧠 AI Transfers & Tournament Prize Money (round 26)
+
+**Computer-run clubs plan their business.** In each window, a club works out
+what its squad is missing, in this order:
+
+1. a line short of bodies for its formation;
+2. a starter well below the standard for that line around the league;
+3. anywhere it can afford to strengthen.
+
+It looks at the league's other clubs and the free agents. Most summer business
+happens in a pre-season round at the season changeover; there is a little more
+in August and in January.
+
+The limits:
+
+- **Money:** each window the board gives the club a kitty from its squad's
+  value, and it spends only part of it.
+- **Number of deals:** a few per window, more for big clubs.
+- **Selling clubs:** they keep their own depth, and let a starter go only to a
+  clearly bigger club, at a premium.
+- **Never sold:** loanees, and youngsters promoted that summer.
+- **Squad size:** a club at 32 signs only if it can release a surplus player.
+  Releases are listed in the Season review.
+
+**Summer tournament prize money.**
+
+- **Club World Cup with your own club:** a participation fee, each group win or
+  draw, every knockout round reached, and a winners' bonus.
+- **Leading a nation (Euros, World Cup and so on):** the national association's
+  bonus for its manager, paid into your club and scaled by the stage reached.
+- **Club benefits:** at any nations' tournament your club is also paid for each
+  of its players there.
+- A mail lists every payment.
+
+**The league's youth intakes mail** is laid out like your own academy intake. It
+shows the prospects to watch (with OVR and potential as your scouts see them),
+then each club's intake.
+
+**Scouting trips** can now filter on current ability as well: pick an **Overall** floor
+(60+ to 80+) next to position, age, potential and price. A trip with an overall floor
+ranks its finds on current ability first, so it brings back players who are ready now.
+
+### 🌦️ Weather & Time of Day
+
+Every match has fixed **weather** and **light**, based on its real date, its kick-off time and the home club's climate:
+
+- **Weather:** clear, overcast, rain, heavy rain, snow, fog or wind. Snow only falls in a cold winter, fog comes in autumn and winter, and hot countries are mostly dry. The weather matches what the crowd model already uses, so a wet day that kept fans away is the wet day on the pitch.
+- **Time of day:** day, afternoon, evening or night, from the kick-off against the month's sunset. The light changes during the game: a 3 PM kick-off in November ends under the floodlights.
+- **Temperature** comes from the month, the climate, the hour and the weather.
+- **A retractable roof** at your ground closes in rain, snow and fog. The pitch then plays like a dry day.
+
+**What you see.** The sky, the light, the floodlight glow and the grass follow the conditions: snow lies on the pitch and the wet grass is darker. Rain, snow and fog fall over the pitch, 2D and stands views. These layers run on the native animation driver, so they cost the match renderer nothing. The pre-match screen shows a conditions card with your assistant's notes, the live scoreboard shows the weather and temperature, and the match report keeps them.
+
+**How it plays:**
+
+| Conditions              | Effect                                                                                                                                       |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rain                    | A quick, slick surface: more shots, more from distance, keepers spill the odd shot, slips give the ball away                                 |
+| Heavy rain              | Passes hold up and legs go faster. Strength counts for more than technique, so a direct side copes better. More fouls                        |
+| Snow                    | Fewer goals and more mistakes. The gap between the sides shrinks, so underdogs avoid defeat more often. Muscles pull more easily in the cold |
+| Fog                     | Long shots are a lottery and linesmen miss runs (more offsides)                                                                              |
+| Wind                    | Long balls and crosses go astray; more corners                                                                                               |
+| Heat (26°C+ in the sun) | Fitness drains faster and the tempo drops                                                                                                    |
+| Night / evening         | A louder home crowd under the lights (more home advantage)                                                                                   |
+
+Players also move slower off the ball in snow, standing water and heat.
+
+**Stands view.** Players now wear their real kits, as in the pitch view: shirt pattern, sleeves, shorts with trim, socks with tops, and numbers on near players. The view also runs at the pitch view's frame rate. Each player is a memoised figure moved by a transform and kept in a fixed order (depth comes from zIndex), so a frame only updates the players who moved.
+
+### 🔁 Resign & Change Club
+
+Settings → **Resign & Change Club** lets you leave your club whenever you like (not while you're dismissed: the Job Centre handles that) and take over another one straight away:
+
+- **Choose a club**: any club in the game, by country and league. You see their table position and squad rating.
+- **Random**: set what you want (country, league, top flight or lower divisions, strong / average / weak squad), then **Find 3 clubs**. You get three clubs, spread over different leagues when the league is open. **Shuffle** gives three more.
+
+You confirm the club before you resign. A club in another league or country moves your career there mid-season, the same as a job offer from abroad. The spell you leave shows as **Resigned** on your Manager Career (not counted as a sacking), a mail confirms it, and the new club starts you with fresh staff, facilities, objectives and 60% board confidence.
+
+### 🎨 Look: SportsHeart red, dark & light mode
+
+The app uses SportsHeart's red palette (`#DC2626` accent on `#121212` / `#1E1E1E` in dark mode, `#F5F5F5` / white in light mode). Colours that mean something stay as they are: results, positions, rarity tiers, kits, weather and the pitch.
+
+- **Settings → Appearance** switches between **Dark** and **Light** straight away. You stay on the same screen and your choice is saved (`fm.themeMode`).
+- **App icon:** the home-screen icon follows the mode, as in SportsHeart. Dark mode uses `assets/appicons/icon-dark.png` (also the default icon) and light mode uses `icon-light.png`, through `nixa-expo-dynamic-app-icon` in `app.json` (icons `icon_dark` / `icon_light`: underscores, as the names become Android resources). Settings shows each mode's icon in its bubble. This needs a development or store build; Expo Go and the web keep the default icon. iOS shows its own "icon changed" alert.
+- **How it works** (`styles/theme.js`):
+  - `src/context/ThemeContext.js` holds the mode as React state, like SportsHeart: `useTheme()` gives `isDarkMode`, `theme`, `colors`, `toggleTheme` and `setMode`. App.js re-mounts every screen on a switch, on the same screen.
+  - Every screen builds its styles with `trackStyles({...})` from `styles/theme.js` (not `StyleSheet.create`), so each value remembers which theme colour it came from. On a switch, `applyThemeMode()` rewrites those values, along with `theme.colors` and gradients, in place, and the screens re-mount in the new colours straight away. New screens should do the same; `_tests/theme_mode.js` fails on a module-level `StyleSheet.create`.
+  - Game colours get deeper shades on light surfaces (`tone()`).
+  - `theme.legible()` keeps team colours readable when used as text.
+  - `styles/lightText.js` deepens bright text and icon colours in light mode.
+  - To keep a colour the same in both modes, write it as a value that isn't a theme colour (e.g. `#C8C8C8` over the pitch).
+- **Checks:** `_tests/theme_mode.js` covers the tokens, switching, the saved choice, the icon and Settings. To audit readability, run `SWEEP_CONTRAST=1 SWEEP_THEME=light node _tests/crash_sweep.js` (or `dark`). It lists low-contrast text and leftover navy backgrounds.
 
 ## 📱 Screens
 
@@ -561,6 +832,7 @@ decisions or ends the season) above five tabs:
 
 **Portrait and landscape** (`utils/orientation.js`): the app turns with the
 device. On a phone held sideways:
+
 - Only the notch side is padded (its safe-area inset); the content runs to the
   other edge. `utils/notchSide.js` reads which way the phone is turned through
   `expo-screen-orientation`; Android reports the cut-out side itself. The
@@ -589,6 +861,7 @@ device. On a phone held sideways:
 **Split screen** (`components/SplitPanes.js`): when the screen is at least 720
 wide in landscape (most phones on their side, and tablets), or 900+ in
 portrait, screens with two natural parts show them side by side:
+
 - Squad: the list, with the field view beside it.
 - Tactics lineup: the pitch, with the subs and reserves beside it.
 - The Ground: the map, with the build and upgrade panels beside it.
@@ -648,6 +921,7 @@ note says who). Familiarity only decides between shapes that rate the same;
 a natural fit only breaks ties.
 
 Stack screens:
+
 - **Match Day**: pre-match, live 2.5D match and post-match report
 - **Tactics**: Formation editor, lineup management, set piece takers
 - **Training**: weekly focus/intensity and young-player development
@@ -666,31 +940,37 @@ Stack screens:
 ## 🚀 Installation & Setup
 
 ### Prerequisites
+
 - Node.js (v16 or higher)
 - Expo CLI
 - React Native development environment
 
 ### Step 1: Install Dependencies
+
 ```bash
 cd "foot manager"
 npm install
 ```
 
 ### Step 2: Start the Development Server
+
 ```bash
 npx expo start
 ```
 
 ### Step 3: Run on Device/Emulator
+
 - **For iOS**: Press `i` in the terminal or scan QR code with Expo Go app
 - **For Android**: Press `a` in the terminal or scan QR code with Expo Go app
 - **For Web**: Press `w` in the terminal
 
 ### Step 4: Tests (optional)
+
 ```bash
 cd "foot manager"
 npm test
 ```
+
 Runs the Node harness in `_tests/`: compile/import checks, club systems over a
 full season, mailbox gating, Local Hero systems, play-offs and European
 competitions, man-of-the-match counting, loans and transfers, Ultimate Team
@@ -702,12 +982,14 @@ and `ut_league.js`.
 ## 🎯 How to Play
 
 ### Getting Started
+
 1. **Choose Your Team**: Select from 20 Premier League teams
 2. **Explore Your Squad**: Review your players' attributes and overall ratings
 3. **Set Your Formation**: Choose from 9 different tactical formations
 4. **Manage Finances**: Start with a budget to buy/sell players
 
 ### Weekly Gameplay Loop
+
 1. **Check the Portal & inbox**: board objective, form, news and finances
 2. **Prepare**: set tactics, training focus and intensity
 3. **Match Day**: press Continue → pick a mentality → Kick Off (or Instant Result)
@@ -716,7 +998,9 @@ and `ut_league.js`.
 6. **Continue**: advance the week; at week 38 press End Season
 
 ### Player Attributes
+
 Each player has six key attributes (rated 20-99):
+
 - **PAC (Pace)**: Speed and acceleration
 - **SHO (Shooting)**: Ability to score goals
 - **PAS (Passing)**: Passing accuracy and vision
@@ -725,6 +1009,7 @@ Each player has six key attributes (rated 20-99):
 - **PHY (Physical)**: Strength, jumping, and stamina
 
 ### Formations
+
 - **3-3-4**: Ultra-attacking with four forwards
 - **3-4-3**: Attacking with wing play
 - **3-5-2**: Midfield-heavy with wing-backs
@@ -738,6 +1023,7 @@ Each player has six key attributes (rated 20-99):
 ## 🏗️ Game Architecture
 
 ### Core Technologies
+
 - **React Native 0.83**: Cross-platform mobile development
 - **Expo SDK 55**: Development platform and tools
 - **React Navigation 6**: Navigation between screens
@@ -746,6 +1032,7 @@ Each player has six key attributes (rated 20-99):
 - **expo-sqlite (native) / sql.js (web)**: bundled FIFA player database
 
 ### Key Systems
+
 - **Game State Management**: Central reducer-based state with 20+ action types
 - **Match Simulation Engine**: Real-time football match simulation with stamina, cards, and detailed stats
 - **Player Generation**: Dynamic player creation with position-based attributes
@@ -755,6 +1042,7 @@ Each player has six key attributes (rated 20-99):
 - **Player Development**: Age-based attribute growth and decline
 
 ### File Structure
+
 ```
 foot manager/
 ├── App.js                    # Root component with navigation

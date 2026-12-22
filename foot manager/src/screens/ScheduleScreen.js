@@ -9,18 +9,20 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import { useGame } from "../context/GameContext";
-import { theme } from "../styles/theme";
+import { theme, themed } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
 import { teamById } from "../utils/teamLookup";
 import { competitionTag } from "../utils/matchContext";
 import { getNextFixture } from "../utils/weekFlow";
 import { teamSchedule, matchDateOf, kickoffLabel, dateLabel, MONTHS, fixtureKind } from "../utils/schedule";
 
-const RES_COLOR = { W: theme.colors.win || "#22C55E", D: theme.colors.draw || "#F5B942", L: theme.colors.loss || "#F0526B" };
+const RES_COLOR = themed({ W: theme.colors.win || "#22C55E", D: theme.colors.draw || "#F5B942", L: theme.colors.loss || "#F0526B" });
 const JS_DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 const FILTERS = [
@@ -298,7 +300,7 @@ export default function ScheduleScreen({ navigation }) {
                             />
                           ) : null}
                           <Text
-                            style={[styles.dim, { flex: 1 }, kind !== "league" && { color: kind === "friendly" ? theme.colors.sky : theme.colors.amber }]}
+                            style={[styles.dim, { flex: 1 }, isNext && { color: theme.colors.textSecondary }, kind !== "league" && { color: kind === "friendly" ? theme.colors.sky : theme.colors.amber }]}
                             numberOfLines={1}
                           >
                             {tag} · Wk {m.week}
@@ -343,7 +345,7 @@ export default function ScheduleScreen({ navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingBottom: 10, backgroundColor: theme.colors.secondary },
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
@@ -368,7 +370,7 @@ const styles = StyleSheet.create({
   rowNext: { backgroundColor: theme.colors.accentSoft, marginHorizontal: -10, paddingHorizontal: 10 },
   rowFlash: { backgroundColor: theme.alpha ? theme.alpha(theme.colors.accent, 0.32) : theme.colors.accentSoft, borderLeftWidth: 3, borderLeftColor: theme.colors.accent, paddingLeft: 7 },
   dateBox: { width: 50, alignItems: "center" },
-  dow: { fontSize: 9, fontWeight: "800", color: theme.colors.textTertiary, textTransform: "uppercase" },
+  dow: { fontSize: 9, fontWeight: "800", color: theme.colors.textSecondary, textTransform: "uppercase" },
   dayNum: { fontSize: 16, fontWeight: "900", color: theme.colors.textPrimary },
   ko: { fontSize: 9, fontWeight: "700", color: theme.colors.textSecondary },
   tbdBadge: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", borderWidth: 1, borderStyle: "dashed", borderColor: theme.colors.cardBorder },

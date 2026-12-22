@@ -9,15 +9,18 @@
  */
 import React from "react";
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Platform, Share } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { logError, errorReport, onFatalError, installGlobalErrorHandler } from "../utils/errorLog";
 
+// SportsHeart's dark neutrals and red (theme.js values: light mode retints them)
 const C = {
-  bg: "#060B14",
-  card: "#111A2C",
-  border: "#1C2942",
-  text: "#F2F6FF",
-  dim: "#9AA8C2",
-  accent: "#00E08A",
+  bg: "#121212",
+  card: "#1E1E1E",
+  border: "#363636",
+  text: "#FAFAFA",
+  dim: "#CCCCCC",
+  accent: "#DC2626",
   warn: "#FF5C7A",
 };
 
@@ -217,9 +220,9 @@ export function withScreenBoundary(Screen, name) {
   return Guarded;
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   fill: { flex: 1 },
-  overlay: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(6,11,20,0.92)" },
+  overlay: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(12,12,12,0.92)" },
   wrap: { flex: 1, backgroundColor: C.bg, alignItems: "center", justifyContent: "center", padding: 20 },
   wrapCompact: { paddingTop: 80 },
   card: { width: "100%", maxWidth: 480, backgroundColor: C.card, borderRadius: 14, borderWidth: 1, borderColor: C.border, padding: 18 },
@@ -233,6 +236,6 @@ const styles = StyleSheet.create({
   btn: { paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10, borderWidth: 1, borderColor: C.border },
   btnPrimary: { backgroundColor: C.accent, borderColor: C.accent },
   btnText: { fontSize: 13, fontWeight: "800", color: C.text },
-  btnTextPrimary: { color: "#04120C" },
+  btnTextPrimary: { color: "#FFFFFF" },
   note: { fontSize: 12, color: C.dim, marginTop: 8 },
 });

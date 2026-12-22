@@ -46,6 +46,8 @@ export const SCOPE_KEYS = ["country", "continent", "world"];
 export const POSITIONS = ["ALL", "GK", "DEF", "MID", "FWD"];
 export const MAX_AGES = [null, 19, 21, 23, 27];
 export const MIN_POTENTIALS = [null, 70, 75, 80, 85];
+/** Current ability floor: players ready to play now. */
+export const MIN_OVERALLS = [null, 60, 65, 70, 75, 80];
 /** Price ceilings as a share of the transfer budget (the amount is fixed when the trip starts). */
 export const PRICE_CAPS = [null, 1, 0.5, 0.25];
 
@@ -224,6 +226,7 @@ export function matchesMission(p, { scope, filters = {}, home }) {
   if (f.position && f.position !== "ALL" && p.position !== f.position) return false;
   if (f.maxAge && (p.age || 99) > f.maxAge) return false;
   if (f.minPotential && (p.potential || p.overall || 0) < f.minPotential) return false;
+  if (f.minOverall && (p.overall || 0) < f.minOverall) return false;
   if (f.maxValue && (p.value || 0) > f.maxValue) return false;
   return true;
 }
@@ -231,18 +234,21 @@ export function matchesMission(p, { scope, filters = {}, home }) {
 /**
  * The names a trip brings back: those matching, ranked by what a scout
  * values (potential first, then current ability, a little for youth) with
- * some per-trip noise, more of it for a weaker eye.
+ * some per-trip noise, more of it for a weaker eye. A trip with a current
+ * ability floor (minOverall) is after players ready now: ability counts most.
  */
 export function pickFinds(pool, { scope, filters, home, level, seed = "trip" }) {
   const n = intakeCount(scope, level);
   const eye = typeof level === "number" ? level : level?.eye || 0.5;
   const noise = 3 + (5 - eye) * 1.6;
+  const readyNow = !!(filters && filters.minOverall);
+  const wPot = readyNow ? 0.35 : 0.7;
   const scored = (pool || [])
     .filter((p) => matchesMission(p, { scope, filters, home }))
     .map((p) => {
       const pot = p.potential || p.overall || 0;
-      const youth = Math.max(0, 23 - (p.age || 23)) * 0.6;
-      return { p, score: pot * 0.7 + (p.overall || 0) * 0.3 + youth + (hash01(`${seed}|${p.id}`) - 0.5) * 2 * noise };
+      const youth = Math.max(0, 23 - (p.age || 23)) * (readyNow ? 0.3 : 0.6);
+      return { p, score: pot * wPot + (p.overall || 0) * (1 - wPot) + youth + (hash01(`${seed}|${p.id}`) - 0.5) * 2 * noise };
     })
     .sort((a, b) => b.score - a.score || String(a.p.id).localeCompare(String(b.p.id)));
   return scored.slice(0, n).map((x) => playerSnap(x.p));
@@ -339,6 +345,7 @@ function startMission(s, p = {}) {
     position: POSITIONS.includes(f.position) ? f.position : "ALL",
     maxAge: Number.isFinite(f.maxAge) ? f.maxAge : null,
     minPotential: Number.isFinite(f.minPotential) ? f.minPotential : null,
+    minOverall: Number.isFinite(f.minOverall) ? f.minOverall : null,
     maxValue: Number.isFinite(f.maxValue) && f.maxValue > 0 ? Math.round(f.maxValue) : null,
   };
   // Nobody in the pool fits: no trip (the money would be wasted)

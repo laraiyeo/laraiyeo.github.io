@@ -9,6 +9,8 @@
 import React, { useMemo, useState, useEffect } from "react";
 import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import { View, Text, StyleSheet, Modal, TouchableOpacity, ScrollView, PanResponder, useWindowDimensions } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { theme } from "../styles/theme";
@@ -217,8 +219,8 @@ export default function FixtureCalendar({ visible, onClose, state, onOpenMatch, 
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: "rgba(3,6,12,0.72)", justifyContent: "flex-end", alignItems: "center" },
+const styles = trackStyles({
+  backdrop: { flex: 1, backgroundColor: "rgba(7,7,7,0.72)", justifyContent: "flex-end", alignItems: "center" },
   sheet: { backgroundColor: theme.colors.secondary, borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingHorizontal: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.borderStrong || theme.colors.cardBorder },
   handle: { alignSelf: "center", width: 40, height: 4, borderRadius: 2, backgroundColor: theme.colors.surfaceTertiary, marginTop: 8 },
   head: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 10 },

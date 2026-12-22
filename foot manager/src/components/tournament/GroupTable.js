@@ -5,6 +5,8 @@
  */
 import React from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../../styles/theme";
 import { theme } from "../../styles/theme";
 import SideMark from "./SideMark";
 import { groupLetter } from "../../utils/tournaments";
@@ -24,7 +26,7 @@ export default function GroupTable({ T, index, rows, highlightId, thirdsGo = fal
       {rows.map((r, i) => {
         const t = teamOf(r.id);
         const mine = r.id === highlightId;
-        const zone = i < 2 ? theme.colors.accent : i === 2 && thirdsGo ? theme.colors.amber || "#FFA53D" : "transparent";
+        const zone = i < 2 ? theme.colors.success : i === 2 && thirdsGo ? theme.colors.amber || "#FFA53D" : "transparent";
         return (
           <TouchableOpacity key={r.id} activeOpacity={onTeam ? 0.7 : 1} onPress={() => onTeam?.(r.id)} style={[styles.row, mine && styles.rowMine]}>
             <View style={[styles.zone, { backgroundColor: zone }]} />
@@ -45,7 +47,7 @@ export default function GroupTable({ T, index, rows, highlightId, thirdsGo = fal
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   card: { backgroundColor: theme.colors.surface, borderRadius: 14, borderWidth: 1, borderColor: theme.colors.cardBorder, paddingVertical: 6, marginBottom: 10 },
   head: { flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingVertical: 4 },
   title: { flex: 1, fontSize: 12, fontWeight: "900", color: theme.colors.textPrimary, letterSpacing: 0.4 },

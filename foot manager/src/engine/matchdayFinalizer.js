@@ -73,6 +73,8 @@ export function finalizeMatchday(state, result, helpers) {
     lineups: result.lineups,
     commentary: (result.commentary || []).slice(-120),
     momentum: result.momentum || [],
+    // The weather and light it was played in (utils/matchConditions.js)
+    ...(result.conditions ? { conditions: result.conditions } : {}),
     playerEnergy: Object.fromEntries(
       Object.entries(result.fitness || {}).map(([k, v]) => [k, Math.round(v)]),
     ),

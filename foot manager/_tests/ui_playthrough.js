@@ -508,6 +508,15 @@ async function play(SEASONS, light = false) {
         continue;
       }
     }
+    // In the red at the season's end (InsolvencyModal): quick sales, or move on
+    if (st.insolvency) {
+      ctx.screen = "InsolvencyModal";
+      await S.fire(() => h.req("src/components/InsolvencyModal.js").openInsolvency());
+      await S.advance(60);
+      if (await tap(find((p) => /^insolvency-sell-/.test(p.testID || "")), "quick sale")) continue;
+      if (await tap(byId("insolvency-leave"), "move on")) await tap(byId("insolvency-leave-confirm"), "move on: confirm");
+      continue;
+    }
     if (st.sacked) {
       progress.sacked++;
       ctx.screen = "SackedModal";

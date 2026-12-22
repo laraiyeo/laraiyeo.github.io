@@ -75,16 +75,27 @@ const incomeFor = (s, team, pos = 10) =>
     const before = me(s0).budget;
     const s1 = await h.nextSeason(s0);
     const prize = (s1.finances || []).filter((f) => f.type === "prize" && f.season === s0.currentSeason + 1 && /prize money/i.test(f.description));
-    ok(prize.length === 0, `champions get no season-end league prize on top of the weekly merit (${prize.map((f) => `${f.description} ${M(f.amount)}`).join(", ") || "none"})`);
+    ok(prize.length === 0, `champions get no second "prize money" for the same finish beside the merit payment (${prize.map((f) => `${f.description} ${M(f.amount)}`).join(", ") || "none"})`);
     const review = (s1.mailbox || []).find((m) => /Season \d+ Review/.test(m.subject || ""));
-    ok(review && !/Prize money/.test(review.body), "the season review doesn't announce a merit prize");
-    ok(me(s1).budget - before < 25e6, `season-end money for the champions ${M(me(s1).budget - before)} (objectives + awards) stays modest`);
+    ok(review && !/Prize money/.test(review.body), "the season review announces no extra prize money for the finish");
+    // Top flights pay half the merit pot by the final place at the season's end (the PL way):
+    // the weekly running share is halved, so a finish earns the same in all
+    const merit = (s1.finances || []).find((f) => f.type === "prize" && /merit payment/i.test(f.description) && f.season === s0.currentSeason + 1);
+    const rivals = s0.teams.filter((t) => !t.guest && t.id !== s0.playerTeam && s0.league.some((e) => e.teamId === t.id));
+    const L = rivals.reduce((a, t) => a + t.players.reduce((b, p) => b + (p.wage || 0), 0), 0) / rivals.length;
+    const weeks = h.req("src/utils/weekFlow.js").getSeasonLength(s0);
+    const halfPot = CS.leagueMerit(L, 1, s0.league.length) * weeks * CS.TOP_FLIGHT_MERIT_LUMP;
+    ok(merit && Math.abs(merit.amount - halfPot) <= 20_000, `champions' merit payment ${M(merit?.amount || 0)} = half the season's merit at 1st (${M(halfPot)})`);
+    ok(/merit payment/i.test(review?.body || ""), "the season review announces the merit payment");
+    const weekly = (lv) => line(CS.computeWeeklyIncome({ team: me(s0), facilities: s0.facilities, sponsors: s0.sponsors, staff: s0.staff, leaguePosition: 1, totalTeams: s0.league.length, stadium: s0.stadium, leagueTeams: s0.teams.filter((t) => !t.guest), ticketing: s0.ticketing, leagueLevel: lv }), "League Merit");
+    ok(Math.abs(weekly(1) * 2 - weekly(0)) <= 2 && weekly(2) === weekly(0), `top flight: the weekly merit is halved (${M(weekly(1))} vs ${M(weekly(0))}); lower divisions keep it weekly`);
+    ok(me(s1).budget - before - (merit?.amount || 0) < 25e6, `season-end money for the champions besides merit ${M(me(s1).budget - before - (merit?.amount || 0))} (objectives + awards) stays modest`);
   }
 
   console.log("== lunch with the board can't be farmed");
   {
     const lunch = EV.getEvent("boardLunch");
-    ok(lunch.cost > 0 && lunch.cooldown >= 8, `a lunch costs money (${EV.eventCost(pl, lunch)}) and needs ${lunch.cooldown} weeks between`);
+    ok(EV.eventCost(pl, lunch) === 0 && lunch.cooldown >= 8, `a lunch is free to put on (events cost nothing now) but needs ${lunch.cooldown} weeks between`);
     const base = { ...pl, managerTrust: 60, jobReview: null, calendar: { ...(pl.calendar || EV.createCalendar()), history: [] } };
     ok(EV.lunchTrust(base).trust === 3, "first lunch of the season: +3");
     const hist = (n) => Array.from({ length: n }, (_, i) => ({ eventId: "boardLunch", season: base.currentSeason, week: i * 8 + 1 }));
@@ -97,7 +108,7 @@ const incomeFor = (s, team, pos = 10) =>
     const losing = { ...base, matches: [1, 2, 3, 4, 5].map((w) => ({ id: `x${w}`, week: w, played: true, homeTeam: base.playerTeam, awayTeam: "opp", homeScore: 0, awayScore: 2 })) };
     ok(EV.lunchTrust(losing).trust < 3, `a poor run halves it (${EV.lunchTrust(losing).trust})`);
     const booked = gs.gameReducer(base, { type: "BOOK_EVENT", payload: { eventId: "boardLunch", week: base.currentWeek } });
-    ok(me(booked).budget < me(base).budget && (booked.finances || []).some((f) => f.type === "events" && /Lunch/.test(f.description)), "booking it is paid through the ledger");
+    ok(booked.calendar.bookings.some((b) => b.eventId === "boardLunch") && me(booked).budget === me(base).budget, "booking it costs nothing (clubhouse events are free to organise)");
   }
 
   console.log("== the groundsman writes once per bad spell");

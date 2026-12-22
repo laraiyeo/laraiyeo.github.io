@@ -1,5 +1,7 @@
 import React, { useMemo } from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import Svg, { Polygon, Line, G, Circle, Rect, Defs, LinearGradient, Stop } from "react-native-svg";
 import { theme } from "../styles/theme";
 import { getFacilityLevel, getRoofOption, getFloodlightOption } from "../utils/clubSystems";
@@ -307,10 +309,10 @@ function layoutChips(hotspots, width, height) {
   return placed;
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   wrap: { borderRadius: theme.borderRadius.lg, overflow: "hidden", alignSelf: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
-  hot: { position: "absolute", width: 72, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 3, paddingHorizontal: 5, paddingVertical: 2, borderRadius: 999, backgroundColor: "rgba(5,10,20,0.78)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.25)" },
+  hot: { position: "absolute", width: 72, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 3, paddingHorizontal: 5, paddingVertical: 2, borderRadius: 999, backgroundColor: "rgba(12,12,12,0.78)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.25)" },
   hotText: { fontSize: 9, fontWeight: "800", color: "#E6ECF5", flexShrink: 1 },
   hotLv: { minWidth: 14, height: 14, borderRadius: 7, backgroundColor: theme.colors.accent, alignItems: "center", justifyContent: "center", paddingHorizontal: 2 },
-  hotLvText: { fontSize: 8, fontWeight: "900", color: "#04120C" },
+  hotLvText: { fontSize: 8, fontWeight: "900", color: "#FFFFFF" },
 });

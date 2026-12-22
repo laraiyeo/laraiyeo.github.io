@@ -15,6 +15,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useGame } from "../context/GameContext";
@@ -23,6 +25,7 @@ import { PlayerFace } from "../components/UI";
 import SplitPanes from "../components/SplitPanes";
 import { StaffStars, starText, starsLabel } from "../components/StaffDetail";
 import { formatMoney } from "../utils/clubSystems";
+import { fundsStyle } from "../utils/money";
 import { SortControl, useSort } from "../components/SortControl";
 import { sortBy as sortRows } from "../utils/sorting";
 import { ratingRange, valuationRange, baseRatingWidth, potentialWidth, feePct } from "../utils/scouting";
@@ -33,6 +36,7 @@ import {
   POSITIONS,
   MAX_AGES,
   MIN_POTENTIALS,
+  MIN_OVERALLS,
   PRICE_CAPS,
   scoutLevel,
   knowledgeWidth,
@@ -132,6 +136,7 @@ export default function ScoutScreen({ navigation }) {
   const [position, setPosition] = useState("ALL");
   const [maxAge, setMaxAge] = useState(21);
   const [minPotential, setMinPotential] = useState(null);
+  const [minOverall, setMinOverall] = useState(null);
   const [priceCap, setPriceCap] = useState(null);
   const { key: sortBy, dir: sortDir, onSort } = useSort("potential", "desc", SORTS);
   const [sending, setSending] = useState(false);
@@ -169,13 +174,14 @@ export default function ScoutScreen({ navigation }) {
     position,
     maxAge,
     minPotential,
+    minOverall,
     maxValue: priceCap == null ? null : Math.max(1, Math.round(budget * priceCap)),
   });
   const home = safe(() => homeNation(state), "");
   const fits = useMemo(
     () => (pool ? safe(() => matchCount(pool, { scope, filters: filters(), home }), null) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pool, scope, home, position, maxAge, minPotential, priceCap, budget],
+    [pool, scope, home, position, maxAge, minPotential, minOverall, priceCap, budget],
   );
   // Why the Send button is off, always with a reason
   let block = null;
@@ -358,6 +364,8 @@ export default function ScoutScreen({ navigation }) {
             <Chips testID="scout-pos" value={position} onChange={setPosition} options={POSITIONS.map((p) => ({ value: p, label: p === "ALL" ? "Any" : p }))} />
             <Text style={styles.fieldLabel}>Age</Text>
             <Chips testID="scout-age" value={maxAge} onChange={setMaxAge} options={MAX_AGES.map((a) => ({ value: a, label: a == null ? "Any" : `≤ ${a}` }))} />
+            <Text style={styles.fieldLabel}>Overall</Text>
+            <Chips testID="scout-ovr" value={minOverall} onChange={setMinOverall} options={MIN_OVERALLS.map((a) => ({ value: a, label: a == null ? "Any" : `${a}+` }))} />
             <Text style={styles.fieldLabel}>Potential</Text>
             <Chips testID="scout-pot" value={minPotential} onChange={setMinPotential} options={MIN_POTENTIALS.map((a) => ({ value: a, label: a == null ? "Any" : `${a}+` }))} />
             <Text style={styles.fieldLabel}>Price</Text>
@@ -436,7 +444,7 @@ export default function ScoutScreen({ navigation }) {
         {/* On a phone on its side the bank balance sits beside the title */}
         <View style={compact ? styles.headerMidCompact : { flex: 1, alignItems: "center" }}>
           <Text style={[styles.headerTitle, compact && styles.headerTitleCompact]}>Scouting</Text>
-          <Text style={[styles.headerSub, compact && { marginTop: 0 }]}>{compact ? "· " : ""}{formatMoney(budget)} in the bank</Text>
+          <Text style={[styles.headerSub, compact && { marginTop: 0 }]}>{compact ? "· " : ""}<Text style={fundsStyle(budget)}>{formatMoney(budget)}</Text> in the bank</Text>
         </View>
         <View style={{ width: compact ? 32 : 40 }} />
       </View>
@@ -473,6 +481,7 @@ function filterText(f = {}) {
   const parts = [];
   if (f?.position && f.position !== "ALL") parts.push(f.position);
   if (f?.maxAge) parts.push(`${f.maxAge} or under`);
+  if (f?.minOverall) parts.push(`overall ${f.minOverall}+`);
   if (f?.minPotential) parts.push(`potential ${f.minPotential}+`);
   if (f?.maxValue) parts.push(`up to ${formatMoney(f.maxValue)}`);
   return parts.length ? parts.join(" · ") : "anyone";
@@ -525,7 +534,7 @@ function ReportRow({ r, onOpen, onMarket }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: C.primary },
   header: { flexDirection: "row", alignItems: "center", paddingBottom: 12, paddingHorizontal: 16, backgroundColor: C.secondary, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.cardBorder },
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: C.surfaceSecondary },

@@ -5,6 +5,8 @@
  */
 import React, { useMemo, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../styles/theme";
 import { ASC, DESC, isDir, naturalDir, nextSort, flipDir, sortA11yLabel, dirHint } from "../utils/sorting";
@@ -84,7 +86,7 @@ export function SortControl({ options, sortKey, dir, onSort, color = C.accent, l
 
 export { ASC, DESC };
 
-const s = StyleSheet.create({
+const s = trackStyles({
   row: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 2 },
   wrap: { flexWrap: "wrap" },
   label: { fontSize: 10, fontWeight: "800", color: C.textTertiary, marginRight: 2 },

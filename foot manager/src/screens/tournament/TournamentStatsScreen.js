@@ -6,6 +6,8 @@
  */
 import React, { useMemo, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useScreenSize, useHeaderEdge } from "../../utils/useScreenSize";
@@ -114,7 +116,7 @@ export default function TournamentStatsScreen({ navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   screen: { flex: 1, backgroundColor: theme.colors.primary },
   header: { flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingVertical: 10 },
   back: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
@@ -133,7 +135,7 @@ const styles = StyleSheet.create({
   tab: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: theme.colors.surface, borderWidth: 1, borderColor: theme.colors.cardBorder },
   tabOn: { backgroundColor: theme.colors.accent, borderColor: theme.colors.accent },
   tabText: { fontSize: 12, fontWeight: "800", color: theme.colors.textSecondary },
-  tabTextOn: { color: "#04120C" },
+  tabTextOn: { color: "#FFFFFF" },
   toggle: { flexShrink: 0, flexDirection: "row", marginHorizontal: 14, marginBottom: 10, padding: 3, borderRadius: 12, backgroundColor: theme.colors.surface },
   toggleBtn: { flex: 1, alignItems: "center", paddingVertical: 7, borderRadius: 10 },
   toggleOn: { backgroundColor: theme.colors.surfaceSecondary },

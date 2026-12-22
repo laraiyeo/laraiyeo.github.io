@@ -11,6 +11,8 @@
 import React, { useMemo, useState } from "react";
 import { useScreenSize } from "../../utils/useScreenSize";
 import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../../styles/theme";
 import KitView from "./KitView";
@@ -218,7 +220,7 @@ function hashStr(s) {
   return Math.abs(h);
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   root: { flex: 1 },
   previewWrap: { alignItems: "center", paddingTop: 10, paddingBottom: 8, backgroundColor: theme.colors.secondary },
   previewRow: { flexDirection: "row", alignItems: "center", gap: 14 },

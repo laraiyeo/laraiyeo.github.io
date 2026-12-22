@@ -29,9 +29,11 @@
  */
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useState, memo } from "react";
 import { View, Text, StyleSheet, TouchableOpacity, TextInput, FlatList, ActivityIndicator, Alert, ScrollView } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { theme } from "../../styles/theme";
+import { theme, themed } from "../../styles/theme";
 import { PlayerFace } from "../../components/UI";
 import RangeSlider from "../../components/RangeSlider";
 import { formatMoney } from "../../utils/clubSystems";
@@ -55,8 +57,10 @@ import {
 } from "../../utils/customSquad";
 import { SCOPES, inferRealNames, loadLeague, loadCountry, loadWorld, poolItem, mergePools, toMarketPick } from "./squadPool";
 import PlayerCreator from "./PlayerCreator";
+import { useScreenSize } from "../../utils/useScreenSize";
+import SplitPanes from "../../components/SplitPanes";
 
-const POS_COLOR = { GK: theme.colors.goalkeeper, DEF: theme.colors.defender, MID: theme.colors.midfielder, FWD: theme.colors.forward };
+const POS_COLOR = themed({ GK: theme.colors.goalkeeper, DEF: theme.colors.defender, MID: theme.colors.midfielder, FWD: theme.colors.forward });
 // One chip per key; tap the active one to reverse (Price ▲ cheapest first, ▼ priciest first)
 const SORTS = [
   { id: "ovr", key: "ovr", label: "OVR", dir: "desc" },
@@ -123,6 +127,12 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
   const insets = useSafeAreaInsets();
   // Clear of the home indicator / navigation bar, with room to breathe
   const bottomPad = Math.max(insets.bottom, 8) + 8;
+  // A phone on its side: the summary can't stay pinned above the list (it would
+  // fill the screen). Wide enough → summary + Confirm in a left pane, the pool on
+  // the right; narrower → only the title row and tabs stay, the rest scrolls.
+  const { compact, split } = useScreenSize();
+  const sideBySide = compact && split;
+  const scrollTop = compact && !split;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [money, setMoney] = useState({ budget: 0, clubBudget: 0 });
@@ -320,123 +330,144 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
   const over = summary.left < 0;
   const carry = carriedOver(clubBudget, summary.left);
 
-  // ── Summary header ──
+  // ── Summary header: title row, money / squad summary, tabs ──
+  const toolbarEl = (
+    <>
+      <View style={styles.toolbar}>
+        <TouchableOpacity onPress={onBack} style={styles.backBtn} hitSlop={8}>
+          <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
+        </TouchableOpacity>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.title} numberOfLines={1}>{sel?.title || "Build your squad"}</Text>
+          {sel?.subtitle ? <Text style={styles.subTitle} numberOfLines={1}>{sel.subtitle}</Text> : null}
+        </View>
+        <TouchableOpacity onPress={runAutoFill} style={styles.autoBtn} testID="sb-autofill">
+          <Ionicons name="flash" size={14} color={theme.colors.accent} />
+          <Text style={styles.autoText}>{sel ? "Auto-pick" : "Auto-fill"}</Text>
+        </TouchableOpacity>
+      </View>
+    </>
+  );
+  const summaryEl = (
+    <>
+      {sel ? (
+        <View style={styles.moneyRow}>
+          <View style={styles.moneyCell}>
+            <Text style={styles.moneyLabel}>Picked</Text>
+            <Text style={[styles.moneyValue, { color: summary.canConfirm ? theme.colors.accent : theme.colors.textPrimary }]} testID="sb-picked">
+              {summary.count}
+              <Text style={styles.moneyOf}>/{sel.size}</Text>
+            </Text>
+          </View>
+          <View style={styles.moneyCell}>
+            <Text style={styles.moneyLabel}>Pool</Text>
+            <Text style={styles.moneyValue}>{pools.league.length}</Text>
+          </View>
+          <View style={[styles.moneyCell, { alignItems: "flex-end" }]}>
+            <Text style={styles.moneyLabel}>{sel.mineLabel || "My club"}</Text>
+            <Text style={styles.moneyValue}>{pools.league.filter((it) => it.mine).length}</Text>
+          </View>
+        </View>
+      ) : null}
+      {!sel && (
+      <View style={styles.moneyRow}>
+        <View style={styles.moneyCell}>
+          <Text style={styles.moneyLabel}>Budget</Text>
+          <Text style={styles.moneyValue}>{formatMoney(budget)}</Text>
+        </View>
+        <View style={styles.moneyCell}>
+          <Text style={styles.moneyLabel}>Spent</Text>
+          <Text style={styles.moneyValue}>{formatMoney(summary.spent)}</Text>
+        </View>
+        <View style={styles.moneyCell}>
+          <Text style={styles.moneyLabel}>Left</Text>
+          <Text style={[styles.moneyValue, { color: over ? theme.colors.error : theme.colors.success }]}>{formatMoney(summary.left)}</Text>
+        </View>
+        <View style={[styles.moneyCell, { alignItems: "flex-end" }]}>
+          <Text style={styles.moneyLabel}>Squad</Text>
+          <Text style={[styles.moneyValue, { color: summary.count < SQUAD_MIN || summary.count > SQUAD_MAX ? theme.colors.warning : theme.colors.textPrimary }]}>
+            {summary.count}
+            <Text style={styles.moneyOf}>/{SQUAD_MAX}</Text>
+          </Text>
+        </View>
+      </View>
+      )}
+      <View style={styles.bar}>
+        <View style={[styles.barFill, { width: `${(sel ? Math.min(1, summary.count / sel.size) : pct) * 100}%`, backgroundColor: over ? theme.colors.error : theme.colors.success }]} />
+      </View>
+      {!sel && summary.wageBudget ? (
+        <View style={styles.moneyRow} testID="sb-wages">
+          <View style={styles.moneyCell}>
+            <Text style={styles.moneyLabel}>Wage bill</Text>
+            <Text style={[styles.moneyValue, { color: summary.wagesLeft < 0 ? theme.colors.error : theme.colors.textPrimary }]}>
+              {formatMoney(summary.wages)}
+              <Text style={styles.moneyOf}>/wk</Text>
+            </Text>
+          </View>
+          <View style={[styles.moneyCell, { flex: 3, alignItems: "flex-end" }]}>
+            <Text style={styles.moneyLabel}>League limit (richest club's bill)</Text>
+            <Text style={[styles.moneyValue, { color: summary.wagesLeft < 0 ? theme.colors.error : theme.colors.success }]}>
+              {formatMoney(summary.wageBudget)}
+              <Text style={styles.moneyOf}>/wk · {summary.wagesLeft < 0 ? `${formatMoney(-summary.wagesLeft)} over` : `${formatMoney(summary.wagesLeft)} left`}</Text>
+            </Text>
+          </View>
+        </View>
+      ) : null}
+      <View style={styles.posRow}>
+        {POSITIONS.map((p) => (
+          <View key={p} style={[styles.posPill, { borderColor: POS_COLOR[p] + "66" }, p === "GK" && !summary.positions.GK && styles.posPillWarn]}>
+            <Text style={[styles.posPillText, { color: POS_COLOR[p] }]}>{p}</Text>
+            <Text style={styles.posPillNum}>{summary.positions[p]}</Text>
+          </View>
+        ))}
+        <Text style={styles.minText} numberOfLines={1}>
+          {sel ? (summary.count < sel.size ? `${sel.size - summary.count} more needed` : summary.count === sel.size ? "Squad complete" : `${summary.count - sel.size} too many`) : summary.count < SQUAD_MIN ? `${SQUAD_MIN - summary.count} more needed` : `Min ${SQUAD_MIN} · max ${SQUAD_MAX}`}
+        </Text>
+      </View>
+      {summary.warnings.length > 0 && (
+        <View style={styles.warnRow}>
+          <Ionicons name="warning" size={13} color={theme.colors.warning} />
+          <Text style={styles.warnText}>{summary.warnings.join(" · ")}</Text>
+        </View>
+      )}
+    </>
+  );
+  const segmentEl = (
+    <>
+      {/* Segmented control */}
+      <View style={styles.segment}>
+        {[
+          { id: "market", label: sel ? "Pool" : "Market", icon: sel ? "list" : "cart" },
+          ...(sel ? [] : [{ id: "create", label: editing ? "Edit player" : "Create", icon: "person-add" }]),
+          { id: "squad", label: `My Squad (${summary.count})`, icon: "people" },
+        ].map((s) => (
+          <TouchableOpacity key={s.id} onPress={() => setTab(s.id)} style={[styles.segBtn, tab === s.id && styles.segBtnOn]}>
+            <Ionicons name={s.icon} size={14} color={tab === s.id ? theme.colors.primary : theme.colors.textSecondary} />
+            <Text style={[styles.segText, tab === s.id && styles.segTextOn]} numberOfLines={1}>
+              {s.label}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+    </>
+  );
   const header = (
     <View style={styles.summary}>
-      <View style={styles.toolbar}>
-        <TouchableOpacity onPress={onBack} style={styles.backBtn} hitSlop={8}>
-          <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
-        </TouchableOpacity>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.title} numberOfLines={1}>{sel?.title || "Build your squad"}</Text>
-          {sel?.subtitle ? <Text style={styles.subTitle} numberOfLines={1}>{sel.subtitle}</Text> : null}
-        </View>
-        <TouchableOpacity onPress={runAutoFill} style={styles.autoBtn} testID="sb-autofill">
-          <Ionicons name="flash" size={14} color={theme.colors.accent} />
-          <Text style={styles.autoText}>{sel ? "Auto-pick" : "Auto-fill"}</Text>
-        </TouchableOpacity>
-      </View>
-      {sel ? (
-        <View style={styles.moneyRow}>
-          <View style={styles.moneyCell}>
-            <Text style={styles.moneyLabel}>Picked</Text>
-            <Text style={[styles.moneyValue, { color: summary.canConfirm ? theme.colors.accent : theme.colors.textPrimary }]} testID="sb-picked">
-              {summary.count}
-              <Text style={styles.moneyOf}>/{sel.size}</Text>
-            </Text>
-          </View>
-          <View style={styles.moneyCell}>
-            <Text style={styles.moneyLabel}>Pool</Text>
-            <Text style={styles.moneyValue}>{pools.league.length}</Text>
-          </View>
-          <View style={[styles.moneyCell, { alignItems: "flex-end" }]}>
-            <Text style={styles.moneyLabel}>{sel.mineLabel || "My club"}</Text>
-            <Text style={styles.moneyValue}>{pools.league.filter((it) => it.mine).length}</Text>
-          </View>
-        </View>
-      ) : null}
-      {!sel && (
-      <View style={styles.moneyRow}>
-        <View style={styles.moneyCell}>
-          <Text style={styles.moneyLabel}>Budget</Text>
-          <Text style={styles.moneyValue}>{formatMoney(budget)}</Text>
-        </View>
-        <View style={styles.moneyCell}>
-          <Text style={styles.moneyLabel}>Spent</Text>
-          <Text style={styles.moneyValue}>{formatMoney(summary.spent)}</Text>
-        </View>
-        <View style={styles.moneyCell}>
-          <Text style={styles.moneyLabel}>Left</Text>
-          <Text style={[styles.moneyValue, { color: over ? theme.colors.error : theme.colors.accent }]}>{formatMoney(summary.left)}</Text>
-        </View>
-        <View style={[styles.moneyCell, { alignItems: "flex-end" }]}>
-          <Text style={styles.moneyLabel}>Squad</Text>
-          <Text style={[styles.moneyValue, { color: summary.count < SQUAD_MIN || summary.count > SQUAD_MAX ? theme.colors.warning : theme.colors.textPrimary }]}>
-            {summary.count}
-            <Text style={styles.moneyOf}>/{SQUAD_MAX}</Text>
-          </Text>
-        </View>
-      </View>
-      )}
-      <View style={styles.bar}>
-        <View style={[styles.barFill, { width: `${(sel ? Math.min(1, summary.count / sel.size) : pct) * 100}%`, backgroundColor: over ? theme.colors.error : theme.colors.accent }]} />
-      </View>
-      {!sel && summary.wageBudget ? (
-        <View style={styles.moneyRow} testID="sb-wages">
-          <View style={styles.moneyCell}>
-            <Text style={styles.moneyLabel}>Wage bill</Text>
-            <Text style={[styles.moneyValue, { color: summary.wagesLeft < 0 ? theme.colors.error : theme.colors.textPrimary }]}>
-              {formatMoney(summary.wages)}
-              <Text style={styles.moneyOf}>/wk</Text>
-            </Text>
-          </View>
-          <View style={[styles.moneyCell, { flex: 3, alignItems: "flex-end" }]}>
-            <Text style={styles.moneyLabel}>League limit (richest club's bill)</Text>
-            <Text style={[styles.moneyValue, { color: summary.wagesLeft < 0 ? theme.colors.error : theme.colors.accent }]}>
-              {formatMoney(summary.wageBudget)}
-              <Text style={styles.moneyOf}>/wk · {summary.wagesLeft < 0 ? `${formatMoney(-summary.wagesLeft)} over` : `${formatMoney(summary.wagesLeft)} left`}</Text>
-            </Text>
-          </View>
-        </View>
-      ) : null}
-      <View style={styles.posRow}>
-        {POSITIONS.map((p) => (
-          <View key={p} style={[styles.posPill, { borderColor: POS_COLOR[p] + "66" }, p === "GK" && !summary.positions.GK && styles.posPillWarn]}>
-            <Text style={[styles.posPillText, { color: POS_COLOR[p] }]}>{p}</Text>
-            <Text style={styles.posPillNum}>{summary.positions[p]}</Text>
-          </View>
-        ))}
-        <Text style={styles.minText} numberOfLines={1}>
-          {sel ? (summary.count < sel.size ? `${sel.size - summary.count} more needed` : summary.count === sel.size ? "Squad complete" : `${summary.count - sel.size} too many`) : summary.count < SQUAD_MIN ? `${SQUAD_MIN - summary.count} more needed` : `Min ${SQUAD_MIN} · max ${SQUAD_MAX}`}
-        </Text>
-      </View>
-      {summary.warnings.length > 0 && (
-        <View style={styles.warnRow}>
-          <Ionicons name="warning" size={13} color={theme.colors.warning} />
-          <Text style={styles.warnText}>{summary.warnings.join(" · ")}</Text>
-        </View>
-      )}
-      {/* Segmented control */}
-      <View style={styles.segment}>
-        {[
-          { id: "market", label: sel ? "Pool" : "Market", icon: sel ? "list" : "cart" },
-          ...(sel ? [] : [{ id: "create", label: editing ? "Edit player" : "Create", icon: "person-add" }]),
-          { id: "squad", label: `My Squad (${summary.count})`, icon: "people" },
-        ].map((s) => (
-          <TouchableOpacity key={s.id} onPress={() => setTab(s.id)} style={[styles.segBtn, tab === s.id && styles.segBtnOn]}>
-            <Ionicons name={s.icon} size={14} color={tab === s.id ? theme.colors.primary : theme.colors.textSecondary} />
-            <Text style={[styles.segText, tab === s.id && styles.segTextOn]} numberOfLines={1}>
-              {s.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+      {toolbarEl}
+      {summaryEl}
+      {segmentEl}
     </View>
   );
+  // Landscape, narrow: the title row and tabs stay; the summary scrolls with the list
+  const pinned = (
+    <View style={[styles.summary, { paddingBottom: 6 }]} testID="sb-pinned">
+      {toolbarEl}
+      {segmentEl}
+    </View>
+  )
 
   // ── Market ──
-  const market = (
-    <View style={{ flex: 1 }}>
+  const filtersEl = (
       <View style={styles.filters}>
         <View style={styles.scopeRow}>
           {(sel
@@ -514,6 +545,17 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
           </View>
         )}
       </View>
+  );
+  // Landscape: the summary (narrow) and filters scroll away with the list
+  const listTop = (
+    <>
+      {scrollTop ? <View style={[styles.summary, styles.summaryInList]} testID="sb-summary-scroll">{summaryEl}</View> : null}
+      {compact ? <View style={styles.filtersInList}>{filtersEl}</View> : null}
+    </>
+  );
+  const market = (
+    <View style={{ flex: 1 }}>
+      {compact ? null : filtersEl}
       {scopeLoading ? (
         <View style={styles.center}>
           <ActivityIndicator color={theme.colors.accent} />
@@ -531,10 +573,13 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[styles.listPad, { paddingBottom: 90 + bottomPad }]}
           ListHeaderComponent={
+            <>
+            {listTop}
             <Text style={styles.listNote}>
               {filtered.length.toLocaleString()} player{filtered.length === 1 ? "" : "s"} · {sel ? sel.note || `pick ${sel.size}` : `${DISCOUNT_PCT}% off transfer value`}
               {filtered.length > LIST_CAP ? ` · showing the top ${LIST_CAP}` : ""}
             </Text>
+            </>
           }
           ListEmptyComponent={<Text style={[styles.dim, { textAlign: "center", marginTop: 30 }]}>No players match.</Text>}
         />
@@ -546,6 +591,7 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
   const byPos = POSITIONS.map((p) => ({ p, list: squad.filter((x) => x.position === p).sort((a, b) => b.overall - a.overall) }));
   const mySquad = (
     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={[styles.listPad, { paddingBottom: 90 + bottomPad }]}>
+      {scrollTop ? <View style={[styles.summary, styles.summaryInList]}>{summaryEl}</View> : null}
       {!squad.length && (
         <View style={styles.empty}>
           <Ionicons name="people-outline" size={40} color={theme.colors.textTertiary} />
@@ -618,9 +664,15 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
 
   const editBudget = editing ? summary.left + (editing.squadPrice || 0) : summary.left;
 
-  return (
-    <View style={styles.container}>
-      {header}
+  const confirmEl = (
+          <TouchableOpacity style={[styles.confirmBtn, !summary.canConfirm && styles.confirmOff, compact && styles.confirmCompact]} onPress={confirm} disabled={!summary.canConfirm} testID="sb-confirm">
+            <Ionicons name="checkmark" size={18} color={summary.canConfirm ? theme.colors.primary : theme.colors.textTertiary} />
+            <Text style={[styles.confirmText, !summary.canConfirm && { color: theme.colors.textTertiary }]} numberOfLines={2}>
+              {summary.canConfirm ? `Confirm squad (${summary.count})` : summary.problems[0]}
+            </Text>
+          </TouchableOpacity>
+  );
+  const body = (
       <View style={{ flex: 1 }}>
         {tab === "market" && market}
         {tab === "create" && (
@@ -639,21 +691,55 @@ export default function SquadBuilder({ leagueId, onBack, onComplete, dbTeams, db
         )}
         {tab === "squad" && mySquad}
       </View>
+  );
+
+  // Landscape, wide: summary, tabs and Confirm on the left (scrolling), the pool / squad on the right
+  if (sideBySide) {
+    return (
+      <View style={styles.container}>
+        <SplitPanes
+          testID="sb-split"
+          leftFlex={0.8}
+          rightFlex={1.3}
+          left={
+            <View style={{ flex: 1 }}>
+              <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 8 }}>
+                <View style={[styles.summary, { borderBottomWidth: 0 }]}>
+                  {toolbarEl}
+                  {summaryEl}
+                  {segmentEl}
+                </View>
+              </ScrollView>
+              {tab !== "create" ? <View style={[styles.confirmSide, { paddingBottom: bottomPad }]}>{confirmEl}</View> : null}
+            </View>
+          }
+          right={body}
+        />
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.container}>
+      {scrollTop ? (
+        <View style={[styles.summary, { paddingBottom: 6 }]} testID="sb-pinned">
+          {toolbarEl}
+          {segmentEl}
+        </View>
+      ) : (
+        header
+      )}
+      {body}
       {tab !== "create" && (
-        <View style={[styles.confirmBar, { paddingBottom: bottomPad + 4 }]}>
-          <TouchableOpacity style={[styles.confirmBtn, !summary.canConfirm && styles.confirmOff]} onPress={confirm} disabled={!summary.canConfirm} testID="sb-confirm">
-            <Ionicons name="checkmark" size={18} color={summary.canConfirm ? theme.colors.primary : theme.colors.textTertiary} />
-            <Text style={[styles.confirmText, !summary.canConfirm && { color: theme.colors.textTertiary }]}>
-              {summary.canConfirm ? `Confirm squad (${summary.count})` : summary.problems[0]}
-            </Text>
-          </TouchableOpacity>
+        <View style={[styles.confirmBar, { paddingBottom: bottomPad + 4 }, compact && { paddingTop: 6 }]}>
+          {confirmEl}
         </View>
       )}
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, padding: 24 },
   dim: { fontSize: 12, color: theme.colors.textSecondary, textAlign: "center" },
@@ -775,6 +861,10 @@ const styles = StyleSheet.create({
   },
   confirmBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 14, borderRadius: 12, backgroundColor: theme.colors.accent },
   confirmOff: { backgroundColor: theme.colors.surfaceSecondary },
+  confirmCompact: { paddingVertical: 9 },
+  confirmSide: { paddingHorizontal: 12, paddingTop: 8, backgroundColor: theme.colors.secondary, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.cardBorder },
+  summaryInList: { marginHorizontal: -14, marginTop: -8, marginBottom: 4 },
+  filtersInList: { marginHorizontal: -14 },
   confirmText: { fontSize: 15, fontWeight: "800", color: theme.colors.primary },
   ghostBtn: { paddingHorizontal: 16, paddingVertical: 10, borderRadius: 10, borderWidth: 1, borderColor: theme.colors.cardBorder },
   ghostText: { fontSize: 14, fontWeight: "700", color: theme.colors.textSecondary },

@@ -21,7 +21,7 @@
 import { hashStr } from "./fictional";
 import {
   normHex, deltaE, mixHex, shadeHex, brightness, readableOn, PATTERN_IDS, PATTERN_COVER,
-  generatedCrestSpec, crestBaseColor, crestColours, normalizeCrest,
+  generatedCrestSpec, crestBaseColor, crestColours, normalizeCrest, PATTERNS,
 } from "./crest";
 import { moneyScale, niceMoney } from "./clubScale";
 
@@ -412,4 +412,194 @@ export function applyClubLook(state, draft = {}, pay = null) {
     s = pay(s, -q.fee, "rebrand", `Club rebrand (${what})`);
   }
   return s;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// New kits every season (Club Look setting: state.kitAutoNew)
+// ─────────────────────────────────────────────────────────────────────────────
+/**
+ * Which of the club's kits are redesigned at each season's start:
+ * state.kitAutoNew = { home, away, keeper }. Saves from before the setting
+ * have none (they keep their kits); a new career starts with all three on.
+ */
+export const KIT_AUTO_OFF = { home: false, away: false, keeper: false };
+export const KIT_AUTO_NEW_CAREER = { home: true, away: true, keeper: true };
+export const kitAutoNew = (state) => ({ ...KIT_AUTO_OFF, ...(state?.kitAutoNew || {}) });
+export const kitAutoAny = (state) => KIT_SLOTS.some((k) => kitAutoNew(state)[k]);
+
+/** Set one slot (or all, slot "all") of the setting. */
+export function setKitAutoNew(state, { slot, on } = {}) {
+  const cur = kitAutoNew(state);
+  if (slot === "all") return { ...state, kitAutoNew: { home: !!on, away: !!on, keeper: !!on } };
+  if (!KIT_SLOTS.includes(slot)) return state;
+  return { ...state, kitAutoNew: { ...cur, [slot]: on == null ? !cur[slot] : !!on } };
+}
+
+const NAMED = [
+  ["white", "#F4F4F4"], ["black", "#111111"], ["navy", "#14213D"], ["royal blue", "#1D4F9C"], ["sky blue", "#9AD3F5"],
+  ["red", "#E63946"], ["claret", "#7A1F3D"], ["maroon", "#5C1A1B"], ["green", "#2E8B57"], ["dark green", "#1B4332"],
+  ["lime", "#C6FF00"], ["yellow", "#FFD23F"], ["gold", "#FCBF49"], ["orange", "#FF7F11"], ["purple", "#7B2CBF"],
+  ["pink", "#FF4FA3"], ["grey", "#9E9E9E"], ["charcoal", "#4A4E69"], ["teal", "#2EC4B6"], ["turquoise", "#00B4D8"],
+];
+/** A plain-English name for a kit colour ("navy", "sky blue"). */
+export function colourName(hex) {
+  const c = normHex(hex, "#808080");
+  let best = NAMED[0];
+  let d = Infinity;
+  for (const n of NAMED) {
+    const x = deltaE(c, n[1]);
+    if (x < d) {
+      d = x;
+      best = n;
+    }
+  }
+  return best[0];
+}
+const cap = (t) => (t ? t[0].toUpperCase() + t.slice(1) : t);
+const patternLabel = (id) => (PATTERNS.find((x) => x.id === id)?.label || "Plain").toLowerCase();
+const collarLabel = (id) => (COLLAR_STYLES.find((x) => x.id === id)?.label || "Crew").toLowerCase();
+
+/** "Navy and white stripes, v-neck collar, long sleeves, white shorts" */
+export function describeKit(kit) {
+  const k = normalizeKit(kit);
+  const p1 = colourName(k.primary);
+  const p2 = colourName(k.secondary);
+  const look = k.pattern === "plain" || p1 === p2 ? `${cap(p1)}, plain` : `${cap(p1)} and ${p2} ${patternLabel(k.pattern)}`;
+  const bits = [look, `${collarLabel(k.collar.style)} collar`];
+  if (k.sleeves.length === "long") bits.push("long sleeves");
+  bits.push(`${colourName(k.shorts.color)} shorts`);
+  return bits.join(", ");
+}
+
+const HOME_PATTERNS = ["plain", "plain", "plain", "stripes", "thinStripes", "hoops", "thinHoops", "sash", "centreStripe", "chevron", "halves", "band"];
+const AWAY_PATTERNS = ["plain", "plain", "plain", "thinHoops", "sash", "centreStripe", "band", "chevron", "thinStripes", "chief"];
+const AWAY_COLOURS = ["#F4F4F4", "#14213D", "#111111", "#FCBF49", "#9AD3F5", "#E63946", "#2EC4B6", "#7B2CBF", "#FF7F11", "#4A4E69", "#7A1F3D", "#2E8B57", "#C9ADA7", "#FF4FA3", "#1D4F9C", "#FFD23F"];
+const flat = (c) => ({ pattern: "plain", primary: c, secondary: c });
+
+/** This season's home shirt: the club's colours, a fresh design. */
+function seasonHome(old, h) {
+  const c1 = old.primary;
+  const trim = deltaE(old.secondary, c1) >= 25 ? old.secondary : contrastOf(c1);
+  const pattern = pick(HOME_PATTERNS, h);
+  const sp = (h >> 5) % 5;
+  const shorts = sp < 2 ? trim : sp < 4 ? c1 : brightness(c1) < 60 ? trim : "#111111";
+  return normalizeKit({
+    pattern,
+    primary: c1,
+    secondary: trim,
+    sleeves: { length: (h >> 8) % 6 === 0 ? "long" : "short", color: pattern === "plain" && (h >> 9) % 4 === 0 ? trim : c1, cuff: (h >> 11) % 3 ? trim : null },
+    collar: { style: pick(["crew", "vneck", "polo", "grandad", "crew", "vneck"], h >> 13), color: trim },
+    shorts: { color: shorts, trim: shorts === trim ? c1 : trim },
+    socks: { color: (h >> 15) % 3 === 0 ? shorts : c1, trim: shorts === c1 ? trim : c1 === trim ? shorts : trim, style: pick(["top", "plain", "hoops", "top"], h >> 17) },
+    number: { color: readableOn(c1), outline: (h >> 19) % 5 === 0 ? trim : null, font: pick(["block", "classic", "modern"], h >> 21) },
+  });
+}
+
+/** This season's change kit: a new colour clear of the home shirt (and the keeper's, when that stays). */
+function seasonAway(old, home, keeper, h) {
+  const start = Math.abs(h) % AWAY_COLOURS.length;
+  let c = null;
+  for (let pass = 0; pass < 2 && !c; pass++) {
+    for (let i = 0; i < AWAY_COLOURS.length; i++) {
+      const x = AWAY_COLOURS[(start + i) % AWAY_COLOURS.length];
+      if (kitDistance(home, flat(x)) < CLASH_DE + 10) continue;
+      if (keeper && keeperDistance(keeper, flat(x)) < KEEPER_MIN_DE) continue;
+      if (pass === 0 && old && deltaE(x, old.primary) < 12) continue; // a change from last season's if we can
+      c = x;
+      break;
+    }
+  }
+  c = c || contrastOf(kitAppearance(home));
+  const sec = deltaE(home.primary, c) >= 30 ? home.primary : contrastOf(c);
+  const shorts = (h >> 7) % 2 ? c : sec;
+  let away = normalizeKit({
+    pattern: pick(AWAY_PATTERNS, h >> 4),
+    primary: c,
+    secondary: sec,
+    sleeves: { length: "short", color: c, cuff: (h >> 9) % 2 ? sec : null },
+    collar: { style: pick(["crew", "vneck", "polo"], h >> 10), color: sec },
+    shorts: { color: shorts, trim: shorts === c ? sec : c },
+    socks: { color: shorts, trim: shorts === c ? sec : c, style: pick(["top", "plain", "hoops"], h >> 12) },
+    number: { color: readableOn(c), outline: null, font: home.number.font },
+  });
+  if (kitDistance(home, away) < CLASH_DE + 5 || (keeper && keeperDistance(keeper, away) < KEEPER_MIN_DE)) away = normalizeKit({ ...away, pattern: "plain" });
+  return away;
+}
+
+/**
+ * The club's kits for `season` with the chosen slots redesigned (pure,
+ * deterministic in club and season). Slots left alone are kept; a new design
+ * stays clear of them (home vs away, keeper vs both).
+ */
+export function seasonKits(team, season, slots = KIT_AUTO_NEW_CAREER) {
+  const cur = teamKits(team);
+  const base = hashStr(`${team?.name || team?.id || "club"}|kits|${season}`);
+  let home = cur.home;
+  let away = cur.away;
+  for (let tries = 0; tries < 8; tries++) {
+    const h = hashStr(`${base}|${tries}`);
+    home = slots.home ? seasonHome(cur.home, h) : cur.home;
+    away = slots.away ? seasonAway(cur.away, home, slots.keeper ? null : cur.keeper, h >> 3) : cur.away;
+    if (kitDistance(home, away) >= CLASH_DE && (slots.keeper || keeperClash({ home, away, keeper: cur.keeper }).distance >= Math.min(KEEPER_MIN_DE, keeperClash(cur).distance))) break;
+    if (tries === 7) {
+      // Last resort: plain shirts read as their colour
+      if (slots.home) home = normalizeKit({ ...home, pattern: "plain" });
+      if (slots.away && kitDistance(home, away) < CLASH_DE) away = normalizeKit({ ...away, pattern: "plain", primary: contrastOf(kitAppearance(home)) });
+    }
+  }
+  let keeper = cur.keeper;
+  if (slots.keeper) {
+    const h = hashStr(`${base}|gk`);
+    const at = Math.abs(h) % KEEPER_COLORS.length;
+    const order = [...KEEPER_COLORS.slice(at), ...KEEPER_COLORS.slice(0, at)];
+    const clear = (c) => keeperDistance(flat(c), home) >= 45 && keeperDistance(flat(c), away) >= 45;
+    // A new keeper colour (not last season's when another is clear of both shirts)
+    const c = order.find((x) => clear(x) && deltaE(x, cur.keeper.primary) >= 12) || pickKeeperColor([home, away], h);
+    keeper = keeperKitFor(c, h);
+    if (keeperClash({ home, away, keeper }).clash) keeper = keeperKitFor(pickKeeperColor([home, away], h), h);
+  }
+  return normalizeKits({ home, away, keeper });
+}
+
+/**
+ * Season start (clubReducer.seasonTick): the manager's club gets this
+ * season's kits for the slots the setting has on. → { state, changes } or
+ * null when nothing is redesigned. changes: [{ slot, before, after, was, now }].
+ */
+export function renewSeasonKits(state) {
+  const auto = kitAutoNew(state);
+  const slots = KIT_SLOTS.filter((k) => auto[k]);
+  const t = userTeam(state);
+  if (!slots.length || !t) return null;
+  const season = state.currentSeason || 1;
+  if (t.kitsSeason === season) return null; // once a season
+  const before = teamKits(t);
+  const after = seasonKits(t, season, auto);
+  const changes = slots
+    .filter((k) => !sameJSON(before[k], after[k]))
+    .map((k) => ({ slot: k, before: before[k], after: after[k], was: describeKit(before[k]), now: describeKit(after[k]) }));
+  if (!changes.length) return null;
+  const id = t.id;
+  const next = { ...t, kits: after, kitsSeason: season, teamColor: after.home.primary, teamAwayColor: after.away.primary };
+  let s = { ...state, teams: state.teams.map((x) => (x.id === id ? next : x)) };
+  if (s.world?.teams?.[id]) {
+    const w = s.world.teams[id];
+    s = { ...s, world: { ...s.world, teams: { ...s.world.teams, [id]: { ...w, color: next.teamColor, away: next.teamAwayColor } } } };
+  }
+  return { state: s, changes };
+}
+
+/** The mail for a season's new kits: { subject, body, data } (MailDetail draws old → new). */
+export function newKitsMail(team, season, changes) {
+  const label = { home: "Home", away: "Away", keeper: "Keeper" };
+  const names = changes.map((c) => label[c.slot].toLowerCase());
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
+  return {
+    subject: `New ${list} kit${changes.length > 1 ? "s" : ""} for the new season`,
+    body:
+      `${team?.name || "The club"} will wear new kits this season.\n\n` +
+      changes.map((c) => `${label[c.slot]}: ${c.now}.\n(Last season: ${c.was}.)`).join("\n\n") +
+      "\n\nYou can change them, or stop new kits every season, in Club Look.",
+    data: { kind: "newKits", season, changes: changes.map((c) => ({ slot: c.slot, before: c.before, after: c.after, was: c.was, now: c.now })) },
+  };
 }

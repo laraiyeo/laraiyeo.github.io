@@ -6,6 +6,8 @@ import {
   Animated,
   Easing,
 } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { LinearGradient } from "expo-linear-gradient";
 import { theme } from "../styles/theme";
 import { useScreenSize } from "../utils/useScreenSize";
@@ -301,7 +303,7 @@ export default function MatchPitchView({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   wrapper: { marginHorizontal: 12, marginTop: 12 },
   scoreboard: {
     flexDirection: "row",
@@ -424,7 +426,7 @@ const styles = StyleSheet.create({
   playerNumber: {
     fontSize: 7,
     fontWeight: "900",
-    color: "#04120C",
+    color: "#111111",
   },
   ball: {
     position: "absolute",

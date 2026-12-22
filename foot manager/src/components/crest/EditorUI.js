@@ -5,6 +5,8 @@
  */
 import React, { useEffect, useRef, useState } from "react";
 import { View, Text, TextInput, TouchableOpacity, ScrollView, PanResponder, StyleSheet } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../../styles/theme";
 import { PALETTE, normHex, readableOn } from "../../utils/crest";
@@ -178,7 +180,7 @@ export function Toggle({ label, value, onChange }) {
   );
 }
 
-export const ui = StyleSheet.create({
+export const ui = trackStyles({
   block: { marginBottom: 14 },
   labelRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 6, marginBottom: 8 },
   label: { fontSize: 11, fontWeight: "800", color: theme.colors.textTertiary, textTransform: "uppercase", letterSpacing: 0.8, marginBottom: 6 },

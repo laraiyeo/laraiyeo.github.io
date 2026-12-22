@@ -521,6 +521,35 @@ function sack(state, why) {
   };
 }
 
+/**
+ * The manager walks away from a club left in the red at the season's end
+ * (insolvency.js): the same Job Centre as a dismissal, but the new board know
+ * why he left, so he starts on lower confidence (INSOLVENT_START_TRUST).
+ */
+export const INSOLVENT_START_TRUST = 45;
+export function resignInsolvent(state) {
+  if (!state?.playerTeam || state.sacked) return state;
+  const team = state.teams.find((t) => same(t.id, state.playerTeam));
+  const base = { ...state, jobReview: null, insolvency: null, sacked: { season: state.currentSeason, week: state.currentWeek, teamName: team?.name, teamId: state.playerTeam, reason: "insolvency" } };
+  const offers = allJobOffers(base);
+  const lines = offers.map((o) => `• ${o.name} (${o.foreign ? `${o.league}, ` : ""}${o.position ? `${ord(o.position)} in the table, ` : ""}squad ${o.strength} OVR) — ${o.reason}`);
+  return {
+    ...base,
+    sacked: { ...base.sacked, offers },
+    mailbox: [
+      mail(
+        state,
+        `mail_resigned_${state.currentSeason}_${state.currentWeek}`,
+        `You have left ${team?.name}`,
+        `With the club still in the red after the season's money came in, you have stepped down as manager of ${team?.name}.${
+          offers.length ? `\n\n${offers.length} club${offers.length === 1 ? " has" : "s have"} been in touch — open the Job Centre (the Continue button) to choose one. They know how you left, so the new board's confidence starts lower than usual (${INSOLVENT_START_TRUST}%):\n${lines.join("\n")}` : ""
+        }`,
+      ),
+      ...(state.mailbox || []),
+    ],
+  };
+}
+
 /** Run after every match / week / season change. Idempotent (same state back when nothing changes). */
 export function checkJobSecurity(state) {
   if (!state?.playerTeam || state.sacked) return state;
@@ -670,6 +699,8 @@ export function departureLine(state) {
 /** Take over another club mid-career (in the same league, or another: foreignJob.js). */
 export function takeJob(state, teamId, opts = {}) {
   const team = state.teams.find((t) => same(t.id, teamId) && !t.guest);
+  // Left the last club in the red: the new board start less sure of him
+  const startTrust = state.sacked?.reason === "insolvency" ? INSOLVENT_START_TRUST : 60;
   if (!team || same(team.id, state.playerTeam)) return state;
   const id = team.id;
   const academyPlayers = team.academyPlayers?.length ? team.academyPlayers : generateAcademyPlayers(8, 1, { nationality: academyCountry(state) }).map((p) => ({ ...p, teamId: id, teamName: team.name }));
@@ -688,8 +719,9 @@ export function takeJob(state, teamId, opts = {}) {
     jobReprieve: null,
     jobStarted: { season: state.currentSeason, week: state.currentWeek },
     boardWarnedSeason: null,
-    managerTrust: 60,
+    managerTrust: startTrust,
     trustChange: 0,
+    insolvency: null,
     facilities: createDefaultFacilities(),
     stadium: createDefaultStadium(),
     ticketing: defaultTicketing(),

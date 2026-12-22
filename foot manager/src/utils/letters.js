@@ -13,8 +13,9 @@
 import { moneyScale, niceMoney, myTeam, absWeek, hash01 } from "./clubScale";
 import { groundEffects, BUILDINGS, STAND_DEFS } from "./groundBuilder";
 import { PITCH_KIT, kitPrice } from "./pitch";
-import { BUDGETS, budgetIndex } from "./budgets";
+import { BUDGETS, budgetIndex, presetAmount } from "./budgets";
 import { STAFF_ROLES } from "./clubSystems";
+import { starGlyphs } from "./staffRelativity";
 import { getBuilder } from "./construction";
 import { generateAcademyPlayers, academyCapacity, academyCountry } from "./academy";
 import { FAN_SEGMENT_KEYS } from "./groundBuilder";
@@ -78,8 +79,8 @@ const DECK = [
         sender: d.club, type: "staff", link: { screen: "Office", params: { tab: "Staff" } },
         subject: `${d.club} want ${d.name}`,
         // Who they want: the mail shows this member's profile (MailDetail StaffPoach)
-        data: { kind: "staffPoach", role: d.role, staffId: d.id ?? null, name: d.name, club: d.club, wage: d.wage, current: d.current, promiseTime: !!d.promiseTime, member: d.member || null },
-        body: `${d.club} have offered ${d.name}, your ${role.toLowerCase()}, ${fmt(d.wage)} a week — ${fmt(d.wage - d.current)} more than you pay.${d.promiseTime ? "\n\nYou promised them time to build. They'll remember if you let them go cheaply." : ""}`,
+        data: { kind: "staffPoach", role: d.role, staffId: d.id ?? null, name: d.name, club: d.club, from: d.from || null, wage: d.wage, current: d.current, promiseTime: !!d.promiseTime, member: d.member || null },
+        body: `${d.club}${d.from ? ` of the ${d.from.league}${d.from.abroad && d.from.country ? ` (${d.from.country})` : ""}` : ""} have offered ${d.name}, your ${role.toLowerCase()}, ${fmt(d.wage)} a week — ${fmt(d.wage - d.current)} more than you pay.${d.from ? `\n\n${d.from.abroad ? "A move abroad" : "A move to another division"}: they rate ${d.name} as a ${starGlyphs(d.from.stars)} for their level.` : ""}${d.promiseTime ? "\n\nYou promised them time to build. They'll remember if you let them go cheaply." : ""}`,
         choices: [
           { label: "Match it", hint: `${fmt(d.wage)}/wk from now on`, primary: true, effect: { staffMatch: { role: d.role, wage: d.wage }, staffMorale: { role: d.role, delta: 15 } } },
           { label: "Wish them well", hint: `${d.name} leaves this week`, effect: { staffLeave: d.role } },
@@ -414,6 +415,22 @@ export function bumpReputation(s, d) {
   const next = { ...s, repFraction: frac - whole };
   if (!whole || !t) return next;
   return { ...next, teams: next.teams.map((x) => (x.id === s.playerTeam ? { ...x, reputation: clamp((x.reputation ?? 60) + whole, 20, 99) } : x)) };
+}
+
+/**
+ * What a reply costs the club: money paid out, pitch kit bought, or a budget
+ * raised (a week of the extra spend). Used to stop costly replies while the
+ * club can't pay (money.js choiceBlocks).
+ */
+export function choiceCost(state, choice) {
+  const e = choice?.effect || {};
+  let cost = Math.max(0, -(Number(e.money) || 0));
+  if (e.kit && !state?.pitch?.kit?.[e.kit]) cost += kitPrice(state, e.kit) || 0;
+  if (e.budgetUp && BUDGETS[e.budgetUp]) {
+    const idx = budgetIndex(state, e.budgetUp);
+    cost += Math.max(0, presetAmount(state, e.budgetUp, Math.min(3, idx + 1)) - presetAmount(state, e.budgetUp, idx));
+  }
+  return cost;
 }
 
 /**

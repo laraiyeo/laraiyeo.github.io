@@ -1,6 +1,8 @@
 import React, { useCallback, useMemo, useState } from "react";
 import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert, Modal } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { theme } from "../styles/theme";
@@ -175,7 +177,7 @@ export function SquadTab() {
           <Text style={styles.metaLabel}>CHEMISTRY</Text>
         </View>
         <TouchableOpacity testID="ut-autobuild" style={[styles.primarySmall]} onPress={() => dispatch({ type: "SET_SQUAD", squad: bestSquad(ut.cards) })}>
-          <Ionicons name="sparkles" size={13} color="#04120C" />
+          <Ionicons name="sparkles" size={13} color="#FFFFFF" />
           <Text style={styles.primarySmallText}>Auto build</Text>
         </TouchableOpacity>
       </View>
@@ -453,7 +455,7 @@ export function ClubTab() {
               style={[styles.primarySmall, { flex: 1, marginLeft: 0, justifyContent: "center" }, combineCards.length !== COMBINE_COUNT && { opacity: 0.4 }]}
               onPress={doCombine}
             >
-              <Ionicons name="layers" size={13} color="#04120C" />
+              <Ionicons name="layers" size={13} color="#FFFFFF" />
               <Text style={styles.primarySmallText}>Combine ({combineCards.length}/{COMBINE_COUNT})</Text>
             </TouchableOpacity>
           </View>
@@ -548,7 +550,7 @@ export function ClubTab() {
             })}
           </View>
           <TouchableOpacity testID="ut-list-confirm" style={[styles.primarySmall, { marginLeft: 0, marginTop: 8, justifyContent: "center" }]} onPress={confirmList}>
-            <Ionicons name="pricetag" size={13} color="#04120C" />
+            <Ionicons name="pricetag" size={13} color="#FFFFFF" />
             <Text style={styles.primarySmallText}>List for {listingPrice(card, LIST_OPTIONS.find((o) => o.key === listing)?.mult || 1).toLocaleString()}</Text>
           </TouchableOpacity>
         </View>
@@ -837,7 +839,7 @@ export function MarketTab({ onGoClub } = {}) {
                 <UTCard card={l.card} size="sm" width={grid.cardW} />
               </TouchableOpacity>
               <TouchableOpacity testID="market-buy" style={[styles.buyBtn, (ut.coins < l.price || blocked) && { opacity: 0.4 }]} onPress={() => buy(i)}>
-                <Ionicons name="logo-bitcoin" size={10} color="#04120C" />
+                <Ionicons name="logo-bitcoin" size={10} color="#111111" />
                 <Text style={styles.buyText}>{fmt(l.price)}</Text>
               </TouchableOpacity>
             </View>
@@ -858,7 +860,7 @@ export function MarketTab({ onGoClub } = {}) {
                     {sel.card.rare ? "Rare · " : ""}Quick sell {fmt(quickSellValue(sel.card))}
                   </Text>
                   <TouchableOpacity testID="market-detail-buy" style={[styles.buyBig, (ut.coins < sel.price || blocked) && { opacity: 0.45 }]} onPress={() => buy(selIdx)}>
-                    <Ionicons name="logo-bitcoin" size={14} color="#04120C" />
+                    <Ionicons name="logo-bitcoin" size={14} color="#111111" />
                     <Text style={styles.buyBigText}>Buy · {sel.price.toLocaleString()}</Text>
                   </TouchableOpacity>
                 </View>
@@ -871,7 +873,7 @@ export function MarketTab({ onGoClub } = {}) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   chip: { paddingHorizontal: 11, paddingVertical: 6, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.cardBorder },
   chipOn: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accentSoft },
   chipText: { fontSize: 11, fontWeight: "800", color: theme.colors.textSecondary },
@@ -880,7 +882,7 @@ const styles = StyleSheet.create({
   metaVal: { fontSize: 16, fontWeight: "900", color: theme.colors.textPrimary },
   metaLabel: { fontSize: 8, fontWeight: "800", color: theme.colors.textTertiary, letterSpacing: 0.8 },
   primarySmall: { marginLeft: "auto", flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 10, backgroundColor: theme.colors.accent },
-  primarySmallText: { fontSize: 12, fontWeight: "900", color: "#04120C" },
+  primarySmallText: { fontSize: 12, fontWeight: "900", color: "#FFFFFF" },
   pitch: { position: "absolute", left: 0, right: 0, top: 0, borderRadius: 14, overflow: "hidden", borderWidth: 2, borderColor: "rgba(255,255,255,0.35)" },
   stripe: { position: "absolute", left: 0, right: 0, backgroundColor: "#FFFFFF" },
   lineHalf: { position: "absolute", left: 0, right: 0, top: "50%", height: 1.5, backgroundColor: "rgba(255,255,255,0.5)" },
@@ -888,7 +890,7 @@ const styles = StyleSheet.create({
   spot: { position: "absolute", width: 6, height: 6, borderRadius: 3, backgroundColor: "rgba(255,255,255,0.6)" },
   box: { position: "absolute", borderWidth: 1.5, borderColor: "rgba(255,255,255,0.5)" },
   slot: { position: "absolute", alignItems: "center" },
-  emptySlot: { borderRadius: 8, borderWidth: 1.5, borderStyle: "dashed", borderColor: "rgba(255,255,255,0.5)", backgroundColor: "rgba(5,10,20,0.35)", alignItems: "center", justifyContent: "center" },
+  emptySlot: { borderRadius: 8, borderWidth: 1.5, borderStyle: "dashed", borderColor: "rgba(255,255,255,0.5)", backgroundColor: "rgba(12,12,12,0.35)", alignItems: "center", justifyContent: "center" },
   slotRole: { fontSize: 8.5, fontWeight: "900", color: "#FFFFFF", marginTop: 1, textShadowColor: "rgba(0,0,0,0.8)", textShadowRadius: 2 },
   dimTight: { fontSize: 11, color: theme.colors.textTertiary, lineHeight: 15 },
   statLine: { flexDirection: "row", flexWrap: "wrap", gap: 4, marginTop: 2 },
@@ -898,7 +900,7 @@ const styles = StyleSheet.create({
   modalCard: { width: "100%", maxWidth: 460, padding: 14, borderRadius: 16, backgroundColor: theme.colors.cardBackground, borderWidth: 1, borderColor: theme.colors.cardBorder },
   modalClose: { position: "absolute", top: 8, right: 8, zIndex: 2, padding: 6 },
   buyBig: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 11, borderRadius: 10, backgroundColor: theme.colors.gold, marginTop: 6 },
-  buyBigText: { fontSize: 13, fontWeight: "900", color: "#04120C" },
+  buyBigText: { fontSize: 13, fontWeight: "900", color: "#111111" },
   picker: { marginTop: 10, padding: 10, borderRadius: 12, backgroundColor: theme.colors.cardBackground, borderWidth: 1, borderColor: theme.colors.accent },
   pickerHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   candRating: { fontSize: 10, fontWeight: "900", marginTop: 2 },
@@ -936,7 +938,7 @@ const styles = StyleSheet.create({
   marketHead: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 10 },
   refreshBtn: { flexShrink: 0 },
   buyBtn: { flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: theme.colors.gold },
-  buyText: { fontSize: 11, fontWeight: "900", color: "#04120C" },
+  buyText: { fontSize: 11, fontWeight: "900", color: "#111111" },
   capRow: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 8 },
   capLabel: { fontSize: 11, fontWeight: "800", letterSpacing: 1, color: theme.colors.textTertiary },
   capCount: { fontSize: 14, fontWeight: "900", letterSpacing: 0, color: theme.colors.textPrimary },

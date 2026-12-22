@@ -20,6 +20,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useScreenSize } from "../../utils/useScreenSize";
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Animated, Easing, Platform } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../../styles/theme";
 import DrawStage from "./DrawStage";
@@ -240,7 +242,7 @@ export default function DrawCeremony({ spec, onDone, onClose, autoPlay = true, i
   );
 }
 
-const s = StyleSheet.create({
+const s = trackStyles({
   wrap: { flex: 1, backgroundColor: C.primary },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 8 },
   iconBtn: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", backgroundColor: C.surface },

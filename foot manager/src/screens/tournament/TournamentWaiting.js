@@ -4,6 +4,8 @@
  */
 import React from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useGame } from "../../context/GameContext";
 import { theme } from "../../styles/theme";
@@ -31,12 +33,12 @@ export default function TournamentWaiting({ navigation, what = "squad" }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   screen: { flex: 1, alignItems: "center", justifyContent: "center", padding: 28, gap: 10, backgroundColor: theme.colors.primary },
   title: { fontSize: 20, fontWeight: "900", color: theme.colors.textPrimary, textAlign: "center" },
   sub: { fontSize: 13, color: theme.colors.textSecondary, textAlign: "center", lineHeight: 19 },
   btn: { marginTop: 8, paddingHorizontal: 18, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.accent },
-  btnText: { fontSize: 13, fontWeight: "900", color: "#04120C" },
+  btnText: { fontSize: 13, fontWeight: "900", color: "#FFFFFF" },
 });
 
 /** The Transfers tab while a tournament is on (the tab bar hides it; a stand-in if it's open). */

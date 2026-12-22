@@ -23,6 +23,8 @@
  */
 import React, { useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { View, Animated, PanResponder, TouchableOpacity, StyleSheet, Platform, Text as RNText, ActivityIndicator } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../../styles/theme";
 import { NavigationContext } from "@react-navigation/native";
 import Svg, { Polygon, Path, Circle, Defs, RadialGradient, Stop, G, Text as SvgText, Image as SvgImage } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
@@ -510,7 +512,7 @@ function MapInner({
       {showCompass && needle && (
         <View style={styles.compass} pointerEvents="none" testID="map-compass">
           <Svg width={30} height={30}>
-            <Circle cx={15} cy={15} r={14} fill="rgba(8,14,28,0.72)" stroke="rgba(255,255,255,0.3)" strokeWidth={0.8} />
+            <Circle cx={15} cy={15} r={14} fill="rgba(17,17,17,0.72)" stroke="rgba(255,255,255,0.3)" strokeWidth={0.8} />
             <Polygon points={needle.north} fill="#FF5C7A" />
             <Polygon points={needle.south} fill="#E6ECF5" />
             <SvgText x={needle.n[0]} y={needle.n[1] + 2.6} fontSize={7} fontWeight="bold" fill="#FFFFFF" textAnchor="middle">N</SvgText>
@@ -549,13 +551,13 @@ export default React.memo(MapInner);
 // Web: stop touch-drags on the map from scrolling or zooming the page.
 const WEB_NO_SCROLL = { touchAction: "none", overscrollBehavior: "contain", userSelect: "none", cursor: "grab" };
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   wrap: { width: "100%", overflow: "hidden", borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.12)" },
   placeholder: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center" },
   zoomCol: { position: "absolute", right: 8, bottom: 8, gap: 6 },
-  zoomBtn: { width: 34, height: 34, borderRadius: 10, backgroundColor: "rgba(8,14,28,0.72)", alignItems: "center", justifyContent: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.25)" },
+  zoomBtn: { width: 34, height: 34, borderRadius: 10, backgroundColor: "rgba(17,17,17,0.72)", alignItems: "center", justifyContent: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.25)" },
   compass: { position: "absolute", left: 8, bottom: 8, right: 52, flexDirection: "row", alignItems: "center", gap: 6 },
-  dirBox: { flexShrink: 1, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, backgroundColor: "rgba(8,14,28,0.72)" },
+  dirBox: { flexShrink: 1, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, backgroundColor: "rgba(17,17,17,0.72)" },
   dirText: { fontSize: 10, fontWeight: "900", color: "#FFFFFF" },
   dirSub: { fontSize: 9, fontWeight: "700", color: "rgba(230,236,245,0.8)" },
 });

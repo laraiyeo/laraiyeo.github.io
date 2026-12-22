@@ -9,6 +9,8 @@
  */
 import React from "react";
 import { View, StyleSheet } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { theme } from "../styles/theme";
 
 export default function SplitPanes({ left, right, leftFlex = 1, rightFlex = 1, leftWidth = null, style, testID = "split-panes" }) {
@@ -49,7 +51,7 @@ export const paneWidths = (total, { leftFlex = 1, rightFlex = 1, leftWidth = nul
   return { left, right: inner - left };
 };
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   row: { flex: 1, flexDirection: "row" },
   divider: { width: StyleSheet.hairlineWidth, backgroundColor: theme.colors.cardBorder },
 });

@@ -13,6 +13,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useScreenSize, useHeaderEdge } from "../../utils/useScreenSize";
 import SplitPanes, { paneWidths } from "../../components/SplitPanes";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -146,7 +148,7 @@ function CountryPicker({ T, state, dispatch }) {
           )}
           <TouchableOpacity style={styles.primaryBtn} onPress={() => dispatch({ type: TOURNAMENT_ACTIONS.PICK, payload: { id: entrant.id } })} testID="picker-confirm">
             <Text style={styles.primaryText}>Lead {entrant.name}</Text>
-            <Ionicons name="arrow-forward" size={16} color="#04120C" />
+            <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
           </TouchableOpacity>
         </View>
   ) : null;
@@ -308,7 +310,7 @@ function ClubSquadStart({ T, state, dispatch }) {
         </View>
         <Text style={styles.infoNote}>Players out on loan stay where they are. Line-ups and tactics are set before each match, as in the season.</Text>
         <TouchableOpacity testID="tournament-club-start" style={[styles.primaryBtn, squad.length < 11 && { opacity: 0.5 }]} disabled={squad.length < 11} onPress={start}>
-          <Ionicons name="football" size={16} color="#04120C" />
+          <Ionicons name="football" size={16} color="#FFFFFF" />
           <Text style={styles.primaryText}>Start the tournament</Text>
         </TouchableOpacity>
       </View>
@@ -351,8 +353,8 @@ function MatchCard({ T, m, navigation, teamOf }) {
         {m.venue || ""}
       </Text>
       <View style={styles.playBtn}>
-        <Ionicons name="football" size={15} color="#04120C" />
-        <Text style={styles.primaryText}>Match Day</Text>
+        <Ionicons name="football" size={15} color="#111111" />
+        <Text style={[styles.primaryText, { color: "#111111" }]}>Match Day</Text>
       </View>
     </TouchableOpacity>
   );
@@ -393,7 +395,7 @@ function Champion({ T, teamOf, dispatch }) {
       )}
       <TouchableOpacity style={[styles.primaryBtn, { alignSelf: "stretch" }]} onPress={() => dispatch({ type: TOURNAMENT_ACTIONS.CLOSE })} testID="tournament-back-to-club">
         <Text style={styles.primaryText}>Back to the club</Text>
-        <Ionicons name="arrow-forward" size={16} color="#04120C" />
+        <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
       </TouchableOpacity>
     </View>
   );
@@ -440,7 +442,7 @@ function Hub({ T, state, dispatch, navigation }) {
           </Text>
           <TouchableOpacity style={styles.primaryBtn} onPress={() => dispatch({ type: TOURNAMENT_ACTIONS.SIM })} testID="tournament-sim">
             <Text style={styles.primaryText}>Play {roundName}</Text>
-            <Ionicons name="play-forward" size={15} color="#04120C" />
+            <Ionicons name="play-forward" size={15} color="#FFFFFF" />
           </TouchableOpacity>
           {T.userOut && (
             <TouchableOpacity style={styles.linkRow} onPress={() => dispatch({ type: TOURNAMENT_ACTIONS.SIM, payload: { all: true } })} testID="tournament-sim-all">
@@ -619,7 +621,7 @@ export default function TournamentHomeScreen({ navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   mapHint: { fontSize: 11, color: theme.colors.textTertiary, marginTop: 6, textAlign: "center" },
   screen: { flex: 1, backgroundColor: theme.colors.primary },
   center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12, backgroundColor: theme.colors.primary },
@@ -650,7 +652,7 @@ const styles = StyleSheet.create({
   statLabel: { fontSize: 10, fontWeight: "700", color: theme.colors.textTertiary, marginTop: 2 },
   infoNote: { fontSize: 12, color: theme.colors.textSecondary },
   primaryBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, height: 44, borderRadius: 12, backgroundColor: theme.colors.accent, marginTop: 4 },
-  primaryText: { fontSize: 14, fontWeight: "900", color: "#04120C" },
+  primaryText: { fontSize: 14, fontWeight: "900", color: "#FFFFFF" },
   linkRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 14 },
   linkText: { fontSize: 12, fontWeight: "700", color: theme.colors.textTertiary },
   section: { fontSize: 12, fontWeight: "900", letterSpacing: 0.8, textTransform: "uppercase", color: theme.colors.textTertiary, marginTop: 18, marginBottom: 8 },
@@ -678,7 +680,7 @@ const styles = StyleSheet.create({
   awardWho: { flex: 1, fontSize: 12, color: theme.colors.textSecondary },
   resRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingVertical: 9, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder },
   resPill: { width: 20, height: 20, borderRadius: 6, alignItems: "center", justifyContent: "center" },
-  resPillText: { fontSize: 11, fontWeight: "900", color: "#04120C" },
+  resPillText: { fontSize: 11, fontWeight: "900", color: "#111111" },
   resOpp: { flex: 1, fontSize: 13, fontWeight: "700", color: theme.colors.textPrimary },
   resScore: { fontSize: 13, fontWeight: "900", color: theme.colors.textPrimary },
   resRound: { width: 92, textAlign: "right", fontSize: 11, color: theme.colors.textTertiary },

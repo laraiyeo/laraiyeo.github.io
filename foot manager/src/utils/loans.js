@@ -17,16 +17,36 @@
  *   he came from (his `teamId`, else his previous team-history entry) at the
  *   next season end, or is released if that club is not in the game.
  *
- * Loans out (second half of this file): the manager lists a player, league
- * clubs that would give him minutes send offers by mail over the following
- * weeks, and the listing comes off the market when its window runs out with
- * no offer accepted. An accepted offer moves the player to the borrowing
- * club's squad (he plays for them) with a `loanOut` record; he comes back
- * when the loan ends (half-season loans after their last week, season loans
- * at the season end, before the rollover).
+ * Loans out (second half of this file): the manager lists a player on his
+ * own terms (LOAN_TERMS: the role he'd have there — starter, sub, or a
+ * reserve at a bigger club — where: his league, his country, abroad or one
+ * country / league; the length; a minimum fee and wage share; and how many
+ * weeks he stays on the market). Every week on the market brings new offers
+ * by mail from clubs that fit those terms — in his league, the other
+ * divisions and leagues abroad (the world's simulated clubs), from different
+ * leagues where possible — and they stay on the table until the listing
+ * closes, so the manager picks the one he likes. Stricter terms: fewer clubs,
+ * and some won't meet the fee or wage share. The listing comes off the market
+ * after its last week with no offer accepted. An accepted offer moves the player to the
+ * borrowing club with a `loanOut` record: a league club's squad (he plays for
+ * them), or — a club of another league — `state.loansAbroad`, where his
+ * weeks there are simulated (minutes by how he compares with the club, goals,
+ * assists, ratings) and he still ages at the New Year. He comes back when the
+ * loan ends (half-season loans after their last week, season loans at the
+ * season end, before the rollover).
+ *
+ * Career timeline: `careerMoves` lists a player's moves (the career's own
+ * transfer history plus the world market's deals), marking loan starts and
+ * loan ends.
  */
 import { getSeasonLength } from "./weekFlow";
 import { BADGE_TIERS, BADGE_DEFINITIONS, normalizeBadgeLevel } from "./badgeSystem";
+import { teamById } from "./teamLookup";
+import { seeded } from "./sim";
+import { hashStr } from "./fictional";
+import { agePlayerOneYear } from "./aging";
+import { playerValue } from "./customSquad";
+import { abroadFixture, fitLoanWeek, recordLoanGame } from "./loanGameLog";
 
 export const loanActions = {
   LOAN_IN_PLAYER: "LOAN_IN_PLAYER",
@@ -115,7 +135,7 @@ const money = (n) => `$${((n || 0) / 1e6).toFixed(n && n < 1e6 ? 2 : 1)}M`;
  * parent club's squad for yours; only the fee is charged up front.
  */
 export function loanReducer(state, action) {
-  if (action.type === loanActions.LIST_FOR_LOAN) return listForLoan(state, action.payload?.playerId);
+  if (action.type === loanActions.LIST_FOR_LOAN) return listForLoan(state, action.payload?.playerId, action.payload?.terms);
   if (action.type === loanActions.CANCEL_LOAN_LISTING) return cancelLoanListing(state, action.payload?.playerId);
   if (action.type === loanActions.RESPOND_LOAN_OFFER) return respondLoanOffer(state, action.payload || {});
   if (action.type !== loanActions.LOAN_IN_PLAYER) return state;
@@ -288,6 +308,7 @@ function endLoansIn(state, { seasonEnd = false } = {}) {
     history.push({
       type: "OUT",
       loan: true,
+      loanReturn: true, // the loan's end (careerMoves: "Loan End")
       playerName: p.name,
       playerId: p.id,
       position: p.position,
@@ -354,13 +375,14 @@ export function isLastKeeper(state, player) {
   return !(me?.players || []).some((p) => p.position === "GK" && !p.loanedOut && String(p.id) !== String(player.id));
 }
 
-/** Every player of the manager's club currently out on loan, with his borrowing club. */
+/** Every player of the manager's club currently out on loan, with his borrowing club (abroad: `team.abroad`). */
 export function loanedOut(state) {
   const out = [];
   for (const t of state?.teams || []) {
     if (t.id === state.playerTeam) continue;
     for (const p of t.players || []) if (p.loanOut && String(p.loanOut.parentId) === String(state.playerTeam)) out.push({ player: p, team: t });
   }
+  for (const e of state?.loansAbroad || []) if (e?.player?.loanOut && String(e.player.loanOut.parentId) === String(state.playerTeam)) out.push({ player: e.player, team: e.club });
   return out;
 }
 
@@ -373,10 +395,11 @@ export function loanListing(state, playerId) {
  * League clubs that would give this player minutes, best fit first:
  * he would get into their starting XI (or be close to it) at his position.
  */
-export function loanSuitors(state, player) {
+export function loanSuitors(state, player, { minFit = -2 } = {}) {
   if (!player) return [];
   const pos = player.position || "MID";
   const need = STARTERS[pos] || 3;
+  const home = homeLeague(state);
   const out = [];
   for (const t of state?.teams || []) {
     if (t.id === state.playerTeam || t.guest || !(t.players || []).length) continue;
@@ -386,9 +409,228 @@ export function loanSuitors(state, player) {
     const gap = (player.overall || 50) - bar;
     // Young players with growth in them are worth a punt a few points below the bar
     const youth = (player.age || 25) <= 21 ? 3 : 0;
-    if (gap + youth >= -2) out.push({ team: t, fit: gap + youth });
+    if (gap + youth >= minFit) out.push({ team: t, fit: gap + youth, league: home, rating: clubRating(t) });
   }
   return out.sort((a, b) => b.fit - a.fit);
+}
+
+/** A league club's level, like the world's club ratings: its best 14 players' average OVR. */
+export function clubRating(t) {
+  const top = (t?.players || []).map((p) => p.overall || 50).sort((a, b) => b - a).slice(0, 14);
+  return top.length ? top.reduce((n, v) => n + v, 0) / top.length : 60;
+}
+
+/** The manager's league as an offer's league line. */
+export function homeLeague(state) {
+  const key = state?.world?.userLeague || state?.leagueData?.leagueId || "home";
+  const meta = state?.world?.meta?.[key] || {};
+  return { key: String(key), name: state?.leagueData?.leagueName || meta.name || "League", country: meta.country || state?.leagueData?.country || "", flag: meta.flag || "" };
+}
+
+/**
+ * Clubs of the other leagues (the world's simulated divisions, at home and
+ * abroad) that would give this player minutes: their level (rating) is about
+ * his or a little below; a young player is worth a punt a little above it.
+ * @returns [{ team, fit, abroad: true, league: { key, name, country, flag }, rating }]
+ */
+export function worldLoanSuitors(state, player, { minFit = -2, maxFit = 9 } = {}) {
+  const world = state?.world;
+  if (!player || !world?.leagues || !world?.teams) return [];
+  const ovr = player.overall || 50;
+  const youth = (player.age || 25) <= 21 ? 3 : 0;
+  const inLeague = new Set((state.teams || []).filter((t) => !t.guest).map((t) => String(t.id)));
+  const out = [];
+  for (const [key, lg] of Object.entries(world.leagues)) {
+    if (key === world.userLeague) continue;
+    const meta = world.meta?.[key] || {};
+    for (const id of lg.teams || []) {
+      const w = world.teams[String(id)];
+      if (!w || inLeague.has(String(id))) continue;
+      const fit = ovr - (w.rating || 60) + youth;
+      if (fit < minFit || fit > maxFit) continue;
+      out.push({
+        team: { id: String(id), name: w.name, shortName: w.short, teamColor: w.color || "", teamLogoUrl: w.logo || "" },
+        fit,
+        abroad: true,
+        league: { key, name: meta.name || key, country: meta.country || "", flag: meta.flag || "" },
+        rating: w.rating || 60,
+      });
+    }
+  }
+  return out.sort((a, b) => b.fit - a.fit);
+}
+
+/** Every club that would take him on loan: the league's (loanSuitors) and the world's. */
+export function allLoanSuitors(state, player, opts) {
+  return [...loanSuitors(state, player, opts), ...worldLoanSuitors(state, player, opts)];
+}
+
+/** At most this many new offers arrive for one player in a week. */
+export const MAX_LOAN_OFFERS = 3;
+/** …and at most this many wait on the table at once. */
+export const MAX_PENDING_LOAN_OFFERS = 9;
+
+/**
+ * `n` suitors for this round of offers: clubs that suit him best (a few points
+ * below or at his level), from as many different leagues as possible.
+ */
+export function pickLoanSuitors(suitors, n, rng = Math.random) {
+  if (!(n > 0) || !suitors.length) return [];
+  // Best fit: he'd start but not walk it (a fit of about 3); a little luck on top
+  const scored = suitors.map((x) => ({ x, sc: -Math.abs((x.fit || 0) - 3) + rng() * 3 })).sort((a, b) => b.sc - a.sc);
+  const pool = scored.slice(0, 18).map((y) => y.x);
+  const picked = [];
+  const leagues = new Set();
+  const countries = new Set();
+  // New league and country first, then a new league, then anyone
+  for (const pass of [0, 1, 2]) {
+    for (const x of pool) {
+      if (picked.length >= n) break;
+      if (picked.includes(x)) continue;
+      const lk = x.league?.key || "?";
+      const ck = x.league?.country || lk;
+      if (pass === 0 && (leagues.has(lk) || countries.has(ck))) continue;
+      if (pass === 1 && leagues.has(lk)) continue;
+      picked.push(x);
+      leagues.add(lk);
+      countries.add(ck);
+    }
+  }
+  return picked;
+}
+
+/** How much he'd play there, from how he compares with the club (fit). */
+export const loanPlayShare = (fit) => clamp(0.6 + (fit || 0) * 0.05, 0.12, 0.92);
+export const loanRoleText = (share) => (share >= 0.72 ? "Regular starter" : share >= 0.5 ? "In the rotation" : "Back-up");
+
+// ── The manager's terms for a loan out ─────────────────────────────────────
+// Role bands by fit (loanPlayShare: 0.6 + fit × 0.05): a starter plays 72%+
+// of the games, a sub 50–72%, a reserve (a back-up at a bigger club) less.
+export const LOAN_ROLE_TERMS = [
+  { id: "any", label: "Any", hint: "Starter or sub, wherever he'd play" },
+  { id: "starter", label: "Starter", hint: "Only clubs he'd start for", minFit: 2.4 },
+  { id: "sub", label: "Sub", hint: "In the rotation", minFit: -2, maxFit: 2.4 },
+  { id: "reserve", label: "Reserve", hint: "A back-up at a bigger club", minFit: -8, maxFit: -2 },
+];
+export const LOAN_LENGTH_TERMS = [
+  { id: "any", label: "Any" },
+  { id: "half", label: "Half season" },
+  { id: "season", label: "Full season" },
+];
+// Minimum fee, as a share of what a full loan of him is worth (loanFeeGuide)
+export const LOAN_FEE_TERMS = [
+  { id: "any", label: "Any", ratio: 0 },
+  { id: "fair", label: "Fair", ratio: 0.6 },
+  { id: "high", label: "High", ratio: 0.9 },
+];
+export const LOAN_WAGE_TERMS = [
+  { id: 0, label: "Any" },
+  { id: 0.5, label: "50%+" },
+  { id: 0.75, label: "75%+" },
+  { id: 1, label: "All" },
+];
+export const DEFAULT_LOAN_TERMS = { role: "any", where: { scope: "any" }, length: "any", fee: "any", wage: 0, weeks: null };
+/** Weeks a listing can stay on the market now (he has to go before the season's last couple of weeks). */
+export const loanMarketMaxWeeks = (state) => clamp(getSeasonLength(state) - (state?.currentWeek || 1) - 1, 1, 8);
+
+/** Terms with every field filled in and in range (old listings: none → the defaults). */
+export function normalizeLoanTerms(terms, state, fallbackWeeks) {
+  const t = { ...DEFAULT_LOAN_TERMS, ...(terms || {}) };
+  const where = t.where && typeof t.where === "object" ? t.where : { scope: "any" };
+  const weeks = clamp(Math.round(t.weeks || fallbackWeeks || 3), 1, loanMarketMaxWeeks(state));
+  return {
+    role: LOAN_ROLE_TERMS.some((r) => r.id === t.role) ? t.role : "any",
+    where: { scope: ["any", "league", "country", "abroad", "pick"].includes(where.scope) ? where.scope : "any", country: where.country || null, leagueKey: where.leagueKey || null },
+    length: LOAN_LENGTH_TERMS.some((r) => r.id === t.length) ? t.length : "any",
+    fee: LOAN_FEE_TERMS.some((r) => r.id === t.fee) ? t.fee : "any",
+    wage: LOAN_WAGE_TERMS.some((r) => r.id === t.wage) ? t.wage : 0,
+    weeks,
+  };
+}
+
+/**
+ * What a full-season loan of him is worth to a club: a share of the larger of
+ * his transfer value and what his profile says he's worth (OVR, age, position,
+ * potential — customSquad.playerValue: a young player's database value can lag
+ * well behind his rating and promise), more for a young player with growing
+ * left to do (clubs pay to develop him), and scaled by the borrowing club's
+ * level (`rating`, its best players' average OVR): a big club pays more than
+ * a small one. Without a club: a club of about his level.
+ */
+export const LOAN_OUT_SHARE = 0.22;
+export function loanWorth(player, rating) {
+  if (!player) return 0;
+  const ovr = player.overall || 50;
+  const age = player.age || 25;
+  const pot = Math.max(ovr, player.potential || ovr);
+  let profile = 0;
+  try {
+    profile = playerValue({ overall: ovr, age, position: player.position || "MID", potential: pot });
+  } catch (e) {
+    profile = 0;
+  }
+  const base = Math.max(player.value || 0, profile);
+  const growth = age <= 23 ? 1 + Math.min(0.6, Math.max(0, pot - ovr) * 0.03) : 1;
+  const level = clamp(1 + ((rating ?? ovr) - ovr) * 0.04 + ((rating ?? ovr) - 65) * 0.02, 0.55, 1.5);
+  return Math.round((base * LOAN_OUT_SHARE * growth * level) / 1000) * 1000;
+}
+/** A full season's loan of him, for a club of about his level (the "Fair" / "High" fees are shares of it). */
+export const loanFeeGuide = (player) => loanWorth(player);
+
+/** The countries and leagues clubs could take him from (for the "where" picker): [{ country, flag, leagues: [{ key, name }] }]. */
+export function loanDestinations(state, player) {
+  const by = new Map();
+  for (const x of allLoanSuitors(state, player, { minFit: -8 })) {
+    const c = x.league?.country || "";
+    if (!by.has(c)) by.set(c, { country: c, flag: x.league?.flag || "", leagues: new Map(), clubs: 0 });
+    const e = by.get(c);
+    e.clubs++;
+    if (x.league?.key && !e.leagues.has(x.league.key)) e.leagues.set(x.league.key, { key: x.league.key, name: x.league.name });
+  }
+  return [...by.values()].filter((e) => e.country).map((e) => ({ ...e, leagues: [...e.leagues.values()] })).sort((a, b) => b.clubs - a.clubs);
+}
+
+/** Clubs that fit these terms' role and "where" (fee, wage share and length are decided club by club). */
+export function termsSuitors(state, player, terms) {
+  const t = normalizeLoanTerms(terms, state);
+  const band = LOAN_ROLE_TERMS.find((r) => r.id === t.role) || LOAN_ROLE_TERMS[0];
+  const minFit = band.minFit ?? -2;
+  const maxFit = band.maxFit ?? Infinity;
+  const home = homeLeague(state).country;
+  const w = t.where;
+  return allLoanSuitors(state, player, { minFit, maxFit: Math.min(9, maxFit) }).filter((x) => {
+    if (x.fit < minFit || x.fit >= maxFit) return false;
+    if (w.scope === "league") return !x.abroad;
+    if (w.scope === "country") return !home || (x.league?.country || home) === home;
+    if (w.scope === "abroad") return !!home && !!x.abroad && x.league?.country && x.league.country !== home;
+    if (w.scope === "pick") return w.leagueKey ? x.league?.key === w.leagueKey : !w.country || x.league?.country === w.country;
+    return true;
+  });
+}
+
+/** For the listing screen: how many clubs fit, and how likely offers are. */
+export function loanTermsOutlook(state, player, terms) {
+  const t = normalizeLoanTerms(terms, state);
+  const clubs = termsSuitors(state, player, t).length;
+  const strict = (LOAN_FEE_TERMS.find((f) => f.id === t.fee)?.ratio || 0) + (t.wage >= 1 ? 0.35 : t.wage >= 0.75 ? 0.2 : t.wage >= 0.5 ? 0.05 : 0);
+  const odds = !clubs ? "none" : clubs >= 8 && strict < 0.7 ? "good" : clubs >= 3 && strict < 1 ? "fair" : "slim";
+  return { clubs, odds, terms: t };
+}
+
+/** "Starter · Germany · full season · fee $2M+ · 75%+ of wages · 4 weeks" */
+export function loanTermsText(terms, player) {
+  const t = { ...DEFAULT_LOAN_TERMS, ...(terms || {}) };
+  const w = t.where || {};
+  const where = w.scope === "league" ? "your league" : w.scope === "country" ? "your country" : w.scope === "abroad" ? "abroad" : w.scope === "pick" ? w.leagueName || w.country || "anywhere" : "anywhere";
+  const fee = LOAN_FEE_TERMS.find((f) => f.id === t.fee);
+  return [
+    t.role === "any" ? "any role" : (LOAN_ROLE_TERMS.find((r) => r.id === t.role)?.label || "").toLowerCase(),
+    where,
+    t.length === "any" ? "any length" : t.length === "half" ? "half season" : "full season",
+    fee?.ratio ? `fee ${money(Math.round((loanFeeGuide(player) * fee.ratio) / 1000) * 1000)}+` : null,
+    t.wage ? `${t.wage >= 1 ? "all" : `${Math.round(t.wage * 100)}%+`} of wages` : null,
+    t.weeks ? `${t.weeks} week${t.weeks === 1 ? "" : "s"} on the market` : null,
+  ].filter(Boolean).join(" · ");
 }
 
 /** Can this player be listed now? @returns {{ ok, reason?, windowWeeks? }} */
@@ -400,7 +642,7 @@ export function canListForLoan(state, player) {
   if (loanedOut(state).length >= MAX_LOANS_OUT) return { ok: false, reason: `You can only have ${MAX_LOANS_OUT} players out on loan.` };
   const left = getSeasonLength(state) - (state.currentWeek || 1);
   if (left < 3) return { ok: false, reason: "Too late in the season: clubs won't take a loan for the last couple of weeks." };
-  const suitors = loanSuitors(state, player).length;
+  const suitors = allLoanSuitors(state, player).length;
   const base = suitors >= 6 ? 2 : suitors >= 3 ? 3 : suitors >= 1 ? 4 : 5;
   return { ok: true, windowWeeks: Math.max(1, Math.min(base, left - 1)), suitors };
 }
@@ -415,12 +657,12 @@ function normalizeListing(l, state) {
   return { ...l, listedAbs, windowWeeks, expiresAbs, nextOfferAbs: absOf(state), status: "listed", offers: Array.isArray(l.offers) ? l.offers : [] };
 }
 
-function listForLoan(state, playerId) {
+function listForLoan(state, playerId, rawTerms) {
   const p = playerMine(state, playerId);
   const check = canListForLoan(state, p);
   if (!check.ok) return state;
   const now = absOf(state);
-  const firstOffer = now + 1 + Math.floor(Math.random() * Math.max(1, check.windowWeeks - 1));
+  const terms = normalizeLoanTerms(rawTerms, state, check.windowWeeks);
   const listing = {
     playerId: p.id,
     playerName: p.name,
@@ -429,9 +671,13 @@ function listForLoan(state, playerId) {
     listedSeason: state.currentSeason,
     listedWeek: state.currentWeek,
     listedAbs: now,
-    windowWeeks: check.windowWeeks,
-    expiresAbs: now + check.windowWeeks,
-    nextOfferAbs: firstOffer,
+    windowWeeks: terms.weeks,
+    // On the market for `weeks` weeks: offers come in every one of them, and
+    // stay on the table until it closes (after its last week)
+    expiresAbs: now + terms.weeks,
+    nextOfferAbs: now + 1,
+    terms,
+    passed: [],
     offers: [],
     active: true,
     status: "listed",
@@ -460,23 +706,52 @@ export function listingWeeksLeft(state, l) {
   return n?.expiresAbs != null ? Math.max(0, n.expiresAbs - absOf(state)) : 0;
 }
 
-/** Terms a club offers for a listed player. */
-function makeOffer(state, player, team, fit) {
+/**
+ * Terms a club offers for a listed player (`x`: a suitor — team, fit, league,
+ * abroad), meeting the manager's terms — or null when this club won't (the
+ * fee or the wage share is more than it will pay, or it wants a half-season
+ * loan too late in the season).
+ */
+function makeOffer(state, player, x, rawTerms) {
+  const { team, fit } = x;
+  const terms = normalizeLoanTerms(rawTerms, state);
   const len = getSeasonLength(state);
   const weeksLeft = Math.max(1, len - (state.currentWeek || 1) + 1);
-  const half = weeksLeft >= 10 && Math.random() < 0.4;
+  if (terms.length === "half" && weeksLeft < 6) return null;
+  const half = terms.length === "half" ? true : terms.length === "season" ? false : weeksLeft >= 10 && Math.random() < 0.4;
   const endWeek = half ? Math.min(len - 1, (state.currentWeek || 1) + Math.ceil(weeksLeft / 2)) : null;
   const weeks = half ? endWeek - (state.currentWeek || 1) + 1 : weeksLeft;
   const frac = clamp(weeks / len, 0.2, 1);
-  const keen = clamp(0.45 + fit * 0.05 + Math.random() * 0.25, 0.3, 1);
-  const fee = Math.round(((player.value || 0) * LOAN_EXPECTED_SHARE * frac * keen) / 1000) * 1000;
-  const wageShare = [0.5, 0.75, 1, 1][Math.floor(Math.random() * 4)];
+  // How much they want him: most bid close to what he's worth (a club he'd walk into, a bit more)
+  const keen = clamp(0.78 + fit * 0.015 + Math.random() * 0.22, 0.7, 1.1);
+  const worth = loanWorth(player, x.rating) * frac;
+  let fee = Math.round((worth * keen) / 1000) * 1000;
+  const want = LOAN_FEE_TERMS.find((f) => f.id === terms.fee)?.ratio || 0;
+  if (want) {
+    // Keen clubs stretch to the asking fee (the guide's share: a smaller club stretches further); the rest pass
+    const asked = Math.round((loanFeeGuide(player) * want * frac) / 1000) * 1000;
+    if (fee < asked && keen + Math.random() * 0.25 < want + 0.15) return null;
+    fee = Math.max(fee, asked);
+  }
+  let wageShare = [0.5, 0.75, 1, 1][Math.floor(Math.random() * 4)];
+  if (terms.wage && wageShare < terms.wage) {
+    // Asked to cover more of his wages: some will, some won't
+    if (keen + Math.random() * 0.35 < terms.wage * 0.85) return null;
+    wageShare = terms.wage;
+  }
   return {
     id: `lo_${player.id}_${team.id}_${absOf(state)}_${Math.random().toString(36).slice(2, 6)}`,
     teamId: team.id,
     teamName: team.name,
     teamColor: team.teamColor || "",
     teamLogoUrl: team.teamLogoUrl || "",
+    // Where the club plays, and what he'd be there (compare offers)
+    abroad: !!x.abroad,
+    leagueKey: x.league?.key || null,
+    leagueName: x.league?.name || "",
+    country: x.league?.country || "",
+    flag: x.league?.flag || "",
+    role: loanRoleText(loanPlayShare(fit)),
     length: half ? "half" : "season",
     endWeek,
     weeks,
@@ -512,7 +787,8 @@ export function loansOutWeek(state) {
       return { ...l, active: false, status: "cancelled" };
     }
     const pending = (l.offers || []).filter((o) => o.status === "pending");
-    if (now >= l.expiresAbs) {
+    // Its last week on the market is the week of expiresAbs: it closes after that
+    if (now > l.expiresAbs) {
       changed = true;
       const had = (l.offers || []).length;
       mails.push(
@@ -529,15 +805,25 @@ export function loansOutWeek(state) {
       return { ...l, active: false, status: "expired", offers: (l.offers || []).map((o) => (o.status === "pending" ? { ...o, status: "lapsed" } : o)) };
     }
     if (now < (l.nextOfferAbs ?? now)) return l;
-    // Offers arrive: usually one, occasionally two; the last week always brings one if anyone fits
-    const asked = new Set((l.offers || []).map((o) => String(o.teamId)));
-    const suitors = loanSuitors(state, p).filter((x) => !asked.has(String(x.team.id)));
-    const lastWeek = now >= l.expiresAbs - 1;
+    // Every week on the market: new offers from clubs that fit the manager's
+    // terms (termsSuitors), in the league and the world's other leagues, one to
+    // three a week from different leagues where possible. A club that turned
+    // the terms down doesn't ask again; offers wait until the listing closes.
+    const asked = new Set([...(l.offers || []).map((o) => String(o.teamId)), ...(l.passed || []).map(String)]);
+    const suitors = termsSuitors(state, p, l.terms).filter((x) => !asked.has(String(x.team.id)));
+    const room = Math.max(0, MAX_PENDING_LOAN_OFFERS - pending.length);
     const roll = Math.random();
-    const n = !suitors.length ? 0 : lastWeek && !pending.length ? 1 : roll < 0.65 ? 1 : roll < 0.85 ? 2 : 0;
+    const want = Math.min(room, MAX_LOAN_OFFERS, roll < 0.2 ? 3 : roll < 0.6 ? 2 : 1);
     changed = true;
-    const pool = suitors.slice(0, 6).sort(() => Math.random() - 0.5);
-    const fresh = pool.slice(0, n).map((x) => makeOffer(state, p, x.team, x.fit));
+    const tried = pickLoanSuitors(suitors, Math.min(suitors.length, want * 3));
+    const fresh = [];
+    const passed = [];
+    for (const x of tried) {
+      if (fresh.length >= want) break;
+      const o = makeOffer(state, p, x, l.terms);
+      if (o) fresh.push(o);
+      else passed.push(String(x.team.id));
+    }
     if (fresh.length) {
       mails.push(
         mailItem(
@@ -545,16 +831,19 @@ export function loansOutWeek(state) {
           `mail_loan_offer_${p.id}`,
           fresh.length > 1 ? `${fresh.length} loan offers for ${p.name}` : `Loan offer for ${p.name}`,
           fresh
-            .map((o) => `${o.teamName} want ${p.name} on loan ${lengthText(o)}: ${money(o.fee)} fee, paying ${Math.round(o.wageShare * 100)}% of his wages.`)
-            .join("\n") + `\n\nAccept or turn ${fresh.length > 1 ? "them" : "it"} down below, or in Team Management. The listing closes in ${Math.max(0, l.expiresAbs - now)} week${l.expiresAbs - now === 1 ? "" : "s"}.`,
+            .map((o) => `${o.teamName}${o.leagueName ? ` (${o.leagueName}${o.country ? `, ${o.country}` : ""})` : ""} want ${p.name} on loan ${lengthText(o)}: ${money(o.fee)} fee, paying ${Math.round(o.wageShare * 100)}% of his wages. ${o.role || ""}`.trim())
+            .join("\n") +
+            `\n\nAccept one below or in Team Management; offers stay open until the listing closes${l.expiresAbs - now > 0 ? ` in ${l.expiresAbs - now} week${l.expiresAbs - now === 1 ? "" : "s"}` : " after this week"}${pending.length ? ` (${pending.length + fresh.length} on the table now)` : ""}.`,
           { playerId: p.id, data: { kind: "loanOffer", playerId: p.id, player: playerSnapLite(p), offerIds: fresh.map((o) => o.id), offers: fresh.map(offerSnap) } },
         ),
       );
     }
-    return { ...l, offers: [...(l.offers || []), ...fresh], nextOfferAbs: now + 1 };
+    return { ...l, offers: [...(l.offers || []), ...fresh], passed: [...(l.passed || []), ...passed], nextOfferAbs: now + 1 };
   });
 
   let s = changed ? { ...state, loanedPlayers } : state;
+  // Players at clubs abroad: their week there, and the New Year if it has passed
+  s = abroadWeek(s);
   // The manager's share of loaned-out wages
   const owed = out.reduce((sum, { player }) => sum + Math.round((player.loanOut?.fullWage ?? player.wage ?? 0) * (1 - (player.loanOut?.wageShare ?? 1))), 0);
   if (owed > 0) {
@@ -572,7 +861,10 @@ export function loansOutWeek(state) {
   return s;
 }
 
-const offerSnap = (o) => ({ id: o.id, teamId: o.teamId, teamName: o.teamName, teamColor: o.teamColor, teamLogoUrl: o.teamLogoUrl, length: o.length, endWeek: o.endWeek, fee: o.fee, wageShare: o.wageShare, status: o.status });
+const offerSnap = (o) => ({ id: o.id, teamId: o.teamId, teamName: o.teamName, teamColor: o.teamColor, teamLogoUrl: o.teamLogoUrl, length: o.length, endWeek: o.endWeek, fee: o.fee, wageShare: o.wageShare, status: o.status, abroad: !!o.abroad, leagueName: o.leagueName || "", country: o.country || "", flag: o.flag || "", role: o.role || "" });
+
+/** "Bundesliga · Germany · Regular starter" — where an offer's club plays and what he'd be there. */
+export const loanOfferWhere = (o) => [o?.flag ? `${o.flag} ${o.leagueName || ""}`.trim() : o?.leagueName, o?.country, o?.role].filter(Boolean).join(" · ");
 const playerSnapLite = (p) => ({ id: p.id, name: p.name, position: p.position, age: p.age, overall: p.overall, value: p.value, wage: p.wage });
 
 /** RESPOND_LOAN_OFFER { playerId, offerId, accept } */
@@ -588,7 +880,9 @@ function respondLoanOffer(state, { playerId, offerId, accept }) {
   }
   const p = playerMine(state, playerId);
   const me = state.teams.find((t) => t.id === state.playerTeam);
-  const borrower = state.teams.find((t) => String(t.id) === String(offer.teamId));
+  // A league club (he joins its squad), or a club of another league (he goes to state.loansAbroad)
+  const leagueClub = offer.abroad ? null : state.teams.find((t) => !t.guest && String(t.id) === String(offer.teamId));
+  const borrower = leagueClub || abroadClub(state, offer);
   if (!p || !me || !borrower || loanedOut(state).length >= MAX_LOANS_OUT || isLastKeeper(state, p)) return state;
   const len = getSeasonLength(state);
   const endWeek = offer.length === "half" && offer.endWeek && offer.endWeek < len ? offer.endWeek : null;
@@ -614,6 +908,7 @@ function respondLoanOffer(state, { playerId, offerId, accept }) {
       // Snapshot for the "back from loan" report (OVR / badge progress)
       startOverall: p.overall ?? null,
       startBadges: badgeSnap(p),
+      ...(leagueClub ? {} : { abroad: true, agedYear: state.lastAgedYear ?? null }),
     },
     teamHistory: [...closeHistory(p.teamHistory, state), historyEntry(borrower, state, { loan: true })],
   };
@@ -622,9 +917,10 @@ function respondLoanOffer(state, { playerId, offerId, accept }) {
     ...state,
     teams: state.teams.map((t) => {
       if (t.id === me.id) return { ...t, players: t.players.filter((x) => x.id !== p.id), budget: (t.budget || 0) + offer.fee };
-      if (t.id === borrower.id) return { ...t, players: [...t.players, loanee], budget: (t.budget || 0) - offer.fee };
+      if (leagueClub && t.id === leagueClub.id) return { ...t, players: [...t.players, loanee], budget: (t.budget || 0) - offer.fee };
       return t;
     }),
+    ...(leagueClub ? {} : { loansAbroad: [...(state.loansAbroad || []).filter((e) => String(e?.player?.id) !== String(p.id)), { player: loanee, club: borrower }] }),
     loanedPlayers: state.loanedPlayers.map((x) =>
       x === l
         ? {
@@ -645,7 +941,7 @@ function respondLoanOffer(state, { playerId, offerId, accept }) {
       : state.finances,
     transferHistory: [
       ...(state.transferHistory || []),
-      { type: "OUT", loan: true, playerName: p.name, playerId: p.id, position: p.position, overall: p.overall, age: p.age, amount: offer.fee, week: state.currentWeek, season: state.currentSeason, timestamp: Date.now(), fromTeam: me.name, fromTeamId: me.id, toTeam: borrower.name, toTeamId: borrower.id },
+      { type: "OUT", loan: true, playerName: p.name, playerId: p.id, position: p.position, overall: p.overall, age: p.age, amount: offer.fee, week: state.currentWeek, season: state.currentSeason, timestamp: Date.now(), fromTeam: me.name, fromTeamId: me.id, toTeam: borrower.name, toTeamId: borrower.id, toTeamColor: borrower.teamColor || "", toTeamLogoUrl: borrower.teamLogoUrl || "" },
     ],
     mailbox: [
       mailItem(
@@ -739,6 +1035,8 @@ function loanOutDue(p, state, seasonEnd) {
  * (players who never actually left) are cleared.
  */
 export function endLoansOut(state, { seasonEnd = false } = {}) {
+  // Abroad: his last week there and any New Year first, so they count when he comes home
+  state = abroadWeek(state);
   const me = state?.teams?.find((t) => t.id === state.playerTeam);
   if (!me) return state;
   const out = loanedOut(state);
@@ -767,7 +1065,7 @@ export function endLoansOut(state, { seasonEnd = false } = {}) {
         { playerId: p.id, data: { kind: "loanReturn", playerId: p.id, player: playerSnapLite(p), from: { id: team.id, name: team.name, color: team.teamColor || "", logo: team.teamLogoUrl || "" }, apps: apps || 0, goals: p.statistics?.[state.currentSeason]?.goals || 0, assists: p.statistics?.[state.currentSeason]?.assists || 0, progress } },
       ),
     );
-    history.push({ type: "IN", loan: true, loanReturn: true, playerName: p.name, playerId: p.id, position: p.position, overall: p.overall, age: p.age, amount: 0, week: state.currentWeek, season: state.currentSeason, timestamp: Date.now(), fromTeam: team.name, fromTeamId: team.id, toTeam: me.name, toTeamId: me.id });
+    history.push({ type: "IN", loan: true, loanReturn: true, playerName: p.name, playerId: p.id, position: p.position, overall: p.overall, age: p.age, amount: 0, week: state.currentWeek, season: state.currentSeason, timestamp: Date.now(), fromTeam: team.name, fromTeamId: team.id, fromTeamColor: team.teamColor || "", fromTeamLogoUrl: team.teamLogoUrl || "", toTeam: me.name, toTeamId: me.id });
     return {
       ...rest,
       wage: loanOut?.fullWage ?? p.wage,
@@ -790,7 +1088,7 @@ export function endLoansOut(state, { seasonEnd = false } = {}) {
       ),
     );
   const closing = new Set([...openListings, ...legacyOnLoan]);
-  return {
+  const result = {
     ...state,
     teams: state.teams.map((t) => {
       if (t.id === me.id) {
@@ -810,10 +1108,226 @@ export function endLoansOut(state, { seasonEnd = false } = {}) {
       }
       return t.players?.some((p) => dueIds.has(p.id)) ? { ...t, players: t.players.filter((p) => !dueIds.has(p.id)) } : t;
     }),
+    ...((state.loansAbroad || []).some((e) => dueIds.has(e?.player?.id)) ? { loansAbroad: state.loansAbroad.filter((e) => !dueIds.has(e?.player?.id)) } : {}),
     loanedPlayers: closing.size
       ? (state.loanedPlayers || []).map((l) => (closing.has(l) ? { ...l, active: false, onLoan: false, status: l.onLoan ? "returned" : "season_end" } : l))
       : state.loanedPlayers,
     transferHistory: history.length ? [...(state.transferHistory || []), ...history] : state.transferHistory,
     mailbox: mails.length ? [...mails, ...(state.mailbox || [])].slice(0, 200) : state.mailbox,
   };
+  // The club he was at may ask to keep him for good: one offer (sales.js)
+  if (!due.length) return result;
+  try {
+    return require("./sales").loanClubApproaches(result, due.map(({ player, team }) => ({ player: back.find((b) => b.id === player.id) || player, team })));
+  } catch (e) {
+    console.warn("Loan club approaches failed:", e);
+    return result;
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Loans to clubs of other leagues (state.loansAbroad: [{ player, club }])
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** A world club as a borrowing club (an offer from another league). */
+function abroadClub(state, offer) {
+  const w = state?.world?.teams?.[String(offer?.teamId)];
+  if (!w) return null;
+  return {
+    id: String(offer.teamId),
+    name: w.name,
+    shortName: w.short,
+    teamColor: w.color || "",
+    teamLogoUrl: w.logo || "",
+    abroad: true,
+    leagueKey: offer.leagueKey || null,
+    leagueName: offer.leagueName || "",
+    country: offer.country || "",
+    flag: offer.flag || "",
+    rating: w.rating || 60,
+  };
+}
+
+/**
+ * Players abroad get a year older with everyone else: catch up any New Year
+ * (state.lastAgedYear) since the loan started, with the share of minutes he
+ * has played there.
+ */
+export function ageAbroad(state) {
+  const list = state?.loansAbroad;
+  const year = state?.lastAgedYear;
+  if (!list?.length || year == null || !Number.isFinite(Number(year))) return state;
+  let changed = false;
+  const next = list.map((e) => {
+    const lo = e?.player?.loanOut;
+    if (!lo) return e;
+    if (lo.agedYear == null) {
+      changed = true;
+      return { ...e, player: { ...e.player, loanOut: { ...lo, agedYear: Number(year) } } };
+    }
+    if (lo.agedYear >= year) return e;
+    const mins = e.player.statistics?.[state.currentSeason]?.minutesPlayed || 0;
+    const share = lo.weeksAbroad > 0 ? clamp(mins / (lo.weeksAbroad * 90), 0, 1) : null;
+    let p = e.player;
+    for (let y = lo.agedYear + 1; y <= year; y++) p = agePlayerOneYear(p, { year: y, playShare: share });
+    changed = true;
+    return { ...e, player: { ...p, loanOut: { ...lo, agedYear: Number(year) } } };
+  });
+  return changed ? { ...state, loansAbroad: next } : state;
+}
+
+const GOALS_PER_APP = { FWD: 0.019, MID: 0.008, DEF: 0.0025 };
+const ASSISTS_PER_APP = { FWD: 0.008, MID: 0.011, DEF: 0.004 };
+
+/**
+ * One week of a player at a club abroad: does he play (by how he compares
+ * with the club — loanPlayShare), for how long, goals, assists, a rating, and
+ * for a keeper clean sheets / goals conceded. Written into his season
+ * statistics and a league line for that club in compStats (careerStats.js).
+ * Seeded by season, week and player, so a reload never changes it.
+ */
+export function abroadMatchWeek(p, club, { season, week }) {
+  const ovr = p.overall || 60;
+  const rating = club?.rating || 60;
+  const share = loanPlayShare(ovr - rating + ((p.age || 25) <= 21 ? 3 : 0));
+  const r = seeded(hashStr(`${season}|${week}|${p.id}|abroad`));
+  const roll = r();
+  const start = roll < share;
+  const sub = !start && roll < share + (1 - share) * 0.35;
+  if (!start && !sub) return null;
+  const mins = start ? 75 + Math.floor(r() * 16) : 10 + Math.floor(r() * 25);
+  const pos = p.position || "MID";
+  const edge = Math.max(0, ovr - 58);
+  const scale = mins / 80;
+  const goals = r() < edge * (GOALS_PER_APP[pos] || 0) * scale ? (r() < 0.12 ? 2 : 1) : 0;
+  const assists = r() < edge * (ASSISTS_PER_APP[pos] || 0) * scale ? 1 : 0;
+  let gc = 0;
+  if (pos === "GK") {
+    const gaRate = clamp(1.35 - (rating - 65) * 0.04, 0.5, 2.4);
+    gc = r() < Math.exp(-gaRate) ? 0 : 1 + (r() < 0.4 ? 1 : 0) + (r() < 0.15 ? 1 : 0);
+  }
+  const mr = clamp(6.3 + (ovr - rating) * 0.04 + goals * 0.6 + assists * 0.35 + (pos === "GK" && !gc ? 0.4 : -gc * 0.2) + (r() - 0.5), 5, 9.5);
+  return { start, mins, goals, assists, rating: Math.round(mr * 10) / 10, gc: pos === "GK" ? gc : null, cs: pos === "GK" && start && gc === 0 };
+}
+
+/** Fold one abroad week into a player's statistics and compStats. */
+function addAbroadWeek(p, club, season, w) {
+  const st = { ...(p.statistics?.[season] || {}) };
+  st.appearances = (st.appearances || 0) + 1;
+  st.minutesPlayed = (st.minutesPlayed || 0) + w.mins;
+  st.goals = (st.goals || 0) + w.goals;
+  st.assists = (st.assists || 0) + w.assists;
+  st.matchRating = (st.matchRating || 0) + w.rating;
+  st.matchRatingCount = (st.matchRatingCount || 0) + 1;
+  if (w.mins >= 90) st.fullMatches = (st.fullMatches || 0) + 1;
+  if (w.gc != null) {
+    st.goalsAgainst = (st.goalsAgainst || 0) + w.gc;
+    if (w.cs) st.cleanSheets = (st.cleanSheets || 0) + 1;
+  }
+  const lines = [...(p.compStats?.[season] || [])];
+  const i = lines.findIndex((l) => String(l.t) === String(club.id) && l.k === "L" && !l.est);
+  const line = i >= 0 ? { ...lines[i] } : { t: String(club.id), k: "L", n: club.leagueName || "League", ...(club.leagueKey ? { lk: club.leagueKey } : {}) };
+  const add = (f, v) => {
+    if (v) line[f] = (line[f] || 0) + v;
+  };
+  add("ap", 1);
+  add("g", w.goals);
+  add("a", w.assists);
+  add("mp", w.mins);
+  add("rs", Math.round(w.rating * 10));
+  add("rc", 1);
+  if (w.gc != null) {
+    add("gc", w.gc);
+    add("cs", w.cs ? 1 : 0);
+  }
+  if (i >= 0) lines[i] = line;
+  else lines.push(line);
+  return { ...p, statistics: { ...(p.statistics || {}), [season]: st }, compStats: { ...(p.compStats || {}), [season]: lines } };
+}
+
+/**
+ * Weekly tick for players abroad (ADVANCE_WEEK, also run before loans end so
+ * their last week counts): the week just played (currentWeek − 1) once per
+ * player, while the loan runs; then the New Year catch-up (ageAbroad).
+ */
+export function abroadWeek(state) {
+  const list = state?.loansAbroad;
+  if (!list?.length) return state;
+  const season = state.currentSeason || 1;
+  const played = (state.currentWeek || 1) - 1;
+  const len = getSeasonLength(state);
+  const stamp = `${season}|${played}`;
+  let changed = false;
+  const next = list.map((e) => {
+    const lo = e?.player?.loanOut;
+    if (!lo || lo.lastWeek === stamp) return e;
+    changed = true;
+    const inLoan = played >= 1 && played <= len && !(lo.startSeason === season && played < (lo.startWeek || 1)) && !(lo.endWeek != null && lo.endSeason === season && played > lo.endWeek);
+    let p = e.player;
+    if (inLoan) {
+      // (fitted to the loan club's fixture that week; logged for his game log: loanGameLog.js)
+      const fx = abroadFixture(state, e.club, season, played);
+      const w = fitLoanWeek(abroadMatchWeek(p, e.club, { season, week: played }), fx);
+      if (w) p = recordLoanGame(addAbroadWeek(p, e.club, season, w), e.club, w, fx, { season, week: played });
+    }
+    return { ...e, player: { ...p, loanOut: { ...lo, lastWeek: stamp, weeksAbroad: (lo.weeksAbroad || 0) + (inLoan ? 1 : 0) } } };
+  });
+  return ageAbroad(changed ? { ...state, loansAbroad: next } : state);
+}
+
+/** A player loaned abroad (for his profile), or null. */
+export function abroadLoanee(state, playerId) {
+  const e = (state?.loansAbroad || []).find((x) => String(x?.player?.id) === String(playerId));
+  return e ? { player: e.player, team: e.club } : null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Career timeline
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A player's moves for his Career tab, most recent first: the career's own
+ * transfer history plus the world market's deals (world.moves; a loan there
+ * ends with its season). Each carries `kind`: "loanStart", "loanEnd" or null
+ * (a transfer). Old saves recorded a loan's end without `loanReturn`: a loan
+ * move straight back to the club the open loan came from is its end.
+ */
+export function careerMoves(state, player) {
+  if (!player) return [];
+  const pid = String(player.id);
+  const own = (state?.transferHistory || []).filter((t) => (t.playerId != null ? String(t.playerId) === pid : t.playerName === player.name));
+  const extra = [];
+  const len = getSeasonLength(state);
+  const club = (id) => {
+    const t = teamById(state, id);
+    return { name: t?.displayName || t?.name || "Club abroad", color: t?.teamColor || "", logo: t?.teamLogoUrl || "" };
+  };
+  for (const m of state?.world?.moves || []) {
+    if (String(m.id) !== pid) continue;
+    const a = club(m.from);
+    const b = club(m.to);
+    const base = { playerId: pid, playerName: player.name, type: "AI", world: true };
+    extra.push({ ...base, loan: !!m.loan, amount: m.fee || 0, season: m.s, week: m.w, fromTeam: a.name, fromTeamId: m.from, fromTeamColor: a.color, fromTeamLogoUrl: a.logo, toTeam: b.name, toTeamId: m.to, toTeamColor: b.color, toTeamLogoUrl: b.logo });
+    if (m.loan && m.until != null && (state.currentSeason || 1) > m.until)
+      extra.push({ ...base, loan: true, loanReturn: true, amount: 0, season: m.until, week: len, fromTeam: b.name, fromTeamId: m.to, fromTeamColor: b.color, fromTeamLogoUrl: b.logo, toTeam: a.name, toTeamId: m.from, toTeamColor: a.color, toTeamLogoUrl: a.logo });
+  }
+  const dup = (x) => own.some((o) => o.season === x.season && o.week === x.week && String(o.toTeamId) === String(x.toTeamId));
+  const ordered = [...own, ...extra.filter((x) => !dup(x))]
+    .map((t, i) => ({ t, i }))
+    .sort((a, b) => (a.t.season || 0) - (b.t.season || 0) || (a.t.week || 0) - (b.t.week || 0) || a.i - b.i)
+    .map((x) => x.t);
+  // Loans still running at each point (a loan back to where one came from ends it)
+  let open = [];
+  const out = ordered.map((t) => {
+    if (!t.loan) return { ...t, kind: null };
+    let i = -1;
+    for (let j = open.length - 1; j >= 0 && i < 0; j--) if (String(t.fromTeamId) === String(open[j].toTeamId) && String(t.toTeamId) === String(open[j].fromTeamId)) i = j;
+    if (t.loanReturn || i >= 0) {
+      if (i >= 0) open = open.filter((_, j) => j !== i);
+      return { ...t, kind: "loanEnd" };
+    }
+    open = [...open, t];
+    return { ...t, kind: "loanStart" };
+  });
+  return out.reverse();
 }

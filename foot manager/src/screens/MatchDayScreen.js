@@ -9,6 +9,8 @@ import {
   TouchableOpacity,
   BackHandler,
 } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -30,6 +32,7 @@ import {
   applyShout,
   SHOUTS,
   estimateOdds,
+  mentalityOddsNote,
   getMatchLineup,
 } from "../engine/liveMatchEngine";
 import {
@@ -67,6 +70,8 @@ import { pressDue, buildPressConference } from "../utils/dynamics";
 import { preMatchTalkEffect } from "../utils/matchSimulation";
 
 import { teamById } from "../utils/teamLookup";
+import { matchConditions, weatherBadge, conditionNotes, PHASES, lightAt } from "../utils/matchConditions";
+import { kickoffLabel } from "../utils/schedule";
 import { SIM_EARLY_KICKOFFS } from "../engine/earlyKickoffs";
 import { competitionStanding, groupGoals } from "../utils/matchContext";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -254,8 +259,8 @@ function ShootoutHud({ so, pens, homeName, awayName, homeColor, awayColor, fullN
   );
 }
 
-const hud = StyleSheet.create({
-  wrap: { backgroundColor: "rgba(6,12,24,0.82)", borderRadius: 10, paddingVertical: 5, paddingHorizontal: 8, borderWidth: 1, borderColor: "rgba(255,176,32,0.5)" },
+const hud = trackStyles({
+  wrap: { backgroundColor: "rgba(14,14,14,0.82)", borderRadius: 10, paddingVertical: 5, paddingHorizontal: 8, borderWidth: 1, borderColor: "rgba(255,176,32,0.5)" },
   row: { flexDirection: "row", alignItems: "center" },
   chip: { width: 4, height: 16, borderRadius: 2 },
   name: { color: "#fff", fontSize: 11, fontWeight: "900", width: 34, marginHorizontal: 4 },
@@ -342,6 +347,12 @@ export default function MatchDayScreen({ route, navigation }) {
 
   const match = state.matches.find((m) => m.id === matchId);
   const homeTeam = teamById(state, match?.homeTeam);
+  // Weather and light for this fixture (utils/matchConditions.js): fixed per fixture
+  const conditions = useMemo(
+    () => matchConditions(state, match, homeTeam),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [match?.id, match?.week, match?.kickoff, homeTeam?.id, state.stadium?.roof],
+  );
   const awayTeam = teamById(state, match?.awayTeam);
   const userSide = match?.homeTeam === state.playerTeam ? "home" : "away";
   const oppSide = userSide === "home" ? "away" : "home";
@@ -510,6 +521,7 @@ export default function MatchDayScreen({ route, navigation }) {
       boosts: { [userSide]: { strength: userBoost, injuryMult: Math.max(0.5, 1 - (medical - 1) * 0.05) * (isUserHome ? pitchInjuryMult(state) : 1), drainMult: Math.max(0.8, 1 - (state.staff?.fitnessCoach?.rating || 0) * 0.002) } },
       homeEdge,
       seed: (Date.now() ^ (match.week * 7919)) >>> 0,
+      conditions,
     });
     const roster = {};
     [homeTeam, awayTeam].forEach((t) => t?.players.forEach((p) => (roster[p.id] = p)));
@@ -527,7 +539,7 @@ export default function MatchDayScreen({ route, navigation }) {
     // Remember the XI (with slots) and bench each side kicked off with, for the full report
     eng._kickoffLineups = snapshotLineups(eng);
     return eng;
-  }, [state, match, homeTeam, awayTeam, userSide, preMentality, isUserHome, capacity, preTalk]);
+  }, [state, match, homeTeam, awayTeam, userSide, preMentality, isUserHome, capacity, preTalk, conditions]);
 
   const makeCtx = useCallback((eng, period) => ({
     dirs: { home: attackDir("home", period), away: attackDir("away", period) },
@@ -535,6 +547,8 @@ export default function MatchDayScreen({ route, navigation }) {
     formations: { home: eng.home.formation, away: eng.away.formation },
     roster: rosterRef.current,
     names: { home: eng.home.name, away: eng.away.name },
+    // Off-ball running pace in the conditions (snow, standing water, heat)
+    pace: conditions?.effects?.move || 1,
     ball: pitchRef.current?.getBall() || { x: 52.5, y: 34, z: 0 },
     positions: pitchRef.current?.getPositions() || {},
   }), []);
@@ -773,6 +787,7 @@ export default function MatchDayScreen({ route, navigation }) {
       awayTeam: userSide === "away" ? { ...awayTeam, mentality: preMentality, tactics: { ...teamTactics(awayTeam), mentality: preMentality } } : awayTeam,
       playerTeamId: state.playerTeam,
       seed: 1,
+      conditions,
     });
     const odds = estimateOdds(previewEng);
     const myLineup = getMatchLineup(userTeam);
@@ -781,10 +796,34 @@ export default function MatchDayScreen({ route, navigation }) {
     const dangerMen = [...oppLineup.starters].sort((a, b) => b.overall - a.overall).slice(0, 3);
     const userWin = userSide === "home" ? odds.home : odds.away;
     const userLoss = userSide === "home" ? odds.away : odds.home;
+    // When the chosen mentality moves the odds against intuition, the assistant says why
+    const mentalityNote = mentalityOddsNote(previewEng, userSide);
 
     // The assistant's read of the odds, and what playing at home is worth
+    const wxBadge = conditions ? weatherBadge(conditions) : null;
+    const wxNotes = conditions ? conditionNotes(conditions) : [];
     const preNotes = (
       <>
+        {conditions ? (
+          <View style={styles.wxCard} testID="pre-conditions">
+            <View style={styles.wxIcon}>
+              <Ionicons name={wxBadge.icon} size={18} color={theme.colors.gold} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.wxTitle} numberOfLines={1}>
+                {wxBadge.name} · {conditions.temp}°C · {(PHASES[conditions.phase] || PHASES.afternoon).name} kick-off {kickoffLabel(conditions.kickoff)}
+                {!lightAt(conditions, 0).lights && lightAt(conditions, 95).lights ? " · lights on in the 2nd half" : ""}
+              </Text>
+              {wxNotes.length ? (
+                <Text style={styles.wxNote} testID="pre-conditions-notes">
+                  {wxNotes.join(" ")}
+                </Text>
+              ) : (
+                <Text style={styles.wxNote}>Good conditions for football: nothing to plan around.</Text>
+              )}
+            </View>
+          </View>
+        ) : null}
         <Text style={styles.assistant}>
           <Ionicons name="chatbubble-ellipses" size={11} color={theme.colors.accent} />{"  "}
           {userWin > 0.6
@@ -815,7 +854,7 @@ export default function MatchDayScreen({ route, navigation }) {
         {compact ? (
           // A phone on its side: one slim row (back · home · competition + odds · away) so
           // the mentality, team talk and line-up below get the height
-          <LinearGradient colors={["#0E1A2F", theme.colors.primary]} style={[styles.preSlim, { paddingTop: insets.top + 6 }, headerEdge]} testID="pre-header-slim">
+          <LinearGradient colors={[theme.gradients.hero[0], theme.colors.primary]} style={[styles.preSlim, { paddingTop: insets.top + 6 }, headerEdge]} testID="pre-header-slim">
             <TouchableOpacity style={styles.iconBtnSm} onPress={() => navigation.goBack()}>
               <Ionicons name="chevron-back" size={20} color={theme.colors.textPrimary} />
             </TouchableOpacity>
@@ -850,7 +889,7 @@ export default function MatchDayScreen({ route, navigation }) {
             })}
           </LinearGradient>
         ) : (
-          <LinearGradient colors={["#0E1A2F", theme.colors.primary]} style={[styles.preHeader, { paddingTop: insets.top + 10 }, headerEdge]}>
+          <LinearGradient colors={[theme.gradients.hero[0], theme.colors.primary]} style={[styles.preHeader, { paddingTop: insets.top + 10 }, headerEdge]}>
             <View style={styles.preTopRow}>
               <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()}>
                 <Ionicons name="chevron-back" size={22} color={theme.colors.textPrimary} />
@@ -960,6 +999,12 @@ export default function MatchDayScreen({ route, navigation }) {
               </TouchableOpacity>
             ))}
           </View>
+          {mentalityNote ? (
+            <Text style={[styles.assistant, { marginTop: 6 }]} testID="mentality-odds-note">
+              <Ionicons name="chatbubble-ellipses" size={11} color={theme.colors.gold} />{"  "}
+              Assistant: "{mentalityNote.text}"
+            </Text>
+          ) : null}
 
           <View style={styles.sectionRow}>
             <Text style={styles.section}>Pre-match team talk</Text>
@@ -1046,7 +1091,7 @@ export default function MatchDayScreen({ route, navigation }) {
             <Text style={styles.secondaryBtnText}>Instant Result</Text>
           </TouchableOpacity>
           <TouchableOpacity testID="kick-off" style={styles.primaryBtn} onPress={kickOff}>
-            <Ionicons name="football" size={18} color="#04120C" />
+            <Ionicons name="football" size={18} color="#FFFFFF" />
             <Text style={styles.primaryBtnText}>Kick Off</Text>
           </TouchableOpacity>
         </View>
@@ -1220,7 +1265,7 @@ export default function MatchDayScreen({ route, navigation }) {
           </TouchableOpacity>
           <TouchableOpacity testID="post-continue" style={styles.primaryBtn} onPress={() => navigation.goBack()}>
             <Text style={styles.primaryBtnText}>Continue</Text>
-            <Ionicons name="arrow-forward" size={18} color="#04120C" />
+            <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
           </TouchableOpacity>
         </View>
       </View>
@@ -1259,6 +1304,12 @@ export default function MatchDayScreen({ route, navigation }) {
             {display.period !== "HT" && display.period !== "FT" && <View style={styles.liveDot} />}
             <Text style={styles.sbClockText} testID="live-clock">{clock}</Text>
           </View>
+          {conditions ? (
+            <View style={styles.sbWx} testID="live-weather">
+              <Ionicons name={weatherBadge(conditions, display.minute || 0).icon} size={10} color={theme.colors.textSecondary} />
+              <Text style={styles.sbWxText}>{conditions.temp}°</Text>
+            </View>
+          ) : null}
         </View>
         <View style={[styles.sbSide, { justifyContent: "flex-end" }]}>
           <Text style={[styles.sbName, { textAlign: "right" }]} numberOfLines={1}>{awayTeam.shortName || awayTeam.name.slice(0, 3).toUpperCase()}</Text>
@@ -1289,6 +1340,8 @@ export default function MatchDayScreen({ route, navigation }) {
           speed={speed}
           camera={standsView ? "stands" : camera}
           standNames={standNames}
+          conditions={conditions}
+          minute={display.minute || 0}
           onGoalShown={onGoalShown}
           onCue={onPitchCue}
           active={!fastForwarding}
@@ -1591,7 +1644,7 @@ export default function MatchDayScreen({ route, navigation }) {
             {/* No flex here: inside this column card `flex` collapsed the button to its padding (a bare green bar) */}
             <TouchableOpacity testID="second-half" style={styles.advanceBtn} onPress={() => resumeSecondHalf(null)} accessibilityLabel="Advance to the second half">
               <Text style={styles.primaryBtnText}>Advance</Text>
-              <Ionicons name="arrow-forward" size={18} color="#04120C" />
+              <Ionicons name="arrow-forward" size={18} color="#FFFFFF" />
             </TouchableOpacity>
             <Text style={[styles.dim, { marginTop: 6, textAlign: "center" }]}>Pick a team talk above, or advance to the second half without one.</Text>
             </ScrollView>
@@ -1609,7 +1662,7 @@ export default function MatchDayScreen({ route, navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   center: { alignItems: "center", justifyContent: "center", gap: 12 },
   dim: { fontSize: 12, color: theme.colors.textTertiary, lineHeight: 17 },
@@ -1645,6 +1698,12 @@ const styles = StyleSheet.create({
   oddsLabels: { flexDirection: "row", justifyContent: "space-between", marginTop: 5 },
   oddsText: { fontSize: 10, fontWeight: "700", color: theme.colors.textSecondary },
   assistant: { fontSize: 11, color: theme.colors.textSecondary, marginTop: 10, fontStyle: "italic" },
+  wxCard: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 10, padding: 8, borderRadius: 10, backgroundColor: "rgba(255,255,255,0.05)", borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
+  wxIcon: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,201,74,0.12)" },
+  wxTitle: { fontSize: 12, fontWeight: "800", color: theme.colors.textPrimary },
+  wxNote: { fontSize: 10.5, color: theme.colors.textSecondary, marginTop: 2, lineHeight: 14 },
+  sbWx: { flexDirection: "row", alignItems: "center", gap: 3, marginTop: 3 },
+  sbWxText: { fontSize: 10, fontWeight: "800", color: theme.colors.textSecondary },
   section: { fontSize: 11, fontWeight: "800", letterSpacing: 1, color: theme.colors.textTertiary, textTransform: "uppercase", marginTop: 16, marginBottom: 8 },
   sectionRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end" },
   chipRow: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
@@ -1670,7 +1729,7 @@ const styles = StyleSheet.create({
   yellowMini: { width: 7, height: 10, borderRadius: 1, backgroundColor: "#FFD23F" },
   preFooter: { position: "absolute", left: 0, right: 0, bottom: 0, flexDirection: "row", gap: 10, paddingHorizontal: 14, paddingTop: 12, backgroundColor: theme.colors.secondary, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.cardBorder },
   primaryBtn: { flex: 1.4, flexDirection: "row", gap: 8, alignItems: "center", justifyContent: "center", paddingVertical: 14, borderRadius: 12, backgroundColor: theme.colors.accent },
-  primaryBtnText: { fontSize: 15, fontWeight: "900", color: "#04120C" },
+  primaryBtnText: { fontSize: 15, fontWeight: "900", color: "#FFFFFF" },
   secondaryBtn: { flex: 1, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", paddingVertical: 14, paddingHorizontal: 12, borderRadius: 12, backgroundColor: theme.colors.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.borderStrong },
   secondaryBtnText: { fontSize: 13, fontWeight: "800", color: theme.colors.textPrimary },
   // live
@@ -1722,7 +1781,7 @@ const styles = StyleSheet.create({
   portPanel: { flex: 1 },
   controlsWrap: { flexWrap: "wrap", rowGap: 6 },
   landSide: { flex: 1, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: theme.colors.cardBorder },
-  htOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(3,6,12,0.82)", alignItems: "center", justifyContent: "center", padding: 18 },
+  htOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(7,7,7,0.82)", alignItems: "center", justifyContent: "center", padding: 18 },
   htCard: { width: "100%", maxWidth: 420, maxHeight: "100%", padding: 18, borderRadius: theme.borderRadius.lg, backgroundColor: theme.colors.cardBackground, alignItems: "center", borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.borderStrong },
   htScore: { fontSize: 20, fontWeight: "900", color: theme.colors.textPrimary, marginTop: 6, textAlign: "center" },
   talkRow: { flexDirection: "row", gap: 8, alignSelf: "stretch" },

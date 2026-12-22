@@ -396,6 +396,16 @@ export function boardRows(T, key, { mine = false, limit = 25 } = {}) {
 // ── The player screen's Career tab ──────────────────────────────────────────
 
 /**
+ * A Club World Cup side's id is "cwc_<club id>" (tournaments.worldClubs): the
+ * club's own id, so its games and medals go with that club's season. The
+ * invented extra clubs ("cwc_x_…") and national sides ("nat_…") stay as they are.
+ */
+export const tourClubId = (id) => {
+  const s = str(id);
+  return /^cwc_(?!x_)/.test(s) ? s.slice(4) : s;
+};
+
+/**
  * Season Stats rows (careerSeasonRows, plus Club World Cup tours under the
  * club's season), Country Stats rows (one per season for his nation), and
  * the Career Stats totals: exactly the sum of those two tables.
@@ -410,11 +420,12 @@ export function careerTables(player, intl) {
   const clubTours = (intl?.tours || []).filter((x) => x.kind === "clubs");
   const seasonRows = careerSeasonRows(player).map((r) => ({ ...r, comps: [...r.comps], totals: { ...r.totals } }));
   for (const x of clubTours) {
+    const clubId = tourClubId(x.teamId);
     // (rs: rating sum ×10 and rc: rated games, as the club lines keep them)
-    const line = { t: x.teamId, k: "C", n: x.name, ap: x.ap || 0, g: x.g || 0, a: x.a || 0, rs: Math.round((x.rs || 0) * 10), rc: x.ap || 0, cs: x.cs || 0, gc: x.gc || 0, mp: x.mp || 0 };
-    let row = seasonRows.find((r) => r.season === x.season && String(r.teamId) === String(x.teamId));
+    const line = { t: clubId, k: "C", n: x.name, ap: x.ap || 0, g: x.g || 0, a: x.a || 0, rs: Math.round((x.rs || 0) * 10), rc: x.ap || 0, cs: x.cs || 0, gc: x.gc || 0, mp: x.mp || 0 };
+    let row = seasonRows.find((r) => r.season === x.season && String(r.teamId) === clubId);
     if (!row) {
-      row = { key: `${x.season}_${x.teamId}_cwc`, season: x.season, teamId: x.teamId, totals: ZERO(), comps: [] };
+      row = { key: `${x.season}_${clubId}_cwc`, season: x.season, teamId: clubId, totals: ZERO(), comps: [] };
       seasonRows.push(row);
     }
     row.comps.push(line);

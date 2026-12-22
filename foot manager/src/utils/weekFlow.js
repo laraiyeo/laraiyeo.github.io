@@ -54,6 +54,8 @@ export function getNextFixture(state) {
 export function getContinueAction(state) {
   if (!state?.playerTeam) return { type: "none", label: "" };
   if (state.sacked) return { type: "sacked", label: "Job Centre", sub: "Choose your next club" };
+  // In the red at the season's end (insolvency.js): sell players or move on
+  if (state.insolvency) return { type: "insolvency", label: "In the red", sub: "Sell players or move on to a new club" };
   if (state.pendingEvent) return { type: "event", label: "Decide", sub: "A club decision is waiting" };
 
   const mustRead = mustReadInfo(state);

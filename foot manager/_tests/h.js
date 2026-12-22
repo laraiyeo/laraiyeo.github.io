@@ -4,6 +4,8 @@ const orig = Module._extensions[".js"];
 Module._extensions[".js"] = function (mod, f) { if (f.includes("node_modules")) return orig(mod, f);
   mod._compile(babel.transformSync(fs.readFileSync(f, "utf8"), { presets: ["babel-preset-expo"], babelrc: false, configFile: false, filename: f }).code, f); };
 const root = path.join(__dirname, "..");
+// Images (require("./x.png")) load as a source object, as Metro gives the app
+for (const ext of [".png", ".jpg", ".jpeg"]) Module._extensions[ext] = (mod, f) => { mod.exports = { uri: f, testUri: path.basename(f) }; };
 const req = (p) => require(path.join(root, p));
 let SQLp = null;
 async function db() { if (!SQLp) { const initSqlJs = require("sql.js"); SQLp = initSqlJs().then((SQL) => new SQL.Database(fs.readFileSync(path.join(root, "assets/data/football.db")))); } return SQLp; }
@@ -27,11 +29,13 @@ function playWeek(s, opts = {}) {
   const GUARD = 14;
   for (let guard = 0; guard < GUARD; guard++) {
     const a = W.getContinueAction(s);
-    if (a.type === "event") { s = gs.gameReducer(s, { type: gs.gameActions.RESOLVE_EVENT, payload: { event: s.pendingEvent, choiceIndex: 0 } }); continue; }
+    // In the red at the season's end (insolvency.js): quick sales, or a new club
+    if (a.type === "insolvency") { s = resolveInsolvency(s); continue; }
+    if (a.type === "event") { s = gs.gameReducer(s, { type: gs.gameActions.RESOLVE_EVENT, payload: { event: s.pendingEvent, choiceIndex: openChoice(s, s.pendingEvent?.choices, "event") } }); continue; }
     // Must-read mail blocks the week: the manager answers it, then carries on.
     if (a.type === "mail") {
       const mail = (s.mailbox || []).find((m) => m.id === a.mailId);
-      s = gs.gameReducer(s, { type: gs.gameActions.ANSWER_MAIL, payload: { id: a.mailId, answer: mail?.choices?.[0]?.label || "OK" } });
+      s = gs.gameReducer(s, { type: gs.gameActions.ANSWER_MAIL, payload: { id: a.mailId, answer: mail?.choices?.[openChoice(s, mail?.choices, "mail")]?.label || "OK" } });
       continue;
     }
     if (a.type === "match") {
@@ -69,5 +73,35 @@ async function nextSeason(s) {
     if (ids.length) incomingPlayers = await q(`SELECT * FROM players WHERE team_id IN (${ids.join(",")})`); }
   return gs.gameReducer(s, { type: gs.gameActions.ADVANCE_SEASON, payload: { incomingPlayers } });
 }
-module.exports = { req, q, career, playWeek, root, worldCareer, nextSeason };
+/**
+ * The first choice the manager can pick (an event's or a letter's): choices
+ * that cost money the club doesn't have are shut (money.js).
+ */
+function openChoice(s, choices, kind = "mail") {
+  const list = choices || [];
+  const blocks = kind === "event"
+    ? req("src/utils/randomEvents.js").eventChoiceBlocks(s, { choices: list })
+    : req("src/utils/money.js").choiceBlocks(s, list, (c) => req("src/utils/letters.js").choiceCost(s, c));
+  const i = blocks.findIndex((b) => !b);
+  return i < 0 ? 0 : i;
+}
+/**
+ * A club in the red at the season's end (insolvency.js), played through the
+ * reducer: sell the most valuable players that can go until the account is
+ * clear; if that can't clear it, move on and take the first club at home.
+ */
+function resolveInsolvency(s) {
+  const gs = req("src/utils/gameState.js");
+  const I = req("src/utils/insolvency.js");
+  for (let i = 0; i < 40 && s.insolvency; i++) {
+    const next = I.quickSaleList(s).find((x) => !I.quickSaleBlock(s, x.player.id));
+    if (!next) break;
+    s = gs.gameReducer(s, { type: "QUICK_SELL", payload: { playerId: next.player.id } });
+  }
+  if (!s.insolvency) return s;
+  s = gs.gameReducer(s, { type: "LEAVE_INSOLVENT" });
+  const offer = (s.sacked?.offers || []).find((o) => !o.foreign) || s.sacked?.offers?.[0];
+  return offer ? gs.gameReducer(s, { type: gs.gameActions.TAKE_JOB, payload: { teamId: offer.teamId } }) : s;
+}
+module.exports = { req, q, career, playWeek, root, worldCareer, nextSeason, openChoice, resolveInsolvency };
 

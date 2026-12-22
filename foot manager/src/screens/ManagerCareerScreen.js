@@ -8,10 +8,12 @@
  */
 import React, { useMemo, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
-import { theme } from "../styles/theme";
+import { theme, themed } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
 import { careerTimeline } from "../utils/managerCareer";
 import { useHeaderEdge } from "../utils/useScreenSize";
@@ -21,13 +23,13 @@ const ord = (n) => {
   const v = n % 100;
   return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`;
 };
-const KIND = {
+const KIND = themed({
   C: { icon: "trophy-outline", color: theme.colors.sky, label: "Cup" },
   E: { icon: "star-outline", color: theme.colors.violet, label: "Europe" },
   P: { icon: "git-merge-outline", color: theme.colors.amber, label: "Play-offs" },
-};
-const STATUS_COLOR = { won: theme.colors.gold, final: theme.colors.textPrimary, alive: theme.colors.accent, left: theme.colors.textSecondary, out: theme.colors.textTertiary };
-const TROPHY_COLOR = { league: theme.colors.gold, cup: theme.colors.sky, europe: theme.colors.violet, tournament: theme.colors.rose };
+});
+const STATUS_COLOR = themed({ won: theme.colors.gold, final: theme.colors.textPrimary, alive: theme.colors.accent, left: theme.colors.textSecondary, out: theme.colors.textTertiary });
+const TROPHY_COLOR = themed({ league: theme.colors.gold, cup: theme.colors.sky, europe: theme.colors.violet, tournament: theme.colors.rose });
 const record = (x) => `${x.w}W ${x.d}D ${x.l}L`;
 
 function Stat({ value, label, color }) {
@@ -65,7 +67,7 @@ function SpellBlock({ sp, onPlayer }) {
         {sp.sacked ? (
           <Text style={[styles.tag, { color: theme.colors.error, borderColor: theme.colors.error }]}>Sacked</Text>
         ) : sp.ended ? (
-          <Text style={[styles.tag, { color: theme.colors.textSecondary, borderColor: theme.colors.border }]}>Left</Text>
+          <Text style={[styles.tag, { color: theme.colors.textSecondary, borderColor: theme.colors.border }]}>{sp.reason === "resigned" ? "Resigned" : "Left"}</Text>
         ) : sp.inProgress ? (
           <Text style={[styles.tag, { color: theme.colors.accent, borderColor: theme.colors.accent }]}>Now</Text>
         ) : null}
@@ -137,7 +139,7 @@ function SpellBlock({ sp, onPlayer }) {
       )}
       {sp.to && (
         <Text style={styles.moveNote}>
-          <Ionicons name="arrow-forward" size={11} color={theme.colors.textTertiary} /> {sp.sacked ? "Dismissed, then took over at" : "Moved on to"} {sp.to.name}
+          <Ionicons name="arrow-forward" size={11} color={theme.colors.textTertiary} /> {sp.sacked ? "Dismissed, then took over at" : sp.reason === "resigned" ? "Resigned, then took over at" : "Moved on to"} {sp.to.name}
         </Text>
       )}
     </View>
@@ -299,7 +301,7 @@ export default function ManagerCareerScreen({ navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingBottom: 12, backgroundColor: theme.colors.secondary },
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },

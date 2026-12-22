@@ -30,6 +30,11 @@
  * gate rarely has to hold the clock for long. Between scripts idleStep keeps
  * the same off-ball movement going around the man on the ball.
  *
+ * Conditions: ctx.pace (utils/matchConditions effects.move, < 1 in snow, heavy
+ * rain and heat) slows the off-ball running — the pressing and the jogging
+ * back into shape. Scripted runs keep their timing (the script is built for
+ * them), so the play itself is never held up.
+ *
  * State lives in ref-like boxes ({ current }) so MatchPitch can share them
  * with its renderer; tests use plain boxes (see createPitchRefs).
  */
@@ -709,6 +714,7 @@ function movePlayers(S, pl, f, plan, remaining, dt) {
   const pre = pl?.pre || {};
   const press = pressers(S, f, plan, pre);
   const setMode = f.mode === "set";
+  const pace = Number.isFinite(ctx.pace) && ctx.pace > 0 ? Math.max(0.6, Math.min(1.2, ctx.pace)) : 1;
   const all = [
     ...ctx.onPitch.home.map((p) => [p.id, "home"]),
     ...ctx.onPitch.away.map((p) => [p.id, "away"]),
@@ -742,8 +748,8 @@ function movePlayers(S, pl, f, plan, remaining, dt) {
       v = d > 14 ? SPRINT : d > 2 ? clamp(d / left, 3.2, SPRINT) : Math.max(0.8, d * 2);
     } else if (f.mode === "kickoff") v = Math.min(10, Math.max(5, d / Math.max(0.4, remaining)));
     else if (f.mode === "celebrate") v = 8;
-    else if (press.has(String(pid))) v = d > 4 ? 6.4 : Math.min(4.6, 0.3 + d * 1.5);
-    else v = d > 16 ? 5.8 : d > 7 ? 4.1 : Math.min(3.3, 0.25 + d * 1.1);
+    else if (press.has(String(pid))) v = (d > 4 ? 6.4 : Math.min(4.6, 0.3 + d * 1.5)) * pace;
+    else v = (d > 16 ? 5.8 : d > 7 ? 4.1 : Math.min(3.3, 0.25 + d * 1.1)) * pace;
     const step = Math.min(d, v * dt);
     S.posRef.current[pid] = {
       x: d > 0.001 ? cur.x + (dx / d) * step : cur.x,

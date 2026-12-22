@@ -9,6 +9,8 @@ import {
   TouchableOpacity,
   Pressable,
 } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
@@ -17,6 +19,7 @@ import SplitPanes, { paneWidths } from "../components/SplitPanes";
 import LineChart, { calloutLayout, segmentStarts } from "../components/Charts";
 import { weeklyFlow, USUAL_WEEK_SPAN } from "../utils/finance";
 import { formatMoney as money } from "../utils/clubSystems";
+import { fundsStyle, fundsColor, projectedMerit } from "../utils/money";
 import { shadeRamp, layoutSegments, flowScales } from "../utils/flowBar";
 
 const IN_GREEN = "#22C55E";
@@ -236,6 +239,14 @@ const FinancesScreen = ({ navigation }) => {
   // First-frame estimate only; LineChart measures the card it sits in.
   const graphW = (split ? paneWidths(width, SPLIT).left : width) - 56;
   const budget = playerTeam?.budget || 0;
+  // Top flights: the season-end merit payment for the current place (money.js)
+  const merit = useMemo(() => {
+    try {
+      return projectedMerit(state);
+    } catch (e) {
+      return null;
+    }
+  }, [state.league, state.teams, state.leagueData, state.playerTeam]);
   // The ledger resets every season, so the graph only shows this one.
   const finances = useMemo(
     () => (state.finances || []).filter((f) => (f.season ?? season) === season),
@@ -319,7 +330,7 @@ const FinancesScreen = ({ navigation }) => {
           >
             {isPositive ? "+" : "-"}{ledgerMoney(Math.abs(item.amount))}
           </Text>
-          <Text style={styles.financeBalance}>
+          <Text style={[styles.financeBalance, fundsStyle(item.balance)]}>
             Bal: {ledgerMoney(item.balance)}
           </Text>
         </View>
@@ -368,7 +379,7 @@ const FinancesScreen = ({ navigation }) => {
         />
         <View style={slimCard ? { marginLeft: 10 } : { flex: 1, marginLeft: 10 }}>
           <Text style={styles.budgetLabel}>Current Budget</Text>
-          <Text style={[styles.budgetValue, slimCard && styles.budgetValueSlim]}>
+          <Text style={[styles.budgetValue, slimCard && styles.budgetValueSlim, fundsStyle(playerTeam.budget)]} testID="finances-balance">
             {money(playerTeam.budget)}
           </Text>
         </View>
@@ -377,6 +388,16 @@ const FinancesScreen = ({ navigation }) => {
       </View>
       {/* Summary stats */}
       {slimCard ? null : summaryEl}
+      {/* Top flights: the merit payment for the final place, if the table stayed as it is */}
+      {merit ? (
+        <View style={styles.meritRow} testID="finances-merit">
+          <Ionicons name="trophy" size={13} color="#A78BFA" />
+          <Text style={styles.meritText}>
+            Season-end merit payment: {merit.position}
+            {["th", "st", "nd", "rd"][(merit.position % 100 > 10 && merit.position % 100 < 14) || merit.position % 10 > 3 ? 0 : merit.position % 10]} of {merit.of} now earns {money(merit.amount)} ({money(merit.perPlace)} a place)
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 
@@ -386,7 +407,7 @@ const FinancesScreen = ({ navigation }) => {
       {playerTeam && (
         <View style={styles.graphCard} testID="finances-graph">
           <View style={styles.graphHead}>
-            <Ionicons name="trending-up" size={14} color={theme.colors.accent} />
+            <Ionicons name="trending-up" size={14} color={theme.colors.success} />
             <Text style={styles.graphTitle}>Club Funds by Week</Text>
             <Text style={styles.graphNote}>Season {season} only</Text>
           </View>
@@ -406,7 +427,7 @@ const FinancesScreen = ({ navigation }) => {
             <View style={styles.graphFoot}>
               <Text style={styles.graphFootText}>Low {shortMoney(trough)}</Text>
               <Text style={styles.graphFootText}>High {shortMoney(peak)}</Text>
-              <Text style={[styles.graphFootText, { color: "#22C55E" }]}>Now {shortMoney(budget)}</Text>
+              <Text style={[styles.graphFootText, { color: fundsColor(budget, "#22C55E") }]}>Now {shortMoney(budget)}</Text>
             </View>
           )}
         </View>
@@ -471,7 +492,7 @@ const FinancesScreen = ({ navigation }) => {
   );
 };
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: {
     flex: 1,
     backgroundColor: theme.colors.primary,
@@ -503,6 +524,8 @@ const styles = StyleSheet.create({
   headerTitleCompact: { fontSize: 17 },
   budgetCardSlim: { marginTop: 8, paddingVertical: 8, paddingHorizontal: 12 },
   budgetValueSlim: { fontSize: 18, marginTop: 0 },
+  meritRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 10 },
+  meritText: { flex: 1, fontSize: 11.5, color: theme.colors.textSecondary },
   summaryRowInline: { flex: 1, marginTop: 0, paddingTop: 0, borderTopWidth: 0, marginLeft: 12 },
   // In the left pane, whose content already pads 16 each side
   budgetCardInPane: { marginHorizontal: 0, marginTop: 8 },

@@ -15,11 +15,14 @@ import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import SplitPanes, { paneWidths } from "../components/SplitPanes";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, TextInput, Modal, KeyboardAvoidingView, Platform } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { formatMoney, FLOODLIGHT_OPTIONS, PITCH_OPTIONS, SEAT_TIERS, getStadiumCapacity, getFloodlightOption, getPitchOption, getSeatTier } from "../utils/clubSystems";
+import { fundsStyle } from "../utils/money";
 import {
   BUILDINGS, BUILDING_CATEGORIES, buildCost, upgradeCost, upkeepOf, buildWeeksFor, canBuild, countOf, buildingName, groundBuildings, tickConstruction, facilitiesFromGround,
   STAND_DEFS, STAND_KEYS, CORNER_KEYS, CORNER_STANDS, normalizeStand, getStandType, getRoof, getRoofStyle, cornerCost, cornerSeats, roofCoverage, boardSpaces,
@@ -232,11 +235,12 @@ export default function StadiumScreen({ navigation, route }) {
         <TouchableOpacity style={styles.meter} activeOpacity={0.85} onPress={() => setPanel("Grading")} testID="promotion-meter">
           <Text style={styles.meterLabel}>{meter.top ? "GRADING" : "PROMOTION"}</Text>
           <View style={styles.meterBars}>
-            {Array.from({ length: 5 }).map((_, i) => (
-              <View key={i} style={[styles.meterSeg, { backgroundColor: i < meter.filled ? (meter.filled >= 4 ? theme.colors.success : meter.filled >= 2 ? theme.colors.gold : theme.colors.error) : theme.colors.surfaceTertiary }]} />
+            {/* One segment per grading requirement for the level that matters (it varies by league) */}
+            {Array.from({ length: meter.segments }).map((_, i) => (
+              <View key={i} style={[styles.meterSeg, { width: Math.max(4, Math.floor((82 - 2 * (meter.segments - 1)) / meter.segments)), backgroundColor: i < meter.filled ? (meter.tone === "good" ? theme.colors.success : meter.tone === "mid" ? theme.colors.gold : theme.colors.error) : theme.colors.surfaceTertiary }]} />
             ))}
           </View>
-          <Text style={styles.meterText} numberOfLines={1}>{meter.filled} of 5 · {meter.label}</Text>
+          <Text style={styles.meterText} numberOfLines={1} testID="promotion-meter-count">{meter.filled} of {meter.segments} · {meter.label}</Text>
         </TouchableOpacity>
     </>
   );
@@ -275,17 +279,17 @@ export default function StadiumScreen({ navigation, route }) {
                 ["flask", "Sandbox", toggleSandbox, !!sandbox, "sandbox"],
               ].map(([icon, label, fn, on, id]) => (
                 <TouchableOpacity key={id} style={[styles.tool, on && styles.toolOn]} onPress={fn} testID={`map-tool-${id}`}>
-                  <Ionicons name={icon} size={15} color={on ? "#04120C" : "#FFFFFF"} />
-                  <Text style={[styles.toolText, on && { color: "#04120C" }]}>{label}</Text>
+                  <Ionicons name={icon} size={15} color={on ? "#FFFFFF" : "#FFFFFF"} />
+                  <Text style={[styles.toolText, on && { color: "#FFFFFF" }]}>{label}</Text>
                 </TouchableOpacity>
               ))}
             </View>
             {placing && (
               <View style={styles.placing}>
-                <Ionicons name={BUILDINGS[placing]?.icon || "hammer"} size={14} color="#04120C" />
+                <Ionicons name={BUILDINGS[placing]?.icon || "hammer"} size={14} color="#111111" />
                 <Text style={styles.placingText} numberOfLines={1}>Placing {BUILDINGS[placing]?.name}: tap an empty green plot</Text>
                 <TouchableOpacity onPress={() => setPlacing(null)}>
-                  <Ionicons name="close-circle" size={18} color="#04120C" />
+                  <Ionicons name="close-circle" size={18} color="#111111" />
                 </TouchableOpacity>
               </View>
             )}
@@ -391,7 +395,7 @@ export default function StadiumScreen({ navigation, route }) {
           <Text style={styles.title} numberOfLines={1}>{stadiumDisplayName(state)}</Text>
         </View>
         <View style={[styles.budget, sandbox && { borderColor: theme.colors.violet, backgroundColor: theme.colors.violetSoft }]}>
-          <Text style={[styles.budgetText, sandbox && { color: theme.colors.violet }]}>{sandbox ? "∞" : formatMoney(budget)}</Text>
+          <Text style={[styles.budgetText, sandbox ? { color: theme.colors.violet } : fundsStyle(budget)]}>{sandbox ? "∞" : formatMoney(budget)}</Text>
         </View>
       </View>
 
@@ -520,7 +524,7 @@ function NameModal({ visible, title, initial, placeholder, maxLength = 40, prima
             )}
             {!!primary && (
               <TouchableOpacity style={[styles.smallBtn, styles.smallBtnSolid]} onPress={() => onPrimary(text)} testID="name-modal-save">
-                <Text style={[styles.smallBtnText, { color: "#04120C" }]}>{primary}</Text>
+                <Text style={[styles.smallBtnText, { color: "#FFFFFF" }]}>{primary}</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -563,7 +567,7 @@ function DesignsModal({ visible, designs, openId, onClose, onLoad, onDelete, onF
             ))}
           </ScrollView>
           <TouchableOpacity style={[styles.go, { marginTop: 10 }]} onPress={onFresh} testID="design-fresh">
-            <Ionicons name="add-circle" size={15} color="#04120C" />
+            <Ionicons name="add-circle" size={15} color="#FFFFFF" />
             <Text style={styles.goText}>New design from my ground</Text>
           </TouchableOpacity>
         </View>
@@ -642,7 +646,7 @@ function PlotSheet({ state, plot, sandbox, dispatch, onBuild, onUpgrade, onClose
         {head}
         <Text style={styles.lead}>Terraced houses on the edge of the ground. Buy the owners out and the plot is yours to build on.</Text>
         <TouchableOpacity style={[styles.go, budget < plot.price && styles.goOff]} disabled={budget < plot.price} onPress={() => dispatch({ type: "BUY_PLOT", payload: { plotId: plot.id } })} testID="buy-plot">
-          <Ionicons name="home" size={15} color="#04120C" />
+          <Ionicons name="home" size={15} color="#FFFFFF" />
           <Text style={styles.goText}>Buy the houses · {formatMoney(plot.price)}</Text>
         </TouchableOpacity>
         {budget < plot.price ? <Text style={[styles.short, { marginTop: 6, textAlign: "center" }]}>Can't afford it yet: {formatMoney(plot.price - budget)} short</Text> : null}
@@ -700,7 +704,7 @@ function PlotSheet({ state, plot, sandbox, dispatch, onBuild, onUpgrade, onClose
             <Text style={styles.kvV}>{buildingName(b.type, b.level + 1)}: {def.describe(b.level + 1)}</Text>
           </View>
           <TouchableOpacity style={styles.go} onPress={onUpgrade} testID="plot-upgrade">
-            <Ionicons name="arrow-up-circle" size={15} color="#04120C" />
+            <Ionicons name="arrow-up-circle" size={15} color="#FFFFFF" />
             <Text style={styles.goText}>Get quotes to upgrade · {formatMoney(nextCost)}</Text>
           </TouchableOpacity>
         </>
@@ -873,7 +877,7 @@ function WorksPanel({ state, dispatch }) {
               </View>
               <Text style={styles.cardDesc}>{c.builderName} · {formatMoney(c.price)} · paid {formatMoney(paid)}</Text>
               <View style={styles.progress}>
-                <View style={[styles.progressFill, { width: `${Math.round(c.progress * 100)}%`, backgroundColor: c.status === "stalled" || halted ? theme.colors.error : theme.colors.accent }]} />
+                <View style={[styles.progressFill, { width: `${Math.round(c.progress * 100)}%`, backgroundColor: c.status === "stalled" || halted ? theme.colors.error : theme.colors.success }]} />
               </View>
               <Text style={styles.cardMeta}>
                 {halted
@@ -1013,7 +1017,7 @@ function PitchPanel({ state, dispatch, width }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingBottom: 10, backgroundColor: theme.colors.secondary, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder },
   iconBtn: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
@@ -1023,15 +1027,15 @@ const styles = StyleSheet.create({
   budgetText: { fontSize: 12, fontWeight: "900", color: theme.colors.accent },
   meter: { flexDirection: "row", alignItems: "center", gap: 8, marginHorizontal: 12, marginVertical: 10, padding: 10, borderRadius: 12, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   meterLabel: { fontSize: 9, fontWeight: "900", letterSpacing: 1, color: theme.colors.textTertiary, width: 66 },
-  meterBars: { flexDirection: "row", gap: 3 },
+  meterBars: { flexDirection: "row", gap: 2 },
   meterSeg: { width: 14, height: 8, borderRadius: 2 },
   meterText: { flex: 1, fontSize: 11, fontWeight: "700", color: theme.colors.textPrimary },
   tools: { position: "absolute", top: 8, left: 8, flexDirection: "row", flexWrap: "wrap", gap: 5, right: 50 },
-  tool: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 999, backgroundColor: "rgba(8,14,28,0.72)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.25)" },
+  tool: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 999, backgroundColor: "rgba(17,17,17,0.72)", borderWidth: StyleSheet.hairlineWidth, borderColor: "rgba(255,255,255,0.25)" },
   toolOn: { backgroundColor: theme.colors.accent },
   toolText: { fontSize: 10, fontWeight: "800", color: "#FFFFFF" },
   placing: { position: "absolute", left: 8, right: 52, bottom: 48, flexDirection: "row", alignItems: "center", gap: 6, padding: 8, borderRadius: 10, backgroundColor: theme.colors.gold },
-  placingText: { flex: 1, fontSize: 11, fontWeight: "800", color: "#04120C" },
+  placingText: { flex: 1, fontSize: 11, fontWeight: "800", color: "#111111" },
   sandboxBar: { marginTop: 8, padding: 10, borderRadius: 10, backgroundColor: theme.colors.violetSoft, gap: 6 },
   sandboxHead: { flexDirection: "row", gap: 8, alignItems: "center" },
   sandboxText: { flex: 1, fontSize: 12, color: theme.colors.violet, fontWeight: "900" },
@@ -1084,7 +1088,7 @@ const styles = StyleSheet.create({
   workText: { flex: 1, fontSize: 11, fontWeight: "700", color: theme.colors.warning },
   go: { flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", paddingVertical: 12, borderRadius: 999, backgroundColor: theme.colors.accent, marginTop: 12 },
   goOff: { opacity: 0.4 },
-  goText: { fontSize: 13, fontWeight: "900", color: "#04120C" },
+  goText: { fontSize: 13, fontWeight: "900", color: "#FFFFFF" },
   err: { fontSize: 11, fontWeight: "800", color: theme.colors.error, marginTop: 6 },
   danger: { alignSelf: "flex-start", marginTop: 12, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, backgroundColor: theme.colors.roseSoft },
   dangerText: { fontSize: 11, fontWeight: "800", color: theme.colors.error },

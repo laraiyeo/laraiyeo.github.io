@@ -12,6 +12,7 @@ Module._resolveFilename = function (req, parent, ...rest) {
   if (req === "react-native") return path.join(stubDir, "react-native.js");
   if (req === "react-native-safe-area-context") return path.join(stubDir, "safe-area.js");
   if (req === "@expo/vector-icons") return path.join(stubDir, "icons.js");
+  if (req === "react-native-svg") return path.join(stubDir, "svg.js"); // kit pictures (KitView)
   if (/components[\\/]UI$/.test(req) || req === "./UI") return path.join(stubDir, "ui.js");
   return origResolve.call(this, req, parent, ...rest);
 };
@@ -118,6 +119,16 @@ const renders = (data, state, label) => {
   renders({ kind: "loanOut", playerId: p.id, player: MR.playerSnap(p), offer, until: "the end of the season" }, s, "loanOut");
   renders({ kind: "loanReturn", playerId: p.id, player: MR.playerSnap(p), from: MR.teamSnap(other), apps: 4, goals: 1, assists: 0 }, s, "loanReturn");
   renders({ kind: "loanListing", playerId: p.id, player: MR.playerSnap(p), offers: [{ ...offer, status: "lapsed" }], windowWeeks: 3 }, s, "loanListing");
+  { const K = h.req("src/utils/kits.js"); const kk = K.teamKits(me); const nk = K.seasonKits(me, 2); renders({ kind: "newKits", season: 2, changes: ["home", "away", "keeper"].map((slot) => ({ slot, before: kk[slot], after: nk[slot], was: K.describeKit(kk[slot]), now: K.describeKit(nk[slot]) })) }, s, "newKits"); }
+  {
+    // The league's youth intakes (aiYouth.js), laid out like the academy intake
+    const kids = other.players.slice(0, 3);
+    const players = kids.map((k) => ({ id: k.id, name: k.name, position: k.position, age: 17, overall: k.overall, potential: (k.potential || k.overall) + 10, teamId: other.id, teamName: other.name, teamColor: other.teamColor, teamLogo: other.teamLogoUrl }));
+    renders({ kind: "aiYouth", season: 2, band: "top", count: 3, released: 2, freed: 1, players, clubs: [{ teamId: other.id, teamName: other.name, teamColor: other.teamColor, teamLogo: other.teamLogoUrl, players: players.map(({ id, name, position, age, overall }) => ({ id, name, position, age, overall })) }] }, s, "aiYouth");
+    // An older mail (no ratings, no clubs list) still renders
+    renders({ kind: "aiYouth", season: 2, count: 1, players: [{ id: "x1", name: "Old Mail", position: "MID", age: 17, teamId: other.id, teamName: other.name }] }, s, "aiYouth (old save)");
+    ok(/case "aiYouth":\s*return <AiYouthIntake/.test(require("fs").readFileSync(require("path").join(h.root, "src/components/MailDetail.js"), "utf8")), "aiYouth mails use the academy-intake layout");
+  }
   renders({ kind: "transfer", direction: "out", player: MR.playerSnap(p), fee: 5e6, from: MR.teamSnap(me), to: MR.teamSnap(other) }, s, "transfer");
   renders({ kind: "injury", playerId: p.id, player: MR.playerSnap(p), injuryType: "Ankle sprain", severity: "moderate", gamesOut: 3 }, s, "injury");
   renders({ kind: "suspension", playerId: p.id, player: MR.playerSnap(p), games: 2, reason: "Red card" }, s, "suspension");

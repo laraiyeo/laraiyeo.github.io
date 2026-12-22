@@ -17,6 +17,8 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { View, Text, StyleSheet, PanResponder, Platform } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../../styles/theme";
 import Svg, { Path, Circle, Defs, RadialGradient, Stop, G } from "react-native-svg";
 import { theme } from "../../styles/theme";
 import { MAP_REGIONS } from "../../data/tournamentData";
@@ -272,7 +274,7 @@ export default function WorldMap({ region = "WORLD", items = [], selectedId, onS
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   wrap: { overflow: "hidden", borderRadius: 18, backgroundColor: "#081222", alignSelf: "center" },
   flag: { position: "absolute", alignItems: "center", justifyContent: "center" },
   caption: {
@@ -282,7 +284,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 10,
-    backgroundColor: "rgba(7,11,20,0.78)",
+    backgroundColor: "rgba(13,13,13,0.78)",
     borderWidth: 1,
     borderColor: theme.colors.cardBorder,
     maxWidth: "80%",

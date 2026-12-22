@@ -8,19 +8,22 @@ import {
   TouchableOpacity,
   ScrollView,
 } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
-import { theme } from "../styles/theme";
+import { theme, themed } from "../styles/theme";
 import ModalSides from "./ModalSides";
+import { eventChoiceBlocks } from "../utils/randomEvents";
 
 
-const TONE_COLORS = {
-  positive: theme.colors.accent,
+const TONE_COLORS = themed({
+  positive: theme.colors.success,
   neutral: theme.colors.sky,
   negative: theme.colors.rose,
-};
+});
 
 /**
  * Global modal that surfaces a pending random event. Mounted once at the app
@@ -33,7 +36,10 @@ export default function RandomEventModal() {
   if (!event && outcome) return <OutcomeCard outcome={outcome} onClose={() => dispatch({ type: gameActions.CLEAR_EVENT_OUTCOME })} />;
   if (!event) return null;
 
+  // Choices that cost money the club doesn't have are shut, with the reason
+  const blocks = eventChoiceBlocks(state, event);
   const handleChoice = (index) => {
+    if (blocks[index]) return;
     dispatch({
       type: gameActions.RESOLVE_EVENT,
       payload: { event, choiceIndex: index },
@@ -62,12 +68,14 @@ export default function RandomEventModal() {
 
           <View style={styles.choices}>
             {event.choices.map((choice, i) => {
-              const color = TONE_COLORS[choice.tone] || theme.colors.sky;
+              const blocked = blocks[i];
+              const color = blocked ? theme.colors.textTertiary : TONE_COLORS[choice.tone] || theme.colors.sky;
               return (
                 <TouchableOpacity
                   key={i}
                   testID={`event-choice-${i}`}
-                  style={[styles.choice, { borderColor: theme.alpha(color, 0.5) }]}
+                  disabled={!!blocked}
+                  style={[styles.choice, { borderColor: theme.alpha(color, 0.5) }, blocked && { opacity: 0.55 }]}
                   onPress={() => handleChoice(i)}
                   activeOpacity={0.8}
                 >
@@ -92,9 +100,14 @@ export default function RandomEventModal() {
                   <View style={{ flex: 1 }}>
                     <Text style={styles.choiceText}>{choice.label}</Text>
                     {!!choice.hint && <Text style={styles.choiceHint}>{choice.hint}</Text>}
+                    {blocked ? (
+                      <Text style={[styles.choiceHint, { color: theme.colors.error }]} testID={`event-choice-${i}-blocked`}>
+                        {blocked}
+                      </Text>
+                    ) : null}
                   </View>
                   <Ionicons
-                    name="chevron-forward"
+                    name={blocked ? "lock-closed" : "chevron-forward"}
                     size={16}
                     color={theme.colors.textTertiary}
                   />
@@ -141,7 +154,7 @@ function OutcomeCard({ outcome, onClose }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   choiceHint: { fontSize: 11, color: theme.colors.textTertiary, marginTop: 2 },
   outcomeHead: { flexDirection: "row", alignItems: "center", gap: 10, padding: 16, paddingBottom: 8 },
   outcomeChoice: { fontSize: 16, fontWeight: "800", color: theme.colors.textPrimary, marginTop: 2 },
@@ -154,7 +167,7 @@ const styles = StyleSheet.create({
 
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(3, 6, 12, 0.82)",
+    backgroundColor: "rgba(7,7,7,0.82)",
     alignItems: "center",
     justifyContent: "center",
     padding: 20,

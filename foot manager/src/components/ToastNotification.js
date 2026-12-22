@@ -1,5 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import { View, Text, StyleSheet, Animated, TouchableOpacity, PanResponder, Platform } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -125,7 +127,7 @@ const ToastNotification = ({ mail, onDismiss, onPress }) => {
   );
 };
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: {
     position: "absolute",
     left: 8,

@@ -9,6 +9,8 @@ import {
   TouchableOpacity,
   Alert,
 } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useGame } from "../context/GameContext";
@@ -20,6 +22,7 @@ import {
   formatMoney,
 } from "../utils/clubSystems";
 import { renewAnswer, raiseLabel } from "../utils/staffSystem";
+import { fundsColor } from "../utils/money";
 import { RenewPicker } from "../components/StaffRenew";
 import { StaffMemberDetail } from "../components/StaffDetail";
 import { staffLeagueName } from "../utils/staffRelativity";
@@ -223,7 +226,7 @@ export default function StaffScreen({ navigation }) {
           </View>
           <View style={{ alignItems: "flex-end" }}>
             <Text style={styles.heroLabel}>BUDGET</Text>
-            <Text style={[styles.heroValue, { color: theme.colors.accent }]}>
+            <Text style={[styles.heroValue, { color: fundsColor(playerTeam?.budget, theme.colors.accent) }]}>
               {formatMoney(playerTeam?.budget || 0)}
             </Text>
           </View>
@@ -353,7 +356,7 @@ export default function StaffScreen({ navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   leagueNote: { fontSize: 11, color: theme.colors.textTertiary, marginBottom: 10, lineHeight: 15 },
   container: { flex: 1, backgroundColor: theme.colors.primary },
   header: {
@@ -471,7 +474,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  ratingText: { fontSize: 14, fontWeight: "900", color: "#04120C" },
+  ratingText: { fontSize: 14, fontWeight: "900", color: "#111111" },
   effectText: {
     fontSize: 11,
     fontWeight: "600",
@@ -509,7 +512,7 @@ const styles = StyleSheet.create({
     borderRadius: theme.borderRadius.pill,
     backgroundColor: theme.colors.accent,
   },
-  hireBtnText: { fontSize: 11, fontWeight: "800", color: "#04120C" },
+  hireBtnText: { fontSize: 11, fontWeight: "800", color: "#FFFFFF" },
   vacantText: {
     fontSize: 11,
     color: theme.colors.textTertiary,

@@ -18,11 +18,14 @@ import {
   Modal,
   Image,
 } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import {
   Ionicons,
   MaterialCommunityIcons,
   FontAwesome6,
 } from "@expo/vector-icons";
+import { conditionsLabel } from "../utils/matchConditions";
 import Svg, {
   Defs,
   LinearGradient,
@@ -991,7 +994,7 @@ const PlayerTile = React.memo(function PlayerTile({
         <Text
           style={[
             styles.playerTileLastName,
-            { color: theme.colors.textPrimary },
+            { color: "#FFFFFF" }, // (on the pitch: white in both modes)
           ]}
           numberOfLines={1}
         >
@@ -2623,10 +2626,10 @@ function StatsSection({ stats, homeTeam, awayTeam, homeColor, awayColor }) {
               marginBottom: 4,
             }}
           >
-            <Text style={{ fontSize: 12, fontWeight: "700", color: homeColor }}>
+            <Text style={{ fontSize: 12, fontWeight: "700", color: theme.legible(homeColor) }}>
               {homeTeam?.name || "Home"}
             </Text>
-            <Text style={{ fontSize: 12, fontWeight: "700", color: awayColor }}>
+            <Text style={{ fontSize: 12, fontWeight: "700", color: theme.legible(awayColor) }}>
               {awayTeam?.name || "Away"}
             </Text>
           </View>
@@ -3076,7 +3079,7 @@ function CommentarySection({
                 <Text
                   style={[
                     cmStyles.cardTeamLabel,
-                    { color: theme.colors.textTertiary },
+                    { color: theme.colors.textSecondary },
                   ]}
                 >
                   {entry.teamName}
@@ -5356,6 +5359,7 @@ const MatchDetailBody = ({ route, navigation }) => {
       <Text style={[styles.venue, { color: theme.colors.textTertiary }]}>
         Week {match.week || "-"} {"\u00B7"} Season{" "}
         {match.season || state.currentSeason}
+        {match.conditions ? ` \u00B7 ${conditionsLabel(match.conditions)}` : ""}
       </Text>
       <View style={styles.teamsRow}>
         <TeamSide
@@ -5495,7 +5499,7 @@ const MatchDetailBody = ({ route, navigation }) => {
             ]}
           >
             <Ionicons name="swap-horizontal" size={14} color={tColor} />
-            <Text style={[styles.sectionTitle, { color: tColor }]}>
+            <Text style={[styles.sectionTitle, { color: theme.legible(tColor) }]}>
               {(tObj?.name || "Team") + " \u2014 Substitutes"}
             </Text>
           </View>
@@ -5644,7 +5648,7 @@ const MatchDetailBody = ({ route, navigation }) => {
                   },
                 ]}
               >
-                <Text style={[styles.sectionTitle, { color: awayColor }]}>
+                <Text style={[styles.sectionTitle, { color: theme.legible(awayColor) }]}>
                   {(isPlayerMatch
                     ? opponentTeam?.name || "Opponent"
                     : awayTeam?.name || "Away") +
@@ -6079,7 +6083,7 @@ const MatchDetailBody = ({ route, navigation }) => {
 };
 
 // ─── Styles ───────────────────────────────────────────────────────────────────
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1 },
   simControls: {
     flexDirection: "row",
@@ -6713,7 +6717,7 @@ const styles = StyleSheet.create({
 });
 
 // ─── Commentary Styles (matching Top5 cmStyles exactly) ─────────────────────
-const cmStyles = StyleSheet.create({
+const cmStyles = trackStyles({
   sectionWrap: {
     marginTop: 8,
   },

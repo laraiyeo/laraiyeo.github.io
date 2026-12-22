@@ -18,6 +18,8 @@ import {
   Platform,
   Dimensions,
 } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
@@ -25,6 +27,8 @@ import { gameActions } from "../utils/gameState";
 import { theme } from "../styles/theme";
 import { PlayerFace } from "../components/UI";
 import { formatMoney } from "../utils/clubSystems";
+import { fundsStyle, choiceBlocks } from "../utils/money";
+import { choiceCost } from "../utils/letters";
 import { usualWeek, debt } from "../utils/finance";
 import { reportForMail, analyseReport, playerForMail, LINE_LABEL, dataForMail, mailPreview } from "../utils/mailReport";
 import { getBoardObjective } from "../utils/weekFlow";
@@ -319,7 +323,7 @@ export function FinanceContext({ state }) {
   return (
     <Section title="THE BOOKS" icon="wallet-outline" tone={theme.colors.success}>
       <View style={styles.factGrid}>
-        <View style={styles.factCell}><Text style={styles.factLabel}>Balance</Text><Text style={styles.factVal}>{formatMoney(team?.budget || 0)}</Text></View>
+        <View style={styles.factCell}><Text style={styles.factLabel}>Balance</Text><Text style={[styles.factVal, fundsStyle(team?.budget)]}>{formatMoney(team?.budget || 0)}</Text></View>
         <View style={styles.factCell}><Text style={styles.factLabel}>Usual week</Text>{u.lines.length ? <Text style={[styles.factVal, { color: u.net >= 0 ? theme.colors.win : theme.colors.loss }]}>{u.net >= 0 ? "+" : ""}{formatMoney(u.net)}</Text> : <Text style={styles.factVal}>No data yet</Text>}</View>
         <View style={styles.factCell}><Text style={styles.factLabel}>In / out</Text><Text style={styles.factVal}>{u.lines.length ? `${formatMoney(u.in)} / ${formatMoney(Math.abs(u.out))}` : "—"}</Text></View>
         <View style={styles.factCell}><Text style={styles.factLabel}>Owed to bank</Text><Text style={styles.factVal}>{owed ? formatMoney(owed) : "Nothing"}</Text></View>
@@ -597,19 +601,29 @@ const MailboxScreen = ({ navigation, route }) => {
               ) : canAnswer ? (
                 <View style={styles.modalActions}>
                   <Text style={styles.pickNote}>Pick one: it can't be taken back.</Text>
-                  {(liveMail.choices || []).map((choice, i) => (
-                    <TouchableOpacity
-                      key={i}
-                      testID={`mail-reply-${i}`}
-                      style={[styles.modalActionBtn, choice.primary && styles.modalActionBtnPrimary]}
-                      onPress={() => answer(liveMail, choice)}
-                    >
-                      <Text style={[styles.modalActionText, choice.primary && styles.modalActionTextPrimary]}>
-                        {choice.label}
-                      </Text>
-                      {choice.hint ? <Text style={styles.choiceHint}>{choice.hint}</Text> : null}
-                    </TouchableOpacity>
-                  ))}
+                  {(() => {
+                    // Replies that cost money the club doesn't have stay shut (money.js)
+                    const blocks = choiceBlocks(state, liveMail.choices || [], (c) => choiceCost(state, c));
+                    return (liveMail.choices || []).map((choice, i) => (
+                      <TouchableOpacity
+                        key={i}
+                        testID={`mail-reply-${i}`}
+                        disabled={!!blocks[i]}
+                        style={[styles.modalActionBtn, choice.primary && !blocks[i] && styles.modalActionBtnPrimary, blocks[i] && { opacity: 0.5 }]}
+                        onPress={() => answer(liveMail, choice)}
+                      >
+                        <Text style={[styles.modalActionText, choice.primary && !blocks[i] && styles.modalActionTextPrimary]}>
+                          {choice.label}
+                        </Text>
+                        {choice.hint ? <Text style={[styles.choiceHint, choice.primary && !blocks[i] && styles.choiceHintPrimary]}>{choice.hint}</Text> : null}
+                        {blocks[i] ? (
+                          <Text style={[styles.choiceHint, { color: theme.colors.error }]} testID={`mail-reply-${i}-blocked`}>
+                            {blocks[i]}
+                          </Text>
+                        ) : null}
+                      </TouchableOpacity>
+                    ));
+                  })()}
                 </View>
               ) : null}
               {liveMail.link?.screen ? (
@@ -774,7 +788,7 @@ function MailContextFallback({ mail: liveMail, state, nav, onPlayer, dispatch })
   return <MailTypeContext mail={liveMail} state={state} nav={nav} dispatch={dispatch} />;
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: {
     flex: 1,
     backgroundColor: theme.colors.primary,
@@ -880,6 +894,7 @@ const styles = StyleSheet.create({
   detailsBtnText: { fontSize: 11.5, fontWeight: "800", color: theme.colors.textSecondary },
   detailsText: { marginTop: 8, fontSize: 13, lineHeight: 19 },
   choiceHint: { fontSize: 10.5, fontWeight: "500", color: theme.colors.textTertiary, marginTop: 3 },
+  choiceHintPrimary: { color: "rgba(255,255,255,0.82)" }, // (on the red button)
   listContent: {
     paddingHorizontal: 16,
     paddingTop: 8,

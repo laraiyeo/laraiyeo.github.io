@@ -16,6 +16,8 @@ import {
   RefreshControl,
   InteractionManager,
 } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import Svg, { Defs, LinearGradient, Stop, Rect } from "react-native-svg";
@@ -31,6 +33,7 @@ import FixtureCalendar from "../components/FixtureCalendar";
 
 import { teamById } from "../utils/teamLookup";
 import { openJobCentre } from "../components/jobCentre";
+import { openInsolvency } from "../components/InsolvencyModal";
 import { getMatchKickoff, earlyFixtures, SIM_EARLY_KICKOFFS, SIM_REST_OF_WEEK } from "../engine/earlyKickoffs";
 // Auto-sim tracing; flip to console.log when debugging (logging on every render slows native builds).
 const debugLog = () => {};
@@ -787,6 +790,10 @@ const MatchScreen = ({ navigation, route }) => {
       navigation.navigate("Mailbox", { mailId: gate.mailId });
       return;
     }
+    if (gate.type === "insolvency") {
+      openInsolvency();
+      return;
+    }
     if (gate.type === "sacked") {
       openJobCentre();
       return;
@@ -959,7 +966,7 @@ const MatchScreen = ({ navigation, route }) => {
           <TouchableOpacity
             style={[
               styles.actionButton,
-              { backgroundColor: theme.colors.warning },
+              { backgroundColor: theme.colors.accent },
             ]}
             onPress={handleSeasonAdvance}
           >
@@ -1037,7 +1044,7 @@ const MatchScreen = ({ navigation, route }) => {
   );
 };
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   header: {
     paddingBottom: 16,
     paddingHorizontal: 20,
@@ -1096,7 +1103,7 @@ const styles = StyleSheet.create({
 });
 
 // ─── Week Bar Styles ───
-const weekBarStyles = StyleSheet.create({
+const weekBarStyles = trackStyles({
   outerWrapper: { marginBottom: 0 },
   wrapper: { flexDirection: "row", alignItems: "center", height: WEEK_BAR_H },
   separator: { height: StyleSheet.hairlineWidth },
@@ -1122,7 +1129,7 @@ const weekBarStyles = StyleSheet.create({
 });
 
 // ─── Grid Card Styles ───
-const gridStyles = StyleSheet.create({
+const gridStyles = trackStyles({
   card: {
     borderRadius: 10,
     overflow: "hidden",

@@ -445,6 +445,7 @@ export function finalizeFriendly(state, result, helpers = {}) {
     lineups: result.lineups,
     commentary: (result.commentary || []).slice(-120),
     momentum: result.momentum || [],
+    ...(result.conditions ? { conditions: result.conditions } : {}),
     playerEnergy: Object.fromEntries(Object.entries(result.fitness || {}).map(([k, v]) => [k, Math.round(v)])),
     liveSimulated: !!result.lineups,
   };

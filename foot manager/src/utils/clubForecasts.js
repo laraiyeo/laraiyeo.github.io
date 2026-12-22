@@ -4,10 +4,10 @@
  * One sentence per budget preset and per staff role, computed from the same
  * functions the weekly simulation uses, so the text never lies.
  */
-import { BUDGETS, budgetIndex, presetAmount, WIN_BONUS_BOOST, COMMUNITY_MOOD, YOUTH_SPEED } from "./budgets";
+import { BUDGETS, budgetIndex, presetAmount, WIN_BONUS_BOOST, COMMUNITY_MOOD, YOUTH_SPEED, winBonusCutFor, winBonusSettled, winBonusInForce, winBonusMoraleHit } from "./budgets";
 import { groundsmanSentence, pitchModel } from "./pitch";
 import { mediaForecast } from "./media";
-import { EVENTS, eventCost, paSentence } from "./events";
+import { EVENTS, paSentence, EVENTS_BUDGET_HELPERS, helpersMax } from "./events";
 import { STAFF_ROLES, staffStars, getScoutAccuracy, computeWeeklyCosts, formatMoney } from "./clubSystems";
 import { effStars } from "./staffSystem";
 import { sponsorSlots, dealEveryWeeks, sponsorSummary } from "./sponsors";
@@ -34,10 +34,22 @@ export function budgetForecast(state, key, idx = budgetIndex(state, key)) {
   const games = getSeasonLength(state);
   switch (key) {
     case "winBonus": {
-      if (!idx) return "No bonus: the players get their wages and that's it.";
+      // Judged against the level the squad played their last game on (budgets.js):
+      // a change only lands at the next game, so flicking presets here does nothing
+      const cur = winBonusInForce(state);
+      const set = budgetIndex(state, "winBonus");
+      const cut = state?.winBonusCut?.left > 0 ? state.winBonusCut : null;
+      const names = BUDGETS.winBonus.presets;
+      let sore = "";
+      if (cut && idx >= cut.from) sore = ` Back to ${names[cut.from].label.toLowerCase()}: the sulk ends from the next game (the morale knock stays).`;
+      else if (cut) sore = ` The squad are still sore about the cut: no bonus edge and a little below par for ${cut.left} more game${cut.left === 1 ? "" : "s"}.`;
+      const would = idx < cur && (cut ? idx < cut.to : winBonusSettled(state)) ? winBonusCutFor(cut ? cut.from : cur, idx) : null;
+      const warn = would ? ` They're used to ${names[cut ? cut.from : cur].label.toLowerCase()}: playing the next game on this loses the bonus edge altogether, knocks squad morale (−${winBonusMoraleHit(would)}) and costs a little effort for about ${would.games} games.` : "";
+      const when = idx !== cur && idx === set ? " Takes effect from the next game." : "";
+      if (!idx) return `No bonus: the players get their wages and that's it.${warn}${sore}${when}`;
       const wins = Math.round(games * winRate(state));
       const gd = Math.round(WIN_BONUS_BOOST[idx] * 0.23 * games);
-      return `Paid only after a win: about ${fmt(amt * wins)} a season (${wins} wins). Worth about ${gd} goals better on goal difference.`;
+      return `Paid only after a win: about ${fmt(amt * wins)} a season (${wins} wins). Worth about ${gd} goals better on goal difference.${warn}${sore}${when}`;
     }
     case "pitch":
       return groundsmanSentence(state, idx);
@@ -57,11 +69,11 @@ export function budgetForecast(state, key, idx = budgetIndex(state, key)) {
       return `Families about +${(per * 20).toFixed(0)} happier over twenty weeks, core fans a little too — and grant panels notice community work.`;
     }
     case "events": {
-      const cap = amt * 4;
-      const n = EVENTS.filter((e) => e.kind !== "Football" && eventCost(state, e) <= cap).length;
-      const total = EVENTS.filter((e) => e.kind !== "Football").length;
-      if (!idx) return `Only events that cost nothing to put on (${n} of ${total}).`;
-      return `Can put on ${n} of the ${total} events: anything up to ${fmt(cap)}.`;
+      // Events are free to put on: the budget buys helpers (events.js)
+      const now = helpersMax(state);
+      const here = now - EVENTS_BUDGET_HELPERS[budgetIndex(state, "events")] + EVENTS_BUDGET_HELPERS[idx];
+      if (!idx) return `No expenses: the clubhouse and staff bring ${here} helpers for the calendar.`;
+      return `${EVENTS_BUDGET_HELPERS[idx]} more helper${EVENTS_BUDGET_HELPERS[idx] === 1 ? "" : "s"} for the calendar (${here} in all), so more events can be on at once.`;
     }
     case "youth": {
       const yc = staffStars(staffRating(state, "youthCoach"));

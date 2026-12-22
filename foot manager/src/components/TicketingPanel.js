@@ -1,5 +1,7 @@
 import React, { useMemo } from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useGame } from "../context/GameContext";
 import { gameActions, recentForm } from "../utils/gameState";
@@ -150,7 +152,7 @@ export default function TicketingPanel() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   hero: { flexDirection: "row", padding: 14, borderRadius: 14, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   kicker: { fontSize: 9, fontWeight: "800", letterSpacing: 1, color: theme.colors.textTertiary },
   big: { fontSize: 22, fontWeight: "900", color: theme.colors.textPrimary, marginTop: 2 },

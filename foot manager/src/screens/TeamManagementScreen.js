@@ -14,10 +14,12 @@ import {
   Alert,
   ScrollView,
 } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useGame } from "../context/GameContext";
-import { theme } from "../styles/theme";
+import { theme, themed } from "../styles/theme";
 import { PlayerFace, TeamBadge } from "../components/UI";
 import { Section, StatTile, Meter, PillTabs, ChipRow, QuickLinks, MiniBars, ordinal, insightStyles as IS } from "../components/InsightBits";
 import { SortControl, useSort } from "../components/SortControl";
@@ -27,8 +29,35 @@ import {
   loanedOut,
   canListForLoan,
   listingWeeksLeft,
+  loanOfferWhere,
   MAX_LOANS_OUT,
+  LOAN_ROLE_TERMS,
+  LOAN_LENGTH_TERMS,
+  LOAN_FEE_TERMS,
+  LOAN_WAGE_TERMS,
+  DEFAULT_LOAN_TERMS,
+  loanMarketMaxWeeks,
+  loanDestinations,
+  loanTermsOutlook,
+  loanTermsText,
+  loanFeeGuide,
 } from "../utils/loans";
+import {
+  saleActions,
+  saleListing,
+  pendingSaleOffers,
+  canListForSale,
+  SELL_ON_TERMS,
+  SALE_WHERE_TERMS,
+  SALE_MAX_WEEKS,
+  SALE_LISTED_MORALE,
+  SALE_WEEKLY_MORALE,
+  saleTermsOutlook,
+  saleTermsText,
+  saleOfferWhere,
+  saleWorth,
+  isNewArrival,
+} from "../utils/sales";
 import {
   activePlayers,
   squadOverview,
@@ -61,11 +90,11 @@ const GROUP_CHIPS = [
   { key: "FWD", label: "FWD" },
 ];
 const SORT_CHIPS = Object.entries(SQUAD_SORTS).map(([key, v]) => ({ key, label: v.label, dir: v.dir }));
-const STATUS_STYLE = {
+const STATUS_STYLE = themed({
   gap: { label: "Gap", color: C.rose },
   thin: { label: "Thin", color: C.amber },
-  ok: { label: "Covered", color: C.accent },
-};
+  ok: { label: "Covered", color: C.success },
+});
 const surname = (name = "") => {
   const parts = String(name).trim().split(/\s+/);
   return parts.length > 1 ? parts.slice(1).join(" ") : parts[0] || "";
@@ -104,6 +133,213 @@ function Legend({ parts }) {
     </View>
   );
 }
+// ── Loan terms: what the manager wants for a player he lists (loans.js) ────
+const termChip = (on, color = theme.colors.violet) => [tsx.chip, on && { backgroundColor: theme.alpha(color, 0.16), borderColor: color }];
+function TermRow({ label, items, value, onChange, testID }) {
+  return (
+    <View style={{ marginTop: 12 }}>
+      <Text style={tsx.label}>{label}</Text>
+      <View style={tsx.chips}>
+        {items.map((it) => (
+          <TouchableOpacity key={String(it.id)} style={termChip(value === it.id)} onPress={() => onChange(it.id)} testID={`${testID}-${it.id}`} accessibilityRole="button" accessibilityState={{ selected: value === it.id }}>
+            <Text style={[tsx.chipText, value === it.id && { color: theme.colors.violet }]}>{it.label}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function LoanTermsForm({ state, player, onCancel, onList }) {
+  const maxWeeks = loanMarketMaxWeeks(state);
+  const [terms, setTerms] = useState(() => ({ ...DEFAULT_LOAN_TERMS, weeks: Math.min(3, maxWeeks) }));
+  const set = (k, v) => setTerms((t) => ({ ...t, [k]: v }));
+  const dests = useMemo(() => loanDestinations(state, player), [state, player]);
+  const outlook = useMemo(() => loanTermsOutlook(state, player, terms), [state, player, terms]);
+  const scope = terms.where?.scope || "any";
+  const pickedCountry = scope === "pick" ? terms.where.country : null;
+  const countryLeagues = pickedCountry ? dests.find((d) => d.country === pickedCountry)?.leagues || [] : [];
+  const guide = loanFeeGuide(player);
+  const oddsColor = outlook.odds === "good" ? theme.colors.success : outlook.odds === "fair" ? theme.colors.gold : theme.colors.error;
+  return (
+    <View testID="loan-terms" style={{ flexShrink: 1 }}>
+      <TouchableOpacity style={styles.modalClose} onPress={onCancel}>
+        <Ionicons name="close" size={22} color={theme.colors.textSecondary} />
+      </TouchableOpacity>
+      <Text style={styles.modalTitle}>Loan out {player.name}</Text>
+      <Text style={styles.modalSubtitle}>
+        {player.position} • {player.overall} OVR • age {player.age}. Set your terms: only clubs that meet them will write in, every week he's on the market.
+      </Text>
+      <ScrollView showsVerticalScrollIndicator={false} style={styles.sheetScroll} keyboardShouldPersistTaps="handled">
+        <TermRow label="His role there" items={LOAN_ROLE_TERMS} value={terms.role} onChange={(v) => set("role", v)} testID="loan-term-role" />
+        <Text style={tsx.hint}>{LOAN_ROLE_TERMS.find((r) => r.id === terms.role)?.hint}</Text>
+        <TermRow
+          label="Where"
+          items={[
+            { id: "any", label: "Anywhere" },
+            { id: "league", label: "My league" },
+            { id: "country", label: "My country" },
+            { id: "abroad", label: "Abroad" },
+          ]}
+          value={scope === "pick" ? null : scope}
+          onChange={(v) => set("where", { scope: v })}
+          testID="loan-term-where"
+        />
+        {dests.length ? (
+          <ScrollView horizontal showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} contentContainerStyle={[tsx.chips, { flexWrap: "nowrap", marginTop: 6 }]}>
+            {dests.map((d) => (
+              <TouchableOpacity key={d.country} style={termChip(pickedCountry === d.country)} onPress={() => set("where", pickedCountry === d.country && !terms.where.leagueKey ? { scope: "any" } : { scope: "pick", country: d.country })} testID={`loan-term-country-${d.country}`}>
+                <Text style={[tsx.chipText, pickedCountry === d.country && { color: theme.colors.violet }]}>{`${d.flag ? `${d.flag} ` : ""}${d.country}`}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        ) : null}
+        {countryLeagues.length > 1 ? (
+          <View style={[tsx.chips, { marginTop: 6 }]}>
+            {countryLeagues.map((lg) => {
+              const on = terms.where.leagueKey === lg.key;
+              return (
+                <TouchableOpacity key={lg.key} style={termChip(on)} onPress={() => set("where", on ? { scope: "pick", country: pickedCountry } : { scope: "pick", country: pickedCountry, leagueKey: lg.key, leagueName: lg.name })} testID={`loan-term-league-${lg.key}`}>
+                  <Text style={[tsx.chipText, on && { color: theme.colors.violet }]}>{lg.name}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ) : null}
+        <TermRow label="Length" items={LOAN_LENGTH_TERMS} value={terms.length} onChange={(v) => set("length", v)} testID="loan-term-length" />
+        <TermRow
+          label={`Loan fee (a full season of him is worth about ${money(guide)})`}
+          items={LOAN_FEE_TERMS.map((f) => ({ id: f.id, label: f.ratio ? `${f.label} · ${money(Math.round((guide * f.ratio) / 1000) * 1000)}+` : f.label }))}
+          value={terms.fee}
+          onChange={(v) => set("fee", v)}
+          testID="loan-term-fee"
+        />
+        <TermRow label="Their share of his wages" items={LOAN_WAGE_TERMS} value={terms.wage} onChange={(v) => set("wage", v)} testID="loan-term-wage" />
+        <View style={{ marginTop: 12 }}>
+          <Text style={tsx.label}>Time on the market</Text>
+          <View style={tsx.stepper}>
+            <TouchableOpacity style={tsx.stepBtn} disabled={terms.weeks <= 1} onPress={() => set("weeks", Math.max(1, terms.weeks - 1))} testID="loan-term-weeks-down">
+              <Ionicons name="remove" size={16} color={terms.weeks <= 1 ? theme.colors.textTertiary : theme.colors.textPrimary} />
+            </TouchableOpacity>
+            <Text style={tsx.stepText} testID="loan-term-weeks">{terms.weeks} week{terms.weeks === 1 ? "" : "s"}</Text>
+            <TouchableOpacity style={tsx.stepBtn} disabled={terms.weeks >= maxWeeks} onPress={() => set("weeks", Math.min(maxWeeks, terms.weeks + 1))} testID="loan-term-weeks-up">
+              <Ionicons name="add" size={16} color={terms.weeks >= maxWeeks ? theme.colors.textTertiary : theme.colors.textPrimary} />
+            </TouchableOpacity>
+            <Text style={[tsx.hint, { flex: 1, marginTop: 0, marginLeft: 10 }]}>New offers every week; they stay open until it closes.</Text>
+          </View>
+        </View>
+      </ScrollView>
+      <View style={[tsx.outlook, { borderColor: theme.alpha(oddsColor, 0.5) }]} testID="loan-terms-outlook">
+        <Ionicons name={outlook.clubs ? "business-outline" : "alert-circle-outline"} size={16} color={oddsColor} />
+        <Text style={[tsx.outlookText, { color: oddsColor }]}>
+          {outlook.clubs
+            ? `${outlook.clubs} club${outlook.clubs === 1 ? "" : "s"} fit these terms · offers ${outlook.odds === "good" ? "likely" : outlook.odds === "fair" ? "possible" : "unlikely"}${outlook.odds !== "good" && (terms.fee !== "any" || terms.wage) ? " (not every club will meet the fee / wages)" : ""}`
+            : "No club fits these terms: widen them."}
+        </Text>
+      </View>
+      <TouchableOpacity
+        style={[styles.modalBtn, { marginTop: 12, backgroundColor: outlook.clubs ? theme.colors.violet : theme.colors.surfaceTertiary }]}
+        disabled={!outlook.clubs}
+        onPress={() => onList(outlook.terms)}
+        testID="loan-terms-list"
+      >
+        <Text style={styles.modalBtnText}>List for loan</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+// ── Sale terms: asking price, sell-on clause, where, weeks on the market (sales.js) ──
+function SaleTermsForm({ state, player, onCancel, onList }) {
+  const worth = saleWorth(player);
+  const [price, setPrice] = useState(() => String(Math.round(worth / 100000) / 10));
+  const [terms, setTerms] = useState({ sellOn: 0, where: "any", weeks: 3 });
+  const set = (k, v) => setTerms((t) => ({ ...t, [k]: v }));
+  const priceNum = Math.round((parseFloat(price) || 0) * 1e6);
+  const outlook = useMemo(() => saleTermsOutlook(state, player, { ...terms, price: priceNum }), [state, player, terms, priceNum]);
+  const oddsColor = outlook.odds === "good" ? theme.colors.success : outlook.odds === "fair" ? theme.colors.gold : theme.colors.error;
+  const nudge = (r) => setPrice(String(Math.round((worth * r) / 100000) / 10));
+  return (
+    <View testID="sale-terms" style={{ flexShrink: 1 }}>
+      <TouchableOpacity style={styles.modalClose} onPress={onCancel}>
+        <Ionicons name="close" size={22} color={theme.colors.textSecondary} />
+      </TouchableOpacity>
+      <Text style={styles.modalTitle}>Sell {player.name}</Text>
+      <Text style={styles.modalSubtitle}>
+        {player.position} • {player.overall} OVR • age {player.age} • worth about {money(worth)}. Set your terms: clubs from any league and country bid every week he's on the market.
+      </Text>
+      <ScrollView showsVerticalScrollIndicator={false} style={styles.sheetScroll} keyboardShouldPersistTaps="handled">
+        <Text style={tsx.label}>Asking price</Text>
+        <View style={styles.priceInputRow}>
+          <Text style={styles.dollarSign}>$</Text>
+          <TextInput
+            style={styles.priceInput}
+            value={price}
+            onChangeText={setPrice}
+            keyboardType="numeric"
+            placeholder="0.0"
+            placeholderTextColor={theme.colors.textTertiary}
+            testID="sale-price"
+          />
+          <Text style={styles.priceSuffix}>M</Text>
+        </View>
+        <View style={tsx.chips}>
+          {[
+            { r: 0.9, label: "Quick sale" },
+            { r: 1, label: "His worth" },
+            { r: 1.25, label: "+25%" },
+            { r: 1.5, label: "+50%" },
+          ].map((x) => (
+            <TouchableOpacity key={x.label} style={termChip(false)} onPress={() => nudge(x.r)} testID={`sale-price-${x.r}`}>
+              <Text style={tsx.chipText}>{x.label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+        <TermRow label="Sell-on clause (your share of his next sale)" items={SELL_ON_TERMS} value={terms.sellOn} onChange={(v) => set("sellOn", v)} testID="sale-term-sellon" />
+        <Text style={tsx.hint}>{terms.sellOn ? "Clubs bid a little less with a clause; you're paid when they sell him on." : "No clause: clubs bid their best."}</Text>
+        <TermRow label="Buyers from" items={SALE_WHERE_TERMS} value={terms.where} onChange={(v) => set("where", v)} testID="sale-term-where" />
+        <View style={{ marginTop: 12 }}>
+          <Text style={tsx.label}>Time on the market</Text>
+          <View style={tsx.stepper}>
+            <TouchableOpacity style={tsx.stepBtn} disabled={terms.weeks <= 1} onPress={() => set("weeks", Math.max(1, terms.weeks - 1))} testID="sale-term-weeks-down">
+              <Ionicons name="remove" size={16} color={terms.weeks <= 1 ? theme.colors.textTertiary : theme.colors.textPrimary} />
+            </TouchableOpacity>
+            <Text style={tsx.stepText} testID="sale-term-weeks">{terms.weeks} week{terms.weeks === 1 ? "" : "s"}</Text>
+            <TouchableOpacity style={tsx.stepBtn} disabled={terms.weeks >= SALE_MAX_WEEKS} onPress={() => set("weeks", Math.min(SALE_MAX_WEEKS, terms.weeks + 1))} testID="sale-term-weeks-up">
+              <Ionicons name="add" size={16} color={terms.weeks >= SALE_MAX_WEEKS ? theme.colors.textTertiary : theme.colors.textPrimary} />
+            </TouchableOpacity>
+            <Text style={[tsx.hint, { flex: 1, marginTop: 0, marginLeft: 10 }]}>New offers every week; they stay open until it closes.</Text>
+          </View>
+        </View>
+        <View style={[tsx.outlook, { borderColor: theme.alpha(theme.colors.error, 0.4) }]} testID="sale-terms-morale">
+          <Ionicons name="sad-outline" size={16} color={theme.colors.error} />
+          <Text style={[tsx.outlookText, { color: theme.colors.error }]}>
+            Being put up for sale hurts: his morale drops {SALE_LISTED_MORALE} now and {SALE_WEEKLY_MORALE} more every week he's on the list (a player who asked to leave won't mind).
+          </Text>
+        </View>
+      </ScrollView>
+      <View style={[tsx.outlook, { borderColor: theme.alpha(oddsColor, 0.5) }]} testID="sale-terms-outlook">
+        <Ionicons name={outlook.clubs ? "business-outline" : "alert-circle-outline"} size={16} color={oddsColor} />
+        <Text style={[tsx.outlookText, { color: oddsColor }]}>
+          {!priceNum
+            ? "Enter an asking price."
+            : outlook.clubs
+              ? `${outlook.clubs} club${outlook.clubs === 1 ? "" : "s"} could buy him · offers ${outlook.odds === "good" ? "likely" : outlook.odds === "fair" ? "possible" : "unlikely at this price"}`
+              : "No club could pay that: lower the price or widen where."}
+        </Text>
+      </View>
+      <TouchableOpacity
+        style={[styles.modalBtn, { marginTop: 12, backgroundColor: priceNum && outlook.clubs ? "#FF3B30" : theme.colors.surfaceTertiary }]}
+        disabled={!priceNum || !outlook.clubs}
+        onPress={() => onList(outlook.terms)}
+        testID="sale-terms-list"
+      >
+        <Text style={styles.modalBtnText}>List for sale</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
+
 // (Alert is mapped onto window.confirm on web by utils/webAlert.js)
 const confirmAction = (title, message, okLabel, onOk) => {
   Alert.alert(title, message, [
@@ -117,21 +353,21 @@ export default function TeamManagementScreen({ navigation, route }) {
   const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const { state, dispatch } = useGame();
   const playerTeam = state.teams.find((t) => t.id === state.playerTeam);
-  const [sellPlayer, setSellPlayer] = useState(null);
-  const [sellStep, setSellStep] = useState(0); // 0=set price, 1=offers
-  const [askingPrice, setAskingPrice] = useState("");
-  const [buyerOffers, setBuyerOffers] = useState([]);
+  // The player being sold: his sale terms form, or (listed) his transfer offers
+  const [sellId, setSellId] = useState(null);
+  const setSellPlayer = (p) => setSellId(p ? p.id : null);
   const [loanSheetId, setLoanSheetId] = useState(null);
+  const [termsId, setTermsId] = useState(null); // the player being listed for loan: his terms form
   const [tab, setTab] = useState(TABS.some((t) => t.key === route?.params?.tab) ? route.params.tab : "overview");
   const { key: sortKey, dir: sortDir, onSort } = useSort("ovr", SQUAD_SORTS.ovr.dir, SORT_CHIPS);
   const [group, setGroup] = useState("ALL");
 
   const players = playerTeam?.players || [];
-  const outOnLoan = useMemo(() => loanedOut(state), [state.teams, state.playerTeam]);
-  const listedCount = players.filter((p) => loanListing(state, p.id)).length;
+  const outOnLoan = useMemo(() => loanedOut(state), [state.teams, state.playerTeam, state.loansAbroad]);
+  const listedCount = players.filter((p) => loanListing(state, p.id) || (saleListing(state, p.id) && saleListing(state, p.id).kind !== "approach")).length;
   const pendingOffers = useMemo(
-    () => players.reduce((n, p) => n + ((loanListing(state, p.id)?.offers || []).filter((o) => o.status === "pending").length), 0),
-    [players, state.loanedPlayers, state.currentWeek, state.currentSeason],
+    () => players.reduce((n, p) => n + ((loanListing(state, p.id)?.offers || []).filter((o) => o.status === "pending").length) + pendingSaleOffers(saleListing(state, p.id)).length, 0),
+    [players, state.loanedPlayers, state.saleListings, state.currentWeek, state.currentSeason],
   );
 
   // ── Derived squad data (utils/teamInsights.js) ──
@@ -158,162 +394,69 @@ export default function TeamManagementScreen({ navigation, route }) {
   const marketList = useMemo(() => sortSquad(players, { sort: sortKey, group, dir: sortDir }), [players, sortKey, group, sortDir]);
   const openPlayer = (p) => navigation.navigate("PlayerDetail", { player: p, team: playerTeam });
 
-  // ── Sell Logic ──
+  // ── Sell Logic: list him on your terms (sales.js); offers come in every week ──
   const openSell = (player) => {
     if (player?.isLoan) return; // on loan from another club
+    setTermsId(null);
+    setLoanSheetId(null);
     setSellPlayer(player);
-    setSellStep(0);
-    setAskingPrice(String(Math.round(player.value / 100000) / 10));
-    setBuyerOffers([]);
   };
+  const sellPlayer = sellId != null ? players.find((p) => String(p.id) === String(sellId)) || null : null;
+  const sellListing = sellPlayer ? saleListing(state, sellPlayer.id) : null;
+  const sellOffers = pendingSaleOffers(sellListing);
+  const sellLeft = sellListing ? Math.max(0, (sellListing.weeks || 1) - (sellListing.ticks || 0)) : 0;
+  const sellWeeksText = sellLeft > 0 ? `${sellListing?.kind === "approach" ? "open" : "listing closes"} in ${sellLeft} week${sellLeft === 1 ? "" : "s"}` : "closes after this week";
 
-  const generateBuyerOffers = () => {
-    const price = (parseFloat(askingPrice) || 0) * 1000000;
-    if (price <= 0) {
-      Alert.alert("Invalid Price", "Please enter a valid asking price.");
+  const listForSale = (terms) => {
+    const check = canListForSale(state, sellPlayer);
+    if (!check.ok) {
+      Alert.alert("Can't list for sale", check.reason);
       return;
     }
-    // Generate 2-4 interested teams with offers
-    // Clubs with room in the squad (30 max, as for the manager)
-    const otherTeams = state.teams.filter((t) => t.id !== state.playerTeam && !t.guest && (t.players?.length || 0) < 30);
-    const numOffers = 2 + Math.floor(Math.random() * 3);
-    const shuffled = [...otherTeams].sort(() => Math.random() - 0.5);
-    const offers = shuffled.slice(0, numOffers).map((team) => {
-      // Offers are typically 60-100% of asking price
-      const ratio = 0.6 + Math.random() * 0.4;
-      const willPayFull = Math.random() < 0.15; // 15% chance of full price
-      const offerAmount = willPayFull ? price : Math.round(price * ratio);
-      return {
-        teamId: team.id,
-        teamName: team.name || team.displayName,
-        teamColor: team.teamColor || theme.colors.accent,
-        teamLogoUrl: team.teamLogoUrl,
-        amount: offerAmount,
-      };
-    });
-    offers.sort((a, b) => b.amount - a.amount);
-    setBuyerOffers(offers);
-    setSellStep(1);
+    dispatch({ type: saleActions.LIST_FOR_SALE, payload: { playerId: sellPlayer.id, terms } });
   };
 
-  const acceptSellOffer = (offer) => {
+  const respondSale = (offer, accept) => {
     if (!sellPlayer) return;
-    const buyer = state.teams.find((t) => t.id === offer.teamId);
-    // Remove player from team
-    dispatch({
-      type: "UPDATE_TEAM_PLAYERS",
-      payload: { teamId: state.playerTeam, players: playerTeam.players.filter((p) => p.id !== sellPlayer.id) },
-    });
-    // He joins the buying club (he used to vanish from the game)
-    if (buyer) {
-      const history = (sellPlayer.teamHistory || []).map((h, i, arr) =>
-        i === arr.length - 1 && !h.endSeason ? { ...h, endSeason: state.currentSeason, endWeek: state.currentWeek } : h,
-      );
-      dispatch({
-        type: "UPDATE_TEAM_PLAYERS",
-        payload: {
-          teamId: buyer.id,
-          players: [
-            ...buyer.players.filter((p) => p.id !== sellPlayer.id),
-            {
-              ...sellPlayer,
-              teamId: buyer.id,
-              teamName: buyer.name,
-              lastTransferSeason: state.currentSeason,
-              teamHistory: [
-                ...history,
-                { teamId: buyer.id, teamName: buyer.name, teamColor: buyer.teamColor || "", teamLogoUrl: buyer.teamLogoUrl || "", startSeason: state.currentSeason, startWeek: state.currentWeek },
-              ],
-            },
-          ],
-        },
-      });
+    const name = sellPlayer.name;
+    dispatch({ type: saleActions.RESPOND_SALE_OFFER, payload: { playerId: sellPlayer.id, offerId: offer.id, accept } });
+    if (accept) {
+      setSellPlayer(null);
+      Alert.alert("Transfer Complete", `${name} sold to ${offer.teamName} for ${money(offer.amount)}!`);
     }
-    if (loanListing(state, sellPlayer.id)) dispatch({ type: loanActions.CANCEL_LOAN_LISTING, payload: { playerId: sellPlayer.id } });
-    // Add funds (the buying club pays them)
-    dispatch({
-      type: "UPDATE_TEAM_BUDGET",
-      payload: { teamId: state.playerTeam, amount: offer.amount },
-    });
-    if (buyer) dispatch({ type: "UPDATE_TEAM_BUDGET", payload: { teamId: buyer.id, amount: -offer.amount } });
-    // Record finance
-    dispatch({
-      type: "ADD_FINANCE",
-      payload: {
-        id: `fin_sell_${sellPlayer.id}_${Date.now()}`,
-        type: "transfer_out",
-        description: `Sold ${sellPlayer.name} to ${offer.teamName}`,
-        amount: offer.amount,
-        balance: playerTeam.budget + offer.amount,
-        week: state.currentWeek,
-        season: state.currentSeason,
-        timestamp: Date.now(),
-      },
-    });
-    // Record transfer history
-    dispatch({
-      type: "ADD_TRANSFER_HISTORY",
-      payload: {
-        type: "OUT",
-        playerName: sellPlayer.name,
-        playerId: sellPlayer.id,
-        fromTeam: playerTeam.name || playerTeam.displayName,
-        fromTeamId: state.playerTeam,
-        toTeam: offer.teamName,
-        toTeamId: offer.teamId,
-        amount: offer.amount,
-        season: state.currentSeason,
-        week: state.currentWeek,
-      },
-    });
-    // Send mail
-    dispatch({
-      type: "ADD_MAIL",
-      payload: {
-        id: `mail_sell_${sellPlayer.id}_${Date.now()}`,
-        subject: `Player Sold: ${sellPlayer.name}`,
-        body: `${sellPlayer.name} (${sellPlayer.position}, ${sellPlayer.overall} OVR) has been sold to ${offer.teamName} for $${(offer.amount / 1000000).toFixed(1)}M. The funds have been added to your budget.`,
-        type: "transfer",
-        playerId: sellPlayer.id,
-        data: {
-          kind: "transfer",
-          direction: "out",
-          playerId: sellPlayer.id,
-          player: { id: sellPlayer.id, name: sellPlayer.name, position: sellPlayer.position, age: sellPlayer.age, overall: sellPlayer.overall, value: sellPlayer.value, wage: sellPlayer.wage },
-          fee: offer.amount,
-          from: { id: playerTeam.id, name: playerTeam.name, color: playerTeam.teamColor || "", logo: playerTeam.teamLogoUrl || "" },
-          to: { id: offer.teamId, name: offer.teamName, color: buyer?.teamColor || "", logo: buyer?.teamLogoUrl || "" },
-        },
-        read: false,
-        week: state.currentWeek,
-        season: state.currentSeason,
-        timestamp: Date.now(),
-      },
-    });
+  };
+
+  const withdrawSale = () => {
+    if (!sellPlayer) return;
+    dispatch({ type: saleActions.CANCEL_SALE_LISTING, payload: { playerId: sellPlayer.id } });
     setSellPlayer(null);
-    setSellStep(0);
-    Alert.alert(
-      "Transfer Complete",
-      `${sellPlayer.name} sold to ${offer.teamName} for $${(offer.amount / 1000000).toFixed(1)}M!`,
-    );
   };
 
   // ── Loan Logic ──
+  // Listing opens the terms form (role, where, length, fee, wages, weeks on the market)
   const listForLoan = (player) => {
     const check = canListForLoan(state, player);
     if (!check.ok) {
       Alert.alert("Can't list for loan", check.reason);
       return;
     }
-    const w = check.windowWeeks;
-    confirmAction(
-      `Loan out ${player.name}?`,
-      `${check.suitors ? `${check.suitors} club${check.suitors === 1 ? "" : "s"} could give him minutes. ` : "Few clubs would play him, so offers may not come. "}` +
-        `Offers arrive in your mail over the next ${w} week${w === 1 ? "" : "s"}. If you haven't accepted one by then, he comes off the loan list.`,
-      "List for loan",
-      () => dispatch({ type: loanActions.LIST_FOR_LOAN, payload: { playerId: player.id } }),
-    );
+    setSellPlayer(null);
+    setLoanSheetId(null);
+    setTermsId(player.id);
   };
+  const termsPlayer = termsId ? players.find((p) => p.id === termsId) : null;
+  const termsBody = termsPlayer ? (
+    <LoanTermsForm
+      key={termsPlayer.id}
+      state={state}
+      player={termsPlayer}
+      onCancel={() => setTermsId(null)}
+      onList={(terms) => {
+        dispatch({ type: loanActions.LIST_FOR_LOAN, payload: { playerId: termsPlayer.id, terms } });
+        setTermsId(null);
+      }}
+    />
+  ) : null;
 
   const sheetPlayer = loanSheetId ? players.find((p) => p.id === loanSheetId) : null;
   const sheetListing = loanSheetId ? loanListing(state, loanSheetId) : null;
@@ -342,9 +485,14 @@ export default function TeamManagementScreen({ navigation, route }) {
     const listing = loanListing(state, player.id);
     const pending = (listing?.offers || []).filter((o) => o.status === "pending").length;
     const weeksLeft = listing ? listingWeeksLeft(state, listing) : 0;
+    const sale = saleListing(state, player.id);
+    const saleOffers = pendingSaleOffers(sale).length;
+    const saleLeft = sale ? Math.max(0, (sale.weeks || 1) - (sale.ticks || 0)) : 0;
+    // Joined in the last two weeks (sales.js): highlighted
+    const fresh = isNewArrival(state, player);
     const posColor = theme.getPositionColor(player.position);
     return (
-      <View style={styles.playerRow}>
+      <View style={[styles.playerRow, fresh && styles.playerRowNew]} testID={fresh ? `new-arrival-${player.id}` : undefined}>
         <PlayerFace
           name={player.name}
           faceUrl={player.playerFaceUrl}
@@ -353,7 +501,14 @@ export default function TeamManagementScreen({ navigation, route }) {
           color={posColor + "22"}
         />
         <TouchableOpacity style={styles.playerInfo} onPress={() => openPlayer(player)} activeOpacity={0.7}>
-          <Text style={styles.playerName} numberOfLines={1}>{player.name}</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Text style={[styles.playerName, { flexShrink: 1 }]} numberOfLines={1}>{player.name}</Text>
+            {fresh ? (
+              <View style={styles.newTag}>
+                <Text style={styles.newTagText}>NEW</Text>
+              </View>
+            ) : null}
+          </View>
           <Text style={styles.playerMeta}>
             {player.position} • {player.overall} OVR • Age {player.age}
           </Text>
@@ -371,14 +526,38 @@ export default function TeamManagementScreen({ navigation, route }) {
           </View>
         ) : (
         <View style={styles.actionBtns}>
-          {/* Sell button */}
-          <TouchableOpacity
-            style={[styles.actionBtn, { backgroundColor: "#FF3B30" + "22" }]}
-            onPress={() => openSell(player)}
-          >
-            <Ionicons name="cash-outline" size={16} color="#FF3B30" />
-            <Text style={[styles.actionBtnText, { color: "#FF3B30" }]}>Sell</Text>
-          </TouchableOpacity>
+          {/* Sell button: list him (terms), or his transfer offers / a loan club's approach */}
+          {sale && saleOffers > 0 ? (
+            <TouchableOpacity
+              style={[styles.actionBtn, { backgroundColor: "#FF9500" + "22", position: "relative" }]}
+              onPress={() => openSell(player)}
+              testID={`sale-offers-${player.id}`}
+            >
+              <Ionicons name="cash" size={16} color="#FF9500" />
+              <Text style={[styles.actionBtnText, { color: "#FF9500" }]}>{sale.kind === "approach" ? "Bid" : "Bids"}</Text>
+              <View style={styles.notifBadge}>
+                <Text style={styles.notifBadgeText}>{saleOffers}</Text>
+              </View>
+            </TouchableOpacity>
+          ) : sale ? (
+            <TouchableOpacity
+              style={[styles.actionBtn, { backgroundColor: "#FF3B30" + "22" }]}
+              onPress={() => openSell(player)}
+              testID={`sale-listed-${player.id}`}
+            >
+              <Ionicons name="pricetag-outline" size={14} color="#FF3B30" />
+              <Text style={[styles.actionBtnText, { color: "#FF3B30", fontSize: 10 }]}>{saleLeft > 0 ? `For sale · ${saleLeft}w` : "For sale · last wk"}</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={[styles.actionBtn, { backgroundColor: "#FF3B30" + "22" }]}
+              onPress={() => openSell(player)}
+              testID={`sell-${player.id}`}
+            >
+              <Ionicons name="cash-outline" size={16} color="#FF3B30" />
+              <Text style={[styles.actionBtnText, { color: "#FF3B30" }]}>Sell</Text>
+            </TouchableOpacity>
+          )}
           {/* Loan button */}
           {player.loanedOut ? (
             // Old saves: a loan agreed before loans out moved players to the borrower; back at the season end
@@ -431,7 +610,7 @@ export default function TeamManagementScreen({ navigation, route }) {
       {outOnLoan.map(({ player: p, team }) => {
         const st = p.statistics?.[state.currentSeason] || {};
         return (
-          <View key={p.id} style={styles.outRow}>
+          <TouchableOpacity key={p.id} style={styles.outRow} onPress={() => navigation.navigate("PlayerDetail", { player: p, team })} activeOpacity={0.7} testID={`out-loan-${p.id}`}>
             <PlayerFace name={p.name} playerId={p.id} size={34} color={theme.getPositionColor(p.position) + "22"} />
             <View style={{ flex: 1 }}>
               <Text style={styles.playerName} numberOfLines={1}>{p.name}</Text>
@@ -442,7 +621,8 @@ export default function TeamManagementScreen({ navigation, route }) {
             </View>
             <TeamBadge teamName={team.name} teamColor={team.teamColor} logoUrl={team.teamLogoUrl} size={28} />
             <Text style={styles.outClub} numberOfLines={1}>{team.shortName || team.name}</Text>
-          </View>
+            <Ionicons name="chevron-forward" size={14} color={theme.colors.textTertiary} />
+          </TouchableOpacity>
         );
       })}
     </View>
@@ -713,7 +893,7 @@ export default function TeamManagementScreen({ navigation, route }) {
   const renderContracts = () => {
     const keyIds = new Set(contracts.expiringKey.map((p) => p.id));
     const maxCount = Math.max(1, ...contracts.buckets.map((b) => b.players.length));
-    const bucketColor = { now: C.rose, next: C.amber, y3: C.sky, later: C.accent };
+    const bucketColor = { now: C.rose, next: C.amber, y3: C.sky, later: C.success };
     const assistant = contractAssistant(state);
     const delegated = assistantHandlesContracts(state);
     const wantDelegate = !!state.settings?.assistantContracts;
@@ -830,72 +1010,73 @@ export default function TeamManagementScreen({ navigation, route }) {
 
   // The sell and loan panels: a pop-up on a phone; on a wide screen the
   // Sell & Loan tab docks them beside the list (like an open mail)
-  const sellBody = sellPlayer ? (
+  const sellBody = !sellPlayer ? null : !sellListing ? (
+    <SaleTermsForm key={sellPlayer.id} state={state} player={sellPlayer} onCancel={() => setSellPlayer(null)} onList={listForSale} />
+  ) : (
     <>
       <TouchableOpacity style={styles.modalClose} onPress={() => setSellPlayer(null)}>
         <Ionicons name="close" size={22} color={theme.colors.textSecondary} />
       </TouchableOpacity>
-
-      {sellStep === 0 ? (
-        <>
-          <Text style={styles.modalTitle}>Set Asking Price</Text>
-          <Text style={styles.modalSubtitle}>
-            {sellPlayer.name} • {sellPlayer.overall} OVR • Current value: ${(sellPlayer.value / 1000000).toFixed(1)}M
-          </Text>
-          <View style={styles.priceInputRow}>
-            <Text style={styles.dollarSign}>$</Text>
-            <TextInput
-              style={styles.priceInput}
-              value={askingPrice}
-              onChangeText={setAskingPrice}
-              keyboardType="numeric"
-              placeholder="0.0"
-              placeholderTextColor={theme.colors.textTertiary}
-            />
-            <Text style={styles.priceSuffix}>M</Text>
-          </View>
-          <TouchableOpacity style={styles.modalBtn} onPress={generateBuyerOffers}>
-            <Text style={styles.modalBtnText}>Find Buyers</Text>
-          </TouchableOpacity>
-        </>
+      <Text style={styles.modalTitle}>{sellListing.kind === "approach" ? "An offer to keep him" : sellOffers.length ? "Transfer offers" : "On the transfer list"}</Text>
+      <Text style={styles.modalSubtitle}>
+        {sellPlayer.name} • {sellPlayer.position} • {sellPlayer.overall} OVR • worth about {money(saleWorth(sellPlayer))} • {sellWeeksText}
+      </Text>
+      {sellListing.terms ? (
+        <Text style={[styles.offerTerms, { marginBottom: 8 }]} testID="sale-sheet-terms">
+          Your terms: {saleTermsText(sellListing.terms)}
+        </Text>
       ) : (
-        <>
-          <Text style={styles.modalTitle}>Offers for {sellPlayer.name}</Text>
-          <Text style={styles.modalSubtitle}>
-            Asking: ${(parseFloat(askingPrice) || 0).toFixed(1)}M
-          </Text>
-          <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 300 }}>
-            {buyerOffers.map((offer, i) => (
-              <TouchableOpacity
-                key={i}
-                style={styles.offerRow}
-                onPress={() => acceptSellOffer(offer)}
-              >
-                <View style={styles.offerInfo}>
-                  <TeamBadge
-                    teamName={offer.teamName}
-                    teamColor={offer.teamColor}
-                    logoUrl={offer.teamLogoUrl}
-                    size={32}
-                  />
-                  <Text style={styles.offerTeamName} numberOfLines={1}>{offer.teamName}</Text>
-                </View>
-                <Text style={styles.offerAmount}>
-                  ${(offer.amount / 1000000).toFixed(1)}M
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-          <TouchableOpacity
-            style={[styles.modalBtn, { backgroundColor: "transparent", borderWidth: 1, borderColor: theme.colors.cardBorder, marginTop: 8 }]}
-            onPress={() => setSellStep(0)}
-          >
-            <Text style={[styles.modalBtnText, { color: theme.colors.textSecondary }]}>Change Price</Text>
-          </TouchableOpacity>
-        </>
+        <Text style={[styles.offerTerms, { marginBottom: 8 }]} testID="sale-sheet-approach">
+          The club he was on loan at want him for good. It's their one offer.
+        </Text>
       )}
+      {sellOffers.length ? (
+        <ScrollView showsVerticalScrollIndicator={false} style={styles.sheetScroll} testID="sale-offers-scroll">
+          {sellOffers.map((offer) => (
+            <View key={offer.id} style={styles.loanOfferCard} testID={`sale-offer-${offer.id}`}>
+              <View style={styles.offerInfo}>
+                <TeamBadge teamName={offer.teamName} teamColor={offer.teamColor} logoUrl={offer.teamLogoUrl} size={34} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.offerTeamName} numberOfLines={1}>{offer.teamName}</Text>
+                  {saleOfferWhere(offer) ? (
+                    <Text style={[styles.offerTerms, { color: theme.colors.violet }]} numberOfLines={1}>{saleOfferWhere(offer)}</Text>
+                  ) : null}
+                  {offer.sellOn ? <Text style={styles.offerTerms}>+ {Math.round(offer.sellOn * 100)}% of his next sale</Text> : null}
+                </View>
+                <Text style={styles.offerAmount}>{money(offer.amount)}</Text>
+              </View>
+              <View style={styles.offerBtns}>
+                <TouchableOpacity style={[styles.offerBtn, styles.offerBtnGhost]} onPress={() => respondSale(offer, false)} testID={`sale-offer-reject-${offer.id}`}>
+                  <Text style={[styles.offerBtnText, { color: theme.colors.textSecondary }]}>{sellListing.kind === "approach" ? "Decline" : "Reject"}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[styles.offerBtn, { backgroundColor: theme.colors.accent }]} onPress={() => respondSale(offer, true)} testID={`sale-offer-accept-${offer.id}`}>
+                  <Text style={[styles.offerBtnText, { color: "#FFFFFF" }]}>Accept</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ))}
+        </ScrollView>
+      ) : (
+        <View style={styles.waitBox}>
+          <Ionicons name="hourglass-outline" size={18} color={theme.colors.textTertiary} />
+          <Text style={styles.waitText}>
+            {(sellListing.offers || []).length
+              ? "You've answered every offer so far. New bids arrive every week until the listing closes."
+              : "No bids yet. Clubs from any league and country that can afford him bid every week he's on the market; offers arrive in your mail and stay open until it closes."}
+          </Text>
+        </View>
+      )}
+      {sellListing.kind !== "approach" ? (
+        <TouchableOpacity
+          style={[styles.modalBtn, { backgroundColor: "transparent", borderWidth: 1, borderColor: theme.colors.cardBorder, marginTop: 12 }]}
+          onPress={withdrawSale}
+          testID="sale-withdraw"
+        >
+          <Text style={[styles.modalBtnText, { color: theme.colors.error }]}>Take off the transfer list</Text>
+        </TouchableOpacity>
+      ) : null}
     </>
-  ) : null;
+  );
   const loanBody = sheetPlayer && sheetListing ? (
     <>
       <TouchableOpacity style={styles.modalClose} onPress={() => setLoanSheetId(null)}>
@@ -908,14 +1089,25 @@ export default function TeamManagementScreen({ navigation, route }) {
           ? `listing closes in ${listingWeeksLeft(state, sheetListing)} week${listingWeeksLeft(state, sheetListing) === 1 ? "" : "s"}`
           : "listing closes after this week"}
       </Text>
+      {sheetListing.terms ? (
+        <Text style={[styles.offerTerms, { marginBottom: 8 }]} testID="loan-sheet-terms">
+          Your terms: {loanTermsText(sheetListing.terms, sheetPlayer)}
+        </Text>
+      ) : null}
       {sheetOffers.length ? (
-        <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 340 }}>
+        <ScrollView showsVerticalScrollIndicator={false} style={styles.sheetScroll} testID="loan-offers-scroll">
           {sheetOffers.map((offer) => (
             <View key={offer.id} style={styles.loanOfferCard}>
               <View style={styles.offerInfo}>
                 <TeamBadge teamName={offer.teamName} teamColor={offer.teamColor} logoUrl={offer.teamLogoUrl} size={34} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.offerTeamName} numberOfLines={1}>{offer.teamName}</Text>
+                  {/* Where they play and what he'd be there: offers from different leagues side by side */}
+                  {loanOfferWhere(offer) ? (
+                    <Text style={[styles.offerTerms, { color: theme.colors.violet }]} numberOfLines={1} testID={`loan-offer-where-${offer.id}`}>
+                      {loanOfferWhere(offer)}
+                    </Text>
+                  ) : null}
                   <Text style={styles.offerTerms}>
                     {offer.length === "half" && offer.endWeek ? `Until week ${offer.endWeek}` : "Until end of season"} • pays {Math.round(offer.wageShare * 100)}% of wages
                   </Text>
@@ -927,7 +1119,7 @@ export default function TeamManagementScreen({ navigation, route }) {
                   <Text style={[styles.offerBtnText, { color: theme.colors.textSecondary }]}>Reject</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={[styles.offerBtn, { backgroundColor: theme.colors.accent }]} onPress={() => respond(offer, true)}>
-                  <Text style={[styles.offerBtnText, { color: "#04140C" }]}>Accept</Text>
+                  <Text style={[styles.offerBtnText, { color: "#FFFFFF" }]}>Accept</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -938,8 +1130,8 @@ export default function TeamManagementScreen({ navigation, route }) {
           <Ionicons name="hourglass-outline" size={18} color={theme.colors.textTertiary} />
           <Text style={styles.waitText}>
             {(sheetListing.offers || []).length
-              ? "You've answered every offer so far. More may still arrive in your mail before the listing closes."
-              : "No offers yet. Clubs that could use him will write in over the coming weeks; offers arrive in your mail."}
+              ? "You've answered every offer so far. New ones arrive every week until the listing closes."
+              : "No offers yet. Clubs that meet your terms write in every week he's on the market; offers arrive in your mail and stay open until it closes."}
           </Text>
         </View>
       )}
@@ -1021,10 +1213,11 @@ export default function TeamManagementScreen({ navigation, route }) {
               <ScrollView contentContainerStyle={styles.paneBody} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
                 {sellBody ? <View style={styles.paneCard} testID="tm-sell-pane">{sellBody}</View> : null}
                 {loanBody ? <View style={styles.paneCard} testID="tm-loan-pane">{loanBody}</View> : null}
-                {!sellBody && !loanBody ? (
+                {termsBody ? <View style={styles.paneCard} testID="tm-terms-pane">{termsBody}</View> : null}
+                {!sellBody && !loanBody && !termsBody ? (
                   <View style={styles.paneEmpty} testID="tm-pane-empty">
                     <Ionicons name="swap-horizontal" size={34} color={theme.colors.textTertiary} />
-                    <Text style={styles.paneEmptyText}>Tap Sell, or a player's loan offers, to deal with him here.</Text>
+                    <Text style={styles.paneEmptyText}>Tap Sell, or a player's bids or loan offers, to deal with him here.</Text>
                   </View>
                 ) : null}
                 {outHeader}
@@ -1056,26 +1249,48 @@ export default function TeamManagementScreen({ navigation, route }) {
 
       {/* Sell Modal */}
       <Modal supportedOrientations={MODAL_ORIENTATIONS} visible={!docked && !!sellPlayer} transparent animationType="fade" onRequestClose={() => setSellPlayer(null)}><ModalSides>
-        <Pressable style={styles.modalOverlay} onPress={() => setSellPlayer(null)}>
-          <Pressable style={styles.modalContainer} onPress={(e) => e.stopPropagation()}>
-            {sellBody}
-          </Pressable>
-        </Pressable>
+        {/* A plain card over a tap-to-close backdrop: its lists scroll (a Pressable card grabbed the drag) */}
+        <View style={styles.modalOverlay}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setSellPlayer(null)} />
+          <View style={[styles.modalContainer, styles.modalSheet]}>{sellBody}</View>
+        </View>
+      </ModalSides></Modal>
+
+      {/* Loan terms: listing a player */}
+      <Modal supportedOrientations={MODAL_ORIENTATIONS} visible={!docked && !!termsPlayer} transparent animationType="fade" onRequestClose={() => setTermsId(null)}><ModalSides>
+        {/* A plain card over a tap-to-close backdrop: its lists scroll (a Pressable card grabbed the drag) */}
+        <View style={styles.modalOverlay}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setTermsId(null)} />
+          <View style={[styles.modalContainer, styles.modalSheet]}>{termsBody}</View>
+        </View>
       </ModalSides></Modal>
 
       {/* Loan listing / offers */}
       <Modal supportedOrientations={MODAL_ORIENTATIONS} visible={!docked && !!sheetPlayer && !!sheetListing} transparent animationType="fade" onRequestClose={() => setLoanSheetId(null)}><ModalSides>
-        <Pressable style={styles.modalOverlay} onPress={() => setLoanSheetId(null)}>
-          <Pressable style={styles.modalContainer} onPress={(e) => e.stopPropagation()}>
-            {loanBody}
-          </Pressable>
-        </Pressable>
+        {/* A plain card over a tap-to-close backdrop: its lists scroll (a Pressable card grabbed the drag) */}
+        <View style={styles.modalOverlay}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setLoanSheetId(null)} />
+          <View style={[styles.modalContainer, styles.modalSheet]}>{loanBody}</View>
+        </View>
       </ModalSides></Modal>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const tsx = trackStyles({
+  label: { fontSize: 12, fontWeight: "800", color: theme.colors.textSecondary, letterSpacing: 0.3 },
+  hint: { fontSize: 11, color: theme.colors.textTertiary, marginTop: 4 },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 6 },
+  chip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, borderWidth: 1, borderColor: theme.colors.cardBorder, backgroundColor: theme.colors.surfaceSecondary },
+  chipText: { fontSize: 12, fontWeight: "700", color: theme.colors.textSecondary },
+  stepper: { flexDirection: "row", alignItems: "center", marginTop: 6 },
+  stepBtn: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.cardBorder },
+  stepText: { minWidth: 70, textAlign: "center", fontSize: 13, fontWeight: "800", color: theme.colors.textPrimary },
+  outlook: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 12, padding: 10, borderRadius: 10, borderWidth: 1 },
+  outlookText: { flex: 1, fontSize: 12, fontWeight: "700" },
+});
+
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   stickyTop: {
     backgroundColor: theme.colors.secondary,
@@ -1155,6 +1370,10 @@ const styles = StyleSheet.create({
   statItem: { flex: 1, alignItems: "center" },
   statValue: { fontSize: 18, fontWeight: "800", color: theme.colors.textPrimary },
   statLabel: { fontSize: 11, color: theme.colors.textTertiary, marginTop: 2 },
+  // Joined in the last two weeks
+  playerRowNew: { borderColor: theme.alpha(theme.colors.accent, 0.55), backgroundColor: theme.alpha(theme.colors.accent, 0.07) },
+  newTag: { paddingHorizontal: 5, paddingVertical: 1, borderRadius: 5, backgroundColor: theme.colors.accent },
+  newTagText: { fontSize: 9, fontWeight: "900", color: "#FFFFFF", letterSpacing: 0.5 },
   playerRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -1222,6 +1441,9 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: theme.colors.cardBorder,
   },
+  // Pop-ups: never taller than the screen, and their list takes what's left
+  modalSheet: { maxHeight: "88%" },
+  sheetScroll: { flexGrow: 0, flexShrink: 1 },
   modalClose: {
     position: "absolute",
     top: 12,

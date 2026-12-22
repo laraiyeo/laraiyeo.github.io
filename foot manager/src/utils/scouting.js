@@ -83,26 +83,48 @@ function hadIds(state) {
   const hist = state?.transferHistory;
   if (!Array.isArray(hist) || !hist.length) return NO_IDS;
   const own = String(state.playerTeam);
+  const clubs = managedClubs(state);
   const hit = hadCache.get(hist);
-  if (hit && hit.own === own) return hit.ids;
+  if (hit && hit.own === own && hit.clubs === clubs.size) return hit.ids;
   const ids = new Set();
   hist.forEach((t) => {
     if (!t || t.playerId == null) return;
     const to = t.toTeamId != null ? String(t.toTeamId) : t.type === "IN" ? own : null;
     const from = t.fromTeamId != null ? String(t.fromTeamId) : t.type === "OUT" ? own : null;
-    if (to === own || from === own) ids.add(String(t.playerId));
+    if (clubs.has(to) || clubs.has(from)) ids.add(String(t.playerId));
   });
-  hadCache.set(hist, { own, ids });
+  hadCache.set(hist, { own, clubs: clubs.size, ids });
   return ids;
 }
 
-/** Known exactly: at the manager's club now, out on loan from it, or been there before. */
+// The clubs the manager has run: this one and earlier jobs (state.managerHistory)
+const clubsCache = new WeakMap();
+function managedClubs(state) {
+  const own = String(state.playerTeam);
+  const hist = state?.managerHistory;
+  if (!Array.isArray(hist) || !hist.length) return new Set([own]);
+  const hit = clubsCache.get(hist);
+  if (hit && hit.own === own) return hit.ids;
+  const ids = new Set([own]);
+  hist.forEach((h) => h?.teamId != null && ids.add(String(h.teamId)));
+  clubsCache.set(hist, { own, ids });
+  return ids;
+}
+
+/**
+ * Known exactly: at the manager's club now, out on loan from it, or been at
+ * one of his clubs before (signed, loaned in or out, an earlier job), or
+ * left with his figures on record (knownPlayers.js).
+ */
 export function knownExactly(player, state) {
   if (!player || state?.playerTeam == null) return false;
   const own = String(state.playerTeam);
   if (String(player.teamId) === own) return true;
   if (player.loanOut && String(player.loanOut.parentId) === own) return true;
-  if (Array.isArray(player.teamHistory) && player.teamHistory.some((h) => h && String(h.teamId) === own)) return true;
+  if (player.id != null && state.knownPlayers?.[String(player.id)]) return true;
+  const clubs = managedClubs(state);
+  if (clubs.size > 1 && clubs.has(String(player.teamId))) return true;
+  if (Array.isArray(player.teamHistory) && player.teamHistory.some((h) => h && clubs.has(String(h.teamId)))) return true;
   return player.id != null && hadIds(state).has(String(player.id));
 }
 const isOwn = knownExactly;

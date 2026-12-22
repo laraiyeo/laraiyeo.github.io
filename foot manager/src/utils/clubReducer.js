@@ -19,22 +19,24 @@ import {
 import { refreshOffers, migrateSponsor, weeklySponsorPayments, homeSponsorPayments, getSlot, getSlotFor, sponsorSlots, dealEveryWeeks, sponsorTrait, generateSlotOffer, sponsorBreakCost } from "./sponsors";
 import { applyStaffDeparture, staffDepartureImpact } from "./dynamics";
 import { createFans, migrateFans, computeAttendance, weeklyFans, matchdayMoodEffects, seasonFans, fansSentiment, nextHomeMatch, ordinal, weatherFor } from "./fans";
-import { generateMarket, hireFee, severance, courseCost, canTakeCourse, renewTerms, applyStaffWeek, boostIntake, candidateFor, enrichCandidate, staffWage, acceptChance, CHARACTERS, ROLE_BUDGET, WANTS, effStars, renewAnswer, raiseLabel, expiredStaffDecision } from "./staffSystem";
+import { generateMarket, hireFee, severance, courseCost, canTakeCourse, renewTerms, applyStaffWeek, boostIntake, candidateFor, enrichCandidate, staffWage, acceptChance, CHARACTERS, ROLE_BUDGET, WANTS, effStars, renewAnswer, raiseLabel, expiredStaffDecision, poachSuitor } from "./staffSystem";
 import { staffSnap, sponsorSnap } from "./mailReport";
 import { startContract, tickContracts, jobOn, PAYMENT_PLAN, owedOn, crewWeeksLeft, resumeContract, CREW_PATIENCE_WEEKS } from "./construction";
 import { growAcademyStats } from "./academy";
-import { defaultBudgets, budgetIndex, weeklyBudgetLines, budgetAmount, BUDGETS, YOUTH_SPEED, budgetChairEmpty, budgetsForNewChair } from "./budgets";
+import { defaultBudgets, budgetIndex, weeklyBudgetLines, BUDGETS, YOUTH_SPEED, budgetChairEmpty, budgetsForNewChair, presetAmount, winBonusNextGame, winBonusMoraleHit, WIN_BONUS_SETTLE_GAMES } from "./budgets";
 import { createPitch, weeklyPitch, kitPrice, PITCH_KIT } from "./pitch";
 import { weeklyFollowers, initialFollowers } from "./media";
 import { createCalendar, bookEvent, cancelBooking, runWeekEvents, recoverEnergy, paAutoBook, getEvent, weekSlotsFree } from "./events";
 import { takeLoan, repayLoan, payLoans, applyGrant, decideGrants, getGrant, loanTerms, usualWeek } from "./finance";
 import { gradingStatus, inspectionWeek, stayFine, getSeasonLength, GRADING, groundStats, groundWarningMail } from "./grading";
 import { getMailSettings, isMailDelivered } from "./mailSettings";
-import { pickLetter, applyLetterEffect, checkPromises, makeTrialist, bumpFans, bumpReputation } from "./letters";
+import { pickLetter, applyLetterEffect, checkPromises, makeTrialist, bumpFans, bumpReputation, choiceCost } from "./letters";
+import { choiceBlocks } from "./money";
 import { moneyScale, niceMoney, leagueLevel, hash01, leagueWealth, startGradeLevel } from "./clubScale";
 import { autoTicketPrice } from "./ticketing";
 import { applyRenewChoice } from "./contracts";
 import { syncStaffRelativity, staffMember, staffRating } from "./staffRelativity";
+import { renewSeasonKits, newKitsMail, KIT_AUTO_NEW_CAREER } from "./kits";
 
 export const clubActions = {
   BUILD_ON_PLOT: "BUILD_ON_PLOT",
@@ -66,6 +68,9 @@ export const clubActions = {
   SET_STADIUM_NAME: "SET_STADIUM_NAME",
   SAVE_SANDBOX_DESIGN: "SAVE_SANDBOX_DESIGN",
   DELETE_SANDBOX_DESIGN: "DELETE_SANDBOX_DESIGN",
+  // In the red at the season's end (insolvency.js): sell a player at once, or move on
+  QUICK_SELL: "QUICK_SELL",
+  LEAVE_INSOLVENT: "LEAVE_INSOLVENT",
 };
 
 /**
@@ -669,7 +674,60 @@ function setBudget(s, key, preset) {
   if (!BUDGETS[key] || !BUDGETS[key].presets.some((p) => p.id === preset)) return s;
   // Nobody in the chair that spends it: nothing to set until someone's hired
   if (budgetChairEmpty(s, key)) return s;
-  return { ...s, budgets: { ...(s.budgets || defaultBudgets()), [key]: preset } };
+  const next = { ...s, budgets: { ...(s.budgets || defaultBudgets()), [key]: preset } };
+  // (the win bonus only changes hands at the next game: commitWinBonusGame)
+  return next;
+}
+
+/**
+ * The manager's club plays a game on the win bonus set at kick-off
+ * (budgets.winBonusNextGame): the level becomes the one in force and counts
+ * the game; a cut from a level they were used to starts the sulk now (no
+ * bonus edge, below par for a few games), knocks every player's morale and
+ * gets a mail; paying the old level again ends it. Each game is counted once
+ * (winBonusRecord.done also keeps the level it was played on, for the pay).
+ */
+export function commitWinBonusGame(s, match) {
+  if (!match?.id || !s?.playerTeam || match.isFriendly) return s;
+  const rec0 = s.winBonusRecord || {};
+  if ((rec0.done || []).some((d) => d.id === match.id)) return s;
+  const n = winBonusNextGame(s);
+  let games;
+  if (n.restored) games = WIN_BONUS_SETTLE_GAMES; // back where they were used to: cutting it again stings again
+  else if (rec0.idx == null) games = n.idx > 0 ? 99 : 1; // old saves: whatever is set has been there a while
+  else if (n.idx === n.was) games = Math.min(999, (rec0.games || 0) + 1);
+  else games = 1;
+  const done = [...(rec0.done || []), { id: match.id, idx: n.idx }].slice(-8);
+  const left = n.cut ? n.cut.left - 1 : 0; // this game was one of the sulk's
+  let out = {
+    ...s,
+    winBonusRecord: { idx: n.idx, games, done },
+    winBonusCut: n.cut && left > 0 ? { ...n.cut, left, season: n.fresh ? s.currentSeason : n.cut.season, week: n.fresh ? s.currentWeek : n.cut.week } : null,
+  };
+  const names = BUDGETS.winBonus.presets;
+  if (n.fresh) {
+    const hit = winBonusMoraleHit(n.fresh);
+    out = {
+      ...out,
+      teams: (out.teams || []).map((t) =>
+        t.id === out.playerTeam ? { ...t, players: (t.players || []).map((x) => ({ ...x, morale: Math.max(5, Math.min(100, (x.morale ?? 75) - hit)) })) } : t,
+      ),
+    };
+    if (out.winBonusCut) out = { ...out, winBonusCut: { ...out.winBonusCut, morale: hit } };
+    out = addMail(out, {
+      id: `mail_wbcut_${s.currentSeason}_${s.currentWeek}_${match.id}`,
+      subject: "The squad aren't happy about the win bonus",
+      body: `The players had got used to ${names[n.fresh.from].label.toLowerCase()} after a win, and playing for ${names[n.idx].label.toLowerCase()} has gone down badly in the dressing room. Squad morale is down ${hit}, the bonus isn't giving them any extra edge, and they'll be a little below their best for ${n.fresh.games} games (this one included) — less with every game. Paying ${names[n.fresh.from].label.toLowerCase()} again from the next game ends it.`,
+      type: "general",
+      read: false,
+      week: s.currentWeek,
+      season: s.currentSeason,
+      timestamp: Date.now(),
+    });
+  } else if (n.restored) {
+    out = addMail(out, { id: `mail_wbcut_${s.currentSeason}_${s.currentWeek}_back`, subject: "Win bonus restored", body: "The players are happy the win bonus is back where it was. The grumbling stops.", type: "general", read: false, week: s.currentWeek, season: s.currentSeason, timestamp: Date.now() });
+  }
+  return out;
 }
 
 function buyKit(s, id) {
@@ -725,6 +783,8 @@ export function clubReducer(state, action) {
       return addMail(r.state, mail(r.state, `mail_resume_${c.id}`, `Work restarted: ${c.label}`, `${c.builderName} have been paid everything still owed and are coming back. Give them ${2} weeks to set up again, then the ${c.label.toLowerCase()} picks up where it stopped (${Math.round(c.progress * 100)}% built).`, "general", { link: { screen: "Stadium", params: { panel: "works" } } }));
     }
     case clubActions.SET_BUDGET: return setBudget(s, p.key, p.preset);
+    case clubActions.QUICK_SELL: return require("./insolvency").quickSell(s, p.playerId);
+    case clubActions.LEAVE_INSOLVENT: return require("./insolvency").leaveInsolvent(s);
     case clubActions.BUY_PITCH_KIT: return buyKit(s, p.kit);
     case clubActions.BOOK_EVENT: return bookEvent(s, p.eventId, p.week ?? s.currentWeek, "you", pay);
     case clubActions.CANCEL_BOOKING: return cancelBooking(s, p.id, pay);
@@ -771,6 +831,8 @@ export function answerMail(s, id, answer) {
   const mail0 = (s.mailbox || []).find((m) => m.id === id);
   if (!mail0 || mail0.answered) return s;
   const choice = (mail0.choices || []).find((c) => c.label === answer);
+  // A reply that costs money the club doesn't have can't be picked (money.js)
+  if (choice && choiceBlocks(s, mail0.choices, (c) => choiceCost(s, c))[mail0.choices.indexOf(choice)]) return s;
   let next = s;
   const e = choice?.effect || {};
   const outcome = [];
@@ -992,10 +1054,17 @@ function weeklyTick(prev, s0) {
   const mine = (s.matches || []).filter((m) => m.week === doneWeek && m.played && (m.homeTeam === s.playerTeam || m.awayTeam === s.playerTeam));
   const won = mine.filter((m) => (m.homeTeam === s.playerTeam ? m.homeScore > m.awayScore : m.awayScore > m.homeScore)).length;
   const lost = mine.filter((m) => (m.homeTeam === s.playerTeam ? m.homeScore < m.awayScore : m.awayScore < m.homeScore)).length;
-  const bonus = budgetAmount(s, "winBonus");
+  // The squad's games on the win bonus (counted at full time; any played
+  // without the match screen are counted here), and each win paid at the
+  // level that game was played on — not whatever is set now (budgets.js)
+  mine.forEach((m) => (s = commitWinBonusGame(s, m)));
+  const playedAt = (m) => (s.winBonusRecord?.done || []).find((d) => d.id === m.id)?.idx ?? budgetIndex(s, "winBonus");
+  const bonus = mine
+    .filter((m) => (m.homeTeam === s.playerTeam ? m.homeScore > m.awayScore : m.awayScore > m.homeScore))
+    .reduce((n, m) => n + presetAmount(s, "winBonus", playedAt(m)), 0);
   if (won && bonus) {
-    s = pay(s, -bonus * won, "bonus", `Win bonus${won > 1 ? `es (${won})` : ""} for the squad`);
-    costLines.push({ label: "Win bonuses", amount: -bonus * won, icon: "trophy", color: "#FFC94A" });
+    s = pay(s, -bonus, "bonus", `Win bonus${won > 1 ? `es (${won})` : ""} for the squad`);
+    costLines.push({ label: "Win bonuses", amount: -bonus, icon: "trophy", color: "#FFC94A" });
   }
   const homeRec = [...(s.fans?.attendance || [])].reverse().find((a) => a.season === s.currentSeason && a.week === doneWeek);
   if (homeRec) ctx.lastHome = homeRec;
@@ -1256,10 +1325,10 @@ function staffWeek(s0, doneWeek, ctx, rep) {
     if (!poach && st >= 3) {
       const ch = 0.004 * st * (CHARACTERS[m.character]?.poach || 1) * (morale < 45 ? 2 : 1);
       if (hash01(`poach_${role}_${s.currentSeason}_${s.currentWeek}`) < ch) {
-        const rivals = (s.teams || []).filter((t) => t.id !== s.playerTeam && (t.reputation || 60) >= rep - 6);
-        const club = rivals[Math.floor(hash01(`pc_${role}_${s.currentWeek}`) * rivals.length)]?.name || "A rival club";
+        // A league rival, or a club from another league / country (staffSystem.poachSuitor)
+        const suitor = poachSuitor(s, m, { rep, roll: (tag) => hash01(`pc_${tag}_${role}_${s.currentSeason}_${s.currentWeek}`) });
         // (id + a snapshot so the mail can show who they want, even after they've gone)
-        poach = { role, id: m.id ?? null, name: m.name, club, current: m.wage, wage: niceMoney(m.wage * 1.35), promiseTime: m.promise?.type === "time", member: staffSnap({ ...m, role }) };
+        poach = { role, id: m.id ?? null, name: m.name, club: suitor.club, from: suitor.from, current: m.wage, wage: niceMoney(m.wage * suitor.wageMult), promiseTime: m.promise?.type === "time", member: staffSnap({ ...m, role }) };
       }
     }
   });
@@ -1386,6 +1455,12 @@ function seasonTick(prev, s0) {
   s = { ...s, staff: staffNext };
   if (s.pitch) s = { ...s, pitch: { ...s.pitch, condition: Math.max(s.pitch.condition || 50, createPitch(s).condition) } };
   if (s.calendar) s = { ...s, calendar: { ...s.calendar, bookings: [], energy: 10 + 4 } };
+  // New kits for the season (Club Look setting, kits.renewSeasonKits) and a mail showing them
+  const kitsNew = renewSeasonKits(s);
+  if (kitsNew) {
+    const km = newKitsMail(myTeam(kitsNew.state), s.currentSeason, kitsNew.changes);
+    s = addMail(kitsNew.state, mail(s, "mail_new_kits", km.subject, km.body, "general", { link: { screen: "ClubLook" }, data: km.data }));
+  }
   return { ...s, clubMeta: { ...(s.clubMeta || {}), pendingLines: [], pendingCosts: [], lastSeasonClosed: prev.currentSeason } };
 }
 
@@ -1395,6 +1470,8 @@ export function clubHooks(prev, next, action) {
     let s = next;
     const t = action.type;
     const newClub = t === "INITIALIZE_GAME_WITH_DATA" || (t === "TAKE_JOB" && prev?.playerTeam !== next.playerTeam);
+    // A new career: new kits every season unless switched off in Club Look (old saves have no setting: off)
+    if (t === "INITIALIZE_GAME_WITH_DATA") s = { ...s, kitAutoNew: { ...KIT_AUTO_NEW_CAREER } };
     // A new job: the old club's ground, fans, budgets, pitch, diary, builders,
     // bank loans and grants stay behind with it (they used to follow the manager)
     if (newClub) s = ensureClub({ ...s, ground: null, fans: null, clubMeta: null, stadium: t === "INITIALIZE_GAME_WITH_DATA" ? s.stadium : null, ...(t === "TAKE_JOB" ? { budgets: null, pitch: null, calendar: null, contracts: null, loans: null, grants: null, groundPlan: null, sideIncome: null } : {}) }, { fresh: true, established: t === "TAKE_JOB" });
@@ -1402,6 +1479,7 @@ export function clubHooks(prev, next, action) {
     if (t === "FINALIZE_MATCHDAY") {
       const m = s.matches?.find((x) => x.id === action.payload?.matchId);
       if (m) s = processHomeMatch(s, m);
+      if (m?.played && (m.homeTeam === s.playerTeam || m.awayTeam === s.playerTeam)) s = commitWinBonusGame(s, m); // the win bonus it was played on (budgets.js)
     } else if (t === "ADVANCE_WEEK") {
       s = weeklyTick(prev, s);
     } else if (t === "ADVANCE_SEASON" && !action._closed) {

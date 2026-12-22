@@ -10,6 +10,8 @@
  */
 import React from "react";
 import { View, Text, StyleSheet } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../styles/theme";
 import { STAFF_ROLES, formatMoney } from "../utils/clubSystems";
@@ -147,7 +149,7 @@ export function StaffMemberDetail({ member, role, state, testID }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   detail: { marginTop: 12, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.cardBorder },
   quote: { flexDirection: "row", gap: 8, padding: 10, borderRadius: theme.borderRadius.sm, backgroundColor: C.surfaceSecondary },
   quoteText: { flex: 1, fontSize: 12.5, fontStyle: "italic", color: C.textPrimary, lineHeight: 18 },

@@ -164,7 +164,7 @@ const ok = (c, m) => { console.log(`${c ? "ok  " : "FAIL"} ${m}`); if (!c) fails
 
   console.log("== season 2");
   s = await nextSeason(s);
-  ok(s.currentSeason === 2 && s.currentWeek === 1 && !s.teams.some((t) => t.guest), "rolled into season 2");
+  ok(s.currentSeason === 2 && s.currentWeek === 1 && !s.teams.some((t) => t.guest), `rolled into season 2 (season ${s.currentSeason}, week ${s.currentWeek}, guests ${s.teams.filter((t) => t.guest).map((t) => t.name).join(", ") || "none"})`);
   checkDraw(s.world, "S2");
   if (s.euro?.season === 2) {
     const m2 = s.matches.filter((m) => m.isEuro && m.season === 2);

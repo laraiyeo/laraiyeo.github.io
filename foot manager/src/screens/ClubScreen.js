@@ -2,6 +2,8 @@ import React, { useMemo } from "react";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import SplitPanes, { paneWidths } from "../components/SplitPanes";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
@@ -9,6 +11,7 @@ import { theme } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
 import GroundMap from "../components/ground/GroundMap";
 import { formatMoney, getStadiumCapacity, getFloodlightOption, STAFF_ROLES } from "../utils/clubSystems";
+import { fundsStyle } from "../utils/money";
 import { sponsorSlots, stadiumDisplayName } from "../utils/sponsors";
 import { overallMood, moodLabel } from "../utils/fans";
 import { helperMood } from "../utils/events";
@@ -97,7 +100,7 @@ export default function ClubScreen({ navigation }) {
         <Text style={[styles.title, compact && styles.titleCompact]} numberOfLines={1}>{team?.name || "Club"}</Text>
       </View>
       <View style={styles.budget}>
-        <Text style={styles.budgetText}>{formatMoney(team?.budget || 0)}</Text>
+        <Text style={[styles.budgetText, fundsStyle(team?.budget)]} testID="club-balance">{formatMoney(team?.budget || 0)}</Text>
       </View>
     </View>
   );
@@ -128,7 +131,7 @@ export default function ClubScreen({ navigation }) {
         {meter && (
           <View style={styles.meters}>
             {[
-              [meter.top ? "Grading" : "Promotion", `${meter.filled} of 5`, meter.label, meter.filled >= 4 ? "#22C55E" : meter.filled >= 2 ? "#FFC94A" : "#F0526B", "Stadium", { panel: "grading" }],
+              [meter.top ? "Grading" : "Promotion", `${meter.filled} of ${meter.segments}`, meter.label, meter.tone === "good" ? "#22C55E" : meter.tone === "mid" ? "#FFC94A" : "#F0526B", "Stadium", { panel: "grading" }],
               ["Fans", mood?.label || "—", `${(state.fans?.base || 0).toLocaleString()} fans · ${(state.fans?.followers || 0).toLocaleString()} followers`, mood?.color || "#888", "Clubhouse", { tab: "Fans" }],
               ["Reputation", reputationLabel(team?.reputation), `${team?.reputation ?? 60}/100`, "#A78BFA", "Clubhouse", { tab: "Honours" }],
               ["Helpers", helpers?.label || "—", helpers ? `${helpers.energy}/${helpers.max} energy for events` : "", helpers?.color || "#888", "Clubhouse", { tab: "Events" }],
@@ -206,7 +209,7 @@ export default function ClubScreen({ navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingBottom: 12, backgroundColor: theme.colors.secondary },
   kicker: { fontSize: 10, fontWeight: "800", letterSpacing: 1.2, color: theme.colors.textTertiary },
@@ -216,7 +219,7 @@ const styles = StyleSheet.create({
   budget: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: theme.colors.accentSoft, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.accent },
   budgetText: { fontSize: 12, fontWeight: "900", color: theme.colors.accent },
   stats: { flexDirection: "row", gap: 8, marginTop: 10 },
-  groundTag: { position: "absolute", left: 10, bottom: 10, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: "rgba(5,10,20,0.78)", maxWidth: "80%" },
+  groundTag: { position: "absolute", left: 10, bottom: 10, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: "rgba(12,12,12,0.78)", maxWidth: "80%" },
   groundTagText: { fontSize: 11, fontWeight: "800", color: "#FFFFFF" },
   meters: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 },
   meterCard: { width: "48%", flexGrow: 1, padding: 10, borderRadius: 12, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },

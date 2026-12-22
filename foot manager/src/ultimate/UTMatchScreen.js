@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { landscapeMatchLayout } from "../utils/orientation";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -46,7 +48,7 @@ function StatBar({ label, home, away, color, fmtVal = (v) => v }) {
       <View style={styles.statHead}>
         <Text style={[styles.statVal, home > away && { color: theme.colors.accent }]}>{fmtVal(home)}</Text>
         <Text style={styles.statLabel}>{label}</Text>
-        <Text style={[styles.statVal, away > home && { color }]}>{fmtVal(away)}</Text>
+        <Text style={[styles.statVal, away > home && { color: theme.legible(color) }]}>{fmtVal(away)}</Text>
       </View>
       <View style={styles.statTrack}>
         <View style={{ flex: Math.max(0.001, share), backgroundColor: theme.colors.accent, borderTopLeftRadius: 3, borderBottomLeftRadius: 3 }} />
@@ -232,7 +234,7 @@ export default function UTMatchScreen({ navigation }) {
       <View style={styles.container}>
         {header}
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
-          <LinearGradient colors={["#1B2A4A", "#0B1220"]} style={styles.matchup}>
+          <LinearGradient colors={["#1B2A4A", "#121212"]} style={styles.matchup}>
             <View style={styles.side}>
               <Text style={styles.sideName} numberOfLines={1}>{ut.clubName}</Text>
               <Text style={styles.sideRating}>{strength.rating}</Text>
@@ -260,7 +262,7 @@ export default function UTMatchScreen({ navigation }) {
               <Text style={styles.secondaryText}>Quick sim</Text>
             </TouchableOpacity>
             <TouchableOpacity testID="utm-watch" style={styles.primary} onPress={watch}>
-              <Ionicons name="videocam" size={16} color="#04120C" />
+              <Ionicons name="videocam" size={16} color="#FFFFFF" />
               <Text style={styles.primaryText}>Watch highlights</Text>
             </TouchableOpacity>
           </View>
@@ -381,7 +383,7 @@ export default function UTMatchScreen({ navigation }) {
     <View style={styles.container}>
       {header}
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
-        <LinearGradient colors={[won ? "#0E4D2C" : drew ? "#4D400E" : "#4D0E1C", "#0B1220"]} style={styles.result}>
+        <LinearGradient colors={[won ? "#0E4D2C" : drew ? "#4D400E" : "#4D0E1C", "#121212"]} style={styles.result}>
           <Text style={styles.resultLabel} testID="utm-result">{won ? "VICTORY" : drew ? "DRAW" : "DEFEAT"}</Text>
           <View style={styles.scoreLine}>
             <View style={styles.scoreSide}>
@@ -577,7 +579,7 @@ export default function UTMatchScreen({ navigation }) {
             <Text style={styles.secondaryText}>Back to hub</Text>
           </TouchableOpacity>
           <TouchableOpacity testID="utm-again" style={styles.primary} onPress={() => navigation.replace("UTMatch")}>
-            <Ionicons name="refresh" size={16} color="#04120C" />
+            <Ionicons name="refresh" size={16} color="#FFFFFF" />
             <Text style={styles.primaryText}>Next match</Text>
           </TouchableOpacity>
         </View>
@@ -586,7 +588,7 @@ export default function UTMatchScreen({ navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 14, paddingBottom: 10, backgroundColor: "#1A0F33" },
   iconBtn: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.1)" },
@@ -601,10 +603,11 @@ const styles = StyleSheet.create({
   dimLight: { fontSize: 12, color: "rgba(255,255,255,0.7)" },
   section: { fontSize: 11, fontWeight: "800", letterSpacing: 1, color: theme.colors.textTertiary, textTransform: "uppercase", marginTop: 16, marginBottom: 8 },
   primary: { flex: 1.3, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", paddingVertical: 14, borderRadius: 12, backgroundColor: theme.colors.accent },
-  primaryText: { fontSize: 13, fontWeight: "900", color: "#04120C" },
+  primaryText: { fontSize: 13, fontWeight: "900", color: "#FFFFFF" },
   secondary: { flex: 1, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", paddingVertical: 14, borderRadius: 12, backgroundColor: theme.colors.surfaceSecondary },
-  secondaryText: { fontSize: 13, fontWeight: "800", color: "#FFFFFF" },
-  scoreboard: { flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingVertical: 8, backgroundColor: "#0B1220" },
+  secondaryText: { fontSize: 13, fontWeight: "800", color: theme.colors.textPrimary },
+  // (Ultimate Team's own dark look in both modes)
+  scoreboard: { flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingVertical: 8, backgroundColor: "#120C22" },
   sbTeam: { flex: 1, fontSize: 12, fontWeight: "800", color: "#FFFFFF" },
   sbScore: { alignItems: "center", paddingHorizontal: 12 },
   sbScoreText: { fontSize: 22, fontWeight: "900", color: "#FFFFFF" },
@@ -629,7 +632,7 @@ const styles = StyleSheet.create({
   motmName: { fontSize: 16, fontWeight: "900", color: theme.colors.textPrimary, marginTop: 1 },
   dimTight: { fontSize: 11, color: theme.colors.textTertiary, lineHeight: 15 },
   ratingPill: { minWidth: 38, alignItems: "center", paddingHorizontal: 6, paddingVertical: 3, borderRadius: 7 },
-  ratingPillText: { fontSize: 12, fontWeight: "900", color: "#04120C" },
+  ratingPillText: { fontSize: 12, fontWeight: "900", color: "#111111" },
   panel: { padding: 12, borderRadius: 14, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   statRow: { marginBottom: 9 },
   statHead: { flexDirection: "row", alignItems: "center", marginBottom: 4 },
@@ -651,7 +654,7 @@ const styles = StyleSheet.create({
   ptsBig: { fontSize: 18, fontWeight: "900", color: theme.colors.textPrimary },
   formRow: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 10 },
   formChip: { width: 22, height: 22, borderRadius: 6, alignItems: "center", justifyContent: "center" },
-  formChipText: { fontSize: 10.5, fontWeight: "900", color: "#04120C" },
+  formChipText: { fontSize: 10.5, fontWeight: "900", color: "#111111" },
   objRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 6 },
   objLabel: { fontSize: 12.5, fontWeight: "700", color: theme.colors.textPrimary },
   objTrack: { height: 4, borderRadius: 2, marginTop: 5, backgroundColor: theme.colors.surfaceTertiary, overflow: "hidden" },

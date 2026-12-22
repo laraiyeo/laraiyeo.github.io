@@ -235,3 +235,70 @@ export function rowFeeLabel(r) {
   if (r.loan) return `Loan · ${feeText(r.fee)}`;
   return feeText(r.fee);
 }
+
+/**
+ * The league season is over: the career's league fixtures (not cups,
+ * friendlies or summer tournaments) are all played.
+ */
+export function leagueSeasonOver(state) {
+  const league = (state?.matches || []).filter((m) => m && !m.isCup && !m.isFriendly && !m.isTournament);
+  return league.length > 0 && league.every((m) => m.played);
+}
+
+/**
+ * The season's transfer business of every club in the manager's league: one
+ * card per club with its signings and departures (loans included, loan
+ * returns left out), the fees each way and the net spend. Clubs come in
+ * table order. Deals with clubs outside the league count for the league club
+ * only; a deal between two league clubs shows on both.
+ * @returns {Array<{ team: { id, name, color, logoUrl }, ins, outs, spent, received, net, count }>}
+ *   ins / outs rows: { key, playerId, playerName, position, age, overall, fee, loan, week, other: { id, name, color, logoUrl } }
+ */
+export function seasonTransferMoves(state, season = state?.currentSeason) {
+  const clubs = (state?.teams || []).filter((t) => t && !t.guest && !t.tournamentSide);
+  const order = new Map((state?.league || []).map((r, i) => [String(r.teamId ?? r.id), i]));
+  const cards = new Map(
+    clubs.map((t) => [
+      String(t.id),
+      { team: { id: t.id, name: t.name || t.displayName || "Unknown", color: t.teamColor || "", logoUrl: t.teamLogoUrl || "" }, ins: [], outs: [], spent: 0, received: 0, net: 0, count: 0 },
+    ]),
+  );
+  const own = state?.playerTeam != null ? String(state.playerTeam) : null;
+  (Array.isArray(state?.transferHistory) ? state.transferHistory : []).forEach((e, i) => {
+    if (!e || e.season !== season || !e.playerName) return;
+    const loan = !!e.loan;
+    if (e.loanReturn) return; // the end of a loan isn't a move
+    // The manager's own entries may carry only one side
+    const fromId = e.fromTeamId != null ? String(e.fromTeamId) : e.type === "OUT" ? own : null;
+    const toId = e.toTeamId != null ? String(e.toTeamId) : e.type === "IN" ? own : null;
+    const fee = e.amount || 0;
+    const base = {
+      playerId: e.playerId ?? null,
+      playerName: e.playerName,
+      position: e.position || "",
+      age: e.age ?? null,
+      overall: e.overall ?? null,
+      fee,
+      loan,
+      week: e.week ?? null,
+    };
+    const to = toId != null ? cards.get(toId) : null;
+    const from = fromId != null ? cards.get(fromId) : null;
+    if (to) {
+      to.ins.push({ ...base, key: `in_${i}`, other: clubInfo(state, fromId, e.fromTeam, e.fromTeamColor, e.fromTeamLogoUrl) });
+      to.spent += fee;
+    }
+    if (from) {
+      from.outs.push({ ...base, key: `out_${i}`, other: clubInfo(state, toId, e.toTeam, e.toTeamColor, e.toTeamLogoUrl) });
+      from.received += fee;
+    }
+  });
+  const out = [...cards.values()].map((c) => {
+    const byWeek = (a, b) => (a.week || 0) - (b.week || 0);
+    c.ins.sort(byWeek);
+    c.outs.sort(byWeek);
+    return { ...c, net: c.received - c.spent, count: c.ins.length + c.outs.length };
+  });
+  out.sort((a, b) => (order.get(String(a.team.id)) ?? 99) - (order.get(String(b.team.id)) ?? 99) || a.team.name.localeCompare(b.team.name));
+  return out;
+}

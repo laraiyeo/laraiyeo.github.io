@@ -17,6 +17,14 @@
  * m.shootout and played out as shootout_* moments after the fulltime one.
  *
  * The manager can change mentality and make substitutions between minutes.
+ *
+ * Conditions (utils/matchConditions.js, createLiveMatch({ conditions })): the
+ * weather and the light shape the game — rate multipliers on goals, shots,
+ * fouls, offsides, corners and injuries, faster-draining legs in heat and on
+ * a heavy pitch, keepers spilling shots in the wet, slips giving the ball
+ * away, fewer long shots in fog, strength counting for more than technique
+ * on a heavy pitch, the gap between the sides squeezed in snow, and a louder
+ * home crowd under the lights. Without conditions nothing changes.
  * Goal expectancy mirrors simulateMatch() so live and instant results share
  * the same balance (85 vs 60 is a rout, 80 vs 75 a clear edge).
  */
@@ -36,6 +44,7 @@ import { runMatchPlan, sanitizeRules } from "../utils/matchPlan";
 import { penaltyTaker, penaltyConversion } from "./matchEvents";
 import { minutePressure } from "./momentum";
 import { playShootout, shootoutOrder, kickLine } from "./shootout";
+import { effectsOf, WEATHERS } from "../utils/matchConditions";
 
 // ── RNG ──────────────────────────────────────────────────────────────────────
 export function makeRng(seed) {
@@ -182,6 +191,7 @@ export function createLiveMatch({
   boosts = {},
   homeEdge = 0,
   seed,
+  conditions = null,
 }) {
   const rng = makeRng(seed ?? Date.now());
   const mkSide = (team, key) => {
@@ -258,7 +268,10 @@ export function createLiveMatch({
     score: { home: 0, away: 0 },
     home,
     away,
-    homeEdge: 1.5 + homeEdge,
+    // Weather and light (utils/matchConditions.js): null = a neutral day
+    conditions: conditions ? { weather: conditions.weather, phase: conditions.phase, temp: conditions.temp, kickoff: conditions.kickoff, roofClosed: !!conditions.roofClosed } : null,
+    wx: effectsOf(conditions),
+    homeEdge: 1.5 + homeEdge + (conditions ? effectsOf(conditions).homeEdge : 0),
     possession: { home: 0, away: 0 },
     stats: {
       shots: [0, 0],
@@ -284,18 +297,23 @@ export function sideQuality(m, side) {
   const s = m[side];
   if (!s.onPitch.length) return 40;
   let total = 0;
+  const phys = m.wx?.physical || 0;
   for (const p of s.onPitch) {
     const fit = s.fitness[p.id] ?? 100;
     const fatigue = fatiguePenalty(fit, p.overall || 60);
     // Morale: a happy dressing room plays above itself, an unhappy one below
     const moraleEffect = clamp(((p.morale ?? 75) - 75) * 0.045, -2, 1.2);
-    total += (p.overall || 60) - fatigue + getBadgeMatchBonus(p) + moraleEffect;
+    // A heavy pitch: strength counts for more, a delicate touch for less
+    const pitchEffect = phys && p.position !== "GK" ? clamp(((p.physical ?? 65) - ((p.passing ?? 65) + (p.dribbling ?? 65)) / 2) * phys, -2.5, 2.5) : 0;
+    total += (p.overall || 60) - fatigue + getBadgeMatchBonus(p) + moraleEffect + pitchEffect;
   }
   let q = total / s.onPitch.length;
   q -= (11 - s.onPitch.length) * 4.5;
   q += s.strengthBoost;
   q += clamp(((s.familiarity ?? 60) - 60) / 20, -3, 2);
   if (side === "home") q += m.homeEdge;
+  // Snow, standing water, fog: the conditions squeeze the gap between the sides
+  if (m.wx?.leveller) q = 68 + (q - 68) * (1 - m.wx.leveller);
   return clamp(q, 35, 99);
 }
 
@@ -357,6 +375,44 @@ export function estimateOdds(m, samples = 400) {
     }
   const t = home + draw + away || 1;
   return { home: home / t, draw: draw / t, away: away / t, xgHome: r.xgHome, xgAway: r.xgAway };
+}
+
+const ATTACKING = ["positive", "offensive", "all_out"];
+/**
+ * Why a mentality moves the odds the "wrong" way, for the pre-match screen.
+ * Going forward raises both sides' expected goals (you also leave more space
+ * behind), so against a stronger side an open game suits them and your win
+ * chance can fall; and a side set up to counter-attack gets more joy when you
+ * commit men forward. Compares the chosen mentality with Balanced:
+ * { win, loss, balWin, balLoss, reason: "counter"|"stronger"|"cagey", text } or null
+ * when nothing needs explaining (the change is small or goes the expected way).
+ */
+export function mentalityOddsNote(m, side) {
+  const s = m?.[side];
+  const ment = s?.tactics?.mentality || s?.mentality || "neutral";
+  if (!s || ment === "neutral") return null;
+  const opp = m[other(side)];
+  const pick = (o) => (side === "home" ? { win: o.home, loss: o.away } : { win: o.away, loss: o.home });
+  const now = pick(estimateOdds(m));
+  const bal = pick(estimateOdds({ ...m, [side]: { ...s, mentality: "neutral", tactics: { ...(s.tactics || {}), mentality: "neutral" } } }));
+  const attacking = ATTACKING.includes(ment);
+  const pct = (x) => Math.round(x * 100);
+  if (attacking && pct(now.win) < pct(bal.win)) {
+    const counter = !!opp?.tactics?.counter;
+    const q = computeRates(m);
+    const stronger = (side === "home" ? q.qa - q.qh : q.qh - q.qa) > 1;
+    const reason = counter ? "counter" : stronger ? "stronger" : "open";
+    const text = counter
+      ? `They're set up to counter-attack: commit men forward and they'll hit us on the break. Our chance of winning drops (${pct(bal.win)}% → ${pct(now.win)}%) as theirs goes up.`
+      : stronger
+        ? `They're the stronger side, and an open game suits them more than us: we'd create more, but they'd score more. Winning drops ${pct(bal.win)}% → ${pct(now.win)}%.`
+        : `Going all-in leaves as much space behind as it creates in front. Winning drops ${pct(bal.win)}% → ${pct(now.win)}%.`;
+    return { win: now.win, loss: now.loss, balWin: bal.win, balLoss: bal.loss, reason, text };
+  }
+  if (!attacking && pct(now.loss) > pct(bal.loss)) {
+    return { win: now.win, loss: now.loss, balWin: bal.win, balLoss: bal.loss, reason: "cagey", text: `Sitting back hands them the ball and the initiative: losing goes ${pct(bal.loss)}% → ${pct(now.loss)}%.` };
+  }
+  return null;
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -646,6 +702,8 @@ export function stepMinute(m) {
   if (m.period === "PRE") {
     m.period = "1H";
     m.minute = 0;
+    const cl = conditionsLine(m);
+    if (cl) say(m, cl, "info");
     say(m, `The referee blows the whistle and we're under way!`, "whistle");
     pushMoment(m, { kind: "kickoff", side: "home" });
     m.minute = 1;
@@ -670,7 +728,7 @@ export function stepMinute(m) {
     const s = m[side];
     const eff = sideEffects(m, side);
     const mult =
-      mentalityDrain(s.mentality) * (eff.drain ?? 1) * intensityDrain(s.intensity) * (s.drainMult ?? 1);
+      mentalityDrain(s.mentality) * (eff.drain ?? 1) * intensityDrain(s.intensity) * (s.drainMult ?? 1) * (m.wx?.drain ?? 1);
     for (const p of s.onPitch) {
       s.fitness[p.id] = clamp((s.fitness[p.id] ?? 100) - perMinuteDrain(p, mult), FITNESS_FLOOR, 100);
     }
@@ -703,16 +761,18 @@ export function stepMinute(m) {
   const xg = { home: r.xgHome, away: r.xgAway };
   const poss = { home: r.possHome, away: 1 - r.possHome };
   const table = [];
+  const wx = m.wx || {};
+  const w = (k) => wx[k] ?? 1;
   for (const side of ["home", "away"]) {
-    table.push([side, "goal", xg[side] / 92]);
+    table.push([side, "goal", (xg[side] * w("goals")) / 92]);
     // ~0.3 penalties a match between the two sides (fouls in the box)
     table.push([side, "penalty", (0.075 + poss[side] * 0.15) / 92]);
-    table.push([side, "shot", (1.3 + xg[side] * 4.8) / 92]);
+    table.push([side, "shot", ((1.3 + xg[side] * 4.8) * w("shots")) / 92]);
     const os = other(side);
-    table.push([side, "corner", ((1.8 + poss[side] * 5) * eff[side].corner) / 92]);
-    table.push([side, "foul_on", (10.5 * eff[os].foulsCommitted) / 92]);
-    table.push([side, "offside", (1.9 * eff[os].oppOffside) / 92]);
-    table.push([side, "injury", (0.12 * m[side].injuryMult * sideInjuryRisk(m, side)) / 92]);
+    table.push([side, "corner", ((1.8 + poss[side] * 5) * eff[side].corner * w("corners")) / 92]);
+    table.push([side, "foul_on", (10.5 * eff[os].foulsCommitted * w("fouls")) / 92]);
+    table.push([side, "offside", (1.9 * eff[os].oppOffside * w("offside")) / 92]);
+    table.push([side, "injury", (0.12 * m[side].injuryMult * sideInjuryRisk(m, side) * w("injury")) / 92]);
   }
   let u = rng();
   let picked = null;
@@ -735,6 +795,7 @@ export function stepMinute(m) {
     else if (kind === "injury") resolveInjury(m, side);
   } else {
     resolveOpenPlay(m, possSide);
+    weatherAside(m);
   }
   // The manager's "if 1 down after 60'…" rules react to this minute's events
   runMatchPlan(m, { say, setFormation: changeFormation });
@@ -860,6 +921,15 @@ export function runShootout(m) {
 function resolveOpenPlay(m, side) {
   const rng = m.rng;
   const opp = other(side);
+  // A slip or a bad touch on a wet / snowy / windy day hands the ball over
+  if (m.wx?.turnover && rng() < m.wx.turnover && outfield(m, side).length && outfield(m, opp).length) {
+    const loser = weighted(rng, outfield(m, side), assistW);
+    const winner = weighted(rng, outfield(m, opp), defW);
+    pushEvent(m, opp, "ball_recovery", { player: winner.name, playerId: winner.id });
+    pushMoment(m, { kind: "turnover", side, players: { winner: winner.id } });
+    if (rng() < 0.45) say(m, slipLine(m, loser, winner), "info", opp);
+    return;
+  }
   const roll = rng();
   if (roll < 0.2 && outfield(m, opp).length) {
     const winner = weighted(rng, outfield(m, opp), defW);
@@ -950,7 +1020,8 @@ function resolveGoalChance(m, side, route) {
   scoreGoal(m, side, scorer, assister, "open");
   m.stats.xg[idx] += 0.25 + rng() * 0.45;
   const style = rng();
-  const finish = style < 0.22 ? "long" : style < 0.5 ? "cutback" : "through";
+  const longShare = clamp(0.22 * (m.wx?.longShots ?? 1), 0.05, 0.4);
+  const finish = style < longShare ? "long" : style < longShare + 0.28 ? "cutback" : "through";
   say(
     m,
     pickLine(
@@ -997,6 +1068,14 @@ function resolveShot(m, side) {
     pushEvent(m, side, "key_pass", { player: assister.name, playerId: assister.id });
   const r = rng();
   let outcome;
+  // A greasy ball: the keeper spills one he would normally hold
+  if (r < 0.36 && gk && m.wx?.errors && rng() < m.wx.errors * 0.5) {
+    m.stats.shots[idx]--; // scoreGoal counts the shot
+    scoreGoal(m, side, shooter, assister, "error");
+    say(m, keeperErrorLine(m, shooter, gk), "goal", side);
+    pushMoment(m, { kind: "attack", side, outcome: "goal", finish: "long", players: { shooter: shooter.id, assister: assister?.id, gk: gk.id }, scorerName: shooter.name, assistName: assister?.name });
+    return;
+  }
   if (r < 0.36) {
     outcome = rng() < 0.28 ? "parried" : "saved";
     m.stats.shotsOnTarget[idx]++;
@@ -1051,7 +1130,7 @@ function resolveShot(m, side) {
     kind: "attack",
     side,
     outcome,
-    finish: rng() < 0.35 ? "long" : "through",
+    finish: rng() < clamp(0.35 * (m.wx?.longShots ?? 1), 0.1, 0.6) ? "long" : "through",
     players: { shooter: shooter.id, assister: assister?.id, gk: gk?.id },
     scorerName: shooter.name,
   });
@@ -1308,6 +1387,69 @@ function resolveInjury(m, side) {
 }
 
 // ── Instant result ───────────────────────────────────────────────────────────
+// ── Weather lines ────────────────────────────────────────────────────────────
+const KO_TEXT = (min) => {
+  const h = Math.floor((min || 0) / 60) % 24;
+  return `${h % 12 || 12}:${String((min || 0) % 60).padStart(2, "0")} ${h >= 12 ? "PM" : "AM"}`;
+};
+/** The commentator sets the scene at kick-off. */
+function conditionsLine(m) {
+  const c = m.conditions;
+  if (!c) return null;
+  const at = c.phase === "night" ? "under the floodlights" : c.phase === "evening" ? "as the light fades" : c.phase === "day" ? "in the early kick-off" : "this afternoon";
+  if (c.roofClosed) return `The roof is closed against the ${WEATHERS[c.weather]?.name.toLowerCase() || "weather"} outside: a dry, still pitch ${at} (${c.temp}°C).`;
+  const pick = (arr) => arr[Math.floor(m.rng() * arr.length)];
+  switch (c.weather) {
+    case "rain":
+      return pick([`Steady rain falling ${at}, ${c.temp}°C. The ball will skid off this surface.`, `It's wet ${at} — ${c.temp}°C and the pitch is slick.`]);
+    case "heavyRain":
+      return pick([`The rain is hammering down ${at}. Puddles are forming already — ${c.temp}°C.`, `A downpour ${at}: this will be a battle as much as a football match.`]);
+    case "snow":
+      return pick([`Snow is falling ${at} and it's ${c.temp}°C. The ground staff have cleared the lines — just about.`, `A white pitch ${at}: ${c.temp}°C, snow coming down and an orange ball would not go amiss.`]);
+    case "fog":
+      return pick([`Fog has rolled in ${at}. From up here we can barely see the far touchline.`, `It's a real pea-souper ${at} — ${c.temp}°C and the visibility isn't great.`]);
+    case "wind":
+      return pick([`A strong wind is swirling round the ground ${at} (${c.temp}°C). Long balls will be a lottery.`, `It's blowing a gale ${at}: the keepers will have their work cut out with crosses.`]);
+    case "cloudy":
+      return `Grey skies ${at}, ${c.temp}°C. Kick-off ${KO_TEXT(c.kickoff)}.`;
+    default:
+      return c.phase === "night" ? `A clear night under the lights, ${c.temp}°C.` : c.temp >= 26 ? `Blazing sunshine and ${c.temp}°C — the legs will be tested today.` : `Clear skies ${at}, ${c.temp}°C. Perfect for football.`;
+  }
+}
+function slipLine(m, loser, winner) {
+  const w = m.conditions?.weather;
+  const pick = (arr) => arr[Math.floor(m.rng() * arr.length)];
+  if (w === "snow") return pick([`${loser.name} loses his footing in the snow and ${winner.name} nips in.`, `The ball holds up in the snow and ${winner.name} takes it off ${loser.name}.`]);
+  if (w === "rain" || w === "heavyRain") return pick([`${loser.name} slips on the wet surface and ${winner.name} pounces.`, `The ball skids away from ${loser.name} on the slick pitch — ${winner.name} picks it up.`, `${loser.name}'s pass sticks in a puddle and ${winner.name} steals in.`]);
+  if (w === "wind") return pick([`The wind takes ${loser.name}'s long ball out of play… no, ${winner.name} gathers it.`, `${loser.name}'s cross is caught by the wind and ${winner.name} clears.`]);
+  if (w === "fog") return `${loser.name} loses sight of the ball in the fog and ${winner.name} takes it.`;
+  return `${loser.name} miscontrols and ${winner.name} takes it.`;
+}
+function keeperErrorLine(m, shooter, gk) {
+  const w = m.conditions?.weather;
+  if (w === "snow") return `GOAL! ${shooter.name}'s shot skids off the snow and under ${gk.name}! A howler in the conditions.`;
+  if (w === "fog") return `GOAL! ${gk.name} never saw ${shooter.name}'s shot coming through the fog!`;
+  if (w === "wind") return `GOAL! The wind takes ${shooter.name}'s effort and it dips over a stranded ${gk.name}!`;
+  return `GOAL! ${shooter.name}'s shot is straight at ${gk.name} but the wet ball squirms through his gloves!`;
+}
+/** Now and then the commentator mentions the weather during a quiet minute. */
+function weatherAside(m) {
+  const c = m.conditions;
+  if (!c || c.roofClosed || m.rng() > 0.03) return;
+  const lines = {
+    rain: ["The rain hasn't let up.", "Players are struggling to keep their feet out there."],
+    heavyRain: ["The water is standing in both penalty areas now.", "Every pass is holding up in this rain."],
+    snow: ["The snow is getting heavier.", "The lines are disappearing under the snow again."],
+    fog: ["The fog is thickening — the far side of the pitch is a mystery.", "Hard to make out who's who on the far side in this fog."],
+    wind: ["Another gust sends the ball sailing out of play.", "The wind is making every high ball an adventure."],
+  }[c.weather];
+  if (c.temp >= 28 && (c.phase === "day" || c.phase === "afternoon")) {
+    say(m, m.rng() < 0.5 ? "The heat is taking its toll — players gulping water at every stoppage." : "A drinks break would be welcome in this heat.", "info");
+    return;
+  }
+  if (lines) say(m, lines[Math.floor(m.rng() * lines.length)], "info");
+}
+
 export function simulateToEnd(m, maxSteps = 250) {
   let guard = 0;
   while (m.period !== "FT" && guard++ < maxSteps) stepMinute(m);
@@ -1330,6 +1472,7 @@ export function buildMatchResult(m) {
     events: m.events,
     commentary: m.commentary,
     momentum: m.momentumHistory,
+    ...(m.conditions ? { conditions: m.conditions } : {}),
     lineups: {
       [m.home.teamId]: { starters: m.home.lineupIds, subs: subsIn("home") },
       [m.away.teamId]: { starters: m.away.lineupIds, subs: subsIn("away") },

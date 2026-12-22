@@ -8,16 +8,19 @@
 import React, { memo, useCallback, useDeferredValue, useMemo, useState } from "react";
 import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, FlatList, Modal, Alert } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
-import { theme } from "../styles/theme";
+import { theme, themed } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
 import SplitPanes from "../components/SplitPanes";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import { teamById } from "../utils/teamLookup";
 import { formatMoney } from "../utils/clubSystems";
+import { fundsStyle } from "../utils/money";
 import { useSort, SortArrow } from "../components/SortControl";
 import { sortBy, sortA11yLabel } from "../utils/sorting";
 import { matchDate, MONTHS } from "../utils/matchContext";
@@ -58,7 +61,7 @@ const SCOPES = [
   { id: "country", label: "My country" },
   { id: "all", label: "All clubs" },
 ];
-const RES_COLOR = { W: theme.colors.win, D: theme.colors.draw, L: theme.colors.loss };
+const RES_COLOR = themed({ W: theme.colors.win, D: theme.colors.draw, L: theme.colors.loss });
 // One club in the invite list (memoised: typing in the search box or opening
 // a club's dates doesn't redraw every visible row)
 // `blocked`: "Already booked in August" when the club is taken for the current month;
@@ -375,7 +378,7 @@ export default function FriendliesScreen({ navigation, route }) {
         </TouchableOpacity>
         <Text style={[styles.title, compact && styles.titleCompact]}>Friendlies</Text>
         <View style={styles.budget}>
-          <Text style={styles.budgetText}>{formatMoney(me?.budget || 0)}</Text>
+          <Text style={[styles.budgetText, fundsStyle(me?.budget)]}>{formatMoney(me?.budget || 0)}</Text>
         </View>
       </View>
       {split ? (
@@ -414,7 +417,7 @@ export default function FriendliesScreen({ navigation, route }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingBottom: 12, backgroundColor: theme.colors.secondary },
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },

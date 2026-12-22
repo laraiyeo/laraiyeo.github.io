@@ -10,6 +10,8 @@ import React, {
   use,
 } from "react";
 import { View, Text, ActivityIndicator, StyleSheet, InteractionManager, AppState } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { initialGameState, gameReducer, gameActions } from "../utils/gameState";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { saveGame, loadGame, autoSave, deleteSave, setSavesUrgent } from "../utils/saveSystem";
@@ -305,7 +307,7 @@ export const GameProvider = ({ children }) => {
       <View style={splash.wrap}>
         <Text style={splash.kicker}>FOOTBALL MANAGER</Text>
         <Text style={splash.title}>27</Text>
-        <ActivityIndicator color="#00E08A" style={{ marginTop: 24 }} />
+        <ActivityIndicator color="#DC2626" style={{ marginTop: 24 }} />
         <Text style={splash.sub}>Loading career?</Text>
       </View>
     );
@@ -347,9 +349,9 @@ export function HoldGameWhenBlurred({ active, children }) {
   return <GameContext.Provider value={held.current}>{children}</GameContext.Provider>;
 }
 
-const splash = StyleSheet.create({
-  wrap: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#060B14" },
-  kicker: { fontSize: 13, fontWeight: "800", letterSpacing: 3, color: "#8A97AD" },
-  title: { fontSize: 64, fontWeight: "900", color: "#00E08A", letterSpacing: -2 },
-  sub: { marginTop: 10, fontSize: 12, color: "#8A97AD" },
+const splash = trackStyles({
+  wrap: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#121212" },
+  kicker: { fontSize: 13, fontWeight: "800", letterSpacing: 3, color: "#999999" },
+  title: { fontSize: 64, fontWeight: "900", color: "#DC2626", letterSpacing: -2 },
+  sub: { marginTop: 10, fontSize: 12, color: "#999999" },
 });

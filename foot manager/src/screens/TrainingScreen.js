@@ -1,5 +1,7 @@
 import React, { useMemo } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
@@ -281,7 +283,7 @@ export default function TrainingScreen({ navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingBottom: 12, backgroundColor: theme.colors.secondary },
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
@@ -312,7 +314,7 @@ const styles = StyleSheet.create({
   card: { padding: 10, borderRadius: 12, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   row: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 6 },
   name: { flex: 1, fontSize: 13, fontWeight: "700", color: theme.colors.textPrimary },
-  up: { fontSize: 11, fontWeight: "800", color: theme.colors.accent, textTransform: "capitalize" },
+  up: { fontSize: 11, fontWeight: "800", color: theme.colors.success, textTransform: "capitalize" },
   potTrack: { width: 60, height: 5, borderRadius: 3, backgroundColor: theme.colors.surfaceTertiary, overflow: "hidden" },
   potFill: { height: "100%", backgroundColor: theme.colors.accent },
   potText: { width: 54, textAlign: "right", fontSize: 12, fontWeight: "900", color: theme.colors.textPrimary },

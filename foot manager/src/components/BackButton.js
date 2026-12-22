@@ -1,5 +1,7 @@
 import React from "react";
 import { View, TouchableOpacity, StyleSheet } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { theme } from "../styles/theme";
@@ -60,7 +62,7 @@ export function withBackButton(Screen) {
   return Wrapped;
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   inline: {
     flexShrink: 0,
     alignItems: "center",

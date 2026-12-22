@@ -16,8 +16,10 @@
  */
 import React, { useMemo, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
-import { theme } from "../../styles/theme";
+import { theme, themed } from "../../styles/theme";
 import { PlayerFace } from "../../components/UI";
 import { formatMoney } from "../../utils/clubSystems";
 import { BADGE_DEFINITIONS } from "../../utils/badgeSystem";
@@ -45,8 +47,8 @@ import { lookSeed, lookOf, SKIN, HAIR } from "./lookSeed";
 import { useHeaderEdge } from "../../utils/useScreenSize";
 
 const LEVELS = [null, "bronze", "silver", "gold", "diamond"];
-const LEVEL_COLOR = { bronze: theme.colors.bronze, silver: theme.colors.silver, gold: theme.colors.gold, diamond: theme.colors.diamond };
-const POS_COLOR = { GK: theme.colors.goalkeeper, DEF: theme.colors.defender, MID: theme.colors.midfielder, FWD: theme.colors.forward };
+const LEVEL_COLOR = themed({ bronze: theme.colors.bronze, silver: theme.colors.silver, gold: theme.colors.gold, diamond: theme.colors.diamond });
+const POS_COLOR = themed({ GK: theme.colors.goalkeeper, DEF: theme.colors.defender, MID: theme.colors.midfielder, FWD: theme.colors.forward });
 const sameLook = (a, b) => a.skin === b.skin && a.hair === b.hair && a.hairStyle === b.hairStyle && !!a.beard === !!b.beard;
 
 function Stepper({ label, value, onChange, min, max, steps = [1], suffix, hint }) {
@@ -330,15 +332,15 @@ export default function PlayerCreator({ budgetLeft = 0, squadFull = false, initi
           </TouchableOpacity>
         ) : null}
         <TouchableOpacity style={[styles.addBtn, blocked && styles.addBtnOff]} onPress={save} disabled={!!blocked}>
-          <Ionicons name={initial ? "save" : "person-add"} size={18} color={blocked ? theme.colors.textTertiary : theme.colors.primary} />
-          <Text style={[styles.addText, blocked && { color: theme.colors.textTertiary }]}>{initial ? "Save" : "Add to squad"}</Text>
+          <Ionicons name={initial ? "save" : "person-add"} size={18} color={blocked ? theme.colors.textSecondary : theme.colors.primary} />
+          <Text style={[styles.addText, blocked && { color: theme.colors.textSecondary }]}>{initial ? "Save" : "Add to squad"}</Text>
         </TouchableOpacity>
       </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   content: { padding: 16 },
   preview: {
     flexDirection: "row",
@@ -429,7 +431,7 @@ const styles = StyleSheet.create({
   footerPrice: { fontSize: 18, fontWeight: "900", color: theme.colors.textPrimary },
   footerWarn: { fontSize: 11, fontWeight: "700", color: theme.colors.warning },
   addBtn: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: theme.colors.accent, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 12 },
-  addBtnOff: { backgroundColor: theme.colors.surfaceSecondary },
+  addBtnOff: { backgroundColor: theme.colors.disabled },
   addText: { fontSize: 14, fontWeight: "800", color: theme.colors.primary },
   ghostBtn: { paddingHorizontal: 14, paddingVertical: 12, borderRadius: 12, borderWidth: 1, borderColor: theme.colors.cardBorder },
   ghostText: { fontSize: 14, fontWeight: "700", color: theme.colors.textSecondary },

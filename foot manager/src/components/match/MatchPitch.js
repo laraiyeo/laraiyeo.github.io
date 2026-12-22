@@ -9,11 +9,15 @@ import React, {
   useState,
 } from "react";
 import { View, Text, StyleSheet, Platform } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../../styles/theme";
 
 // Native renders ~100 absolutely positioned views per frame; 30fps keeps the
 // JS thread responsive while the simulation itself still steps every frame.
 const MIN_RENDER_MS = Platform.OS === "web" ? 0 : 32;
-const STANDS_RENDER_MS = 40;
+// The stands view draws memoised figures moved by transforms (StandsView), so it
+// runs at the same rate as the pitch view
+const STANDS_RENDER_MS = MIN_RENDER_MS;
 import Svg, {
   Defs,
   LinearGradient,
@@ -30,6 +34,9 @@ import { PITCH_L, PITCH_W } from "../../engine/choreographer";
 import { resetPitch, resumePitch, startScript, stepPlayback, idleStep, PLAYBACK_PACE } from "../../engine/playback";
 import { buildStadiumScene, legacyLookModel } from "./stadiumModel";
 import StandsView from "../stands/StandsView";
+import KitPattern from "../kit/KitPattern";
+import WeatherLayer from "./WeatherLayer";
+import { skyColors, surfaceTint, glowStrength } from "../../utils/matchConditions";
 
 // ── Projection ───────────────────────────────────────────────────────────────
 const S_FAR = 0.7;
@@ -98,7 +105,7 @@ function pitchLinePolys(P) {
 }
 
 // ── 2D top-down layer (FM-style tactical view) ──────────────────────────────
-const TopLayer = memo(function TopLayer({ cw, ch, look }) {
+const TopLayer = memo(function TopLayer({ cw, ch, look, surface = null }) {
   const P = useMemo(() => makeTopProjector(cw, ch), [cw, ch]);
   const lines = useMemo(() => pitchLinePolys(P), [P]);
   const q = look?.pitchQuality || 1;
@@ -119,6 +126,7 @@ const TopLayer = memo(function TopLayer({ cw, ch, look }) {
       {stripes.map((s, i) => (
         <Rect key={i} x={s.x} y={s.y} width={s.w} height={s.h} fill={s.c} />
       ))}
+      {surface ? <Rect x={tl.x} y={tl.y} width={br.x - tl.x} height={br.y - tl.y} fill={surface.fill} opacity={surface.opacity} /> : null}
       {lines.map((l, i) => (
         <Polyline key={`ln${i}`} points={ptsStr(l)} stroke="rgba(255,255,255,0.8)" strokeWidth={1.2} fill="none" />
       ))}
@@ -133,50 +141,6 @@ const TopLayer = memo(function TopLayer({ cw, ch, look }) {
     </Svg>
   );
 });
-
-/**
- * A kit's second-colour pattern (utils/kits.js) inside a shirt-shaped View
- * that clips (overflow hidden). Small sprites get the broad strokes only.
- */
-function KitPattern({ kit, w, h }) {
-  if (!kit || !kit.pattern || kit.pattern === "plain") return null;
-  const c = kit.secondary;
-  const bar = (k, st) => <View key={k} style={[{ position: "absolute", backgroundColor: c }, st]} />;
-  const diag = (k, deg) => bar(k, { left: -w * 0.3, top: h * 0.38, width: w * 1.6, height: h * 0.26, transform: [{ rotate: `${deg}deg` }] });
-  switch (kit.pattern) {
-    case "stripes":
-      return [1, 3, 5].map((i) => bar(i, { left: (i * w) / 7, top: 0, width: w / 7, height: h }));
-    case "thinStripes":
-      return [1, 2, 3, 4, 5].map((i) => bar(i, { left: (i * w) / 6 - 0.5, top: 0, width: 1, height: h }));
-    case "centreStripe":
-      return bar(0, { left: w * 0.38, top: 0, width: w * 0.24, height: h });
-    case "hoops":
-      return [1, 3, 5].map((i) => bar(i, { left: 0, top: (i * h) / 7, width: w, height: h / 7 }));
-    case "thinHoops":
-      return [1, 2, 3, 4].map((i) => bar(i, { left: 0, top: (i * h) / 5 - 0.5, width: w, height: 1 }));
-    case "band":
-    case "chevron":
-      return bar(0, { left: 0, top: h * 0.36, width: w, height: h * 0.28 });
-    case "halves":
-      return bar(0, { left: w / 2, top: 0, width: w / 2, height: h });
-    case "split":
-      return bar(0, { left: 0, top: h / 2, width: w, height: h / 2 });
-    case "quarters":
-    case "checks":
-      return [bar(0, { left: w / 2, top: 0, width: w / 2, height: h / 2 }), bar(1, { left: 0, top: h / 2, width: w / 2, height: h / 2 })];
-    case "cross":
-      return [bar(0, { left: w * 0.41, top: 0, width: w * 0.18, height: h }), bar(1, { left: 0, top: h * 0.38, width: w, height: h * 0.18 })];
-    case "sash":
-    case "diagonal":
-      return diag(0, 45);
-    case "saltire":
-      return [diag(0, 45), diag(1, -45)];
-    case "chief":
-      return bar(0, { left: 0, top: 0, width: w, height: h * 0.3 });
-    default:
-      return null;
-  }
-}
 
 function Token({ id, number, sx, sy, size, shirt, label, down, highlight, kit }) {
   const numColor = kit ? kit.number.color : readableOn(shirt);
@@ -245,6 +209,9 @@ const StadiumLayer = memo(function StadiumLayer({ cw, ch, look }) {
     awayColor,
     pitchQuality = 1,
     boardColors = null,
+    sky = null, // [top, bottom] (utils/matchConditions skyColors); null = night
+    glow = 0.55, // floodlight halo strength
+    surface = null, // snow lying / water on the grass
   } = look || {};
   // The ground itself: per-club stands, tiers, roofs, corners and crowd. Built once
   // per match/camera size — this layer is memoised and never re-renders per frame.
@@ -356,15 +323,15 @@ const StadiumLayer = memo(function StadiumLayer({ cw, ch, look }) {
     <Svg width={cw} height={ch} style={StyleSheet.absoluteFill}>
       <Defs>
         <LinearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-          <Stop offset="0" stopColor="#050A14" />
-          <Stop offset="1" stopColor="#0D1A2E" />
+          <Stop offset="0" stopColor={sky ? sky[0] : "#0A0A0A"} />
+          <Stop offset="1" stopColor={sky ? sky[1] : "#0D1A2E"} />
         </LinearGradient>
         <LinearGradient id="grass" x1="0" y1="0" x2="0" y2="1">
           <Stop offset="0" stopColor={grassB} />
           <Stop offset="1" stopColor={grassA} />
         </LinearGradient>
         <RadialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
-          <Stop offset="0" stopColor="#FFF4C8" stopOpacity="0.55" />
+          <Stop offset="0" stopColor="#FFF4C8" stopOpacity={String(glow)} />
           <Stop offset="1" stopColor="#FFF4C8" stopOpacity="0" />
         </RadialGradient>
       </Defs>
@@ -381,6 +348,7 @@ const StadiumLayer = memo(function StadiumLayer({ cw, ch, look }) {
       {stripes.map((s, i) => (
         <Polygon key={`st${i}`} points={ptsStr(s)} fill="rgba(255,255,255,0.045)" />
       ))}
+      {surface ? <Polygon points={ptsStr([P(-4, -1), P(PITCH_L + 4, -1), P(PITCH_L + 6, PITCH_W + 4), P(-6, PITCH_W + 4)])} fill={surface.fill} opacity={surface.opacity} /> : null}
       {lines.map((l, i) => (
         <Polyline key={`ln${i}`} points={ptsStr(l)} stroke="rgba(255,255,255,0.75)" strokeWidth={1.2} fill="none" />
       ))}
@@ -490,7 +458,7 @@ function gkShirt(teamColor) {
  * view) stops the animation/render loop altogether; state is kept.
  */
 const MatchPitch = forwardRef(function MatchPitch(
-  { width, height, look, homeColor, awayColor, homeKit = null, awayKit = null, paused, speed = 1, camera = "wide", onGoalShown, onCue = null, active = true, standNames = null },
+  { width, height, look, homeColor, awayColor, homeKit = null, awayKit = null, paused, speed = 1, camera = "wide", onGoalShown, onCue = null, active = true, standNames = null, conditions = null, minute = 0 },
   ref,
 ) {
   const top = camera === "top";
@@ -499,7 +467,14 @@ const MatchPitch = forwardRef(function MatchPitch(
   const ch = height * zoom;
   const P = useMemo(() => (top ? makeTopProjector(cw, ch) : makeProjector(cw, ch)), [cw, ch, top]);
   // Stable identity so the memoised stadium layer is skipped on every animation frame
-  const stadiumLook = useMemo(() => ({ ...look, homeColor, awayColor }), [look, homeColor, awayColor]);
+  // Weather and light (utils/matchConditions.js): the sky, the lamps and the grass change
+  // in steps through the match (every 5 minutes), so the memoised layers rarely redraw
+  const lightStep = Math.round((minute || 0) / 5);
+  const lightLook = useMemo(
+    () => (conditions ? { sky: skyColors(conditions, lightStep * 5), glow: glowStrength(conditions, lightStep * 5), surface: surfaceTint(conditions) } : null),
+    [conditions, lightStep],
+  );
+  const stadiumLook = useMemo(() => ({ ...look, homeColor, awayColor, ...(lightLook || {}) }), [look, homeColor, awayColor, lightLook]);
   // Wide view gets slightly chunkier sprites so players stay readable on phones.
   const unit = (width / 390) * zoom * (zoom > 1 ? 1.1 : 1.3);
 
@@ -599,7 +574,6 @@ const MatchPitch = forwardRef(function MatchPitch(
         cam.ox = 0;
         cam.oy = 0;
       }
-      // The stands view re-projects its players each render: a steady ~25fps is plenty
       if (ts - lastRender.current >= (standsRef.current ? STANDS_RENDER_MS : MIN_RENDER_MS)) {
         lastRender.current = ts;
         setTick((t) => (t + 1) % 1000000);
@@ -656,7 +630,8 @@ const MatchPitch = forwardRef(function MatchPitch(
       <View key="ball" testID="match-ball" pointerEvents="none" style={{ position: "absolute", left: ballA.x - ballR, top: ballA.y - ballR * 2, width: ballR * 2, height: ballR * 2, borderRadius: ballR, backgroundColor: "#FFFFFF", borderWidth: 0.8, borderColor: "#222" }} />,
     );
   };
-  sprites.forEach((s, i) => {
+  // (The stands view draws its own figures from `sprites`)
+  if (camera !== "stands") sprites.forEach((s, i) => {
     if (i === ballIdx && !top) pushBall();
     const teamColor = s.side === "home" ? homeColor : awayColor;
     // Club kits (utils/kits.js resolveMatchKits) when given; else plain colours
@@ -698,7 +673,7 @@ const MatchPitch = forwardRef(function MatchPitch(
       />,
     );
   });
-  if (top || ballIdx >= sprites.length) pushBall();
+  if (camera !== "stands" && (top || ballIdx >= sprites.length)) pushBall();
 
   const cardPos = ov.card ? P(ov.card.at.x, ov.card.at.y) : null;
   const medicPos = ov.medic ? P(ov.medic.x, ov.medic.y) : null;
@@ -707,12 +682,12 @@ const MatchPitch = forwardRef(function MatchPitch(
   const darkText = bannerKind === "goal" || (bannerKind === "card" && ov.banner.card !== "red");
 
   return (
-    <View testID="match-pitch" style={{ width, height, overflow: "hidden", backgroundColor: "#050A14" }}>
+    <View testID="match-pitch" style={{ width, height, overflow: "hidden", backgroundColor: "#0A0A0A" }}>
       {camera === "stands" ? (
-        <StandsView width={width} height={height} look={look} homeColor={homeColor} awayColor={awayColor} homeKit={homeKit} awayKit={awayKit} sprites={sprites} ball={ball} refPos={refPos.current} carrier={ov.carrier} standNames={standNames} />
+        <StandsView width={width} height={height} look={look} light={lightLook} homeColor={homeColor} awayColor={awayColor} homeKit={homeKit} awayKit={awayKit} sprites={sprites} ball={ball} refPos={refPos.current} carrier={ov.carrier} standNames={standNames} />
       ) : (
       <View style={{ position: "absolute", width: cw, height: ch, left: cam.ox, top: cam.oy }}>
-        {top ? <TopLayer cw={cw} ch={ch} look={look} /> : <StadiumLayer cw={cw} ch={ch} look={stadiumLook} />}
+        {top ? <TopLayer cw={cw} ch={ch} look={look} surface={lightLook?.surface || null} /> : <StadiumLayer cw={cw} ch={ch} look={stadiumLook} />}
         {top ? (
           <View pointerEvents="none" style={{ position: "absolute", left: refP.x - tokenSize * 0.3, top: refP.y - tokenSize * 0.3, width: tokenSize * 0.6, height: tokenSize * 0.6, borderRadius: tokenSize, backgroundColor: "#111", borderWidth: 1, borderColor: "#E9C46A" }} />
         ) : (
@@ -732,6 +707,8 @@ const MatchPitch = forwardRef(function MatchPitch(
         ) : null}
       </View>
       )}
+
+      {conditions ? <WeatherLayer cond={conditions} minute={minute} width={width} height={height} paused={!active} scale={top ? 0.8 : 1} /> : null}
 
       {ov.flash > 0 ? (
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(255,255,255,${(ov.flash * 0.5).toFixed(3)})` }]} />
@@ -786,7 +763,7 @@ const MatchPitch = forwardRef(function MatchPitch(
   );
 });
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   label: {
     position: "absolute",
     bottom: "100%",
@@ -794,7 +771,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
     paddingVertical: 1,
     borderRadius: 4,
-    backgroundColor: "rgba(5,10,20,0.8)",
+    backgroundColor: "rgba(12,12,12,0.8)",
   },
   labelText: { fontSize: 8, fontWeight: "800", color: "#fff" },
   medic: {
@@ -814,7 +791,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 999,
-    backgroundColor: "rgba(5,10,20,0.75)",
+    backgroundColor: "rgba(12,12,12,0.75)",
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: "rgba(255,255,255,0.2)",
   },
@@ -826,7 +803,7 @@ const styles = StyleSheet.create({
     width: 150,
     padding: 8,
     borderRadius: 8,
-    backgroundColor: "rgba(5,10,20,0.9)",
+    backgroundColor: "rgba(12,12,12,0.9)",
     borderWidth: 1,
     borderColor: "#FFC94A",
   },
@@ -839,13 +816,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 8,
     borderRadius: 10,
-    backgroundColor: "rgba(10,17,29,0.92)",
+    backgroundColor: "rgba(19,19,19,0.92)",
     alignItems: "center",
     maxWidth: "86%",
   },
   bannerText: { fontSize: 22, fontWeight: "900", color: "#fff", letterSpacing: 2 },
   bannerSub: { fontSize: 12, fontWeight: "800", color: "#C9D2E3", marginTop: 1 },
-  bannerSub2: { fontSize: 10, fontWeight: "700", color: "#9AA8C2", marginTop: 1 },
+  bannerSub2: { fontSize: 10, fontWeight: "700", color: "#C8C8C8", marginTop: 1 }, // (over the pitch: light in both modes)
 });
 
 // Memoised: the match screen re-renders for every commentary line and clock

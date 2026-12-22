@@ -18,6 +18,8 @@ import {
   Modal,
   Pressable,
 } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons, Foundation } from "@expo/vector-icons";
 import Svg, {
@@ -58,10 +60,13 @@ import {
 } from "../utils/careerStats";
 import { moraleLabel } from "../utils/dynamics";
 import { teamById } from "../utils/teamLookup";
+import { abroadLoanee, careerMoves } from "../utils/loans";
+import { loanGamesIn } from "../utils/loanGameLog";
 import { ratingRange, valuationRange, scoutedValue, moneyBandLabel } from "../utils/scouting";
 import { overallToday } from "../utils/effectiveOverall";
-import { intlOf, careerTables } from "../utils/intlStats";
+import { intlOf, careerTables, tourClubId } from "../utils/intlStats";
 import { worldSimPlayer, worldGameLog, worldPoolVersion, onWorldPool, worldPool, worldClubsThisSeason } from "../utils/worldSim";
+import { allClubTrophies } from "../utils/worldTrophies";
 import { withCompGames, compGameLog, withPastCompGames } from "../utils/cupSim";
 import { livePositionRating } from "../utils/formations";
 import ModalSides from "../components/ModalSides";
@@ -1232,6 +1237,9 @@ const PlayerScreenBody = ({ route, navigation }) => {
         const found = t.players?.find((p) => String(p.id) === rid);
         if (found) return found;
       }
+      // Out on loan at a club of another league (loans.js): his live record
+      const away = abroadLoanee(state, rid);
+      if (away) return away.player;
       // Not in the career's squads: a player of another league (never a
       // namesake: two L. Martínez are two players)
       return routePlayer;
@@ -1244,7 +1252,7 @@ const PlayerScreenBody = ({ route, navigation }) => {
       if (found) return found;
     }
     return routePlayer;
-  }, [routePlayer, routeTeam?.id, state.teams]);
+  }, [routePlayer, routeTeam?.id, state.teams, state.loansAbroad]);
   // A player of another league (not in the career's squads): his season so
   // far and his past seasons come from the world's simulated matches
   // (utils/worldSim.js, once the light player pool has loaded)
@@ -1257,6 +1265,8 @@ const PlayerScreenBody = ({ route, navigation }) => {
     if (!freshPlayer) return false;
     const pid = String(freshPlayer.id);
     if ((simState.teams || []).some((t) => !t.guest && t.players?.some((p) => String(p.id) === pid))) return false;
+    // One of the manager's players on loan abroad keeps his own (simulated) record
+    if (abroadLoanee(simState, pid)) return false;
     return !!simState.world?.teams?.[String(freshPlayer.teamId)] || !!worldPool()?.byId.has(pid);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [freshPlayer, simState.teams, simState.world, worldPoolV]);
@@ -1400,7 +1410,9 @@ const PlayerScreenBody = ({ route, navigation }) => {
     // (signed this season from another league: his games at the old club, kept at the signing)
     const former = !isWorldPlayer && player.formerLog?.season === state.currentSeason ? player.formerLog.games || [] : [];
     const league = isWorldPlayer ? worldGameLog(simState, player) : former;
-    return [...league, ...compGameLog(simState, compGames)].map((x) => ({ intl: x, id: `world_${x.m}`, week: x.wk }));
+    // (his games on loan at a club of another league: utils/loanGameLog.js)
+    const onLoan = isWorldPlayer ? [] : loanGamesIn(player, state.currentSeason);
+    return [...league, ...onLoan, ...compGameLog(simState, compGames)].map((x) => ({ intl: x, id: `world_${x.m}`, week: x.wk }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isWorldPlayer, player, compGames, worldPoolV, state.currentSeason]);
   // Newest first across his club's matches and the simulated ones
@@ -1409,15 +1421,15 @@ const PlayerScreenBody = ({ route, navigation }) => {
     [teamMatches, worldGames, intlGames],
   );
 
-  // Transfer history for this player
-  const playerTransfers = useMemo(() => {
-    // By id only: a returned regen has the old player's name but a new id and a clean record
-    // (old entries without an id still match by name)
-    const pid = String(player.id);
-    return (state.transferHistory || [])
-      .filter((t) => (t.playerId != null ? String(t.playerId) === pid : t.playerName === player.name))
-      .reverse(); // Most recent first
-  }, [state.transferHistory, player]);
+  // Transfer history for this player, most recent first: the career's moves and
+  // the world market's, loans marked as their start / end (loans.careerMoves).
+  // By id only: a returned regen has the old player's name but a new id and a clean record
+  // (old entries without an id still match by name)
+  const playerTransfers = useMemo(
+    () => careerMoves(state, player),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [state.transferHistory, state.world?.moves, state.teams, player],
+  );
 
   // All other teams this player played for (besides current)
   // Build team history from player.teamHistory (includes current + previous teams)
@@ -2053,7 +2065,7 @@ const PlayerScreenBody = ({ route, navigation }) => {
                       style={{
                         fontSize: 9,
                         fontWeight: "700",
-                        color: levelInfo.color,
+                        color: theme.legible(levelInfo.color),
                       }}
                     >
                       {levelInfo.name}
@@ -2074,7 +2086,7 @@ const PlayerScreenBody = ({ route, navigation }) => {
                       style={{
                         fontSize: 9,
                         fontWeight: "700",
-                        color: nextTierInfo?.color || theme.colors.textTertiary,
+                        color: nextTierInfo?.color ? theme.legible(nextTierInfo.color) : theme.colors.textTertiary,
                       }}
                     >
                       {displayPercent}%
@@ -2152,9 +2164,9 @@ const PlayerScreenBody = ({ route, navigation }) => {
                   { label: "AST", value: String(x.a || 0) },
                   { label: "MP", value: String(x.mins || 90) },
                 ];
-            const match = { id: m.id, played: true, homeScore: x.hs, awayScore: x.as, homeTeam: x.h ? x.t : x.opp, awayTeam: x.h ? x.opp : x.t, label: intlRoundShort(x.rd, x.st), sub: x.comp };
+            const match = { id: m.id, played: true, homeScore: x.hs, awayScore: x.as, homeTeam: x.h ? x.t : x.opp, awayTeam: x.h ? x.opp : x.t, label: x.loan ? "LOAN" : intlRoundShort(x.rd, x.st), sub: x.loan ? `${x.comp} · ${intlRoundShort(x.rd, x.st) === "KO" ? x.rd : intlRoundShort(x.rd, x.st)}` : x.comp };
             return (
-              <View key={m.id} style={mcStyles.cardWrap} testID={`gamelog-intl-${x.m}`}>
+              <View key={m.id} style={mcStyles.cardWrap} testID={x.loan ? `gamelog-loan-${x.m}` : `gamelog-intl-${x.m}`}>
                 <MatchCardComponent
                   match={match}
                   playerTeam={{ id: x.t, name: x.tn, displayName: x.tn, teamColor: x.tc, teamLogoUrl: x.tl }}
@@ -2292,9 +2304,14 @@ const PlayerScreenBody = ({ route, navigation }) => {
     const totalMotm = ct.motm;
 
     // Club awards plus summer-tournament honours (utils/tournaments.js: state.tournamentHonours)
-    const tournamentHonours = state.tournamentHonours?.[String(player?.id)] || [];
+    // (a Club World Cup's medals go with his club's season, not a group of their own: intlStats.tourClubId)
+    const tournamentHonours = (state.tournamentHonours?.[String(player?.id)] || []).map((h) => {
+      const clubId = tourClubId(h.teamId);
+      return clubId !== String(h.teamId ?? "") ? { ...h, teamId: clubId, clubTour: true } : h;
+    });
     // …club trophies he played his part in (utils/playerTrophies.js: league titles, cups, Europe)
-    const clubTrophies = state.playerTrophies?.[String(player?.id)] || [];
+    // (and the world's: another league's title, cup or European trophy — utils/worldTrophies.js)
+    const clubTrophies = allClubTrophies(state, player?.id);
     // …and season awards from the galas' records (a Golden Ball podium from another league)
     const galaAwards = awardsFromHistory(state.awardsHistory, player);
     const extraHonours = [...galaAwards, ...tournamentHonours, ...clubTrophies];
@@ -2362,78 +2379,6 @@ const PlayerScreenBody = ({ route, navigation }) => {
       <View style={styles.tabContent}>
         {/* Career Totals (club + country), two rows of three */}
         <SectionBubble title="Career Stats">{statGrid(careerCells, "career-stats-grid")}</SectionBubble>
-
-        {/* Honours: one row per season (club badge, club + season, award count); tap for the trophy cabinet */}
-        <SectionBubble title="Honours">
-          {honourGroups.length === 0 ? (
-            <Text style={{ padding: 14, fontSize: 12, color: theme.colors.textTertiary }}>
-              No individual awards yet. End-of-season awards honour the top three in each category.
-            </Text>
-          ) : (
-            <View testID="player-honours">
-              {honourGroups.map((g, gi) => {
-                const tHon = g.awards[0]?.tid ? g.awards[0] : null; // a tournament's honours: the side he played for
-                const club = tHon ? { name: tHon.teamName, color: tHon.teamColor, logo: tHon.teamLogo } : clubDisplay(state, g.teamId, player);
-                const open = openHonour === g.key;
-                const wins = g.awards.filter((a) => a.rank === 1).length;
-                return (
-                  <View
-                    key={g.key}
-                    style={[
-                      careerStyles.rowWrap,
-                      gi === honourGroups.length - 1 && { borderBottomWidth: 0 },
-                    ]}
-                  >
-                    <TouchableOpacity
-                      activeOpacity={0.7}
-                      onPress={() => setOpenHonour(open ? null : g.key)}
-                      style={careerStyles.row}
-                      testID={`honour-season-${g.season}`}
-                    >
-                      <TeamBadge teamName={club.name} teamColor={club.color} logoUrl={club.logo} size={30} />
-                      <View style={careerStyles.rowLabel}>
-                        <Text style={careerStyles.clubName} numberOfLines={1}>{club.name}</Text>
-                        <Text style={careerStyles.seasonLabel}>{tHon ? `${tHon.tournament} · Season ${g.season}` : `Season ${g.season}`}</Text>
-                      </View>
-                      <View style={careerStyles.awardCount}>
-                        <Ionicons name="trophy" size={12} color={wins ? "#FFD23F" : theme.colors.textSecondary} />
-                        <Text style={careerStyles.awardCountText}>{g.awards.length}</Text>
-                      </View>
-                      <Ionicons
-                        name={open ? "chevron-up" : "chevron-down"}
-                        size={14}
-                        color={theme.colors.textTertiary}
-                        style={{ marginLeft: 6 }}
-                      />
-                    </TouchableOpacity>
-                    {open && (
-                      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} style={careerStyles.cabinetScroll} contentContainerStyle={careerStyles.cabinet} testID={`honour-cabinet-${g.season}`}>
-                        {g.awards.map((h, i) => {
-                          const def = AWARD_DEFS[h.award] || (h.tid || h.club ? { name: h.short || h.name, icon: h.icon || "trophy", color: h.color || theme.colors.gold } : { name: h.award, icon: "ribbon", color: theme.colors.gold });
-                          const medal = MEDAL[h.rank] || theme.colors.textTertiary;
-                          return (
-                            <View key={`${h.award}_${i}`} style={careerStyles.trophy}>
-                              <View style={[careerStyles.trophyDisc, { borderColor: medal, backgroundColor: theme.alpha(def.color, 0.14) }]}>
-                                <Ionicons name={def.icon} size={22} color={def.color} />
-                                <View style={[careerStyles.rankPip, { backgroundColor: medal }]}>
-                                  <Text style={careerStyles.rankPipText}>{h.rank}</Text>
-                                </View>
-                              </View>
-                              <Text style={careerStyles.trophyName} numberOfLines={2}>{def.name}</Text>
-                              <Text style={[careerStyles.trophyRank, { color: medal }]}>
-                                {h.rank === 1 ? "Winner" : `${h.rank}${ORD_SUFFIX[h.rank] || "th"} place`}
-                              </Text>
-                            </View>
-                          );
-                        })}
-                      </ScrollView>
-                    )}
-                  </View>
-                );
-              })}
-            </View>
-          )}
-        </SectionBubble>
 
         {/* Season-by-season: one row per club per season; tap for the competitions */}
         {seasonRows.length > 0 && (
@@ -2692,6 +2637,8 @@ const PlayerScreenBody = ({ route, navigation }) => {
                 state.teams.find(
                   (tk) => tk.name === name || tk.displayName === name,
                 ) ||
+                // A club of another league (the world's), by id
+                (id != null ? teamById(state, id) : null) ||
                 (name
                   ? {
                       name,
@@ -2708,7 +2655,9 @@ const PlayerScreenBody = ({ route, navigation }) => {
                 t.fromTeamColor,
                 t.fromTeamLogoUrl,
               );
-              const toTeam = findTeam(t.toTeam, t.toTeamId);
+              const toTeam = findTeam(t.toTeam, t.toTeamId, t.toTeamColor, t.toTeamLogoUrl);
+              // A loan: a purple arrow, "Loan Start" when he goes, "Loan End" when he comes back
+              const loanKind = t.kind === "loanStart" ? "Loan Start" : t.kind === "loanEnd" ? "Loan End" : null;
               const fromColor =
                 fromTeam?.teamColor || theme.colors.textTertiary;
               const toColor = toTeam?.teamColor || theme.colors.textTertiary;
@@ -2775,12 +2724,17 @@ const PlayerScreenBody = ({ route, navigation }) => {
                   </View>
 
                   {/* Arrow + amount */}
-                  <View style={{ alignItems: "center", gap: 2 }}>
+                  <View style={{ alignItems: "center", gap: 2 }} testID={loanKind ? `transfer-loan-${t.kind}` : undefined}>
                     <Ionicons
                       name="arrow-forward"
                       size={16}
-                      color={theme.colors.accent}
+                      color={loanKind ? theme.colors.violet : theme.colors.accent}
                     />
+                    {loanKind ? (
+                      <Text style={{ fontSize: 10, fontWeight: "800", color: theme.colors.violet }}>
+                        {loanKind}
+                      </Text>
+                    ) : null}
                     {t.amount ? (
                       <Text
                         style={{
@@ -2849,6 +2803,79 @@ const PlayerScreenBody = ({ route, navigation }) => {
             })}
           </SectionBubble>
         )}
+
+        {/* Honours: one row per season (club badge, club + season, award count); tap for the trophy cabinet */}
+        <SectionBubble title="Honours">
+          {honourGroups.length === 0 ? (
+            <Text style={{ padding: 14, fontSize: 12, color: theme.colors.textTertiary }}>
+              No individual awards yet. End-of-season awards honour the top three in each category.
+            </Text>
+          ) : (
+            <View testID="player-honours">
+              {honourGroups.map((g, gi) => {
+                // A national side's tournament: that side's name and colours (a Club World Cup sits in his club's season)
+                const tHon = g.awards[0]?.tid && !g.awards.some((a) => a.clubTour || !a.tid) ? g.awards[0] : null;
+                const club = tHon ? { name: tHon.teamName, color: tHon.teamColor, logo: tHon.teamLogo } : clubDisplay(state, g.teamId, player);
+                const open = openHonour === g.key;
+                const wins = g.awards.filter((a) => a.rank === 1).length;
+                return (
+                  <View
+                    key={g.key}
+                    style={[
+                      careerStyles.rowWrap,
+                      gi === honourGroups.length - 1 && { borderBottomWidth: 0 },
+                    ]}
+                  >
+                    <TouchableOpacity
+                      activeOpacity={0.7}
+                      onPress={() => setOpenHonour(open ? null : g.key)}
+                      style={careerStyles.row}
+                      testID={`honour-season-${g.season}`}
+                    >
+                      <TeamBadge teamName={club.name} teamColor={club.color} logoUrl={club.logo} size={30} />
+                      <View style={careerStyles.rowLabel}>
+                        <Text style={careerStyles.clubName} numberOfLines={1}>{club.name}</Text>
+                        <Text style={careerStyles.seasonLabel}>{tHon ? `${tHon.tournament} · Season ${g.season}` : `Season ${g.season}`}</Text>
+                      </View>
+                      <View style={careerStyles.awardCount}>
+                        <Ionicons name="trophy" size={12} color={wins ? "#FFD23F" : theme.colors.textSecondary} />
+                        <Text style={careerStyles.awardCountText}>{g.awards.length}</Text>
+                      </View>
+                      <Ionicons
+                        name={open ? "chevron-up" : "chevron-down"}
+                        size={14}
+                        color={theme.colors.textTertiary}
+                        style={{ marginLeft: 6 }}
+                      />
+                    </TouchableOpacity>
+                    {open && (
+                      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} style={careerStyles.cabinetScroll} contentContainerStyle={careerStyles.cabinet} testID={`honour-cabinet-${g.season}`}>
+                        {g.awards.map((h, i) => {
+                          const def = AWARD_DEFS[h.award] || (h.tid || h.club ? { name: h.short || h.name, icon: h.icon || "trophy", color: h.color || theme.colors.gold } : { name: h.award, icon: "ribbon", color: theme.colors.gold });
+                          const medal = MEDAL[h.rank] || theme.colors.textTertiary;
+                          return (
+                            <View key={`${h.award}_${i}`} style={careerStyles.trophy}>
+                              <View style={[careerStyles.trophyDisc, { borderColor: medal, backgroundColor: theme.alpha(def.color, 0.14) }]}>
+                                <Ionicons name={def.icon} size={22} color={def.color} />
+                                <View style={[careerStyles.rankPip, { backgroundColor: medal }]}>
+                                  <Text style={careerStyles.rankPipText}>{h.rank}</Text>
+                                </View>
+                              </View>
+                              <Text style={careerStyles.trophyName} numberOfLines={2}>{def.name}</Text>
+                              <Text style={[careerStyles.trophyRank, { color: medal }]}>
+                                {h.rank === 1 ? "Winner" : `${h.rank}${ORD_SUFFIX[h.rank] || "th"} place`}
+                              </Text>
+                            </View>
+                          );
+                        })}
+                      </ScrollView>
+                    )}
+                  </View>
+                );
+              })}
+            </View>
+          )}
+        </SectionBubble>
       </View>
     );
   };
@@ -3102,7 +3129,7 @@ const PlayerScreenBody = ({ route, navigation }) => {
                             style={{
                               fontSize: 11,
                               fontWeight: "800",
-                              color: levelInfo.color,
+                              color: theme.legible(levelInfo.color),
                             }}
                           >
                             {levelInfo.name}
@@ -3147,7 +3174,7 @@ const PlayerScreenBody = ({ route, navigation }) => {
                         <Text
                           style={[
                             badgeStyles.tierName,
-                            { color: tierLevel.color },
+                            { color: theme.legible(tierLevel.color) },
                           ]}
                         >
                           Next: {tierLevel.name}
@@ -3254,7 +3281,7 @@ const PlayerScreenBody = ({ route, navigation }) => {
 
 // ─── Styles ─────────────────────────────────────────────────────────────────
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   stickyMiniContent: {
     flexDirection: "row",
@@ -3353,7 +3380,7 @@ const styles = StyleSheet.create({
 });
 
 // ─── Rating Tracker Styles ───────────────────────────────────────────────────
-const rtStyles = StyleSheet.create({
+const rtStyles = trackStyles({
   container: {
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
@@ -3390,7 +3417,7 @@ const rtStyles = StyleSheet.create({
 });
 
 // ─── MatchCard Styles ───────────────────────────────────────────────────────
-const mcStyles = StyleSheet.create({
+const mcStyles = trackStyles({
   cardWrap: { marginHorizontal: 12, marginTop: 10 },
   card: { borderRadius: 14, overflow: "hidden" },
   cardInner: {
@@ -3477,7 +3504,7 @@ const mcStyles = StyleSheet.create({
 });
 
 // ─── Badge Modal Styles ─────────────────────────────────────────────────────
-const badgeStyles = StyleSheet.create({
+const badgeStyles = trackStyles({
   overlay: {
     flex: 1,
     backgroundColor: "rgba(0,0,0,0.65)",
@@ -3568,7 +3595,7 @@ const badgeStyles = StyleSheet.create({
 });
 
 // ─── SectionBubble Styles (Top5 PlayerSectionBubble pattern) ────────────────
-const sbStyles = StyleSheet.create({
+const sbStyles = trackStyles({
   card: {
     backgroundColor: theme.colors.surface,
     marginHorizontal: 12,
@@ -3606,7 +3633,7 @@ const sbStyles = StyleSheet.create({
 });
 
 // ─── CurrentSeasonCard Styles (Top5 CurrentSeasonCard pattern) ───────────────
-const csStyles = StyleSheet.create({
+const csStyles = trackStyles({
   card: {
     backgroundColor: theme.colors.surface,
     marginHorizontal: 12,
@@ -3689,7 +3716,7 @@ const csStyles = StyleSheet.create({
 });
 
 // Career tab rows (season stats + honours)
-const careerStyles = StyleSheet.create({
+const careerStyles = trackStyles({
   headRow: {
     flexDirection: "row",
     alignItems: "center",

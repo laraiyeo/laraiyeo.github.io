@@ -14,11 +14,14 @@ import React, { useEffect, useRef, useState } from "react";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import SplitPanes, { Columns } from "../components/SplitPanes";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useGame } from "../context/GameContext";
-import { theme } from "../styles/theme";
+import { theme, themed } from "../styles/theme";
 import { STAFF_ROLES, halfStars, formatMoney, staffComparison, candidateHighlight } from "../utils/clubSystems";
+import { fundsStyle } from "../utils/money";
 import { staffDepartureImpact } from "../utils/dynamics";
 import { renewAnswer, raiseLabel } from "../utils/staffSystem";
 import { RenewPicker } from "../components/StaffRenew";
@@ -88,8 +91,8 @@ const chanceColor = (p) => (p < 0.3 ? C.error : p < 0.55 ? C.amber : p < 0.8 ? C
 const firstName = (n) => (n || "").split(" ")[0] || n;
 // Hiring cards: left edge for offered / interviewed / fills an empty chair,
 // and the "vs who you have" line in red / grey / green.
-const HIGHLIGHT_COLOR = { offered: C.success, interviewed: C.sky, empty: C.amber };
-const CMP_COLOR = { worse: C.error, same: C.textTertiary, better: C.success };
+const HIGHLIGHT_COLOR = themed({ offered: C.success, interviewed: C.sky, empty: C.amber });
+const CMP_COLOR = themed({ worse: C.error, same: C.textTertiary, better: C.success });
 const hitText = (h) => [h?.fans ? `fan mood −${h.fans}` : null, h?.morale ? `squad morale −${h.morale}` : null].filter(Boolean).join(" and ") || "a little goodwill";
 
 // Which staff chair spends each budget (win bonus belongs to the squad).
@@ -147,7 +150,7 @@ function Btn({ label, sub, icon, color = C.accent, onPress, disabled, solid, tes
         </Text>
       </View>
       {sub ? (
-        <Text style={[styles.btnSub, { color: disabled ? C.textMuted : solid ? "rgba(11,18,32,0.7)" : theme.alpha(color, 0.85) }]} numberOfLines={1}>
+        <Text style={[styles.btnSub, { color: disabled ? C.textMuted : solid ? "rgba(20,20,20,0.7)" : theme.alpha(color, 0.85) }]} numberOfLines={1}>
           {sub}
         </Text>
       ) : null}
@@ -270,7 +273,7 @@ export default function ClubOfficeScreen({ navigation, route }) {
         </TouchableOpacity>
         <View style={compact ? styles.headerTextCompact : { flex: 1, alignItems: "center" }}>
           <Text style={[styles.headerTitle, compact && styles.headerTitleCompact]} numberOfLines={1}>Club Office</Text>
-          <Text style={styles.headerSub} numberOfLines={1}>{formatMoney(budget)} in the bank</Text>
+          <Text style={styles.headerSub} numberOfLines={1}><Text style={fundsStyle(budget)}>{formatMoney(budget)}</Text> in the bank</Text>
         </View>
         {compact ? tabs : null}
         <SlotDots state={state} />
@@ -914,7 +917,7 @@ function BudgetsTab({ state, dispatch, budget, onFind }) {
             <Text style={styles.heroSub}>win bonus, per win</Text>
           </View>
         </View>
-        <Text style={[styles.small, { marginTop: 10 }]}>Every setting says what it will do before you pick it. Changes take effect from this week.</Text>
+        <Text style={[styles.small, { marginTop: 10 }]}>Every setting says what it will do before you pick it. Changes take effect from this week; the win bonus from your next game.</Text>
       </LinearGradient>
 
       {BUDGET_KEYS.map((key) => (
@@ -1253,7 +1256,7 @@ function MoneyTab({ state, dispatch, budget, free, navigation }) {
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: C.primary },
   header: {
     flexDirection: "row",

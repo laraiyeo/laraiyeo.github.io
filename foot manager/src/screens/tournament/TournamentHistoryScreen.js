@@ -6,6 +6,8 @@
  */
 import React, { useMemo, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useScreenSize, useHeaderEdge } from "../../utils/useScreenSize";
@@ -207,7 +209,7 @@ export default function TournamentHistoryScreen({ navigation, route }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   screen: { flex: 1, backgroundColor: theme.colors.primary },
   header: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 6 },
   title: { fontSize: 22, fontWeight: "900", color: theme.colors.textPrimary },

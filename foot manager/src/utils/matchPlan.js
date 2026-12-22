@@ -181,8 +181,13 @@ export function ruleConditionMet(rule, m, side) {
  * rule fires again only after its condition stops and starts again — e.g.
  * equalise, then fall behind again). Mutates the engine state.
  *
+ * A rule only holds while its condition does: when it stops (1 down → level),
+ * what the rule changed goes back to how it was before it fired — unless that
+ * has been changed since (by the manager, or by a later rule, which then wins).
+ * plan.applied[ruleId] = { fields: { key: { before, after } } } remembers it.
+ *
  * @param api { say(m, text, kind, side), setFormation(m, side, formation) }
- * @returns the rules that fired
+ * @returns the rules that fired (reverted ones aren't in it)
  */
 export function runMatchPlan(m, api) {
   const fired = [];
@@ -192,18 +197,89 @@ export function runMatchPlan(m, api) {
     const plan = s?.matchPlan;
     if (!plan || !plan.rules?.length) continue;
     plan.state = plan.state || {};
+    plan.applied = plan.applied || {};
+    // Conditions that have stopped holding first, so a rule that takes over
+    // this minute (level → 1 up) starts from the restored set-up
+    const ended = [];
+    for (const rule of plan.rules) {
+      const met = ruleConditionMet(rule, m, side);
+      if (!met && plan.state[rule.id]) ended.push(rule);
+    }
+    for (const rule of ended) {
+      plan.state[rule.id] = false;
+      revertRule(m, side, rule, api);
+    }
     for (const rule of plan.rules) {
       const met = ruleConditionMet(rule, m, side);
       const was = !!plan.state[rule.id];
       plan.state[rule.id] = met;
       if (!met || was) continue;
-      // Every action of the rule (preset, shape, mentality, subs)
+      // Every action of the rule (preset, shape, mentality, subs); remember what changed
+      const before = snapshot(s);
       let any = false;
       for (const a of ruleActions(rule)) if (applyRuleAction(m, side, rule, a, api)) any = true;
-      if (any) fired.push(rule);
+      if (any) {
+        const after = snapshot(s);
+        const fields = {};
+        for (const k of Object.keys(after)) if (before[k] !== after[k]) fields[k] = { before: before[k], after: after[k] };
+        if (Object.keys(fields).length) plan.applied[rule.id] = { fields };
+        fired.push(rule);
+      }
     }
   }
   return fired;
+}
+
+// What a rule can change, as flat keys: every instruction, the shape, auto subs
+function snapshot(s) {
+  const out = { formation: s.formation, autoSub: !!s.autoSub };
+  const t = s.tactics || {};
+  for (const k of Object.keys({ ...defaultTactics(), ...t })) out[`t.${k}`] = t[k];
+  return out;
+}
+
+/** Undo what a rule changed when its condition stops (see runMatchPlan). */
+function revertRule(m, side, rule, api) {
+  const s = m[side];
+  const plan = s.matchPlan;
+  const rec = plan.applied?.[rule.id];
+  if (!rec) return false;
+  delete plan.applied[rule.id];
+  const now = snapshot(s);
+  const restored = [];
+  for (const [k, { before, after }] of Object.entries(rec.fields)) {
+    // Another rule still holding that took over from this one now goes back to
+    // this rule's starting point when it ends, not to this rule's value
+    for (const other of Object.values(plan.applied)) {
+      const f = other.fields[k];
+      if (f && f.before === after) f.before = before;
+    }
+    if (now[k] !== after) continue; // changed since (manager or a later rule): leave it
+    if (k === "formation") {
+      if (before && api?.setFormation?.(m, side, before)) restored.push(`a ${before}`);
+    } else if (k === "autoSub") {
+      s.autoSub = before;
+      restored.push(before ? "auto subs on" : "auto subs off");
+    } else {
+      const key = k.slice(2);
+      const t = { ...(s.tactics || {}) };
+      if (before === undefined) delete t[key];
+      else t[key] = before;
+      s.tactics = t;
+      if (key === "mentality") {
+        s.mentality = before || "neutral";
+        restored.push(`${(MENTALITY_BY_ID[s.mentality]?.label || "balanced").toLowerCase()} mentality`);
+      } else if (!restored.includes("their earlier instructions")) restored.push("their earlier instructions");
+    }
+  }
+  if (!restored.length) return false;
+  // Mentality first, then the shape, the rest of the instructions, the subs
+  const rank = (x) => (/mentality$/.test(x) ? 0 : /^a /.test(x) ? 1 : /^their /.test(x) ? 2 : 3);
+  restored.sort((x, y) => rank(x) - rank(y));
+  const why = RULE_WHEN_BY_ID[rule.when]?.short || "";
+  const list = restored.length > 1 ? `${restored.slice(0, -1).join(", ")} and ${restored[restored.length - 1]}` : restored[0];
+  api?.say?.(m, `Match plan (no longer ${why}): ${s.name} go back to ${/^(a |their |auto )/.test(list) ? "" : /^[aeiou]/i.test(list) ? "an " : "a "}${list}.`, "tactic", side);
+  return true;
 }
 
 function applyRuleAction(m, side, rule, action, api) {

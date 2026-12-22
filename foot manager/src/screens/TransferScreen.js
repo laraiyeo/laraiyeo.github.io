@@ -17,11 +17,14 @@ import {
   Pressable,
   ActivityIndicator,
 } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useGame } from "../context/GameContext";
 import { generateRandomPlayer } from "../utils/gameState";
 import { marketFreeAgents, retiredIdSet } from "../utils/retirement";
 import { setWorldContext, worldRegens, dbTeamName, worldYearsOf } from "../utils/worldPlayers";
+import { worldYouthMarket, careerTakenIds } from "../utils/aiYouth";
 import { BASE_YEAR } from "../utils/schedule";
 import { theme } from "../styles/theme";
 import {
@@ -44,7 +47,9 @@ import {
   baseRatingWidth,
 } from "../utils/scouting";
 import { loanActions, loanAsk, loanedIn, MAX_LOANS_IN, MIN_WAGE_SHARE } from "../utils/loans";
-import { recentTransferRows, rowFeeLabel, RECENT_FILTERS, RECENT_SORTS } from "../utils/recentTransfers";
+import { recentTransferRows, rowFeeLabel, RECENT_FILTERS, RECENT_SORTS, leagueSeasonOver, seasonTransferMoves, feeText } from "../utils/recentTransfers";
+import { negotiationOf, unlockLabel, negotiationActions, NEGOTIATION_TRIES, expectedWage, wageTooLow, offerScore } from "../utils/negotiations";
+import { withKnown, knownMarketEntries } from "../utils/knownPlayers";
 import { useSort, SortArrow } from "../components/SortControl";
 import { sortA11yLabel } from "../utils/sorting";
 import { MARKET_SORT_DIRS } from "../utils/scouting";
@@ -67,6 +72,7 @@ import {
 import RangeSlider from "../components/RangeSlider";
 import { faceAttributes } from "../utils/careerStats";
 import { formatMoney } from "../utils/clubSystems";
+import { fundsStyle } from "../utils/money";
 import { flagEmoji } from "../utils/flags";
 import useAfterTransition from "../utils/useAfterTransition";
 import ModalSides from "../components/ModalSides";
@@ -301,6 +307,7 @@ const REFRESH_RESET_MATCHES = 3;
 const REFRESH_STEP = 500;
 
 const MARKET_PANES = { leftFlex: 1.35, rightFlex: 1 };
+const NEGOTIATION_LOCK_TEXT = "a couple of weeks";
 
 const TransferMarket = ({ navigation, route }) => {
   const { headerTop, compact, split } = useScreenSize(); // status bar / notch + 12 (6 on a phone on its side)
@@ -343,8 +350,10 @@ const TransferMarket = ({ navigation, route }) => {
   const [offerFee, setOfferFee] = useState("");
   const [offerWage, setOfferWage] = useState("");
   const [offerContract, setOfferContract] = useState("3");
-  const [patience, setPatience] = useState({}); // playerId -> remaining bars (0-3)
-  const [cooldowns, setCooldowns] = useState({}); // playerId -> week when cooldown expires
+  // Tries left with each player live in the game state (utils/negotiations.js),
+  // so leaving the screen or reloading never resets them
+  const [seasonMovesOpen, setSeasonMovesOpen] = useState(false);
+  const [seasonMovesTeam, setSeasonMovesTeam] = useState(null); // expanded club in the season review
   const [negotiationResult, setNegotiationResult] = useState(null); // null | 'accepted' | 'rejected'
   const [negotiationMessage, setNegotiationMessage] = useState("");
   // Recent transfers view (transferMode "recent"): which moves and in what order
@@ -513,7 +522,8 @@ const TransferMarket = ({ navigation, route }) => {
       const active = goneWorld.length ? players.filter((p) => !(p.worldRetired != null && season > p.worldRetired)) : players;
       const listed = retired.size ? active.filter((p) => !retired.has(String(p.id))) : active;
       const taken = new Set([...(state.teams || []).flatMap((t) => (t.players || []).map((p) => String(p.id))), ...(state.freeAgents || []).map((p) => String(p.id)), ...(state.retiredIds || []).map(String)]);
-      const regens = worldRegens(goneWorld, { season, taken });
+      // …and the youngsters other leagues' clubs brought through (aiYouth.js)
+      const regens = [...worldRegens(goneWorld, { season, taken }), ...worldYouthMarket(state, { taken: careerTakenIds(state), realNames, dbName: dbTeamName })];
       // Players of the career's other clubs the database doesn't have (academy
       // graduates, regens, signings of generated players) — the old club's too
       // after a change of job
@@ -527,9 +537,16 @@ const TransferMarket = ({ navigation, route }) => {
           liveOnly.push({ ...p, id: String(p.id), teamId: t.id, teamName: t.name || t.displayName, teamColor: t.teamColor || "", teamLogoUrl: t.teamLogoUrl || "", teamHistory: p.teamHistory || [] });
         }
       }
+      // Players who have been through the club and left the league: the
+      // figures the manager knew, not the database's (knownPlayers.js)
+      const known = state.knownPlayers ? listed.map((p) => withKnown(state, p)) : listed;
       // A fresh list from the database: sync it with the live squads again
       teamSignatureRef.current = "";
-      setTransferMarket([...marketFreeAgents(state), ...regens, ...liveOnly, ...listed]);
+      removedRef.current = new Map();
+      const base = [...marketFreeAgents(state), ...regens, ...liveOnly, ...known];
+      // …and known players the database can't list (the first squad's, sold abroad)
+      const missing = state.knownPlayers ? knownMarketEntries(state, new Set(base.map((p) => String(p.id)))) : [];
+      setTransferMarket(missing.length ? [...base, ...missing] : base);
       setIsLoading(false);
     });
     // (a new job: the market is rebuilt without the new club, and with the old
@@ -541,6 +558,9 @@ const TransferMarket = ({ navigation, route }) => {
   // squad composition actually changed (previously it ran on every state.teams
   // update, which is what made the transfer tab feel sluggish).
   const teamSignatureRef = useRef("");
+  // Market players who joined the manager's squad (taken off the list): back
+  // on it when they leave again — a loan over, a sale — without a rebuild
+  const removedRef = useRef(new Map());
   useEffect(() => {
     if (transferMarket.length === 0) return;
 
@@ -589,9 +609,26 @@ const TransferMarket = ({ navigation, route }) => {
       };
     };
     const userTeamId = state.playerTeam;
+    // Back on the list: players who were taken off it for joining the
+    // manager's squad and have since left it (a loan over, sold, released)
+    const back = [];
+    for (const [id, mp] of removedRef.current) {
+      const now = playerTeamMap.get(id);
+      if (now && now.teamId === userTeamId) continue;
+      removedRef.current.delete(id);
+      if (!now && (state.freeAgents || []).some((f) => String(f.id) === String(id))) continue;
+      back.push(now ? mp : withKnown(state, mp));
+    }
+    // Known players on no list at all (sold abroad from the first squad)
+    const knownMissing = state.knownPlayers ? knownMarketEntries(state) : [];
+    if (knownMissing.length) back.push(...knownMissing);
     setTransferMarket((prev) => {
       let changed = false;
-      const updated = prev
+      const have = back.length ? new Set(prev.map((p) => String(p.id))) : null;
+      const add = back.length ? back.filter((p) => { const k = String(p.id); if (have.has(k)) return false; have.add(k); return true; }) : [];
+      const base = add.length ? [...prev, ...add] : prev;
+      if (base !== prev) changed = true;
+      const updated = base
         .map((mp) => {
           let teamData = playerTeamMap.get(mp.id);
           if (!teamData && worldNow.size) {
@@ -609,6 +646,7 @@ const TransferMarket = ({ navigation, route }) => {
           // Remove player if they're now on the user's team
           if (teamData && teamData.teamId === userTeamId) {
             changed = true;
+            removedRef.current.set(mp.id, mp);
             return null;
           }
           // The database row is the player as he was at the start of the
@@ -687,51 +725,33 @@ const TransferMarket = ({ navigation, route }) => {
     setFilteredPlayers(filtered);
   }, [transferMarket, searchQuery, positionFilter, sortBy, sortDir, scoutAccuracy, state.playerTeam, state.scoutKnowledge, ranges, rangeMode]);
 
-  // Get expected wage based on overall
-  const getExpectedWage = (ovr) => {
-    if (ovr >= 85) return 200000;
-    if (ovr >= 80) return 120000;
-    if (ovr >= 75) return 75000;
-    if (ovr >= 70) return 45000;
-    if (ovr >= 65) return 25000;
-    if (ovr >= 60) return 15000;
-    return 8000;
+  // A signing leaves the list (and comes back on it when he leaves the club again)
+  const takeOffMarket = (player) => {
+    removedRef.current.set(player.id, player);
+    setTransferMarket((prev) => prev.filter((p) => p.id !== player.id));
   };
 
-  // Check if player is on cooldown
-  const isOnCooldown = (playerId) => {
-    const expiry = cooldowns[playerId];
-    if (!expiry) return false;
-    if ((state.currentWeek || 1) >= expiry) {
-      return false;
-    }
+  // Talks shut after NEGOTIATION_TRIES rejected offers (buying and loaning alike)
+  const talksShut = (player) => {
+    const n = negotiationOf(state, player.id);
+    if (!n.locked) return false;
+    Alert.alert("Player Unavailable", `${player.name} is not interested in talking. Try again in ${unlockLabel(state, n)}.`);
     return true;
   };
 
   // Open negotiation modal
   const openNegotiation = (player) => {
-    if (isOnCooldown(player.id)) {
-      const expiry = cooldowns[player.id];
-      Alert.alert(
-        "Player Unavailable",
-        `${player.name} is not interested in negotiating. Try again in Week ${expiry}.`,
-      );
-      return;
-    }
+    if (talksShut(player)) return;
     const team = getCurrentTeam();
     if (!team) return;
     if (team.players.length >= 30) {
       Alert.alert("Squad Full", "Maximum squad size is 30 players.");
       return;
     }
-    // Initialize patience if not set
-    if (!patience[player.id] && patience[player.id] !== 0) {
-      setPatience((prev) => ({ ...prev, [player.id]: 3 }));
-    }
     setNegotiationPlayer(player);
     // Open at 90% of the scouts' estimate, not of the (hidden) true value
     setOfferFee(String(Math.round((valuationRange(player, state).mid * 0.9) / 10000) / 100));
-    setOfferWage(String(getExpectedWage(player.overall)));
+    setOfferWage(String(expectedWage(player)));
     setOfferContract("3");
     setNegotiationResult(null);
     setNegotiationMessage("");
@@ -787,7 +807,7 @@ const TransferMarket = ({ navigation, route }) => {
         timestamp: Date.now(),
       },
     });
-    setTransferMarket((prev) => prev.filter((p) => p.id !== player.id));
+    takeOffMarket(player);
     setNegotiationPlayer(null);
     Alert.alert("Transfer Complete", `${player.name} has joined your team!`);
   };
@@ -797,6 +817,13 @@ const TransferMarket = ({ navigation, route }) => {
     if (!negotiationPlayer) return;
     const team = getCurrentTeam();
     if (!team) return;
+    // No more offers once talks are shut (the modal can stay open)
+    const talks = negotiationOf(state, negotiationPlayer.id);
+    if (talks.locked || talks.left <= 0) {
+      setNegotiationResult("rejected");
+      setNegotiationMessage(`${negotiationPlayer.name} is no longer interested in negotiating. Try again in ${unlockLabel(state, talks) || "a couple of weeks"}.`);
+      return;
+    }
 
     const feeNum = (parseFloat(offerFee) || 0) * 1000000;
     const wageNum = parseInt(offerWage) || 0;
@@ -816,7 +843,9 @@ const TransferMarket = ({ navigation, route }) => {
 
     const player = negotiationPlayer;
     const expectedFee = player.value;
-    const expectedWage = getExpectedWage(player.overall);
+    const wantWage = expectedWage(player);
+    // Under the wage floor he says no, whatever the fee
+    const lowWage = wageTooLow(player, wageNum);
 
     // Scouts' view of the deal: the asking price range and the minimum the
     // selling club would actually accept (not always the headline value).
@@ -824,11 +853,9 @@ const TransferMarket = ({ navigation, route }) => {
     const floorFee = range.minAsk;
     const hardSeller = range.sellerMood > 0.62;
 
-    // Calculate acceptance probability
-    const feeRatio = feeNum / expectedFee;
-    const wageRatio = wageNum / expectedWage;
-    const contractBonus = contractNum >= 2 ? 1 : 0.7;
-    const score = feeRatio * 0.55 + wageRatio * 0.35 + contractBonus * 0.1;
+    // Calculate acceptance probability (fee and wage both capped: overpaying
+    // one can't buy the other)
+    const score = offerScore({ fee: feeNum, value: expectedFee, wage: wageNum, expected: wantWage, years: contractNum });
 
     // Any offer at or above the club's real minimum has a chance; a lowball
     // below it never lands, however good the wage offer is.
@@ -836,7 +863,7 @@ const TransferMarket = ({ navigation, route }) => {
     const floorBonus = belowFloor ? 0 : 0.1 + (hardSeller ? 0.05 : 0);
 
     let accepted = false;
-    if (belowFloor) {
+    if (belowFloor || lowWage) {
       accepted = false;
     } else if (score + floorBonus >= 1.0) {
       accepted = true;
@@ -889,22 +916,24 @@ const TransferMarket = ({ navigation, route }) => {
           timestamp: Date.now(),
         },
       });
-      setTransferMarket((prev) => prev.filter((p) => p.id !== player.id));
+      takeOffMarket(player);
       setNegotiationResult("accepted");
       setNegotiationMessage(
         `${player.name} has accepted your offer and joined your team!`,
       );
     } else {
-      const currentPatience = patience[player.id] ?? 3;
-      const newPatience = currentPatience - 1;
-      setPatience((prev) => ({ ...prev, [player.id]: newPatience }));
+      const newPatience = talks.left - 1;
+      dispatch({ type: negotiationActions.NEGOTIATION_REJECTED, payload: { playerId: player.id } });
 
       if (newPatience <= 0) {
-        const lockWeek = (state.currentWeek || 1) + 2;
-        setCooldowns((prev) => ({ ...prev, [player.id]: lockWeek }));
         setNegotiationResult("rejected");
         setNegotiationMessage(
-          `${player.name} is no longer interested in negotiating. Try again in Week ${lockWeek}.`,
+          `${player.name} is no longer interested in negotiating. Try again in ${NEGOTIATION_LOCK_TEXT}.`,
+        );
+      } else if (lowWage) {
+        setNegotiationResult("rejected");
+        setNegotiationMessage(
+          `"I won't move for that wage." The wage is the sticking point: he's looking for around ${wageLabel(wantWage)}. (${newPatience} ${newPatience === 1 ? "try" : "tries"} left)`,
         );
       } else {
         setNegotiationResult("rejected");
@@ -923,7 +952,7 @@ const TransferMarket = ({ navigation, route }) => {
         // Scout-based feedback only: no hidden minimum, no exact figures
         const hint = ` ${offerHint(feeNum, player, state)}`;
         setNegotiationMessage(
-          `${responses[Math.floor(Math.random() * responses.length)]}${hint} (${newPatience} patience remaining)`,
+          `${responses[Math.floor(Math.random() * responses.length)]}${hint} (${newPatience} ${newPatience === 1 ? "try" : "tries"} left)`,
         );
       }
     }
@@ -955,6 +984,7 @@ const TransferMarket = ({ navigation, route }) => {
       Alert.alert("Free Agent", `${player.name} is a free agent: sign him outright instead.`);
       return;
     }
+    if (talksShut(player)) return;
     setNegotiationPlayer(player);
     setLoanDuration("season");
     setLoanWageShare(1);
@@ -964,10 +994,6 @@ const TransferMarket = ({ navigation, route }) => {
     setLoanFee(String(Math.max(0.01, Math.round((ask.safeFee * 0.94) / 10000) / 100)));
     setNegotiationResult(null);
     setNegotiationMessage("");
-    // Use patience from buy logic, but loan is easier
-    if (!patience[player.id] && patience[player.id] !== 0) {
-      setPatience((prev) => ({ ...prev, [player.id]: 3 }));
-    }
   };
 
   const attemptLoan = () => {
@@ -976,6 +1002,12 @@ const TransferMarket = ({ navigation, route }) => {
     if (!team) return;
 
     const feeNum = Math.round((parseFloat(loanFee) || 0) * 1000000);
+    const talks = negotiationOf(state, negotiationPlayer.id);
+    if (talks.locked || talks.left <= 0) {
+      setNegotiationResult("rejected");
+      setNegotiationMessage(`${negotiationPlayer.name}'s club won't hear another loan offer yet. Try again in ${unlockLabel(state, talks) || "a couple of weeks"}.`);
+      return;
+    }
     if (loanedIn(state).length >= MAX_LOANS_IN) {
       setNegotiationResult("rejected");
       setNegotiationMessage(`You already have ${MAX_LOANS_IN} players in on loan.`);
@@ -1017,24 +1049,21 @@ const TransferMarket = ({ navigation, route }) => {
         type: loanActions.LOAN_IN_PLAYER,
         payload: { player, fee: feeNum, wageShare: ask.wageShare, length: loanDuration },
       });
-      setTransferMarket((prev) => prev.filter((p) => p.id !== player.id));
+      takeOffMarket(player);
       setNegotiationResult("accepted");
       setNegotiationMessage(`${player.name} has accepted your loan offer!`);
     } else {
-      const currentPatience = patience[player.id] ?? 3;
-      const newPatience = currentPatience - 1;
-      setPatience((prev) => ({ ...prev, [player.id]: newPatience }));
+      const newPatience = talks.left - 1;
+      dispatch({ type: negotiationActions.NEGOTIATION_REJECTED, payload: { playerId: player.id } });
       if (newPatience <= 0) {
-        const lockWeek = (state.currentWeek || 1) + 2;
-        setCooldowns((prev) => ({ ...prev, [player.id]: lockWeek }));
         setNegotiationResult("rejected");
         setNegotiationMessage(
-          `${player.name} is no longer interested in your loan offer.`,
+          `${player.name} is no longer interested in your loan offer. Try again in ${NEGOTIATION_LOCK_TEXT}.`,
         );
       } else {
         setNegotiationResult("rejected");
         setNegotiationMessage(
-          `Offer rejected. (${newPatience} patience remaining)`,
+          `Offer rejected. (${newPatience} ${newPatience === 1 ? "try" : "tries"} left)`,
         );
       }
     }
@@ -1061,6 +1090,13 @@ const TransferMarket = ({ navigation, route }) => {
   const recentRows = useMemo(
     () => (isRecent ? recentTransferRows(state, { filter: recentFilter, query: searchQuery, sort: recentSort, dir: recentDir }) : []),
     [isRecent, state.transferHistory, state.teams, state.playerTeam, state.currentSeason, state.world?.moves, recentFilter, recentSort, recentDir, searchQuery],
+  );
+
+  // Season review: every league club's business, once the league season is over
+  const seasonOver = leagueSeasonOver(state);
+  const seasonMoves = useMemo(
+    () => (seasonMovesOpen && seasonOver ? seasonTransferMoves(state) : []),
+    [seasonMovesOpen, seasonOver, state.transferHistory, state.teams, state.league, state.currentSeason],
   );
 
   // ── Range filters (OVR / price / age) ──
@@ -1933,6 +1969,21 @@ const TransferMarket = ({ navigation, route }) => {
           >
             {isRecent ? (
               <>
+                {/* The league's season of transfers, club by club: only once the season is over */}
+                <TouchableOpacity
+                  testID="season-moves-btn"
+                  style={[styles.filterChip, { flexDirection: "row", alignItems: "center", gap: 4 }, seasonOver ? styles.seasonChipOn : { opacity: 0.55 }]}
+                  onPress={() =>
+                    seasonOver
+                      ? setSeasonMovesOpen(true)
+                      : Alert.alert("Season review", "Every club's transfer business opens here once the league season is over (after the final matchday).")
+                  }
+                  accessibilityLabel={seasonOver ? "Season review: every league club's transfers" : "Season review: opens at the end of the season"}
+                >
+                  <Ionicons name={seasonOver ? "list-outline" : "lock-closed-outline"} size={13} color={seasonOver ? theme.colors.accent : theme.colors.textTertiary} />
+                  <Text style={[styles.filterChipText, { color: seasonOver ? theme.colors.accent : theme.colors.textTertiary }]}>Season review</Text>
+                </TouchableOpacity>
+                <View style={styles.filterDivider} />
                 {RECENT_FILTERS.map((f) => (
                   <TouchableOpacity
                     key={f.key}
@@ -2054,7 +2105,7 @@ const TransferMarket = ({ navigation, route }) => {
         {/* Budget */}
         <View style={[styles.budgetRow, compact && { marginTop: 4 }]}>
           <Text style={styles.budgetLabel}>Budget </Text>
-          <Text style={styles.budgetValue}>
+          <Text style={[styles.budgetValue, fundsStyle(currentTeam.budget)]} testID="transfer-balance">
             ${(currentTeam.budget / 1000000).toFixed(1)}M
           </Text>
           <Text style={[styles.budgetLabel, { marginLeft: "auto" }]}>
@@ -2231,10 +2282,10 @@ const TransferMarket = ({ navigation, route }) => {
                   </View>
                 </TouchableOpacity>
 
-                {/* Patience bar */}
-                <View style={styles.patienceRow}>
-                  {[0, 1, 2].map((i) => {
-                    const remaining = patience[negotiationPlayer.id] ?? 3;
+                {/* Tries left (utils/negotiations.js: kept in the save) */}
+                <View style={styles.patienceRow} testID="negotiation-tries">
+                  {Array.from({ length: NEGOTIATION_TRIES }, (_, i) => i).map((i) => {
+                    const remaining = negotiationOf(state, negotiationPlayer.id).left;
                     return (
                       <View
                         key={i}
@@ -2255,7 +2306,10 @@ const TransferMarket = ({ navigation, route }) => {
                     );
                   })}
                   <Text style={styles.patienceLabel}>
-                    {patience[negotiationPlayer.id] ?? 3} negotiations left
+                    {(() => {
+                      const n = negotiationOf(state, negotiationPlayer.id);
+                      return n.locked ? `Talks shut until ${unlockLabel(state, n)}` : `${n.left} of ${NEGOTIATION_TRIES} offers left`;
+                    })()}
                   </Text>
                 </View>
 
@@ -2280,7 +2334,7 @@ const TransferMarket = ({ navigation, route }) => {
                         </View>
                         <View style={styles.modalInputWrapper}>
                           <Text style={styles.modalInputLabel}>
-                            Wage / Year
+                            Wage / Week
                           </Text>
                           <TextInput
                             style={styles.modalInput}
@@ -2290,7 +2344,7 @@ const TransferMarket = ({ navigation, route }) => {
                             placeholder="0"
                             placeholderTextColor={theme.colors.textTertiary}
                           />
-                          <Text style={styles.modalInputSuffix}>$/mth.</Text>
+                          <Text style={styles.modalInputSuffix}>$/wk</Text>
                         </View>
                         <View
                           style={[styles.modalInputWrapper, { maxWidth: 80 }]}
@@ -2394,9 +2448,11 @@ const TransferMarket = ({ navigation, route }) => {
                       </TouchableOpacity>
                       )}
                       <TouchableOpacity
+                        testID="negotiate-btn"
                         style={[
                           styles.modalBtn,
                           { backgroundColor: theme.colors.accent },
+                          negotiationOf(state, negotiationPlayer.id).left <= 0 && { opacity: 0.4 },
                         ]}
                         onPress={
                           transferMode === "loan"
@@ -2418,11 +2474,70 @@ const TransferMarket = ({ navigation, route }) => {
           </Pressable>
         </Pressable>
       </ModalSides></Modal>
+      {/* Season review: the league's transfers club by club (end of season only) */}
+      <Modal supportedOrientations={MODAL_ORIENTATIONS} visible={seasonMovesOpen && seasonOver} transparent animationType="fade" onRequestClose={() => setSeasonMovesOpen(false)}><ModalSides>
+        <View style={styles.modalOverlay}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={() => setSeasonMovesOpen(false)} />
+          <View style={[styles.modalContainer, styles.reviewSheet]} testID="season-moves">
+            <TouchableOpacity style={styles.modalClose} onPress={() => setSeasonMovesOpen(false)}>
+              <Ionicons name="close" size={22} color={"#fff"} />
+            </TouchableOpacity>
+            <Text style={styles.reviewTitle}>Season {state.currentSeason} transfers</Text>
+            <Text style={styles.reviewSub}>Every club in your league: who came in, who left and what it cost. Tap a club.</Text>
+            <ScrollView style={styles.reviewScroll} showsVerticalScrollIndicator={false} testID="season-moves-scroll">
+              {seasonMoves.map((c) => {
+                const open = seasonMovesTeam === String(c.team.id);
+                const mine = String(c.team.id) === String(state.playerTeam);
+                const row = (r, dir) => (
+                  <View key={r.key} style={styles.reviewRow}>
+                    <Ionicons name={dir === "in" ? "arrow-up" : "arrow-down"} size={13} color={dir === "in" ? "#34C759" : "#FF3B30"} />
+                    <Text style={styles.reviewPos}>{r.position}</Text>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.reviewName} numberOfLines={1}>{r.playerName}{r.overall != null ? ` · ${r.overall}` : ""}{r.age != null ? ` · ${r.age}y` : ""}</Text>
+                      <Text style={styles.reviewOther} numberOfLines={1}>{dir === "in" ? "from" : "to"} {r.other?.name || "Unknown"}{r.week != null ? ` · Wk ${r.week}` : ""}</Text>
+                    </View>
+                    <Text style={[styles.reviewFee, r.loan && { color: "#AF52DE" }]}>{r.loan ? `Loan · ${feeText(r.fee)}` : feeText(r.fee)}</Text>
+                  </View>
+                );
+                return (
+                  <View key={String(c.team.id)} style={[styles.reviewCard, mine && { borderColor: theme.colors.accent + "66" }]}>
+                    <TouchableOpacity
+                      testID={`season-moves-team-${c.team.id}`}
+                      style={styles.reviewHead}
+                      onPress={() => setSeasonMovesTeam(open ? null : String(c.team.id))}
+                      activeOpacity={0.7}
+                    >
+                      <RecentCrest club={c.team} size={22} realNames={realNames} logoMap={teamLogoMap} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.reviewClub} numberOfLines={1}>{c.team.name}{mine ? " (you)" : ""}</Text>
+                        <Text style={styles.reviewCounts}>{c.ins.length} in · {c.outs.length} out</Text>
+                      </View>
+                      <View style={{ alignItems: "flex-end" }}>
+                        <Text style={[styles.reviewNet, { color: c.net >= 0 ? "#34C759" : "#FF3B30" }]}>{c.net >= 0 ? "+" : "−"}{feeText(Math.abs(c.net)).replace("Free", "$0")}</Text>
+                        <Text style={styles.reviewCounts}>net</Text>
+                      </View>
+                      <Ionicons name={open ? "chevron-up" : "chevron-down"} size={16} color={theme.colors.textTertiary} />
+                    </TouchableOpacity>
+                    {open ? (
+                      <View style={{ marginTop: 6 }}>
+                        <Text style={styles.reviewLine}>Spent {feeText(c.spent).replace("Free", "$0")} · Received {feeText(c.received).replace("Free", "$0")}</Text>
+                        {c.count === 0 ? <Text style={styles.reviewOther}>No transfers this season.</Text> : null}
+                        {c.ins.map((r) => row(r, "in"))}
+                        {c.outs.map((r) => row(r, "out"))}
+                      </View>
+                    ) : null}
+                  </View>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </View>
+      </ModalSides></Modal>
     </View>
   );
 };
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
 
   // Header
@@ -2505,6 +2620,23 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.accent + "44",
   },
   filterChipText: { fontSize: 12, fontWeight: "700" },
+  seasonChipOn: { borderColor: theme.colors.accent + "66" },
+  // Season review pop-up (scrolls in portrait: a plain card, capped height)
+  reviewSheet: { maxHeight: "88%", maxWidth: 520 },
+  reviewScroll: { flexGrow: 0, flexShrink: 1 },
+  reviewTitle: { fontSize: 18, fontWeight: "800", color: theme.colors.textPrimary, paddingRight: 36 },
+  reviewSub: { fontSize: 12, color: theme.colors.textSecondary, marginTop: 4, marginBottom: 10 },
+  reviewCard: { borderWidth: 1, borderColor: theme.colors.cardBorder, borderRadius: 12, padding: 10, marginBottom: 8, backgroundColor: theme.colors.surface },
+  reviewHead: { flexDirection: "row", alignItems: "center", gap: 8 },
+  reviewClub: { fontSize: 14, fontWeight: "700", color: theme.colors.textPrimary },
+  reviewCounts: { fontSize: 11, color: theme.colors.textTertiary },
+  reviewNet: { fontSize: 13, fontWeight: "800" },
+  reviewLine: { fontSize: 11, color: theme.colors.textSecondary, marginBottom: 4 },
+  reviewRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 5, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.cardBorder },
+  reviewPos: { width: 30, fontSize: 10, fontWeight: "800", color: theme.colors.textSecondary },
+  reviewName: { fontSize: 13, fontWeight: "600", color: theme.colors.textPrimary },
+  reviewOther: { fontSize: 11, color: theme.colors.textTertiary },
+  reviewFee: { fontSize: 12, fontWeight: "700", color: theme.colors.textPrimary },
   filterDivider: {
     width: 1,
     height: 20,

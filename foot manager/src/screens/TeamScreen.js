@@ -13,6 +13,8 @@ import {
   TextInput,
   Alert,
 } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import {
   Ionicons,
   FontAwesome6,
@@ -3282,7 +3284,7 @@ const TacticsScreen = ({ navigation }) => {
   );
 };
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: {
     flex: 1,
     backgroundColor: theme.colors.primary,

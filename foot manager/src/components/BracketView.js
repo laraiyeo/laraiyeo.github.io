@@ -1,5 +1,7 @@
 import React, { useState } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "./UI";
 
@@ -111,7 +113,7 @@ function TieLine({ t, team, hl }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   chips: { gap: 6, paddingBottom: 8 },
   chip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   chipOn: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accentSoft },

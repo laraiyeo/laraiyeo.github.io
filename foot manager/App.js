@@ -4,7 +4,7 @@
 import "react-native-gesture-handler";
 import React, { useMemo } from "react";
 import { View, Platform } from "react-native";
-import { NavigationContainer, createNavigationContainerRef, useIsFocused } from "@react-navigation/native";
+import { NavigationContainer, createNavigationContainerRef, useIsFocused, DarkTheme, DefaultTheme } from "@react-navigation/native";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { createStackNavigator } from "@react-navigation/stack";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -13,6 +13,8 @@ import { useNotchSide } from "./src/utils/notchSide";
 import { GameProvider, HoldGameWhenBlurred } from "./src/context/GameContext";
 import { noteTouch } from "./src/utils/idle";
 import { theme } from "./src/styles/theme";
+import { ThemeProvider, useTheme } from "./src/context/ThemeContext";
+import { StatusBar } from "expo-status-bar";
 
 // Import screens
 import SeasonOverviewScreen from "./src/screens/SeasonOverviewScreen";
@@ -34,6 +36,7 @@ import AwardsScreen from "./src/screens/AwardsScreen";
 import CupScreen from "./src/screens/CupScreen";
 import HeadToHeadScreen from "./src/screens/HeadToHeadScreen";
 import ManagerCareerScreen from "./src/screens/ManagerCareerScreen";
+import ChangeClubScreen from "./src/screens/ChangeClubScreen";
 import FriendliesScreen from "./src/screens/FriendliesScreen";
 import ScheduleScreen from "./src/screens/ScheduleScreen";
 import DynamicsScreen from "./src/screens/DynamicsScreen";
@@ -62,6 +65,7 @@ import { tournamentScreens } from "./src/components/tournament/TournamentScope";
 import ToastManager from "./src/components/ToastManager";
 import RandomEventModal from "./src/components/RandomEventModal";
 import SackedModal from "./src/components/SackedModal";
+import InsolvencyModal from "./src/components/InsolvencyModal";
 import { AppErrorBoundary, withScreenBoundary } from "./src/components/ErrorBoundary";
 
 installWebAlert();
@@ -130,8 +134,9 @@ const renderTabBar = (props) => <FMTabBar {...props} />;
 // the state it last saw until it is focused again.
 const TAB_OPTIONS = { headerShown: false };
 const STACK_OPTIONS = { headerShown: false, freezeOnBlur: true };
-const NAV_THEME = {
-  dark: true,
+// Navigation colours for a mode (react-navigation needs its fonts too)
+const navThemeFor = (mode) => ({
+  dark: mode !== "light",
   colors: {
     primary: theme.colors.accent,
     background: theme.colors.primary,
@@ -140,6 +145,13 @@ const NAV_THEME = {
     border: theme.colors.cardBorder,
     notification: theme.colors.accent,
   },
+  fonts: (mode === "light" ? DefaultTheme : DarkTheme).fonts,
+});
+// Where the manager was: a dark / light switch re-mounts the screens (every
+// style is rebuilt in the new colours) and puts him back on the same screen
+let lastNavState;
+const keepNavState = (s) => {
+  lastNavState = s;
 };
 
 function TabNavigator() {
@@ -317,6 +329,11 @@ function RootStack() {
             options={{ presentation: "card" }}
           />
           <Stack.Screen
+            name="ChangeClub"
+            component={guard(ChangeClubScreen)}
+            options={{ presentation: "card" }}
+          />
+          <Stack.Screen
             name="Friendlies"
             component={guard(FriendliesScreen)}
             options={{ presentation: "card" }}
@@ -377,6 +394,17 @@ function AppBackground({ children }) {
 
 export default function App() {
   return (
+    <ThemeProvider>
+      <ThemedApp />
+    </ThemeProvider>
+  );
+}
+
+function ThemedApp() {
+  // Dark / light (Settings → Appearance, ThemeContext): the screens re-mount in the new colours
+  const { mode } = useTheme();
+  const navTheme = useMemo(() => navThemeFor(mode), [mode]);
+  return (
     <View style={{ flex: 1 }} onStartShouldSetResponderCapture={noteTouchCapture} onMoveShouldSetResponderCapture={noteTouchCapture}>
     <SafeAreaProvider>
     <AppBackground>
@@ -384,13 +412,18 @@ export default function App() {
     <GameProvider>
       <AppErrorBoundary navigationRef={navigationRef}>
       <UTProvider>
+      <StatusBar style={mode === "light" ? "dark" : "light"} />
       <NavigationContainer
+        key={mode}
         ref={navigationRef}
-        theme={NAV_THEME}
+        theme={navTheme}
+        initialState={lastNavState}
+        onStateChange={keepNavState}
       >
         <RootStack />
         <RandomEventModal />
         <SackedModal navigationRef={navigationRef} />
+        <InsolvencyModal />
         <ToastManager navigationRef={navigationRef} />
       </NavigationContainer>
       </UTProvider>

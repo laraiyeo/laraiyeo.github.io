@@ -6,10 +6,12 @@
 import React, { useMemo, useState } from "react";
 import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, FlatList, Modal } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
-import { theme } from "../styles/theme";
+import { theme, themed } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
 import SplitPanes from "../components/SplitPanes";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
@@ -30,7 +32,7 @@ import {
 } from "../utils/headToHead";
 import ModalSides from "../components/ModalSides";
 
-const RES_COLOR = { W: theme.colors.win, D: theme.colors.draw, L: theme.colors.loss };
+const RES_COLOR = themed({ W: theme.colors.win, D: theme.colors.draw, L: theme.colors.loss });
 const FILTERS = [
   { id: "all", label: "All" },
   { id: "competitive", label: "Competitive" },
@@ -45,7 +47,7 @@ const SORTS = [
   { id: "recent", key: "recent", label: "Recent", dir: "desc" },
   { id: "name", key: "name", label: "Name", dir: "asc" },
 ];
-const KIND_COLOR = { L: theme.colors.sky, C: theme.colors.amber, E: theme.colors.violet, P: theme.colors.gold, F: theme.colors.textTertiary };
+const KIND_COLOR = themed({ L: theme.colors.sky, C: theme.colors.amber, E: theme.colors.violet, P: theme.colors.gold, F: theme.colors.textTertiary });
 const chrono = (r) => (r ? r.s * 1000 + r.w * 8 + (r.d || 0) : -1);
 const byName = (a, b) => a.name.localeCompare(b.name);
 // Opponent-table accessors for sortBy; `then` keeps ties in the same order either way
@@ -459,7 +461,7 @@ export default function HeadToHeadScreen({ navigation, route }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingBottom: 12, backgroundColor: theme.colors.secondary },
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },

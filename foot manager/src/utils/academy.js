@@ -160,13 +160,13 @@ const LAST_NAMES = [
   "De Jong", "Jansen", "De Boer", "Smit",
 ];
 
-export function generateYouthName(nationality) {
+export function generateYouthName(nationality, rng = Math.random) {
   // From the country's own names when it's known (data/namePools.js)
   const pool = nationality ? poolFor(nationality) : null;
   const firsts = pool?.first?.length ? pool.first : FIRST_NAMES;
   const lasts = pool?.last?.length ? pool.last : LAST_NAMES;
-  const first = firsts[Math.floor(Math.random() * firsts.length)];
-  const last = lasts[Math.floor(Math.random() * lasts.length)];
+  const first = firsts[Math.floor(rng() * firsts.length)];
+  const last = lasts[Math.floor(rng() * lasts.length)];
   return `${first} ${last}`;
 }
 
@@ -221,6 +221,36 @@ function bestRoleFor(p) {
   return best;
 }
 
+/**
+ * A young player's make-up for a position group and overall, drawn from `rng`
+ * (seeded by the caller, so the same prospect comes out every time): a
+ * specific role (often a second one), the six stats leaning to the role, the
+ * position ratings, foot, build and a name from the country. Used by the AI
+ * clubs' youth intakes (aiYouth.js).
+ */
+export function prospectBody(pos = "MID", overall = 50, nationality = "", rng = Math.random) {
+  const group = GROUP_ROLES[pos] ? pos : "MID";
+  const role = pickWeighted(GROUP_ROLES[group], rng);
+  const alts = role === "GK" ? [] : SECOND_ROLE[role] || [];
+  const second = alts.length && rng() < 0.55 ? [alts[Math.floor(rng() * alts.length)]] : [];
+  const lean = ROLE_LEAN[role];
+  const stats = {};
+  for (const k of ACADEMY_STATS) stats[k] = Math.max(18, Math.min(92, Math.round(overall + (lean[k] || 0) * 0.8 + (rng() - 0.5) * 12)));
+  return {
+    name: generateYouthName(nationality, rng),
+    position: group,
+    ...stats,
+    nationality,
+    originalPositions: [role, ...second].join(", "),
+    positionRatings: createdPositionRatings(role, second, overall),
+    preferredFoot: /^L/.test(role) ? (rng() < 0.8 ? "Left" : "Right") : /^R/.test(role) ? (rng() < 0.9 ? "Right" : "Left") : rng() > 0.7 ? "Left" : "Right",
+    heightCm: (role === "GK" || role === "CB" ? 180 : 168) + Math.floor(rng() * 16),
+    weightKg: 62 + Math.floor(rng() * 18),
+    skillMoves: 1 + Math.floor(rng() * 4),
+    weakFoot: 2 + Math.floor(rng() * 3),
+  };
+}
+
 /** The club's country: the nation its academy mostly draws from. */
 export function academyCountry(state) {
   const w = state?.world;
@@ -229,7 +259,7 @@ export function academyCountry(state) {
 
 /** Most kids come from the club's country; a few from abroad. */
 const ABROAD = ["France", "Spain", "Portugal", "Brazil", "Netherlands", "Belgium", "Germany", "Nigeria", "Ghana", "Ireland", "Argentina", "Morocco"];
-function kidNation(home, rng) {
+export function kidNation(home, rng) {
   if (!home) return ABROAD[Math.floor(rng() * ABROAD.length)];
   return rng() < 0.85 ? home : ABROAD.filter((c) => c !== home)[Math.floor(rng() * (ABROAD.length - 1))];
 }

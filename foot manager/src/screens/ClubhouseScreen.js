@@ -17,13 +17,16 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import SplitPanes, { paneWidths } from "../components/SplitPanes";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import Svg, { Path, Line, Circle, Rect, Text as SvgText } from "react-native-svg";
 import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
-import { theme } from "../styles/theme";
+import { theme, themed } from "../styles/theme";
 import { formatMoney } from "../utils/clubSystems";
+import { fundsColor } from "../utils/money";
 import LineChart, { priceSweepGeometry, compactNumber } from "../components/Charts";
 import {
   SEGMENTS,
@@ -46,6 +49,7 @@ import {
   eventEstimate,
   cantBook,
   helperMood,
+  CLUBHOUSE_HELPERS,
   paSentence,
   raisedThisSeason,
   slotCapacity,
@@ -63,7 +67,7 @@ const KIND_ICON = { Fundraiser: "cash", Community: "heart", Business: "briefcase
 const C = theme.colors;
 const GREEN = "#22C55E";
 const RED = "#F0526B";
-const HONOUR_COLOR = { league: C.gold, playoff: C.gold, promotion: GREEN, cup: C.silver, europe: C.sky };
+const HONOUR_COLOR = themed({ league: C.gold, playoff: C.gold, promotion: GREEN, cup: C.silver, europe: C.sky });
 const FAN_REACTION = { Delighted: { color: GREEN, icon: "happy" }, Happy: { color: "#4DA3FF", icon: "thumbs-up" }, Grumbling: { color: "#F5B942", icon: "sad" }, Furious: { color: RED, icon: "flame" } };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -692,7 +696,7 @@ function FansTab({ state, team, width }) {
                 <View key={p.key} style={styles.advRow}>
                   <Text style={styles.advLabel}>{p.label}</Text>
                   <View style={{ flex: 1 }}>
-                    <Bar value={Math.abs(p.value) / mx} color={p.value >= 0 ? C.accent : RED} />
+                    <Bar value={Math.abs(p.value) / mx} color={p.value >= 0 ? C.success : RED} />
                   </View>
                   <Text style={[styles.advVal, { color: p.value >= 0 ? C.textPrimary : RED }]}>
                     {p.value >= 0 ? "+" : "−"}
@@ -896,7 +900,7 @@ function MatchdayReport({ rec, navigation }) {
             ))}
             <View style={[styles.moneyRow, styles.totalRow]}>
               <Text style={[styles.moneyLabel, { fontWeight: "800", color: C.textPrimary, marginLeft: 20 }]}>Net</Text>
-              <Text style={[styles.moneyVal, { color: net >= 0 ? C.accent : RED, fontSize: 15 }]}>{formatMoney(net)}</Text>
+              <Text style={[styles.moneyVal, { color: net >= 0 ? C.success : RED, fontSize: 15 }]}>{formatMoney(net)}</Text>
             </View>
           </>
         )}
@@ -1282,20 +1286,20 @@ function EventsTab({ state, team, dispatch, navigation, split = false }) {
             <Text style={styles.kicker}>HELPERS</Text>
             <Text style={[styles.cardTitle, { color: hm.color }]}>{hm.label}</Text>
           </View>
-          <Text style={styles.dim}>
-            {hm.energy}/{hm.max} energy
+          <Text style={styles.dim} testID="clubhouse-helpers">
+            {hm.free} of {hm.max} free · {hm.used} on booked events
           </Text>
         </View>
         <View style={{ marginTop: 6 }}>
-          <Bar value={hm.energy / Math.max(1, hm.max)} color={hm.color} />
+          <Bar value={hm.free / Math.max(1, hm.max)} color={hm.color} />
         </View>
         <View style={[styles.statRow, { marginTop: 12, marginBottom: 0 }]}>
           <Stat label="SLOTS FREE THIS WEEK" value={`${free} of ${slotCapacity(state)}`} color={free ? C.textPrimary : C.textTertiary} />
           <Stat label="RAISED THIS SEASON" value={formatMoney(raised)} color={C.accent} />
-          <Stat label="BANK" value={formatMoney(team.budget || 0)} />
+          <Stat label="BANK" value={formatMoney(team.budget || 0)} color={fundsColor(team.budget)} />
         </View>
         <Note icon="person">{paSentence(state)}</Note>
-        <Note>Events pay out at the end of their week. Tired helpers raise less; each one needs a rest before it can run again.</Note>
+        <Note>Events are free to put on. Each one holds its helpers from booking until it has run (the {CALENDAR_WEEKS}-week calendar), so the helpers decide how much you can plan. Events pay out at the end of their week and need a rest before they can run again. More helpers come with the clubhouse (+{CLUBHOUSE_HELPERS} for the bar and each renovation), a stadium manager, a community officer and the events budget.</Note>
       </Card>
 
       <Section>Next {CALENDAR_WEEKS} weeks</Section>
@@ -1375,7 +1379,7 @@ function EventsTab({ state, team, dispatch, navigation, split = false }) {
         <Text style={[styles.dim, { marginTop: 6 }]}>
           {chLevel >= chNames.length && chLevel > 0
             ? "Fully renovated: every indoor event is open to you."
-            : `Renovating it${chLevel ? ` to a ${(chNames[chLevel] || "").toLowerCase()}` : ""} unlocks bigger events: ${EVENTS.filter((e) => e.needs?.clubhouse === chLevel + 1).map((e) => e.name.toLowerCase()).join(", ") || "more nights in"}.`}
+            : `Renovating it${chLevel ? ` to a ${(chNames[chLevel] || "").toLowerCase()}` : ""} brings ${CLUBHOUSE_HELPERS} more helpers and unlocks bigger events: ${EVENTS.filter((e) => e.needs?.clubhouse === chLevel + 1).map((e) => e.name.toLowerCase()).join(", ") || "more nights in"}.`}
         </Text>
         {chLevel < chNames.length && (
           <View style={[styles.chipRow, { marginTop: 8 }]}>
@@ -1405,7 +1409,7 @@ function EventsTab({ state, team, dispatch, navigation, split = false }) {
                   <View style={{ flex: 1 }}>
                     <Text style={styles.cardTitle}>{ev.name}</Text>
                     <Text style={styles.evMeta}>
-                      {raisesText} · {ev.helpers} helper{ev.helpers === 1 ? "" : "s"} · {cost ? `Costs ${formatMoney(cost)}` : "Free"}
+                      {raisesText} · {ev.helpers} helper{ev.helpers === 1 ? "" : "s"} · {cost ? `Costs ${formatMoney(cost)}` : "Free to put on"}
                     </Text>
                   </View>
                 </View>
@@ -1598,7 +1602,7 @@ function HonoursTab({ state, team }) {
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: C.primary },
   header: {
     flexDirection: "row",

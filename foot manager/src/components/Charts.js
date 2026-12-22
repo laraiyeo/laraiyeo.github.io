@@ -13,6 +13,8 @@
  */
 import React, { useCallback, useMemo, useState } from "react";
 import { View, Text, StyleSheet } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import Svg, { Defs, LinearGradient, Stop, Path, Circle, Line, Text as SvgText } from "react-native-svg";
 import { theme } from "../styles/theme";
 
@@ -357,7 +359,7 @@ export function priceSweepGeometry(sweep, { width, price, panelH = 84 }) {
   };
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   // Stretch to the parent's width so onLayout reports the real space available.
   wrap: { alignSelf: "stretch", overflow: "hidden" },
   empty: { alignSelf: "stretch", alignItems: "center", justifyContent: "center" },

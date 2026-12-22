@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, PanResponder, Alert, TextInput } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -543,7 +545,7 @@ export default function TacticsBoardScreen({ navigation }) {
                 <Text style={styles.metaVal}>{familiarity}%</Text>
               </View>
               <TouchableOpacity testID="auto-pick" style={styles.autoBtn} onPress={autoPick}>
-                <Ionicons name="sparkles" size={13} color="#04120C" />
+                <Ionicons name="sparkles" size={13} color="#FFFFFF" />
                 <Text style={styles.autoText}>Auto pick</Text>
               </TouchableOpacity>
             </View>
@@ -664,7 +666,7 @@ export default function TacticsBoardScreen({ navigation }) {
                   returnKeyType="done"
                 />
                 <TouchableOpacity testID="preset-name-save" style={[styles.autoBtn, !naming.trim() && { opacity: 0.45 }]} disabled={!naming.trim()} onPress={addCustomPreset}>
-                  <Ionicons name="save" size={13} color="#04120C" />
+                  <Ionicons name="save" size={13} color="#FFFFFF" />
                   <Text style={styles.autoText}>Save</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.iconBtnSmall} onPress={() => setNaming(null)}>
@@ -845,7 +847,7 @@ export default function TacticsBoardScreen({ navigation }) {
                 disabled={!draftActions.length || rules.length >= MAX_RULES}
                 onPress={addRule}
               >
-                <Ionicons name="add" size={14} color="#04120C" />
+                <Ionicons name="add" size={14} color="#FFFFFF" />
                 <Text style={styles.autoText}>Add condition</Text>
               </TouchableOpacity>
             </View>
@@ -905,7 +907,7 @@ export default function TacticsBoardScreen({ navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingBottom: 10, backgroundColor: theme.colors.secondary },
   iconBtn: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
@@ -942,7 +944,7 @@ const styles = StyleSheet.create({
   metaFill: { height: "100%" },
   metaVal: { fontSize: 11, fontWeight: "900", color: theme.colors.textPrimary, width: 34, textAlign: "right" },
   autoBtn: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8, backgroundColor: theme.colors.accent },
-  autoText: { fontSize: 11, fontWeight: "900", color: "#04120C" },
+  autoText: { fontSize: 11, fontWeight: "900", color: "#FFFFFF" },
   hint: { fontSize: 11, color: theme.colors.textTertiary, lineHeight: 16, marginTop: 6, marginBottom: 6 },
   pitch: { position: "absolute", left: 0, top: 0, borderRadius: 14, overflow: "hidden", borderWidth: 2, borderColor: "rgba(255,255,255,0.35)" },
   stripe: { position: "absolute", left: 0, right: 0, backgroundColor: "#FFFFFF" },
@@ -950,7 +952,7 @@ const styles = StyleSheet.create({
   circle: { position: "absolute", borderWidth: 1.5, borderColor: "rgba(255,255,255,0.5)" },
   box: { position: "absolute", borderWidth: 1.5, borderColor: "rgba(255,255,255,0.5)" },
   token: { position: "absolute", alignItems: "center" },
-  tokenCircle: { alignItems: "center", justifyContent: "center", borderWidth: 2.5, backgroundColor: "rgba(5,10,20,0.55)", overflow: "visible" },
+  tokenCircle: { alignItems: "center", justifyContent: "center", borderWidth: 2.5, backgroundColor: "rgba(12,12,12,0.55)", overflow: "visible" },
   tokenSel: { borderColor: "#FFFFFF", transform: [{ scale: 1.1 }] },
   tokenHover: { borderColor: "#FFD23F", transform: [{ scale: 1.15 }] },
   ratingBadge: { position: "absolute", bottom: -4, right: -8, minWidth: 22, paddingHorizontal: 3, height: 16, borderRadius: 8, alignItems: "center", justifyContent: "center" },
@@ -974,7 +976,7 @@ const styles = StyleSheet.create({
   chipName: { fontSize: 9.5, fontWeight: "700", color: theme.colors.textPrimary, maxWidth: "92%" },
   fitTrack: { width: "70%", height: 3, borderRadius: 2, backgroundColor: theme.colors.surfaceTertiary, overflow: "hidden" },
   fitFill: { height: "100%" },
-  dragGhost: { position: "absolute", width: 68, alignItems: "center", padding: 4, borderRadius: 12, backgroundColor: "rgba(5,10,20,0.85)", borderWidth: 1.5, borderColor: "#FFD23F", zIndex: 100, elevation: 20 },
+  dragGhost: { position: "absolute", width: 68, alignItems: "center", padding: 4, borderRadius: 12, backgroundColor: "rgba(12,12,12,0.85)", borderWidth: 1.5, borderColor: "#FFD23F", zIndex: 100, elevation: 20 },
   dragName: { fontSize: 10, fontWeight: "900", color: "#FFFFFF", marginTop: 2 },
   dragRole: { fontSize: 10, fontWeight: "900" },
   selBar: { flexDirection: "row", alignItems: "center", gap: 10, padding: 10, marginTop: 6, borderRadius: 12, backgroundColor: theme.colors.cardBackground, borderWidth: 1, borderColor: theme.colors.accent },

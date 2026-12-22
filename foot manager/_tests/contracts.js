@@ -87,7 +87,9 @@ const ok = (c, m) => { console.log(`${c ? "ok  " : "FAIL"} ${m}`); if (!c) fails
 
   console.log("== through the real rollover");
   const rolled = await h.nextSeason({ ...none, currentWeek: sL });
-  ok(exp.every((id) => !mine(rolled).players.some((p) => p.id === id)) && (rolled.freeAgents || []).some((p) => p.id === exp[0]), "ADVANCE_SEASON: unrenewed players gone, in the free-agent pool");
+  // (the pre-season round may already have seen a club sign him from the pool, aiTransfers.js)
+  const signedBy = rolled.teams.find((t) => t.id !== rolled.playerTeam && t.players.some((p) => p.id === exp[0]));
+  ok(exp.every((id) => !mine(rolled).players.some((p) => p.id === id)) && ((rolled.freeAgents || []).some((p) => p.id === exp[0]) || !!signedBy), `ADVANCE_SEASON: unrenewed players gone, in the free-agent pool${signedBy ? ` (or already signed: ${signedBy.name})` : ""}`);
   ok(mine(rolled).players.every((p) => p.isLoan || p.contract >= 1), "nobody at the club is on a 0-year deal");
   ok(rolled.teams.every((t) => t.players.every((p) => p.contract == null || p.contract >= 1)), "nobody in the league is on a 0-year deal");
 

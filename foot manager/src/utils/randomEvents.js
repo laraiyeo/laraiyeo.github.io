@@ -11,6 +11,7 @@
 import { rollRandomEvent, FACILITY_DEFS } from "./clubSystems";
 import { generateAcademyPlayers, academyCapacity, academyCountry } from "./academy";
 import { moneyScale } from "./clubScale";
+import { choiceBlocks } from "./money";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const fmt = (n) => {
@@ -118,6 +119,15 @@ export function describeEffect(e = {}) {
   return bits.join(" · ");
 }
 
+/**
+ * Why each choice can't be picked (null where it can): nothing that costs
+ * money while the club is in the red or can't cover it (money.js). A free
+ * choice always stays open.
+ */
+export function eventChoiceBlocks(state, event) {
+  return choiceBlocks(state, event?.choices || [], (c) => Math.max(0, -(c?.effect?.money || 0)));
+}
+
 /** Roll this week's event (or null) and tailor it to the club. */
 export function rollClubEvent(state) {
   return personaliseEvent(state, rollRandomEvent(state));
@@ -132,6 +142,8 @@ export function resolveClubEvent(state, event, choiceIndex) {
   if (!event) return state;
   const choice = event.choices?.[choiceIndex];
   if (!choice) return { ...state, pendingEvent: null };
+  // A choice that costs money the club doesn't have: refused, the event stays open
+  if (eventChoiceBlocks(state, event)[choiceIndex]) return state;
   const e = choice.effect || {};
   const lines = [];
   let s = state;
@@ -164,7 +176,8 @@ export function resolveClubEvent(state, event, choiceIndex) {
       ...s,
       finances: [
         {
-          id: `fin_event_${event.instanceId}`,
+          // instanceIds are timestamped and can repeat within a millisecond: the ledger count keeps the key unique
+          id: `fin_event_${event.instanceId}_${(s.finances || []).length}`,
           type: "event",
           description: `${event.title}: ${choice.label}`,
           amount: money,

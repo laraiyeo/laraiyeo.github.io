@@ -7,6 +7,8 @@ import {
   TextInput,
   Image,
 } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { theme, commonStyles } from "../styles/theme";
 import {
@@ -179,7 +181,7 @@ export const Top5TabBar = ({ tabs, activeTab, onTabChange, style }) => (
   </View>
 );
 
-const tStyles = StyleSheet.create({
+const tStyles = trackStyles({
   tabBarWrapper: {
     flexDirection: "row",
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -472,7 +474,7 @@ export const StatRow = ({
   );
 };
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   headerContent: {
     flexDirection: "row",
     justifyContent: "space-between",

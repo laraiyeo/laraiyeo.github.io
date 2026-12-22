@@ -4,27 +4,31 @@
     "slug": "football-manager-expo",
     "version": "1.0.0",
     "orientation": "default",
-    "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "icon": "./assets/appicons/icon-dark.png",
+    "userInterfaceStyle": "automatic",
     "splash": {
-      "image": "./assets/splash.png",
+      "image": "./assets/appicons/icon-dark.png",
       "resizeMode": "contain",
-      "backgroundColor": "#ffffff"
+      "backgroundColor": "#000000"
     },
     "assetBundlePatterns": [
       "**/*"
     ],
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.laraiyeo.footballmanagerexpo",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#FFFFFF"
+        "foregroundImage": "./assets/appicons/icon-dark.png",
+        "backgroundColor": "#000000"
       }
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/appicons/icon-dark.png"
     },
     "plugins": [
       "expo-font",
@@ -35,7 +39,34 @@
         {
           "sizeMB": 64
         }
+      ],
+      [
+        "nixa-expo-dynamic-app-icon",
+        {
+          "icon_dark": {
+            "image": "./assets/appicons/icon-dark.png",
+            "prerendered": true,
+            "platforms": [
+              "ios",
+              "android"
+            ]
+          },
+          "icon_light": {
+            "image": "./assets/appicons/icon-light.png",
+            "prerendered": true,
+            "platforms": [
+              "ios",
+              "android"
+            ]
+          }
+        }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "c971f0ea-ddaa-4a85-869e-029c44ccc17c"
+      }
+    },
+    "backgroundColor": "#121212"
   }
 }

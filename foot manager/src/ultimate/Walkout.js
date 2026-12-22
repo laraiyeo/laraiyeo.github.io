@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, TouchableOpacity, Animated, Easing, Image, Platform, useWindowDimensions } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path, Rect, Ellipse, Circle, G, Defs, LinearGradient as SvgGradient, Stop } from "react-native-svg";
@@ -519,7 +521,7 @@ export default function Walkout({ card, onDone, counter = null, logoUrl = null }
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   pivot: { position: "absolute", width: 0, height: 0 },
   flood: { position: "absolute", top: 30, width: 80, height: 80, alignItems: "center", justifyContent: "center" },
   floodCore: { width: 26, height: 26, borderRadius: 13, backgroundColor: "#FFFFFF", shadowOpacity: 1, shadowRadius: 30, shadowOffset: { width: 0, height: 0 }, elevation: 12 },

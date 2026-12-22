@@ -55,6 +55,8 @@ import { ageDbRow } from "./worldPlayers";
 import { playSide } from "./cupSim";
 import { simulateScore, simulatePens } from "./sim";
 import { fakePlayerName } from "./fictional";
+import { tournamentPrizeLines } from "./tournamentPrizes";
+import { pay } from "./clubReducer";
 
 export { TOURNAMENT_ACTIONS };
 
@@ -1242,6 +1244,22 @@ function finish(state, final, { unmanaged = false } = {}) {
   const userEntrant = T.entrants.find((e) => e.id === T.userId);
   if (won && T.kind === "clubs" && userEntrant?.clubId === str(s.playerTeam)) {
     s = { ...s, teams: s.teams.map((t) => (t.id === s.playerTeam ? { ...t, trophies: [...(t.trophies || []), { season: T.season, name: T.name, kind: "europe" }] } : t)) };
+  }
+  // Prize money for the club (tournamentPrizes.js): paid once, at the final whistle
+  if (!T.paid) {
+    const prizes = tournamentPrizeLines(s, T, prog, rounds, { prestige: def.prestige });
+    for (const l of prizes) s = pay(s, l.amount, "prize", l.what, { tournament: T.key });
+    s = { ...s, tournament: { ...s.tournament, paid: true } };
+    const total = prizes.reduce((a, l) => a + l.amount, 0);
+    if (total > 0) {
+      const fmt = (n) => (n >= 1e6 ? `$${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : `$${Math.round(n / 1000)}K`);
+      s = tMail(
+        s,
+        "prizes",
+        `${T.name}: ${fmt(total)} prize money`,
+        `The ${T.name} has paid ${fmt(total)} into the club's budget:\n\n${prizes.map((l) => `• ${l.what.replace(`${T.name}: `, "")}: ${fmt(l.amount)}`).join("\n")}`,
+      );
+    }
   }
   const awardLines = awards.map((a) => `${TOURNAMENT_AWARD_DEFS[a.key].name}: ${a.name} (${a.teamName}) — ${a.value}`);
   s = tMail(

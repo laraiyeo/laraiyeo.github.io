@@ -3,6 +3,8 @@ import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import SplitPanes from "../components/SplitPanes";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Modal } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
@@ -281,7 +283,7 @@ export default function DynamicsScreen({ navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingBottom: 12, backgroundColor: theme.colors.secondary },
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
@@ -322,5 +324,5 @@ const styles = StyleSheet.create({
   reactionText: { fontSize: 14, color: theme.colors.textPrimary, lineHeight: 20 },
   profileBtn: { alignItems: "center", paddingVertical: 10 },
   doneBtn: { alignItems: "center", paddingVertical: 12, borderRadius: 12, backgroundColor: theme.colors.accent },
-  doneText: { fontSize: 14, fontWeight: "900", color: "#04120C" },
+  doneText: { fontSize: 14, fontWeight: "900", color: "#FFFFFF" },
 });

@@ -21,9 +21,8 @@ import { generatedSquadRows } from "./world";
 import { teamById } from "./teamLookup";
 import { clubDisplay, seasonSpells, worldSeasonLine, leagueSeasonStats } from "./careerStats";
 import { ALL_TIERS, TIER_BY_KEY } from "../data/worldLeagues";
-import { worldPoolReady, worldPool, clubSeason } from "./worldSim";
+import { worldPoolReady, worldPool, clubSeason, agedPoolRow } from "./worldSim";
 import { competitionMatches } from "./cupSim";
-import { ageDbRow } from "./worldPlayers";
 import { fakePlayerName } from "./fictional";
 import { EURO_COMPS } from "./competitions";
 import { leagueTable, totalRounds } from "./world";
@@ -366,7 +365,7 @@ function simWorldRows(state, keys, comp) {
       for (const [pid, t] of Object.entries(cs?.players || {})) {
         const raw = pool?.byId.get(pid);
         if (!raw) continue;
-        const aged = ageDbRow(raw, years);
+        const aged = agedPoolRow(raw, years);
         const real = raw.short_name || raw.long_name || "Player";
         const base = { apps: t.ap, goals: t.g, assists: t.a, avg: t.rc ? t.rs / 10 / t.rc : 6 };
         const r = addComp(base, comp.get(`${pid}|${id}`));

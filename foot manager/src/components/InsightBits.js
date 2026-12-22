@@ -6,6 +6,8 @@
  */
 import React, { memo } from "react";
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import Svg, { Path, Circle } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../styles/theme";
@@ -170,7 +172,7 @@ export const ordinal = (n) => {
   return `${n}${v >= 11 && v <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th"}`;
 };
 
-export const insightStyles = StyleSheet.create({
+export const insightStyles = trackStyles({
   dim: { fontSize: 11.5, color: C.textTertiary, lineHeight: 16 },
   body: { fontSize: 12, color: C.textSecondary, lineHeight: 17 },
   strong: { color: C.textPrimary, fontWeight: "800" },
@@ -180,7 +182,7 @@ export const insightStyles = StyleSheet.create({
   pillText: { fontSize: 9.5, fontWeight: "900" },
 });
 
-const s = StyleSheet.create({
+const s = trackStyles({
   section: { padding: 12, borderRadius: 14, backgroundColor: C.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: C.cardBorder },
   sectionHead: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 8 },
   sectionTitle: { flex: 1, fontSize: 12.5, fontWeight: "900", color: C.textPrimary },

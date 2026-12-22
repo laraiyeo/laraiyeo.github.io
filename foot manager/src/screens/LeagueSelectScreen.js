@@ -20,6 +20,8 @@ import {
   FlatList,
   Alert,
 } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../styles/theme";
 import { getAllTeams, getPlayersForTeams } from "../utils/database";
@@ -65,7 +67,8 @@ function StepIndicator({ step, totalSteps, compact }) {
             <Text
               style={[
                 styles.stepDotText,
-                i <= step && styles.stepDotTextActive,
+                i < step && { color: theme.colors.accent },
+                i === step && styles.stepDotTextActive,
               ]}
             >
               {i + 1}
@@ -829,7 +832,7 @@ export default function LeagueSelectScreen({ navigation, route }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   codeBox: {
     flexDirection: "row",
     alignItems: "center",
@@ -843,7 +846,7 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.cardBorder,
     backgroundColor: theme.colors.surface,
   },
-  codeOk: { fontSize: 10, fontWeight: "900", letterSpacing: 1, color: theme.colors.accent },
+  codeOk: { fontSize: 10, fontWeight: "900", letterSpacing: 1, color: theme.colors.success },
   codeHint: { marginHorizontal: 18, marginTop: 6, fontSize: 11, lineHeight: 16, color: theme.colors.textTertiary },
   customBtn: {
     flexDirection: "row",

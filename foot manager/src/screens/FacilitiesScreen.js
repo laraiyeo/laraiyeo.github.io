@@ -8,6 +8,8 @@ import {
   TouchableOpacity,
   Alert,
 } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useGame } from "../context/GameContext";
@@ -22,6 +24,7 @@ import {
 import GroundMap from "../components/ground/GroundMap";
 import SplitPanes, { paneWidths } from "../components/SplitPanes";
 import { getFloodlightOption } from "../utils/clubSystems";
+import { fundsStyle } from "../utils/money";
 import { facilityStatus } from "../utils/construction";
 import { compactMoneyIn } from "../utils/groundBuilder";
 
@@ -145,7 +148,7 @@ export default function FacilitiesScreen({ navigation }) {
           </View>
           <View style={styles.heroFooter}>
             <Text style={styles.heroFooterLabel}>Available budget</Text>
-            <Text style={styles.heroFooterValue}>
+            <Text style={[styles.heroFooterValue, fundsStyle(playerTeam?.budget)]}>
               {formatMoney(playerTeam?.budget || 0)}
             </Text>
           </View>
@@ -248,7 +251,7 @@ export default function FacilitiesScreen({ navigation }) {
                       <Ionicons
                         name={level ? "arrow-up" : "hammer"}
                         size={13}
-                        color={affordable ? "#04120C" : theme.colors.textTertiary}
+                        color={affordable ? "#FFFFFF" : theme.colors.textTertiary}
                       />
                     )}
                   </TouchableOpacity>
@@ -300,7 +303,7 @@ export default function FacilitiesScreen({ navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   header: {
     flexDirection: "row",
@@ -448,6 +451,6 @@ const styles = StyleSheet.create({
   upgradeBtnText: {
     fontSize: 12,
     fontWeight: "800",
-    color: "#04120C",
+    color: "#FFFFFF",
   },
 });

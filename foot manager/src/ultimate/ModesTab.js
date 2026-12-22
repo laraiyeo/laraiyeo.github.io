@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../styles/theme";
 import { useUT } from "./UTContext";
@@ -68,7 +70,7 @@ export default function ModesTab() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   seg: { flexDirection: "row", gap: 8, marginBottom: 12 },
   segBtn: {
     flex: 1,

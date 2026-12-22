@@ -3,6 +3,8 @@ import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import SplitPanes from "../components/SplitPanes";
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, Alert, TextInput, Modal } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -429,7 +431,7 @@ export default function UltimateTeamScreen({ navigation }) {
 
   // (a phone on its side: a slim header, the tabs in it)
   const renderHeader = (inlineTabs = null) => (
-    <LinearGradient colors={["#2A0D4A", "#0B1220"]} style={[styles.header, compact && styles.headerCompact, { paddingTop: compact ? headerTop : insets.top + 8 }, headerEdge]}>
+    <LinearGradient colors={["#2A0D4A", "#121212"]} style={[styles.header, compact && styles.headerCompact, { paddingTop: compact ? headerTop : insets.top + 8 }, headerEdge]}>
       <TouchableOpacity style={[styles.iconBtn, compact && styles.iconBtnCompact]} onPress={() => navigation.goBack()} testID="ut-back">
         <Ionicons name="chevron-back" size={22} color="#FFFFFF" />
       </TouchableOpacity>
@@ -547,10 +549,10 @@ export default function UltimateTeamScreen({ navigation }) {
                 </View>
               )}
               <View style={styles.teamRow}>
-                <View style={styles.meta}><Text style={styles.metaVal}>{strength.rating}</Text><Text style={styles.metaLabel}>RATING</Text></View>
-                <View style={styles.meta}><Text style={styles.metaVal}>{strength.chem}<Text style={styles.metaLabel}>/33</Text></Text><Text style={styles.metaLabel}>CHEM</Text></View>
+                <View style={styles.meta}><Text style={[styles.metaVal, styles.metaValOnCard]}>{strength.rating}</Text><Text style={[styles.metaLabel, styles.metaLabelOnCard]}>RATING</Text></View>
+                <View style={styles.meta}><Text style={[styles.metaVal, styles.metaValOnCard]}>{strength.chem}<Text style={[styles.metaLabel, styles.metaLabelOnCard]}>/33</Text></Text><Text style={[styles.metaLabel, styles.metaLabelOnCard]}>CHEM</Text></View>
                 <TouchableOpacity testID="ut-play" style={styles.playBtn} onPress={() => navigation.navigate("UTMatch")}>
-                  <Ionicons name="football" size={16} color="#04120C" />
+                  <Ionicons name="football" size={16} color="#FFFFFF" />
                   <Text style={styles.playText}>Play match</Text>
                 </TouchableOpacity>
               </View>
@@ -730,7 +732,7 @@ export default function UltimateTeamScreen({ navigation }) {
                     <Text style={styles.packDesc}>{p.desc}</Text>
                   </View>
                   <View style={styles.pricePill}>
-                    <Ionicons name="logo-bitcoin" size={11} color="#04120C" />
+                    <Ionicons name="logo-bitcoin" size={11} color="#111111" />
                     <Text style={styles.priceText}>{p.price.toLocaleString()}</Text>
                   </View>
                 </TouchableOpacity>
@@ -776,7 +778,7 @@ export default function UltimateTeamScreen({ navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   center: { alignItems: "center", justifyContent: "center" },
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingBottom: 12 },
@@ -804,7 +806,7 @@ const styles = StyleSheet.create({
   introText: { fontSize: 13, color: theme.colors.textSecondary, textAlign: "center", lineHeight: 20, marginTop: 8 },
   input: { alignSelf: "stretch", marginTop: 20, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 12, fontSize: 15, color: theme.colors.textPrimary, backgroundColor: theme.colors.cardBackground, borderWidth: 1, borderColor: theme.colors.cardBorder },
   bigBtn: { alignSelf: "stretch", marginTop: 14, paddingVertical: 15, borderRadius: 14, alignItems: "center", backgroundColor: theme.colors.accent },
-  bigBtnText: { fontSize: 14, fontWeight: "900", color: "#04120C" },
+  bigBtnText: { fontSize: 14, fontWeight: "900", color: "#FFFFFF" },
   rivals: { padding: 14, borderRadius: 16, borderWidth: 1, borderColor: "rgba(167,139,250,0.4)" },
   divName: { fontSize: 22, fontWeight: "900", color: "#FFFFFF" },
   pts: { fontSize: 28, fontWeight: "900", color: "#FFFFFF" },
@@ -814,8 +816,11 @@ const styles = StyleSheet.create({
   meta: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10, alignItems: "center", backgroundColor: "rgba(0,0,0,0.3)" },
   metaVal: { fontSize: 16, fontWeight: "900", color: theme.colors.textPrimary },
   metaLabel: { fontSize: 8, fontWeight: "800", color: theme.colors.textTertiary, letterSpacing: 0.8 },
+  // the rating / chem chips sit on the purple fixture card, dark in both modes
+  metaValOnCard: { color: "#FFFFFF" },
+  metaLabelOnCard: { color: "#B5B5B5" },
   playBtn: { marginLeft: "auto", flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 12, backgroundColor: theme.colors.accent },
-  playText: { fontSize: 14, fontWeight: "900", color: "#04120C" },
+  playText: { fontSize: 14, fontWeight: "900", color: "#FFFFFF" },
   seasonEnd: { flexDirection: "row", alignItems: "center", gap: 10, padding: 12, marginTop: 10, borderRadius: 12, backgroundColor: theme.alpha(theme.colors.gold, 0.12), borderWidth: 1, borderColor: theme.colors.gold },
   card: { padding: 12, marginTop: 10, borderRadius: 12, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   cardTitle: { fontSize: 13, fontWeight: "900", color: theme.colors.textPrimary },
@@ -871,7 +876,7 @@ const styles = StyleSheet.create({
   packDesc: { fontSize: 11, color: "rgba(255,255,255,0.85)", textShadowColor: "rgba(0,0,0,0.4)", textShadowRadius: 3 },
   lmHead: { flexDirection: "row", alignItems: "center" },
   resBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
-  resBadgeText: { fontSize: 10, fontWeight: "900", letterSpacing: 1, color: "#04120C" },
+  resBadgeText: { fontSize: 10, fontWeight: "900", letterSpacing: 1, color: "#111111" },
   lmScore: { flexDirection: "row", alignItems: "center", marginTop: 10 },
   lmSide: { flex: 1, flexDirection: "row", alignItems: "center", gap: 6, minWidth: 0 },
   lmTeam: { flex: 1, fontSize: 13, fontWeight: "900", color: theme.colors.textPrimary },
@@ -885,7 +890,7 @@ const styles = StyleSheet.create({
   rhStat: { alignItems: "center", minWidth: 34 },
   formRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 6 },
   formChip: { width: 24, height: 24, borderRadius: 6, alignItems: "center", justifyContent: "center" },
-  formChipText: { fontSize: 11, fontWeight: "900", color: "#04120C" },
+  formChipText: { fontSize: 11, fontWeight: "900", color: "#111111" },
   formScore: { fontSize: 9, fontWeight: "800", color: theme.colors.textTertiary },
   rhSummary: { flexDirection: "row", justifyContent: "space-between" },
   trend: { flexDirection: "row", alignItems: "flex-end", gap: 6, height: 72, marginTop: 12, marginBottom: 6, paddingHorizontal: 2 },
@@ -898,5 +903,5 @@ const styles = StyleSheet.create({
   bpRarity: { fontSize: 11, fontWeight: "900", letterSpacing: 2, marginTop: 4 },
   bpName: { fontSize: 18, fontWeight: "900", color: theme.colors.textPrimary, marginTop: 2 },
   pricePill: { flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: theme.colors.gold },
-  priceText: { fontSize: 12, fontWeight: "900", color: "#04120C" },
+  priceText: { fontSize: 12, fontWeight: "900", color: "#111111" },
 });

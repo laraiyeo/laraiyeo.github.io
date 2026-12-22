@@ -11,6 +11,8 @@
 import React, { useMemo, useRef, useState } from "react";
 import { useScreenSize } from "../../utils/useScreenSize";
 import { View, Text, TextInput, TouchableOpacity, ScrollView, PanResponder, StyleSheet } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../../styles/theme";
 import Svg, { Path } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../../styles/theme";
@@ -360,7 +362,7 @@ function Nudge({ onNudge, onCentre, centreLabel = "Centre" }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   root: { flex: 1 },
   previewWrap: { alignItems: "center", paddingTop: 10, paddingBottom: 2, backgroundColor: theme.colors.secondary },
   previewStage: {

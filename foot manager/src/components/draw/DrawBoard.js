@@ -6,6 +6,8 @@
  */
 import React, { memo, useMemo } from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../../styles/theme";
 import DrawCrest from "./DrawCrest";
@@ -255,7 +257,7 @@ export function MyDrawCard({ spec, mine }) {
   );
 }
 
-const s = StyleSheet.create({
+const s = trackStyles({
   boardHead: { fontSize: 10.5, fontWeight: "900", color: C.textTertiary, letterSpacing: 1, marginBottom: 6 },
   tie: {
     flexDirection: "row",

@@ -22,6 +22,7 @@
  */
 import { leaguePairs, replayLeague, totalRounds, tierDestinations } from "./world";
 import { roundWeek, worldPlayerLines, worldPoolReady } from "./worldSim";
+import { withWorldHistory } from "./careerStats";
 import { cupAt, cupRoundName, leaguePhaseRounds, euroTable } from "./competitions";
 import { euroWeeks, euroMatchId } from "./europeFlow";
 import { getSeasonLength } from "./weekFlow";
@@ -354,36 +355,43 @@ export function switchLeague(state, teamId, rows = [], deps = {}) {
   const build = (cid) => {
     let t = deps.buildIncomingTeam(world.teams[cid], rows || [], realNames, meta);
     if (deps.fillSquadGaps) t = deps.fillSquadGaps(t, { makePlayer: deps.generateRandomPlayer, season });
+    // This season's games first, then his seasons before (the world's, and any
+    // spell he had in the career's league: careerStats.withWorldHistory, which
+    // skips the season he already has lines for at this club). careerSince:
+    // the seasons before are the world's (worldSim.squadAt)
     return {
       ...t,
-      players: (t.players || []).map((p) => {
-        const lines = preLines.get(str(p.id));
-        if (!lines) return p;
-        const sum = (k) => lines.reduce((n, l) => n + (l[k] || 0), 0);
-        const own = lines.map(({ est, ...l }) => ({ ...l, sim: 1, pre: 1 }));
-        return {
-          ...p,
-          compStats: { ...(p.compStats || {}), [season]: [...own, ...((p.compStats || {})[season] || [])] },
-          statistics: {
-            ...(p.statistics || {}),
-            [season]: {
-              ...(p.statistics?.[season] || {}),
-              appearances: sum("ap"),
-              goals: sum("g"),
-              assists: sum("a"),
-              matchRating: sum("rs") / 10,
-              matchRatingCount: sum("rc"),
-              cleanSheets: sum("cs"),
-              goalsAgainst: sum("gc"),
-              minutesPlayed: sum("mp"),
-              motm: sum("motm"),
-              matches: [],
-            },
-          },
-        };
-      }),
+      players: (t.players || []).map((p) => ({ ...withWorldHistory(state, withThisSeason(p), cid), careerSince: season })),
     };
   };
+  // His league games this season, worked out while he was a world player
+  const withThisSeason = (p) => {
+    const lines = preLines.get(str(p.id));
+    if (!lines) return p;
+    const sum = (k) => lines.reduce((n, l) => n + (l[k] || 0), 0);
+    const own = lines.map(({ est, ...l }) => ({ ...l, sim: 1, pre: 1 }));
+    return {
+      ...p,
+      compStats: { ...(p.compStats || {}), [season]: [...own, ...((p.compStats || {})[season] || [])] },
+      statistics: {
+        ...(p.statistics || {}),
+        [season]: {
+          ...(p.statistics?.[season] || {}),
+          appearances: sum("ap"),
+          goals: sum("g"),
+          assists: sum("a"),
+          matchRating: sum("rs") / 10,
+          matchRatingCount: sum("rc"),
+          cleanSheets: sum("cs"),
+          goalsAgainst: sum("gc"),
+          minutesPlayed: sum("mp"),
+          motm: sum("motm"),
+          matches: [],
+        },
+      },
+    };
+  };
+
   const incoming = newIds.map(build);
   const guests = (s.teams || []).filter((t) => t.guest && !newIds.includes(str(t.id)) && !oldIds.has(str(t.id)));
   const teams = [...incoming, ...guests];

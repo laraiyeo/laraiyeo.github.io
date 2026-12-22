@@ -10,13 +10,15 @@
  */
 import React from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
-import { theme } from "../styles/theme";
+import { theme, themed } from "../styles/theme";
 import { PlayerFace, TeamBadge } from "./UI";
 import { formatMoney } from "../utils/clubSystems";
 import { AWARD_DEFS, AWARD_ORDER } from "../utils/awards";
 import { STAFF_ROLES } from "../utils/clubSystems";
-import { loanListing, loanActions, loanedOut, MAX_LOANS_OUT } from "../utils/loans";
+import { loanListing, loanActions, loanedOut, loanOfferWhere, MAX_LOANS_OUT } from "../utils/loans";
 import { mentionsForMail } from "../utils/mailReport";
 import { acceptChance, hireFee, WANTS, SUBSTATS, expiredKey, raiseLabel } from "../utils/staffSystem";
 import { StaffBubble, HalfStars, RenewPicker } from "./StaffRenew";
@@ -27,6 +29,8 @@ import { DrawMailBlock } from "./draw/DrawInvite";
 import { tournamentName, hostsFor, formatLine, rollOfHonour, qualifyClubs } from "../utils/tournaments";
 import { TOURNAMENTS } from "../data/tournamentData";
 import { flagEmoji } from "../utils/flags";
+import KitChangeMail from "./kit/KitChangeMail";
+import { ratingRange } from "../utils/scouting";
 
 const C = theme.colors;
 const ORD = (n) => `${n}${["th", "st", "nd", "rd"][(n % 100 > 10 && n % 100 < 14) || n % 10 > 3 ? 0 : n % 10]}`;
@@ -185,6 +189,94 @@ function AcademyIntake({ d, state, nav }) {
         </Section>
       ) : null}
       <LinkBtn label="Open the Academy" onPress={() => nav("Academy")} />
+    </>
+  );
+}
+
+/**
+ * The league's clubs' youth intakes (aiYouth.js), laid out like the manager's
+ * own academy intake: the prospects to watch (as the scouts read them: OVR
+ * and potential as bands unless known exactly), then every club's intake.
+ */
+function AiYouthIntake({ d, state, nav }) {
+  const live = new Map();
+  for (const t of state.teams || []) for (const p of t.players || []) live.set(String(p.id), { player: p, team: t });
+  const clubs = Array.isArray(d.clubs) ? d.clubs : [];
+  return (
+    <>
+      <Section title="PROSPECTS TO WATCH" icon="eye-outline" tone={C.amber} testID="mail-ctx-ai-youth">
+        {(d.players || []).map((p, i) => {
+          const l = live.get(String(p.id));
+          const subj = { ...p, ...(l?.player || {}) };
+          const ovr = subj.overall != null ? ratingRange(subj, state).label : "?";
+          const pot = subj.potential != null ? ratingRange(subj, state, "potential").label : "?";
+          const club = l ? { name: l.team.name || l.team.displayName, color: l.team.teamColor, logo: l.team.teamLogoUrl } : { name: p.teamName, color: p.teamColor, logo: p.teamLogo };
+          const moved = l && String(l.team.id) !== String(p.teamId);
+          return (
+            <TouchableOpacity
+              key={p.id ?? i}
+              style={s.prospect}
+              activeOpacity={0.8}
+              disabled={!l}
+              onPress={l ? () => nav("PlayerDetail", { player: l.player, team: l.team }) : undefined}
+              testID={`ai-youth-${p.id}`}
+            >
+              <View style={[s.rankDot, { backgroundColor: (MEDAL[i] || C.textTertiary) + "33", borderColor: MEDAL[i] || C.textTertiary }]}>
+                <Text style={[s.rankDotText, { color: MEDAL[i] || C.textTertiary }]}>{i + 1}</Text>
+              </View>
+              <PlayerFace name={p.name} playerId={p.id} size={46} color={theme.getPositionColor(p.position) + "22"} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={s.pName} numberOfLines={1}>{p.name}</Text>
+                <View style={[s.rowCenter, { gap: 6, marginTop: 3 }]}>
+                  <PosPill pos={p.position} />
+                  <Text style={s.pSub}>Age {l?.player.age ?? p.age}</Text>
+                  {l ? null : <Text style={s.pSub}>· Left the league</Text>}
+                </View>
+                <View style={[s.rowCenter, { gap: 5, marginTop: 4, minWidth: 0 }]}>
+                  <TeamBadge teamName={club.name} teamColor={club.color} logoUrl={club.logo} size={14} />
+                  <Text style={[s.pSub, { flexShrink: 1 }]} numberOfLines={1}>{club.name}{moved ? " (moved)" : ""}</Text>
+                </View>
+              </View>
+              <View style={{ alignItems: "center", gap: 4 }}>
+                <View style={[s.ovr, { borderColor: theme.getOverallColor(subj.overall || 50), width: undefined, minWidth: 42, paddingHorizontal: 4 }]}>
+                  <Text style={[s.ovrText, { color: theme.getOverallColor(subj.overall || 50), fontSize: String(ovr).length > 3 ? 12 : 15 }]}>{ovr}</Text>
+                  <Text style={s.ovrLabel}>OVR</Text>
+                </View>
+                <Text style={s.potText}>POT {pot}</Text>
+              </View>
+            </TouchableOpacity>
+          );
+        })}
+      </Section>
+      {clubs.length ? (
+        <Section title={`FULL INTAKE · ${d.count ?? clubs.reduce((n, c) => n + c.players.length, 0)}`} icon="people-outline">
+          {clubs.map((c) => (
+            <View key={String(c.teamId)} style={{ marginBottom: 8 }}>
+              <View style={[s.rowCenter, { gap: 6, marginBottom: 5 }]}>
+                <TeamBadge teamName={c.teamName} teamColor={c.teamColor} logoUrl={c.teamLogo} size={16} />
+                <Text style={[s.pSub, { fontWeight: "800", color: C.textPrimary }]} numberOfLines={1}>{c.teamName}</Text>
+                <Text style={s.pSub}>· {c.players.length}</Text>
+              </View>
+              <View style={s.chipWrap}>
+                {c.players.map((p) => (
+                  <View key={String(p.id)} style={s.nameChip}>
+                    <Text style={[s.nameChipPos, { color: theme.getPositionColor(p.position) }]}>{p.position}</Text>
+                    <Text style={s.nameChipText} numberOfLines={1}>{p.name}</Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+          ))}
+        </Section>
+      ) : null}
+      {d.released ? (
+        <Section title="MAKING ROOM" icon="exit-outline">
+          <Text style={s.pSub}>
+            {d.released} senior player{d.released > 1 ? "s were" : " was"} let go to make room{d.freed ? `; ${d.freed} ${d.freed > 1 ? "are" : "is"} on the market as free agent${d.freed > 1 ? "s" : ""}` : ""}.
+          </Text>
+        </Section>
+      ) : null}
+      <LinkBtn label="Open the Transfer Market" onPress={() => nav("Transfers")} />
     </>
   );
 }
@@ -647,7 +739,7 @@ function Deal({ title, icon, tone, player, from, to, amount, amountLabel, lines 
 
 const pct = (x) => `${Math.round((x ?? 1) * 100)}%`;
 
-const TIER_TONE = { bronze: C.bronze, silver: C.silver, gold: C.gold, diamond: C.diamond };
+const TIER_TONE = themed({ bronze: C.bronze, silver: C.silver, gold: C.gold, diamond: C.diamond });
 const tierLabel = (t) => (t ? t[0].toUpperCase() + t.slice(1) : "");
 
 /** A returning loanee's progress: OVR before → after, badges gained or upgraded. */
@@ -714,6 +806,7 @@ function LoanOffer({ d, state, dispatch }) {
               <Crest t={{ name: o.teamName, color: o.teamColor, logo: o.teamLogoUrl }} size={32} />
               <View style={{ flex: 1, marginLeft: 10 }}>
                 <Text style={s.pName} numberOfLines={1}>{o.teamName}</Text>
+                {loanOfferWhere(o) ? <Text style={[s.pSub, { color: C.violet }]} numberOfLines={1}>{loanOfferWhere(o)}</Text> : null}
                 <Text style={s.pSub}>{o.length === "half" && o.endWeek ? `Until week ${o.endWeek}` : "Until end of season"} · pays {pct(o.wageShare)} of wages</Text>
               </View>
               <Text style={s.offerFee}>{money(o.fee)}</Text>
@@ -733,7 +826,7 @@ function LoanOffer({ d, state, dispatch }) {
                   onPress={() => dispatch({ type: loanActions.RESPOND_LOAN_OFFER, payload: { playerId: d.playerId, offerId: o.id, accept: true } })}
                   testID={`loan-accept-${o.id}`}
                 >
-                  <Text style={[s.offerBtnText, { color: outCount >= MAX_LOANS_OUT ? C.textTertiary : "#04140C" }]}>
+                  <Text style={[s.offerBtnText, { color: outCount >= MAX_LOANS_OUT ? C.textTertiary : "#FFFFFF" }]}>
                     {outCount >= MAX_LOANS_OUT ? `Limit ${MAX_LOANS_OUT} out` : "Accept"}
                   </Text>
                 </TouchableOpacity>
@@ -927,7 +1020,7 @@ function StaffExpired({ d, state, dispatch, mailId }) {
       title={list.length > 1 ? "CONTRACTS ENDED" : "CONTRACT ENDED"}
       icon="document-text-outline"
       tone={C.amber}
-      right={undecided ? <Text style={[s.headRight, { color: C.amber }]}>{undecided} to decide</Text> : <Ionicons name="checkmark-done" size={14} color={C.accent} />}
+      right={undecided ? <Text style={[s.headRight, { color: C.amber }]}>{undecided} to decide</Text> : <Ionicons name="checkmark-done" size={14} color={C.success} />}
       testID="mail-ctx-staffexpired"
     >
       {list.map((m) => {
@@ -983,8 +1076,8 @@ function StaffExpired({ d, state, dispatch, mailId }) {
                       onPress={() => setOpen(key)}
                       testID={`mail-staff-renew-${key}`}
                     >
-                      <Text style={[s.offerBtnText, { color: filled ? C.textTertiary : "#04140C" }]}>Renew</Text>
-                      <Text style={[s.btnSub, { color: filled ? C.textTertiary : "#04140C" }]}>{filled ? "Chair filled" : "+5% to +10%"}</Text>
+                      <Text style={[s.offerBtnText, { color: filled ? C.textTertiary : "#FFFFFF" }]}>Renew</Text>
+                      <Text style={[s.btnSub, { color: filled ? C.textTertiary : "#FFFFFF" }]}>{filled ? "Chair filled" : "+5% to +10%"}</Text>
                     </TouchableOpacity>
                   </View>
                 )}
@@ -1158,7 +1251,7 @@ function StaffInterview({ d, state, dispatch, nav, linked }) {
             onPress={() => dispatch({ type: "MAKE_STAFF_OFFER", payload: { candidateId: d.candidateId, offer } })}
             testID="mail-offer-submit"
           >
-            <Text style={[s.offerBtnText, { color: myBudget(state) < fee ? C.textTertiary : "#04140C" }]}>
+            <Text style={[s.offerBtnText, { color: myBudget(state) < fee ? C.textTertiary : "#FFFFFF" }]}>
               {myBudget(state) < fee ? `Needs ${money(fee)}` : "Offer the job"}
             </Text>
           </TouchableOpacity>
@@ -1351,6 +1444,7 @@ function StaffPoach({ d, state, nav, mail }) {
           {d.current ? <Fact label="You pay" value={`${money(d.current)}/wk`} /> : null}
           {d.wage ? <Fact label={`${d.club || "They"} offer`} value={`${money(d.wage)}/wk`} tone={C.amber} /> : null}
           {raise ? <Fact label="Difference" value={`+${money(raise)}/wk`} tone={C.loss} /> : null}
+          {d.from?.league ? <Fact label={d.from.abroad ? "From abroad" : "From"} value={`${d.from.flag ? `${d.from.flag} ` : ""}${d.from.league}`} /> : null}
         </View>
       ) : null}
       {gone ? (
@@ -1368,10 +1462,10 @@ function StaffPoach({ d, state, nav, mail }) {
 
 /** Payload kinds that have a view here. */
 export const MAIL_DATA_KINDS = new Set([
-  "contracts", "tournamentInvite", "academyIntake", "prospect", "cupDraw", "cupFinal", "cupResult", "awards", "objectives", "totw", "badge", "badgeDigest",
+  "contracts", "tournamentInvite", "academyIntake", "aiYouth", "prospect", "cupDraw", "cupFinal", "cupResult", "awards", "objectives", "totw", "badge", "badgeDigest",
   "injury", "suspension", "training", "transfer", "loanIn", "loanOut", "loanReturn", "loanEnd", "loanOffer",
   "loanListing", "seasonReview", "leagueMove", "fixtureList", "euroTable", "gate",
-  "staffExpired", "staffInterview", "staffJoined", "staffPoach", "sponsorExpired", "sponsorSigned",
+  "staffExpired", "staffInterview", "staffJoined", "staffPoach", "sponsorExpired", "sponsorSigned", "newKits",
 ]);
 
 /**
@@ -1398,8 +1492,12 @@ function MailDataViewInner({ data: d, state, dispatch, nav, mail }) {
       return <ContractsReport {...props} />;
     case "tournamentInvite":
       return <TournamentInvite {...props} />;
+    case "newKits":
+      return <KitChangeMail {...props} />;
     case "academyIntake":
       return <AcademyIntake {...props} />;
+    case "aiYouth":
+      return <AiYouthIntake {...props} />;
     case "prospect":
       return <Prospect {...props} />;
     case "cupDraw":
@@ -1661,7 +1759,7 @@ export function MailTypeContext({ mail, state, nav, dispatch }) {
   );
 }
 
-const s = StyleSheet.create({
+const s = trackStyles({
   card: { marginTop: 10, padding: 12, borderRadius: 14, backgroundColor: C.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: C.cardBorder },
   headRow: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 8 },
   head: { fontSize: 10, fontWeight: "900", letterSpacing: 1, color: C.textTertiary, flexShrink: 1 },

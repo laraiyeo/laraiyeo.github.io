@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "./UI";
@@ -700,7 +702,7 @@ function CupsSection({ state, teamOf }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   wrap: { paddingHorizontal: 12, paddingTop: 10 },
   segment: { flexDirection: "row", padding: 3, borderRadius: 12, backgroundColor: theme.colors.surfaceSecondary, marginBottom: 6 },
   segBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingVertical: 8, borderRadius: 9 },

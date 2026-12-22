@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import { View, Text, StyleSheet, TouchableOpacity, FlatList, Alert, Modal, Animated } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { theme } from "../styles/theme";
@@ -66,7 +68,7 @@ function LadderMatchModal({ match, clubName, onClose }) {
   return (
     <Modal supportedOrientations={MODAL_ORIENTATIONS} visible transparent animationType="fade" onRequestClose={() => done && onClose()}><ModalSides>
       <View style={styles.backdrop}>
-        <LinearGradient colors={["#1B2B52", "#0B1220"]} style={styles.matchCard} testID="ladder-match">
+        <LinearGradient colors={["#1B2B52", "#121212"]} style={styles.matchCard} testID="ladder-match">
           <Text style={styles.kicker}>3V3 LADDER · RUNG {match.rung}</Text>
           <View style={styles.scoreRow}>
             <Text style={styles.teamName} numberOfLines={1}>{clubName}</Text>
@@ -202,7 +204,7 @@ export default function LadderView() {
           return (
             <View key={r.rung} style={[styles.rungRow, next && styles.rungNext]} testID={`ladder-rung-${r.rung}`}>
               <View style={[styles.rungBadge, cleared && { backgroundColor: WIN, borderColor: WIN }, next && { borderColor: theme.colors.accent }]}>
-                {cleared ? <Ionicons name="checkmark" size={13} color="#04120C" /> : <Text style={styles.rungNum}>{r.rung}</Text>}
+                {cleared ? <Ionicons name="checkmark" size={13} color="#111111" /> : <Text style={styles.rungNum}>{r.rung}</Text>}
               </View>
               <Text style={styles.rungOpp}>vs {ladderOpponentRating(ut.division, r.rung)} rated</Text>
               {r.rung <= st.best && <Text style={styles.repeatTag}>REACHED TODAY</Text>}
@@ -285,7 +287,7 @@ export default function LadderView() {
 
       <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
         <TouchableOpacity testID="ladder-play" style={[styles.playBtn, (!st.canPlay || trioCards.length !== 3) && { opacity: 0.45 }]} onPress={play}>
-          <Ionicons name="football" size={16} color="#04120C" />
+          <Ionicons name="football" size={16} color="#FFFFFF" />
           <Text style={styles.playText}>{!st.canPlay ? "Come back tomorrow" : st.run.active ? `Play rung ${rung}` : `Start run · ${st.left} left`}</Text>
         </TouchableOpacity>
         {st.run.active && (
@@ -324,7 +326,7 @@ export default function LadderView() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   hero: { borderRadius: 16, padding: 14 },
   kicker: { fontSize: 10, fontWeight: "800", letterSpacing: 1.4, color: "rgba(255,255,255,0.6)" },
   heroTitle: { fontSize: 22, fontWeight: "900", color: "#FFFFFF" },
@@ -354,12 +356,12 @@ const styles = StyleSheet.create({
   smallBtnText: { fontSize: 11, fontWeight: "800", color: theme.colors.accent },
   oppName: { fontSize: 14, fontWeight: "900", color: theme.colors.textPrimary, flexShrink: 1 },
   playBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 13, borderRadius: 12, backgroundColor: theme.colors.accent },
-  playText: { fontSize: 14, fontWeight: "900", color: "#04120C" },
+  playText: { fontSize: 14, fontWeight: "900", color: "#FFFFFF" },
   endBtn: { paddingHorizontal: 16, justifyContent: "center", borderRadius: 12, backgroundColor: theme.colors.roseSoft },
   endText: { fontSize: 13, fontWeight: "900", color: theme.colors.rose },
   logRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4 },
   logRes: { width: 20, height: 20, borderRadius: 5, alignItems: "center", justifyContent: "center" },
-  logResText: { fontSize: 10, fontWeight: "900", color: "#04120C" },
+  logResText: { fontSize: 10, fontWeight: "900", color: "#111111" },
   logText: { fontSize: 11.5, fontWeight: "700", color: theme.colors.textPrimary, flexShrink: 1 },
   backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.75)", alignItems: "center", justifyContent: "center", padding: 16 },
   matchCard: { width: "100%", maxWidth: 440, borderRadius: 18, padding: 16, borderWidth: 1, borderColor: "rgba(255,255,255,0.12)" },
@@ -375,7 +377,7 @@ const styles = StyleSheet.create({
   resultTitle: { fontSize: 16, fontWeight: "900", textAlign: "center" },
   resultText: { fontSize: 12, color: "#FFFFFF", textAlign: "center", marginTop: 6, lineHeight: 17 },
   primary: { marginTop: 12, alignSelf: "center", paddingHorizontal: 28, paddingVertical: 11, borderRadius: 12, backgroundColor: theme.colors.accent },
-  primaryText: { fontSize: 14, fontWeight: "900", color: "#04120C" },
+  primaryText: { fontSize: 14, fontWeight: "900", color: "#FFFFFF" },
   skip: { marginTop: 12, alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, backgroundColor: "rgba(255,255,255,0.12)" },
   skipText: { fontSize: 12, fontWeight: "800", color: "#FFFFFF" },
 });

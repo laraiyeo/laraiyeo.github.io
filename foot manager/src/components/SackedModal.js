@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import { View, Text, StyleSheet, Modal, TouchableOpacity, ScrollView, ActivityIndicator } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
@@ -124,10 +126,12 @@ export default function SackedModal({ navigationRef }) {
               <View style={styles.icon}>
                 <Ionicons name="briefcase" size={22} color="#F0526B" />
               </View>
-              <Text style={styles.kicker}>BOARD DECISION</Text>
-              <Text style={styles.title}>You've been sacked</Text>
+              <Text style={styles.kicker}>{sacked.reason === "insolvency" ? "A NEW CLUB" : "BOARD DECISION"}</Text>
+              <Text style={styles.title}>{sacked.reason === "insolvency" ? "You've moved on" : "You've been sacked"}</Text>
               <Text style={styles.body}>
-                {sacked.teamName} have dismissed you {why} (season {sacked.season}, week {sacked.week}).
+                {sacked.reason === "insolvency"
+                  ? `You left ${sacked.teamName} in the red at the end of season ${sacked.season}. Your next board know it: their confidence in you starts lower than usual.`
+                  : `${sacked.teamName} have dismissed you ${why} (season ${sacked.season}, week ${sacked.week}).`}
               </Text>
               <Text style={[styles.body, { marginTop: 6, fontWeight: "700", color: theme.colors.textPrimary }]}>Choose your next club to carry on your career.</Text>
               <Text style={[styles.dim, { marginTop: 4, textAlign: "center" }]}>The season can't go on until you do — take your time.</Text>
@@ -177,8 +181,8 @@ export default function SackedModal({ navigationRef }) {
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: "rgba(3, 6, 12, 0.88)", alignItems: "center", justifyContent: "center", padding: 20 },
+const styles = trackStyles({
+  backdrop: { flex: 1, backgroundColor: "rgba(7,7,7,0.88)", alignItems: "center", justifyContent: "center", padding: 20 },
   card: { width: "100%", maxWidth: 440, maxHeight: "100%", backgroundColor: theme.colors.cardBackground, borderRadius: theme.borderRadius.lg, overflow: "hidden", borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.borderStrong },
   head: { alignItems: "center", padding: 20, backgroundColor: "rgba(240,82,107,0.08)" },
   icon: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(240,82,107,0.15)", marginBottom: 10 },

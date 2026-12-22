@@ -291,9 +291,18 @@ function bestChoice(choices) {
   const score = (c) => { const e = c.effect || {}; return (e.trust || 0) * 3 + (e.morale || 0) + (e.fans || 0) + (e.money || 0) / 1e6 + (e.academy || 0); };
   return [...choices].sort((a, b) => score(b) - score(a))[0];
 }
+// The choices the manager can actually pick: nothing that costs money the club doesn't have (money.js)
+function openChoices(s, choices, kind) {
+  const list = choices || [];
+  const blocks = kind === "event"
+    ? h.req("src/utils/randomEvents.js").eventChoiceBlocks(s, { choices: list })
+    : h.req("src/utils/money.js").choiceBlocks(s, list, (c) => h.req("src/utils/letters.js").choiceCost(s, c));
+  const open = list.filter((c, i) => !blocks[i]);
+  return open.length ? open : list;
+}
 const mailStats = { subjects: new Map(), trustFromMail: {}, all: new Map() };
 function answerMail(s, m) {
-  const choice = (HOOKS.chooseMail && HOOKS.chooseMail(s, m)) || (m.choices?.length ? bestChoice(m.choices) : null);
+  const choice = (HOOKS.chooseMail && HOOKS.chooseMail(s, m)) || (m.choices?.length ? bestChoice(openChoices(s, m.choices, "mail")) : null);
   const key = String(m.subject || "").replace(/\d+/g, "#");
   mailStats.subjects.set(key, (mailStats.subjects.get(key) || 0) + 1);
   const t0 = s.managerTrust ?? 0;
@@ -648,6 +657,18 @@ async function playWeek(s, st) {
       if (s === before) { anomaly("flow", `tournament step did nothing: ${JSON.stringify(a).slice(0, 160)}`, true); return { s, ended: false, stuck: true }; }
       continue;
     }
+    // In the red at the season's end (insolvency.js): a good manager sells his
+    // most valuable players that can go until it's clear, or moves on
+    if (a.type === "insolvency") {
+      const I = h.req("src/utils/insolvency.js");
+      for (let i = 0; i < 40 && s.insolvency; i++) {
+        const nx = I.quickSaleList(s).find((x) => !I.quickSaleBlock(s, x.player.id));
+        if (!nx) break;
+        s = dispatch(s, { type: "QUICK_SELL", payload: { playerId: nx.player.id } }, { label: "QUICK_SELL" });
+      }
+      if (s.insolvency) s = dispatch(s, { type: "LEAVE_INSOLVENT" }, { label: "LEAVE_INSOLVENT", expectChange: true });
+      continue;
+    }
     if (a.type === "sacked") {
       st.sacked.push(`S${s.currentSeason}W${s.currentWeek}`);
       const oldClub = mine(s)?.name;
@@ -663,7 +684,7 @@ async function playWeek(s, st) {
     }
     if (a.type === "event") {
       const ev = s.pendingEvent;
-      const idx = Math.max(0, (ev.choices || []).indexOf(bestChoice(ev.choices || [{}])));
+      const idx = Math.max(0, (ev.choices || []).indexOf(bestChoice(ev.choices?.length ? openChoices(s, ev.choices, "event") : [{}])));
       s = userAction(s, `event ${ev.title || ev.id}`, (x) => dispatch(x, { type: A.RESOLVE_EVENT, payload: { event: ev, choiceIndex: idx } }));
       st.events++;
       continue;
@@ -684,6 +705,8 @@ async function playWeek(s, st) {
       m = s.matches.find((x) => x.id === a.matchId);
       const home = s.teams.find((t) => t.id === m.homeTeam);
       const away = s.teams.find((t) => t.id === m.awayTeam);
+      // PLAYTHROUGH_DUMP=<file>: the state at a missing team, for a probe
+      if ((!home || !away) && process.env.PLAYTHROUGH_DUMP) require("fs").writeFileSync(process.env.PLAYTHROUGH_DUMP, JSON.stringify({ s, matchId: a.matchId }));
       if (!home || !away) { anomaly("match", `${m.competition || "league"} ${m.round || ""} ${m.id}: team missing (${!home ? m.homeTeam : m.awayTeam})`, true); return { s, ended: false, stuck: true }; }
       const unavailable = new Set(mine(s).players.filter((p) => p.injured || p.suspended || p.loanedOut).map((p) => sid(p.id)));
       const t0 = performance.now();

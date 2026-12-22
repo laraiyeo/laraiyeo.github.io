@@ -1,5 +1,7 @@
 import React, { useState } from "react";
 import { View, Text, StyleSheet, TouchableOpacity, Alert, Platform } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
@@ -9,6 +11,7 @@ import { getContinueAction } from "../utils/weekFlow";
 import { startNextSeason } from "../utils/worldFlow";
 import { tournamentActive } from "../utils/tournamentMode";
 import { openJobCentre } from "./jobCentre";
+import { openInsolvency } from "./InsolvencyModal";
 import { useScreenSize } from "../utils/useScreenSize";
 import { edgeBorders } from "../utils/orientation";
 
@@ -55,6 +58,11 @@ export default function FMTabBar({ state: navState, descriptors, navigation }) {
       return;
     }
     if (action.type === "event") return; // modal is already showing
+    // In the red at the season's end: sell players or move on (InsolvencyModal)
+    if (action.type === "insolvency") {
+      openInsolvency();
+      return;
+    }
     // Sacked: the Job Centre opens when the manager is ready to choose
     if (action.type === "sacked") {
       openJobCentre();
@@ -118,8 +126,8 @@ export default function FMTabBar({ state: navState, descriptors, navigation }) {
       onPress={onContinue}
       activeOpacity={0.85}
     >
-      <Text style={styles.continueText}>{busy ? "…" : action.label}</Text>
-      <Ionicons name={action.type === "match" ? "football" : "play-forward"} size={15} color="#04120C" />
+      <Text style={[styles.continueText, action.type === "match" && { color: "#111111" }]}>{busy ? "…" : action.label}</Text>
+      <Ionicons name={action.type === "match" ? "football" : "play-forward"} size={15} color={action.type === "match" ? "#111111" : "#FFFFFF"} />
     </TouchableOpacity>
   );
   const tabButtons = navState.routes.map((route, index) => {
@@ -168,7 +176,7 @@ export default function FMTabBar({ state: navState, descriptors, navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   wrap: {
     backgroundColor: theme.colors.secondary,
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -218,7 +226,7 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.accent,
   },
   continueMatch: { backgroundColor: theme.colors.gold },
-  continueText: { fontSize: 13, fontWeight: "900", color: "#04120C" },
+  continueText: { fontSize: 13, fontWeight: "900", color: "#FFFFFF" },
   tabs: { flexDirection: "row", paddingTop: 6 },
   // Landscape on a phone: inbox · date · tabs · Continue in one row
   wrapRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingTop: 6 },

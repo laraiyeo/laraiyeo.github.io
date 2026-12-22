@@ -1,5 +1,7 @@
 import React from "react";
 import { View, Text, StyleSheet } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "./UI";
@@ -86,7 +88,7 @@ export default function SuperCupCard({ state, cupKey, teamOf, testID = "super-cu
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   section: { fontSize: 11, fontWeight: "800", letterSpacing: 1, color: theme.colors.textTertiary, textTransform: "uppercase", marginTop: 16, marginBottom: 8 },
   card: { padding: 10, borderRadius: 12, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder, gap: 4 },
   headRow: { flexDirection: "row", alignItems: "center", gap: 8 },

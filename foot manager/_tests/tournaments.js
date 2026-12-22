@@ -277,6 +277,30 @@ function playTournament(s) {
   ok(merged.some((g) => g.awards.some((a) => a.award === "t_WC_winner")), "… which the player screen's honours list shows");
   const hist = (s.tournamentHistory || []).find((x) => x.key === "WC" && x.year === 2026);
   ok(hist && hist.managed && hist.userTeam?.name === "England" && hist.userResult === Tf.result.userResult, `roll of honour: 2026 recorded (we: ${hist?.userResult})`);
+  // Prize money for the club (utils/tournamentPrizes.js), paid once at the final whistle
+  {
+    const TP = h.req("src/utils/tournamentPrizes.js");
+    const rows = (s.finances || []).filter((f) => f.tournament === "WC" && f.season === s.currentSeason);
+    const bonus = rows.find((f) => /association's bonus for leading England/.test(f.description));
+    ok(!!bonus && bonus.amount > 0, `the FA's bonus for leading England is paid to the club (${bonus && bonus.amount}, ${Tf.result.userResult})`);
+    const mineCalled = Tf.teams.reduce((n, t) => n + t.players.filter((p) => arsenal.players.some((q) => String(q.id) === String(p.id))).length, 0);
+    const ben = rows.find((f) => /club benefits/.test(f.description));
+    ok(mineCalled ? ben && ben.amount > 0 : !ben, `club benefits for ${mineCalled} Arsenal players called up (${ben && ben.amount})`);
+    ok(Tf.result.userResult !== "Winners" || rows.some((f) => /winners' bonus/.test(f.description)), "a winners' bonus when we won it");
+    const total = rows.reduce((a, f) => a + f.amount, 0);
+    ok(total > 0 && s.mailbox.some((m) => m.id === `mail_tourn_${Tf.id}_prizes` && m.body.includes("paid")), `a prize-money mail (${total})`);
+    ok(Tf.paid === true, "paid once (the tournament remembers)");
+    // Club World Cup with the manager's own club: the full prize money
+    const fake = { name: "Club World Cup", kind: "clubs", userId: "cwc_me", entrants: [{ id: "cwc_me", clubId: String(s.playerTeam), name: "Arsenal" }],
+      matches: [{ stage: "group", played: true, homeTeam: "cwc_me", awayTeam: "x", homeScore: 2, awayScore: 0 }, { stage: "group", played: true, homeTeam: "y", awayTeam: "cwc_me", homeScore: 1, awayScore: 1 }] };
+    const P = TP.CLUB_TOURNAMENT_PRIZES;
+    const won = TP.tournamentPrizeLines(s, fake, { cwc_me: 5 }, 4).reduce((a, l) => a + l.amount, 0);
+    ok(won === P.entry + P.win + P.draw + P.stages[0] + P.stages[1] + P.stages[2] + P.stages[3] + P.winner, `Club World Cup winners with our club: ${won}`);
+    const groups = TP.tournamentPrizeLines(s, fake, { cwc_me: 0 }, 4);
+    ok(groups.reduce((a, l) => a + l.amount, 0) === P.entry + P.win + P.draw, "… out in the groups: entry and group results only");
+    const other = TP.tournamentPrizeLines(s, { ...fake, entrants: [{ id: "cwc_me", clubId: "somebody", name: "Other FC" }] }, { cwc_me: 5 }, 4);
+    ok(other.length && other.every((l) => /leading Other FC/.test(l.what)), "leading another club: the manager's bonus, not the club's prize money");
+  }
   const roll = TO.rollOfHonour(s, "WC");
   ok(roll[0].year === 2026 && roll.some((x) => x.year === 2022 && x.winner.name === "Argentina" && x.real), "past winners: our 2026, then the real history (2022 Argentina)");
   act = WF.getContinueAction(s);

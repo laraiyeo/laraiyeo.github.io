@@ -1,5 +1,7 @@
 import React, { memo, useMemo, useRef } from "react";
 import { View, Text, StyleSheet, Animated, PanResponder, Easing, Platform } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { LinearGradient } from "expo-linear-gradient";
 import { PlayerFace } from "../components/UI";
 import { RARITY_STYLE, styleKey, cardRating } from "./utCore";
@@ -223,7 +225,7 @@ export const TILT_RATIO = 216 / 156;
 /** Max glare slide as a share of the card size (must stay < 0.5 so the 2× sheet covers the card). */
 export const GLARE_TRAVEL = 0.42;
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   // Web: no text selection while dragging, and the browser must not pan the page under the finger
   tiltWrap: { alignItems: "center", justifyContent: "center", ...(Platform.OS === "web" ? { userSelect: "none", touchAction: "none", cursor: "grab" } : null) },
   card: { flex: 1, padding: 5, overflow: "hidden", borderWidth: 1, borderColor: "rgba(255,255,255,0.35)" },

@@ -11,6 +11,8 @@
  */
 import React, { useRef, useState } from "react";
 import { View, PanResponder, Pressable, StyleSheet } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { theme } from "../styles/theme";
 
 const TOUCH = 40; // touch box of a thumb (also the track's inset at each end)
@@ -107,7 +109,7 @@ export default function RangeSlider({ steps, low, high, onChange, color = theme.
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   wrap: { height: TOUCH, justifyContent: "center", alignSelf: "stretch" },
   trackHit: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0, justifyContent: "center", paddingHorizontal: TOUCH / 2 },
   track: { height: 4, borderRadius: 2, backgroundColor: theme.colors.surfaceTertiary },

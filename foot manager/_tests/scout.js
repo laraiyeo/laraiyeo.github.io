@@ -69,6 +69,21 @@ const tick = (s) => {
   const fw = SM.pickFinds(pool, { scope: "world", filters: { minPotential: 80, maxValue: 20_000_000 }, home: "England", level: hi, seed: "t3" });
   ok(fw.length > 0 && fw.every((p) => p.potential >= 80 && p.value <= 20_000_000), "world trip respects potential and price");
   ok(new Set(fw.map((p) => SM.continentOf(p.nationality))).size > 1, "world trip spans continents");
+  // Overall floor: ready-now players, ranked on current ability
+  const fo = SM.pickFinds(pool, { scope: "world", filters: { minOverall: 75 }, home: "England", level: hi, seed: "t4" });
+  ok(fo.length > 0 && fo.every((p) => p.overall >= 75), `world trip respects overall (${fo.length})`);
+  const fp = SM.pickFinds(pool, { scope: "world", filters: { minPotential: 75 }, home: "England", level: hi, seed: "t4" });
+  const avg = (xs) => xs.reduce((n, p) => n + p.overall, 0) / Math.max(1, xs.length);
+  ok(avg(fo) > avg(fp), `overall search brings more ready players (${avg(fo).toFixed(1)} > ${avg(fp).toFixed(1)})`);
+  ok(SM.MIN_OVERALLS[0] === null && SM.MIN_OVERALLS.length > 2, "overall choices");
+  ok(SM.matchCount(pool, { scope: "world", filters: { minOverall: 99 }, home: "England" }) < SM.matchCount(pool, { scope: "world", filters: { minOverall: 60 }, home: "England" }), "higher floor, fewer fits");
+  {
+    const o = R(withScout(s, 80), { type: "START_SCOUT_MISSION", payload: { scope: "country", filters: { minOverall: 70 }, pool } });
+    const om = SM.activeMission(o);
+    ok(om && om.filters.minOverall === 70 && om.finds.every((p) => p.overall >= 70), "trip keeps the overall floor");
+    const bad = R(withScout(s, 80), { type: "START_SCOUT_MISSION", payload: { scope: "country", filters: { minOverall: "x" }, pool } });
+    ok(SM.activeMission(bad)?.filters.minOverall === null, "junk overall ignored");
+  }
 
   console.log("== starting a trip");
   let t = withScout(s, 72); // a 3-star scout: the market band is wider than a trip's read

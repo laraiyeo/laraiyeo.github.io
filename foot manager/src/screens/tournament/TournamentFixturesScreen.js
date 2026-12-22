@@ -5,6 +5,8 @@
  */
 import React, { useMemo, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../../styles/theme";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useScreenSize, useHeaderEdge } from "../../utils/useScreenSize";
 import SplitPanes from "../../components/SplitPanes";
@@ -109,7 +111,7 @@ export default function TournamentFixturesScreen({ navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   screen: { flex: 1, backgroundColor: theme.colors.primary },
   header: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 6 },
   title: { fontSize: 24, fontWeight: "900", color: theme.colors.textPrimary },

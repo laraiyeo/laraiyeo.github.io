@@ -8,6 +8,8 @@ import {
   TouchableOpacity,
   Dimensions,
 } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import Svg, {
@@ -1692,7 +1694,7 @@ const HomeScreen = ({ navigation }) => {
   );
 };
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   scrollContent: { paddingBottom: 20 },
   selectHeader: {
@@ -2245,7 +2247,7 @@ const styles = StyleSheet.create({
 });
 
 // ─── Schedule Section Styles (top5 MatchesSection style) ───
-const msStyles = StyleSheet.create({
+const msStyles = trackStyles({
   sectionHeader: {
     flexDirection: "row",
     alignItems: "center",

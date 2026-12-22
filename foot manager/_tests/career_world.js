@@ -200,6 +200,8 @@ console.log("== game log opponents from the whole world");
   ok(entry.vs === "Nantes Gold" && entry.vsC === "#fd0", `cup log entry keeps the opponent (${entry.vs})`);
 }
 
+// The bot's results can cost the job; this test is about world stats, so keep the board onside
+const safeWeek = (s) => h.playWeek({ ...s, managerTrust: Math.max(s.managerTrust ?? 65, 75), jobReview: null });
 // ── Real world: manager in the Championship buys a Ligue 1 star mid-season ──
 (async () => {
   console.log("== real world: signing from another league, across a rollover");
@@ -213,7 +215,7 @@ console.log("== game log opponents from the whole world");
       .map((p) => ({ id: String(p.player_id), name: p.short_name, position: p.position || "MID", age: p.age, overall: p.overall, face: "" }));
   }
   s = gs.gameReducer(s, { type: gs.gameActions.SET_WORLD_STARS, payload: { season: s.world.season, byTeam } });
-  for (let i = 0; i < 14; i++) s = h.playWeek(s).s;
+  for (let i = 0; i < 14; i++) s = safeWeek(s).s;
   const gb = A.computeSeasonAwards(s).goldenBall;
   const target = gb.find((e) => byTeam[e.teamId]);
   if (!target) console.log("  race:", gb.slice(0, 12).map((e) => `${e.name}@${e.teamId} ${e.value} ${e.display}`).join(" | "), "stars at", Object.keys(byTeam).join(","));
@@ -231,7 +233,7 @@ console.log("== game log opponents from the whole world");
   ok(gbAfter.every((e) => String(e.teamId) === String(target.teamId)), "still in the race for his old club spell");
   // Play the season out and roll over
   let ended = false;
-  for (let w = 0; w < 60 && !ended; w++) { const r = h.playWeek(s); s = r.s; ended = r.ended; }
+  for (let w = 0; w < 60 && !ended; w++) { const r = safeWeek(s); s = r.s; ended = r.ended; }
   ok(ended, "season played out");
   s = await h.nextSeason(s);
   ok(s.currentSeason === season1 + 1, "rolled over");
@@ -242,7 +244,7 @@ console.log("== game log opponents from the whole world");
   const rowsNow = C.careerSeasonRows(signedNow).filter((r) => r.season === season1);
   ok(rowsNow.some((r) => String(r.teamId) === String(target.teamId)), "old club season survives the rollover");
   // Season 2: sign another player of a Ligue 1 club, his season 1 there comes from the archive
-  for (let i = 0; i < 6; i++) s = h.playWeek(s).s;
+  for (let i = 0; i < 6; i++) s = safeWeek(s).s;
   const club2 = fraClubs.find((c) => String(c.id) !== String(target.teamId) && s.worldTables[season1][String(c.id)]);
   const dbp2 = rows.filter((x) => String(x.team_id) === String(club2.dbId)).sort((a, b) => b.overall - a.overall)[5];
   const copy2 = { id: String(dbp2.player_id), name: dbp2.short_name, position: dbp2.position || "MID", age: dbp2.age, overall: dbp2.overall, value: 1e7, wage: 5e4, contract: 3,

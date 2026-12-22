@@ -9,6 +9,8 @@
 import React, { useMemo } from "react";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
@@ -16,6 +18,7 @@ import { theme } from "../styles/theme";
 import { TeamBadge, PlayerFace } from "../components/UI";
 import SplitPanes, { paneWidths } from "../components/SplitPanes";
 import { formatMoney, getStadiumCapacity } from "../utils/clubSystems";
+import { fundsColor } from "../utils/money";
 import { evaluateAllObjectives, formatBonus } from "../utils/objectives";
 import { getSeasonLength } from "../utils/weekFlow";
 import { compDisplayName } from "../utils/competitions";
@@ -348,7 +351,7 @@ export default function SeasonOverviewScreen({ navigation }) {
             ["Income", formatMoney(data.income), "#22C55E"],
             ["Spending", formatMoney(Math.abs(data.costs)), "#F0526B"],
             ["Net", `${data.income + data.costs >= 0 ? "+" : "-"}${formatMoney(Math.abs(data.income + data.costs))}`, data.income + data.costs >= 0 ? "#22C55E" : "#F0526B"],
-            ["Budget", formatMoney(team.budget)],
+            ["Budget", formatMoney(team.budget), fundsColor(team.budget)],
             ["Avg crowd", data.avgAtt ? data.avgAtt.toLocaleString() : "—"],
             ["Home games", data.matchesAtt],
             ["Capacity", getStadiumCapacity(state.stadium).toLocaleString()],
@@ -420,7 +423,7 @@ export default function SeasonOverviewScreen({ navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   scroll: { flex: 1 },
   hero: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingBottom: 12, backgroundColor: theme.colors.secondary, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder, zIndex: 2 },
@@ -450,7 +453,7 @@ const styles = StyleSheet.create({
   formRow: { flexDirection: "row", gap: 5 },
   formFoot: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 4 },
   formPill: { width: 22, height: 22, borderRadius: 7, alignItems: "center", justifyContent: "center" },
-  formText: { fontSize: 11, fontWeight: "900", color: "#04120C" },
+  formText: { fontSize: 11, fontWeight: "900", color: "#111111" },
   winNow: { fontSize: 12.5, fontWeight: "900", color: "#22C55E" },
   leaderRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 6 },
   leaderName: { fontSize: 12.5, fontWeight: "800", color: theme.colors.textPrimary },

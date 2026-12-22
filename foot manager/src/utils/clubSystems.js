@@ -550,13 +550,38 @@ export const BROADCAST_SOLIDARITY = 650_000;
 
 /**
  * Weekly league merit: the top of the table earns about a third of the league's
- * average wage bill a week, the bottom a sliver. The season review pays no
- * separate position prize on top of it.
+ * average wage bill a week, the bottom a sliver.
  */
 export function leagueMerit(leagueWageBill, position = 10, totalTeams = 20) {
   const n = Math.max(1, totalTeams);
   const pos = Math.max(1, Math.min(n, position || n));
   return Math.round(Math.max(0, leagueWageBill || 0) * 0.32 * ((n - pos + 1) / n));
+}
+
+/**
+ * Top flights pay their merit money the Premier League way: by where you
+ * finish, once the season is over, each place worth the same step (the
+ * champions get n shares, the bottom club one). Half the merit pot is paid
+ * this way; the other half stays a weekly running share for the club's
+ * current place, so the season's total for a given finish is unchanged.
+ */
+export const TOP_FLIGHT_MERIT_LUMP = 0.5;
+/** The weekly running share's multiplier for a league (`level` 1 = a top flight). */
+export const weeklyMeritShare = (level = 1) => (level === 1 ? 1 - TOP_FLIGHT_MERIT_LUMP : 1);
+
+/**
+ * The season-end merit payment for finishing `position` of `totalTeams` in a
+ * top flight whose clubs' average weekly wage bill is `leagueWageBill`, over a
+ * season of `weeks` league weeks: { amount, perPlace }.
+ */
+export function seasonMeritPayment(leagueWageBill, position, totalTeams = 20, weeks = 38) {
+  const n = Math.max(1, totalTeams);
+  const pos = Math.max(1, Math.min(n, position || n));
+  const pot = Math.max(0, leagueWageBill || 0) * 0.32 * TOP_FLIGHT_MERIT_LUMP * Math.max(1, weeks);
+  const perPlace = pot / n;
+  // Round numbers, like the league's statement: to the nearest $10K
+  const r = (v) => Math.round(v / 10_000) * 10_000;
+  return { amount: r(perPlace * (n - pos + 1)), perPlace: r(perPlace) };
 }
 
 /**
@@ -574,6 +599,7 @@ export const computeWeeklyIncome = ({
   leagueTeams = null,
   ticketing = null,
   form = 0,
+  leagueLevel = 0,
 }) => {
   const lines = [];
   const stadiumLevel = getFacilityLevel(facilities, "stadium");
@@ -664,7 +690,8 @@ export const computeWeeklyIncome = ({
   // League merit – the running share of the league's merit pot for the current
   // position. This is the only position money: the season review pays no
   // second "prize" for the same finish (gameState ADVANCE_SEASON).
-  const merit = leagueMerit(leagueMoney, leaguePosition, totalTeams);
+  // (a top flight pays half its merit pot at the season's end, by the final place: seasonMeritPayment)
+  const merit = Math.round(leagueMerit(leagueMoney, leaguePosition, totalTeams) * (leagueLevel ? weeklyMeritShare(leagueLevel) : 1));
   lines.push({ label: "League Merit", amount: merit, icon: "trophy", color: "#A78BFA" });
 
   const total = lines.reduce((s, l) => s + l.amount, 0);

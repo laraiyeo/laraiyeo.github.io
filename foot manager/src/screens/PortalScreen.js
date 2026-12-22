@@ -1,6 +1,8 @@
 import React, { useMemo, useRef, useState, useCallback } from "react";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import { View, Text, StyleSheet, TouchableOpacity, Animated } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -10,6 +12,7 @@ import { TeamBadge, PlayerFace } from "../components/UI";
 import { getNextFixture, getBoardObjective, getSeasonLength } from "../utils/weekFlow";
 import { boardReviewStatus } from "../utils/jobSecurity";
 import { formatMoney } from "../utils/clubSystems";
+import { fundsStyle } from "../utils/money";
 import { evaluateAllObjectives, formatBonus } from "../utils/objectives";
 import { ObjectiveRow } from "./ObjectivesScreen";
 import { cupOverview } from "../utils/cup";
@@ -105,7 +108,7 @@ export function GroundRiskBanner({ state, navigation }) {
       ) : null}
       {!risk.failed ? (
         <TouchableOpacity style={styles.riskBtn} onPress={() => navigation.navigate("Stadium", { panel: "grading" })} testID="ground-risk-fix">
-          <Ionicons name="construct" size={14} color="#04120C" />
+          <Ionicons name="construct" size={14} color="#FFFFFF" />
           <Text style={styles.riskBtnText}>Fix the ground</Text>
         </TouchableOpacity>
       ) : null}
@@ -163,7 +166,7 @@ function SeasonProgressCard({ state, team, navigation, width }) {
       onPress={() => navigation.navigate("LeagueTable")}
     >
       <View style={styles.cardHead}>
-        <Ionicons name="trending-up" size={14} color={theme.colors.accent} />
+        <Ionicons name="trending-up" size={14} color={theme.colors.success} />
         <Text style={styles.cardTitle}>Season Progress</Text>
         {current ? (
           <Text style={styles.dim}>
@@ -196,7 +199,7 @@ function TitleScreen({ navigation }) {
   const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const insets = useSafeAreaInsets();
   return (
-    <LinearGradient colors={["#0B1A2E", "#050A14"]} style={[styles.title, { paddingTop: insets.top + 40 }, headerEdge]}>
+    <LinearGradient colors={[theme.alpha(theme.colors.accent, theme.mode === "light" ? 0.1 : 0.16), theme.colors.primary]} style={[styles.title, { paddingTop: insets.top + 40 }, headerEdge]}>
       <View style={styles.logoRing}>
         <Ionicons name="football" size={54} color={theme.colors.accent} />
       </View>
@@ -206,7 +209,7 @@ function TitleScreen({ navigation }) {
         Real squads. Live 2.5D match day. Build a stadium, develop youth and take your club to the top of Europe.
       </Text>
       <TouchableOpacity testID="new-career" style={styles.titleBtn} onPress={() => navigation.navigate("LeagueSelect")}>
-        <Ionicons name="add-circle" size={20} color="#04120C" />
+        <Ionicons name="add-circle" size={20} color="#FFFFFF" />
         <Text style={styles.titleBtnText}>New Career</Text>
       </TouchableOpacity>
       <TouchableOpacity testID="title-ultimate" style={styles.titleBtnAlt} onPress={() => navigation.navigate("UltimateTeam")}>
@@ -337,14 +340,14 @@ export default function PortalScreen({ navigation }) {
       onScroll={onScroll}
       scrollEventThrottle={16}
     >
-      <LinearGradient onLayout={onHeroLayout} colors={[theme.alpha(team.teamColor || "#00E08A", 0.35), theme.colors.primary]} style={[styles.hero, { paddingTop: insets.top + 14 }, headerEdge]}>
+      <LinearGradient onLayout={onHeroLayout} colors={[theme.alpha(team.teamColor || theme.colors.accent, theme.mode === "light" ? 0.16 : 0.35), theme.colors.primary]} style={[styles.hero, { paddingTop: insets.top + 14 }, headerEdge]}>
         <View style={styles.heroRow}>
           <TeamBadge teamName={team.name} teamColor={team.teamColor} logoUrl={team.teamLogoUrl} size={56} />
           <View style={{ flex: 1 }}>
-            <Text style={[styles.kicker, cupDay && { color: theme.colors.gold }]} numberOfLines={1} testID="hero-kicker">{heroKicker.toUpperCase()}</Text>
+            <Text style={[styles.kicker, { color: theme.colors.textSecondary }, cupDay && { color: theme.colors.gold }]} numberOfLines={1} testID="hero-kicker">{heroKicker.toUpperCase()}</Text>
             <Text style={styles.clubName} numberOfLines={1}>{team.name}</Text>
             <Text style={styles.heroMeta} numberOfLines={1} testID="hero-meta">
-              {heroLine} · Budget {formatMoney(team.budget)}
+              {heroLine} · Budget <Text style={fundsStyle(team.budget)} testID="hero-balance">{formatMoney(team.budget)}</Text>
             </Text>
           </View>
           <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.navigate("Settings")}>
@@ -651,7 +654,7 @@ export default function PortalScreen({ navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   title: { flex: 1, alignItems: "center", paddingHorizontal: 28 },
   logoRing: { width: 110, height: 110, borderRadius: 55, borderWidth: 3, borderColor: theme.colors.accent, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.accentSoft },
@@ -661,7 +664,7 @@ const styles = StyleSheet.create({
   titleBtn: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 30, paddingHorizontal: 30, paddingVertical: 16, borderRadius: 14, backgroundColor: theme.colors.accent },
   titleBtnAlt: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 12, paddingHorizontal: 26, paddingVertical: 13, borderRadius: 14, borderWidth: 1, borderColor: theme.colors.cardBorder, backgroundColor: "rgba(255,255,255,0.06)" },
   titleBtnAltText: { fontSize: 14, fontWeight: "800", color: theme.colors.textPrimary },
-  titleBtnText: { fontSize: 16, fontWeight: "900", color: "#04120C" },
+  titleBtnText: { fontSize: 16, fontWeight: "900", color: "#FFFFFF" },
   featureRow: { flexDirection: "row", gap: 10, marginTop: 36 },
   feature: { flex: 1, alignItems: "center", gap: 6, padding: 12, borderRadius: 12, backgroundColor: theme.colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   featureText: { fontSize: 10, fontWeight: "700", color: theme.colors.textSecondary, textAlign: "center" },
@@ -693,7 +696,7 @@ const styles = StyleSheet.create({
   riskText: { fontSize: 12, lineHeight: 16, color: theme.colors.textSecondary },
   riskMissing: { fontSize: 11.5, lineHeight: 15, fontWeight: "700", color: theme.colors.textPrimary },
   riskBtn: { alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 6, marginTop: 2, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, backgroundColor: "#F0526B" },
-  riskBtnText: { fontSize: 12, fontWeight: "900", color: "#04120C" },
+  riskBtnText: { fontSize: 12, fontWeight: "900", color: "#FFFFFF" },
   reviewBox: { flexDirection: "row", alignItems: "flex-start", gap: 6, marginTop: 2, marginBottom: 6, padding: 8, borderRadius: 10, backgroundColor: "rgba(240,82,107,0.1)" },
   reviewText: { flex: 1, fontSize: 11, lineHeight: 15, color: theme.colors.textSecondary },
   confVal: { fontSize: 13, fontWeight: "900", minWidth: 36, textAlign: "right" },

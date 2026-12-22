@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import { View, Text, StyleSheet, TouchableOpacity, Modal, Animated, Easing, ScrollView, Platform, useWindowDimensions } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -241,7 +243,7 @@ export default function PackOpening({ visible, pack, cards, ownedPids, onFinish,
 
   return (
     <Modal supportedOrientations={MODAL_ORIENTATIONS} visible transparent animationType="fade" onRequestClose={() => onFinish(cards, new Set())}>
-      <LinearGradient colors={["#050A14", "#0B1630", "#050A14"]} style={[styles.wrap, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 }]}>
+      <LinearGradient colors={["#0A0A0A", "#0B1630", "#0A0A0A"]} style={[styles.wrap, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 }]}>
         {phase === "pack" && (
           <TouchableOpacity testID="pack-open" activeOpacity={0.9} onPress={open} style={{ alignItems: "center" }}>
             <Animated.View
@@ -396,7 +398,7 @@ export default function PackOpening({ visible, pack, cards, ownedPids, onFinish,
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   wrap: { flex: 1, alignItems: "center", justifyContent: "center", paddingTop: 50, paddingBottom: 30, paddingHorizontal: 12 },
   pack: { width: 180, height: 250, borderRadius: 18, alignItems: "center", justifyContent: "center", gap: 10, borderWidth: 2, borderColor: "rgba(255,255,255,0.5)" },
   packName: { fontSize: 18, fontWeight: "900", color: "#FFFFFF", textAlign: "center" },
@@ -431,11 +433,11 @@ const styles = StyleSheet.create({
   overBox: { marginTop: 10, padding: 10, borderRadius: 12, borderWidth: 1, borderColor: "#F5B942", backgroundColor: "rgba(245,185,66,0.1)" },
   overText: { fontSize: 11, lineHeight: 15, color: "rgba(255,255,255,0.85)" },
   overBtn: { flex: 1, paddingVertical: 9, borderRadius: 10, alignItems: "center", backgroundColor: "#F5B942" },
-  overBtnText: { fontSize: 11.5, fontWeight: "900", color: "#04120C" },
+  overBtnText: { fontSize: 11.5, fontWeight: "900", color: "#111111" },
   // Keep the buttons clear of the home indicator / browser chrome
   actions: { flexDirection: "row", gap: 8, paddingTop: 14, paddingBottom: 18, marginBottom: 6 },
   secondary: { flex: 1, paddingVertical: 14, borderRadius: 12, alignItems: "center", backgroundColor: "rgba(255,255,255,0.1)" },
   secondaryText: { fontSize: 12, fontWeight: "800", color: "#FFFFFF" },
   primary: { flex: 1.3, paddingVertical: 13, borderRadius: 12, alignItems: "center", backgroundColor: "#00E08A" },
-  primaryText: { fontSize: 12.5, fontWeight: "900", color: "#04120C" },
+  primaryText: { fontSize: 12.5, fontWeight: "900", color: "#FFFFFF" },
 });

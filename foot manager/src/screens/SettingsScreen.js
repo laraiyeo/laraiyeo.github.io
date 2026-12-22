@@ -9,7 +9,10 @@ import {
   Switch,
   TextInput,
   ActivityIndicator,
+  Image,
 } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useGame } from "../context/GameContext";
 import { startNextSeason } from "../utils/worldFlow";
@@ -25,6 +28,10 @@ import { gameActions } from "../utils/gameState";
 import { isRealDataCode, REAL_DATA_CODE } from "../utils/fictional";
 import { collectRealNameIds, usesRealNames } from "../utils/realNames";
 import { isLicenceRemembered, rememberLicence } from "../utils/licenceDevice";
+import { fundsColor } from "../utils/money";
+import { THEME_MODES } from "../utils/themeMode";
+import { useTheme } from "../context/ThemeContext";
+import { ICON_PREVIEWS } from "../services/AppIconService";
 
 const TOAST_MODES = [
   { key: "all", label: "All mail" },
@@ -144,6 +151,49 @@ function MailSettings({ state, dispatch }) {
  * Licence code → real club names, player names, logos and competition names
  * for this save, converted in place (realNames.js): no new career needed.
  */
+/** Dark / light mode (SportsHeart red either way); the app icon follows. */
+function AppearanceSettings() {
+  const { mode, setMode } = useTheme();
+  return (
+    <View style={styles.card} testID="settings-appearance">
+      <View style={styles.settingRow}>
+        <View style={styles.iconCircle}>
+          <Ionicons name={mode === "light" ? "sunny-outline" : "moon-outline"} size={20} color={theme.colors.accent} />
+        </View>
+        <View style={styles.settingText}>
+          <Text style={styles.settingTitle}>Theme</Text>
+          <Text style={styles.settingSubtitle}>{mode === "light" ? "Light mode" : "Dark mode"} · the app icon changes with it</Text>
+        </View>
+      </View>
+      <View style={styles.themeRow}>
+        {THEME_MODES.map((m) => {
+          const on = mode === m.key;
+          return (
+            <TouchableOpacity
+              key={m.key}
+              testID={`settings-theme-${m.key}`}
+              style={[styles.themeOption, on && styles.themeOptionOn]}
+              activeOpacity={0.8}
+              onPress={() => !on && setMode(m.key)}
+              accessibilityLabel={`${m.label} mode, ${m.label.toLowerCase()} app icon`}
+            >
+              {/* The home-screen icon this mode uses */}
+              <View style={[styles.themeIconWrap, on && styles.themeIconWrapOn]}>
+                <Image source={ICON_PREVIEWS[m.key]} style={styles.themeIcon} resizeMode="cover" testID={`settings-theme-icon-${m.key}`} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.themeLabel, on && { color: theme.colors.accent }]}>{m.label}</Text>
+                <Text style={styles.themeSub}>{on ? "In use" : "Tap to switch"}</Text>
+              </View>
+              {on && <Ionicons name="checkmark-circle" size={18} color={theme.colors.accent} />}
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
 function RealNamesSettings({ state, dispatch }) {
   const isReal = usesRealNames(state);
   const [code, setCode] = useState("");
@@ -218,7 +268,7 @@ function RealNamesSettings({ state, dispatch }) {
           disabled={busy}
           testID="settings-realnames-apply"
         >
-          {busy ? <ActivityIndicator size="small" color="#04140C" /> : <Ionicons name="lock-open" size={16} color="#04140C" />}
+          {busy ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Ionicons name="lock-open" size={16} color="#FFFFFF" />}
           <Text style={styles.unlockText}>{busy ? "Converting..." : "Use real names (licence accepted on this device)"}</Text>
         </TouchableOpacity>
       ) : (
@@ -246,7 +296,7 @@ function RealNamesSettings({ state, dispatch }) {
             disabled={busy}
             testID="settings-realnames-unlock"
           >
-            {busy ? <ActivityIndicator size="small" color="#04140C" /> : null}
+            {busy ? <ActivityIndicator size="small" color="#FFFFFF" /> : null}
             <Text style={styles.unlockText}>{busy ? "Converting..." : "Unlock"}</Text>
           </TouchableOpacity>
         </View>
@@ -363,10 +413,10 @@ const SettingsScreen = ({ navigation }) => {
     </TouchableOpacity>
   );
 
-  const InfoCard = ({ label, value }) => (
+  const InfoCard = ({ label, value, color }) => (
     <View style={styles.infoCard}>
       <Text style={styles.infoLabel}>{label}</Text>
-      <Text style={styles.infoValue}>{value}</Text>
+      <Text style={[styles.infoValue, color ? { color } : null]}>{value}</Text>
     </View>
   );
 
@@ -391,6 +441,7 @@ const SettingsScreen = ({ navigation }) => {
             value={
               playerTeam ? `$${(playerTeam.budget / 1000000).toFixed(1)}M` : "-"
             }
+            color={fundsColor(playerTeam?.budget)}
           />
           <InfoCard
             label="Squad Size"
@@ -445,12 +496,27 @@ const SettingsScreen = ({ navigation }) => {
               onPress={() => navigation.navigate("ManagerCareer")}
               testID="settings-manager-career"
             />
+            {!state.sacked && (
+              <SettingRow
+                icon="swap-horizontal-outline"
+                title="Resign & Change Club"
+                subtitle="Leave your club and take over another: pick one yourself, or get 3 random options by country, league or squad"
+                onPress={() => navigation.navigate("ChangeClub")}
+                testID="settings-change-club"
+              />
+            )}
           </>
         )}
     </>
   );
   const prefsEl = (
     <>
+        {/* Appearance: dark / light */}
+        <View style={styles.sectionBubble}>
+          <Text style={styles.sectionBubbleText}>Appearance</Text>
+        </View>
+        <AppearanceSettings />
+
         {/* Mail & notifications */}
         <View style={styles.sectionBubble}>
           <Text style={styles.sectionBubbleText}>Mail & Notifications</Text>
@@ -559,7 +625,7 @@ const SettingsScreen = ({ navigation }) => {
   );
 };
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: {
     flex: 1,
     backgroundColor: theme.colors.primary,
@@ -674,6 +740,14 @@ const styles = StyleSheet.create({
     color: theme.colors.textSecondary,
     marginTop: 2,
   },
+  themeRow: { flexDirection: "row", gap: 10, marginTop: 4 },
+  themeOption: { flex: 1, flexDirection: "row", alignItems: "center", gap: 8, padding: 10, borderRadius: 12, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1.5, borderColor: "transparent" },
+  themeOptionOn: { borderColor: theme.colors.accent },
+  themeIconWrap: { width: 48, height: 48, borderRadius: 12, overflow: "hidden", borderWidth: 1.5, borderColor: theme.colors.borderStrong },
+  themeIconWrapOn: { borderColor: theme.colors.accent },
+  themeIcon: { width: "100%", height: "100%" },
+  themeLabel: { fontSize: 14, fontWeight: "800", color: theme.colors.textPrimary },
+  themeSub: { fontSize: 11, fontWeight: "600", color: theme.colors.textTertiary, marginTop: 1 },
   settingRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -718,7 +792,7 @@ const styles = StyleSheet.create({
   segmentBtn: { flex: 1, paddingVertical: 8, borderRadius: 8, alignItems: "center" },
   segmentBtnOn: { backgroundColor: theme.colors.accent },
   segmentText: { fontSize: 12, fontWeight: "700", color: theme.colors.textSecondary },
-  segmentTextOn: { color: "#04140C", fontWeight: "800" },
+  segmentTextOn: { color: "#FFFFFF", fontWeight: "800" },
   mailCatRow: { flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10 },
   mailCatDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.cardBorder },
   mailCatTitle: { fontSize: 14, fontWeight: "700", color: theme.colors.textPrimary },
@@ -748,7 +822,7 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.accent,
     marginBottom: 8,
   },
-  unlockText: { fontSize: 13, fontWeight: "800", color: "#04140C" },
+  unlockText: { fontSize: 13, fontWeight: "800", color: "#FFFFFF" },
   codeError: { fontSize: 12, color: theme.colors.error, marginBottom: 6 },
   aboutTitle: {
     fontSize: 18,

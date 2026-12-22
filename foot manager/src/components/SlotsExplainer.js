@@ -10,6 +10,8 @@
 import React, { useState } from "react";
 import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../styles/theme";
 import { slotCapacity, weekSlotsFree, weekSlotUse, officeLevel, nextSlotLevel, paSlots, slotsForLevel } from "../utils/events";
@@ -115,7 +117,7 @@ export default function SlotsButton({ state, week = state?.currentWeek, testID =
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   dots: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, height: 28, borderRadius: 14, backgroundColor: C.surfaceSecondary },
   dot: { width: 8, height: 8, borderRadius: 4, marginRight: 3, borderWidth: StyleSheet.hairlineWidth, borderColor: "transparent" },
   dotsText: { fontSize: 10, fontWeight: "700", color: C.textSecondary, marginLeft: 3 },

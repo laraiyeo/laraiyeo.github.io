@@ -14,6 +14,7 @@ Module._resolveFilename = function (req, parent, ...rest) {
   if (req === "react-native") return path.join(stubDir, "react-native.js");
   if (req === "react-native-safe-area-context") return path.join(stubDir, "safe-area.js");
   if (req === "@expo/vector-icons") return path.join(stubDir, "icons.js");
+  if (req === "react-native-svg") return path.join(stubDir, "svg.js"); // kit pictures (KitView)
   if (/components[\\/]UI$/.test(req) || req === "./UI") return path.join(stubDir, "ui.js");
   return origResolve.call(this, req, parent, ...rest);
 };

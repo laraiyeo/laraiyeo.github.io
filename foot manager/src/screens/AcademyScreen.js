@@ -13,6 +13,8 @@ import {
   Pressable,
   FlatList,
 } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import Svg, {
   Path,
@@ -26,7 +28,7 @@ import Svg, {
 import { LinearGradient as HeroGradient } from "expo-linear-gradient";
 import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
-import { theme } from "../styles/theme";
+import { theme, themed } from "../styles/theme";
 import { PlayerFace, TeamBadge } from "../components/UI";
 import { LineChart } from "../components/Charts";
 import { Section, StatTile, Meter, Sparkline, Stars, PillTabs, ChipRow, MiniBars, insightStyles as IS } from "../components/InsightBits";
@@ -40,8 +42,6 @@ import {
   intakeMode,
   INTAKE_MODES,
   ACADEMY_LEAVE_AGE,
-  withAcademyIdentity,
-  academyCountry,
 } from "../utils/academy";
 import {
   potentialStars,
@@ -58,7 +58,10 @@ import {
   facilityInfo,
   nextIntake,
   academyGraduates,
-  graduateTag,
+  graduateGoneText,
+  seniorFromAcademy,
+  PROMOTE_AGE,
+  SENIOR_SQUAD_MAX,
   headOfYouth,
   sortProspects,
   PROSPECT_SORTS,
@@ -85,7 +88,7 @@ const FILTER_CHIPS = [
   { key: "LOCKED", label: "Locked" },
 ];
 const SORT_CHIPS = Object.entries(PROSPECT_SORTS).map(([key, v]) => ({ key, label: v.label, dir: v.dir }));
-const TIER_COLOR = { wonderkid: "#8FE9FF", top: C.accent, good: C.sky, squad: C.amber, long: C.textTertiary };
+const TIER_COLOR = themed({ wonderkid: "#8FE9FF", top: C.success, good: C.sky, squad: C.amber, long: C.textTertiary });
 
 /** "Sam Hill turns 19 before the next intake and will leave the academy." (one or many; first four named) */
 export function leavingSentence(names, age) {
@@ -443,6 +446,7 @@ const ProspectCard = React.memo(function ProspectCard({ p, season, hoy, onPress,
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <Text style={[styles.cardName, { flexShrink: 1 }]} numberOfLines={1}>{p.name}</Text>
             {p.locked && <Ionicons name="lock-closed" size={11} color="#FFD700" />}
+            {p.autoGraduate && <Ionicons name="school" size={12} color={C.accent} testID={`prospect-autograd-${p.id}`} />}
           </View>
           <Text style={styles.cardMeta}>
             {p.position} • Age {p.age}
@@ -453,7 +457,7 @@ const ProspectCard = React.memo(function ProspectCard({ p, season, hoy, onPress,
             <Text style={[styles.tierText, { color: TIER_COLOR[tier.key] }]}>{tier.label}</Text>
           </View>
         </View>
-        <Sparkline values={series} width={54} height={26} color={dev.gain > 0 ? C.accent : C.textTertiary} />
+        <Sparkline values={series} width={54} height={26} color={dev.gain > 0 ? C.success : C.textTertiary} />
         <View style={{ alignItems: "center", minWidth: 38 }}>
           <View style={[styles.ovrCircle, { borderColor: ovrColor }]}>
             <Text style={[styles.ovrText, { color: ovrColor }]}>{p.overall}</Text>
@@ -523,7 +527,7 @@ export default function AcademyScreen({ navigation, route }) {
   // Head of Youth stars (0 = none): how wide the potential bands are
   const hoyStars = youthEyeStars(state);
   const listed = useMemo(() => sortProspects(academyPlayers, { sort: sortKey, filter, dir: sortDir, hoy: hoyStars }), [academyPlayers, sortKey, filter, sortDir, hoyStars]);
-  const graduates = useMemo(() => (tab === "graduates" ? academyGraduates(state) : null), [tab, state.teams, state.playerTeam]);
+  const graduates = useMemo(() => (tab === "graduates" ? academyGraduates(state) : null), [tab, state.teams, state.playerTeam, state.loansAbroad, state.academyGradRecords]);
   const mode = intakeMode(state);
   const unlocked = academyPlayers.filter((p) => !p.locked);
   // Places open at the next intake: after the 18-year-olds leave (and, on auto-release, the unlocked)
@@ -584,12 +588,12 @@ export default function AcademyScreen({ navigation, route }) {
   );
 
   const handlePromote = (player) => {
-    if (player.age < 17) {
-      Alert.alert("Too Young", "Must be 17+ to join senior squad.");
+    if (player.age < PROMOTE_AGE) {
+      Alert.alert("Too Young", `Must be ${PROMOTE_AGE}+ to join senior squad.`);
       return;
     }
-    if (playerTeam.players.length >= 30) {
-      Alert.alert("Squad Full", "Max 30 players.");
+    if (playerTeam.players.length >= SENIOR_SQUAD_MAX) {
+      Alert.alert("Squad Full", `Max ${SENIOR_SQUAD_MAX} players.`);
       return;
     }
     Alert.alert("Promote", `Promote ${player.name} (${player.overall} OVR)?`, [
@@ -597,31 +601,8 @@ export default function AcademyScreen({ navigation, route }) {
       {
         text: "Promote",
         onPress: () => {
-          // A specific position (with levels) and a country for kids from older saves;
-          // his professional ceiling now applies (academy.js)
-          const fixed = withAcademyIdentity(player, { nationality: academyCountry(state) });
-          const seniorPlayer = {
-            ...fixed,
-            potential: Math.max(fixed.potential || 0, fixed.proPotential || 0),
-            isAcademy: false,
-            locked: false,
-            // Marks him as one of ours for the Graduates tab, wherever he plays later
-            academyGraduate: graduateTag(playerTeam, state.currentSeason, state.currentWeek, player.overall),
-            teamId: state.playerTeam,
-            teamName: playerTeam.name || playerTeam.displayName,
-            teamColor: playerTeam.teamColor || "",
-            teamLogoUrl: playerTeam.teamLogoUrl || "",
-            teamHistory: [
-              {
-                teamId: state.playerTeam,
-                teamName: playerTeam.name || playerTeam.displayName,
-                teamColor: playerTeam.teamColor || "",
-                teamLogoUrl: playerTeam.teamLogoUrl || "",
-                startSeason: state.currentSeason,
-                startWeek: state.currentWeek,
-              },
-            ],
-          };
+          // His senior record: position, country, professional ceiling, graduate tag (academyInsights.js)
+          const seniorPlayer = seniorFromAcademy(state, playerTeam, player);
           dispatch({
             type: "UPDATE_TEAM_PLAYERS",
             payload: {
@@ -903,7 +884,9 @@ export default function AcademyScreen({ navigation, route }) {
             <TouchableOpacity
               key={p.id}
               style={[styles.playerCard, { borderLeftColor: posColor, marginTop: 0 }]}
-              onPress={() => navigation.navigate("PlayerDetail", { player: p, team: g.team })}
+              onPress={() => (g.gone ? null : navigation.navigate("PlayerDetail", { player: p, team: g.team }))}
+              disabled={!!g.gone}
+              testID={`graduate-${p.id}`}
               activeOpacity={0.7}
             >
               <View style={styles.cardHeader}>
@@ -916,9 +899,9 @@ export default function AcademyScreen({ navigation, route }) {
                     {g.promotedOvr != null ? ` at ${g.promotedOvr}` : ""}
                   </Text>
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 }}>
-                    <TeamBadge teamName={g.team.name} teamColor={g.team.teamColor} logoUrl={g.team.teamLogoUrl} size={16} />
-                    <Text style={[styles.cardMeta, { marginTop: 0, color: g.atClub ? C.accent : C.textSecondary }]} numberOfLines={1}>
-                      {g.atClub ? "In your squad" : p.loanedOut ? "Out on loan" : g.team.name}
+                    {g.team?.name ? <TeamBadge teamName={g.team.name} teamColor={g.team.teamColor} logoUrl={g.team.teamLogoUrl} size={16} /> : <Ionicons name="exit-outline" size={14} color={C.textTertiary} />}
+                    <Text style={[styles.cardMeta, { marginTop: 0, flexShrink: 1, color: g.atClub ? C.accent : g.onLoan ? C.violet : C.textSecondary }]} numberOfLines={1}>
+                      {g.atClub ? "In your squad" : g.gone ? graduateGoneText(g.gone) : g.onLoan || p.loanedOut ? `On loan at ${g.team?.name || "another club"}` : g.team?.name}
                     </Text>
                     <Text style={[styles.cardMeta, { marginTop: 0 }]}>
                       • {g.apps} app{g.apps === 1 ? "" : "s"}
@@ -953,7 +936,7 @@ export default function AcademyScreen({ navigation, route }) {
                 // Start, S1, …, Current: his OVR season by season since he joined
                 const career = careerSeries(p, 12);
                 const canPromote =
-                  p.age >= 17 && playerTeam.players.length < 30;
+                  p.age >= PROMOTE_AGE && playerTeam.players.length < SENIOR_SQUAD_MAX;
                 return (
                   <>
                     {/* Detail Modal */}
@@ -1264,6 +1247,33 @@ export default function AcademyScreen({ navigation, route }) {
                           </TouchableOpacity>
                         )}
                       </View>
+                      {/* Auto-graduate: he goes up to the senior squad the week he's old enough.
+                          Only offered before he's 17 (then it's the Promote button); one already
+                          waiting for room keeps the switch so it can be turned off */}
+                      {(p.age || 0) < PROMOTE_AGE || p.autoGraduate ? (
+                      <TouchableOpacity
+                        style={[styles.autoGradRow, p.autoGraduate && styles.autoGradRowOn]}
+                        onPress={() => dispatch({ type: gameActions.SET_ACADEMY_AUTO_GRADUATE, payload: { playerId: p.id, on: !p.autoGraduate } })}
+                        accessibilityRole="switch"
+                        accessibilityState={{ checked: !!p.autoGraduate }}
+                        testID="academy-detail-autograd"
+                      >
+                        <Ionicons name={p.autoGraduate ? "school" : "school-outline"} size={18} color={p.autoGraduate ? C.accent : C.textTertiary} />
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.actionText, { color: p.autoGraduate ? C.accent : C.textPrimary }]}>Auto-graduate</Text>
+                          <Text style={IS.dim} numberOfLines={2}>
+                            {p.autoGraduate
+                              ? p.autoGradWaiting
+                                ? `Waiting for room: he goes up the week the squad is under ${SENIOR_SQUAD_MAX}.`
+                                : `He joins the senior squad the week he turns ${PROMOTE_AGE}.`
+                              : `Promote him automatically as soon as he's ${PROMOTE_AGE}.`}
+                          </Text>
+                        </View>
+                        <View style={[styles.autoGradPill, p.autoGraduate && styles.autoGradPillOn]}>
+                          <View style={[styles.autoGradKnob, p.autoGraduate && styles.autoGradKnobOn]} />
+                        </View>
+                      </TouchableOpacity>
+                      ) : null}
                       {p.locked ? (
                         <Text style={[IS.dim, { textAlign: "center", marginBottom: 4 }]}>
                           Locked: he stays through an auto-release intake and can't be released until you unlock him.
@@ -1380,7 +1390,7 @@ function SplitIf({ on, right, children }) {
   return <SplitPanes testID="academy-split" leftFlex={1.1} left={children} right={right} />;
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   stickyTop: { backgroundColor: C.secondary, paddingBottom: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.cardBorder },
   stickyTopCompact: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 10, paddingBottom: 6 },
@@ -1625,9 +1635,15 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   actionText: { fontSize: 13, fontWeight: "700" },
+  autoGradRow: { flexDirection: "row", alignItems: "center", gap: 10, padding: 10, marginBottom: 8, borderRadius: 10, borderWidth: 1, borderColor: theme.colors.cardBorder, backgroundColor: theme.colors.surface },
+  autoGradRowOn: { borderColor: theme.colors.accent },
+  autoGradPill: { width: 38, height: 22, borderRadius: 11, backgroundColor: theme.colors.surfaceTertiary || "#2A3346", padding: 3, justifyContent: "center" },
+  autoGradPillOn: { backgroundColor: theme.colors.accent },
+  autoGradKnob: { width: 16, height: 16, borderRadius: 8, backgroundColor: "#fff" },
+  autoGradKnobOn: { alignSelf: "flex-end" },
 });
 
-const rtAcadStyles = StyleSheet.create({
+const rtAcadStyles = trackStyles({
   container: {
     backgroundColor: theme.colors.surface,
     borderRadius: 12,

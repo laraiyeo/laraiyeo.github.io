@@ -9,6 +9,8 @@ import React, { useMemo, useState } from "react";
 import { MODAL_ORIENTATIONS } from "../../utils/orientation";
 import { useScreenSize } from "../../utils/useScreenSize";
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Modal } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { theme } from "../../styles/theme";
@@ -85,7 +87,7 @@ export default function StandEditor({ visible, standKey, state, sandbox, onClose
       <View key={label} style={styles.gradeRow}>
         <Ionicons name={ok ? "checkmark-circle" : "close-circle"} size={13} color={ok ? theme.colors.success : theme.colors.error} />
         <Text style={styles.gradeText}>
-          {label} {n(before)} → <Text style={{ color: after > before ? theme.colors.accent : after < before ? theme.colors.warning : theme.colors.textPrimary, fontWeight: "900" }}>{n(after)}</Text>, needs {n(need)}
+          {label} {n(before)} → <Text style={{ color: after > before ? theme.colors.success : after < before ? theme.colors.warning : theme.colors.textPrimary, fontWeight: "900" }}>{n(after)}</Text>, needs {n(need)}
         </Text>
       </View>
     );
@@ -319,7 +321,7 @@ export default function StandEditor({ visible, standKey, state, sandbox, onClose
                 <View style={styles.footStat}>
                   <Text style={styles.footLabel}>PLACES</Text>
                   <Text style={styles.footVal}>{n(q.placesAfter)}</Text>
-                  <Text style={[styles.footDelta, { color: q.placesAfter >= q.placesBefore ? theme.colors.accent : theme.colors.warning }]}>{q.placesAfter - q.placesBefore >= 0 ? "+" : ""}{n(q.placesAfter - q.placesBefore)}</Text>
+                  <Text style={[styles.footDelta, { color: q.placesAfter >= q.placesBefore ? theme.colors.success : theme.colors.warning }]}>{q.placesAfter - q.placesBefore >= 0 ? "+" : ""}{n(q.placesAfter - q.placesBefore)}</Text>
                 </View>
                 <View style={styles.footStat}>
                   <Text style={styles.footLabel}>COST</Text>
@@ -329,7 +331,7 @@ export default function StandEditor({ visible, standKey, state, sandbox, onClose
                 <View style={styles.footStat}>
                   <Text style={styles.footLabel}>UNDER COVER</Text>
                   <Text style={styles.footVal}>{n(q.coverAfter)}</Text>
-                  <Text style={[styles.footDelta, { color: q.coverAfter >= q.coverBefore ? theme.colors.accent : theme.colors.warning }]}>{q.coverAfter - q.coverBefore >= 0 ? "+" : ""}{n(q.coverAfter - q.coverBefore)}</Text>
+                  <Text style={[styles.footDelta, { color: q.coverAfter >= q.coverBefore ? theme.colors.success : theme.colors.warning }]}>{q.coverAfter - q.coverBefore >= 0 ? "+" : ""}{n(q.coverAfter - q.coverBefore)}</Text>
                 </View>
               </View>
               {target && (
@@ -350,7 +352,7 @@ export default function StandEditor({ visible, standKey, state, sandbox, onClose
                   onPress={() => (onRepaint ? onRepaint(standKey, q.draft) : onBuild(standKey, q.draft, null))}
                   testID="stand-repaint"
                 >
-                  <Ionicons name="color-palette" size={15} color="#04120C" />
+                  <Ionicons name="color-palette" size={15} color="#FFFFFF" />
                   <Text style={styles.goText}>Apply now · free</Text>
                 </TouchableOpacity>
               ) : (
@@ -360,7 +362,7 @@ export default function StandEditor({ visible, standKey, state, sandbox, onClose
                   onPress={() => setQuoting(true)}
                   testID="stand-get-quotes"
                 >
-                  <Ionicons name={sandbox ? "flash" : "document-text"} size={15} color="#04120C" />
+                  <Ionicons name={sandbox ? "flash" : "document-text"} size={15} color="#FFFFFF" />
                   <Text style={styles.goText}>{!q.changes.length ? "Change something to build" : sandbox ? "Build (sandbox)" : q.cosmetic?.length ? "Get quotes (colours go on now, free)" : "Get quotes"}</Text>
                 </TouchableOpacity>
               )}
@@ -396,7 +398,7 @@ function Swatches({ colors, value, onChange, testID }) {
   return <ColorPicker value={value} onChange={(c) => onChange(String(c).toUpperCase())} palette={palette} testID={testID} />;
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   stacked: { flex: 1 },
   sideBySide: { flex: 1, flexDirection: "row" },
@@ -458,5 +460,5 @@ const styles = StyleSheet.create({
   err: { fontSize: 11, fontWeight: "800", color: theme.colors.error },
   go: { flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", paddingVertical: 12, borderRadius: 999, backgroundColor: theme.colors.accent },
   goOff: { opacity: 0.4 },
-  goText: { fontSize: 13, fontWeight: "900", color: "#04120C" },
+  goText: { fontSize: 13, fontWeight: "900", color: "#FFFFFF" },
 });

@@ -7,6 +7,8 @@ import {
   TouchableOpacity,
   Alert,
 } from 'react-native';
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { useGame } from '../context/GameContext';
 import { gameActions } from '../utils/gameState';
 import { useHeaderEdge } from "../utils/useScreenSize";
@@ -171,7 +173,7 @@ const TacticsScreen = ({ navigation }) => {
   );
 };
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: {
     flex: 1,
     backgroundColor: '#f5f5f5',

@@ -60,7 +60,7 @@ export const BUDGETS = {
   },
   events: {
     name: "Events", who: "Personal Assistant", icon: "calendar", color: "#00C7BE",
-    desc: "What the PA may spend putting events on. With nothing, only free events get booked.",
+    desc: "Volunteers' expenses on event days: food, kit and travel. Events are free to put on; this keeps more helpers coming.",
     presets: [
       { id: "none", label: "Nothing", amount: 0 },
       { id: "low", label: "Some", amount: 10_000 },
@@ -142,7 +142,76 @@ export function weeklyBudgetLines(state) {
 
 /** Match-engine strength from the win bonus (diminishing returns). */
 export const WIN_BONUS_BOOST = [0, 0.35, 0.6, 0.85];
-export const winBonusBoost = (state) => WIN_BONUS_BOOST[budgetIndex(state, "winBonus")];
+
+/**
+ * A cut to a win bonus the squad had got used to. Once a level has been paid
+ * for WIN_BONUS_SETTLE_GAMES matches the players count on it; cutting it
+ * then costs them their bonus edge altogether (not even the lower level's)
+ * plus a little effort for a few games: the bigger the cut, the deeper and
+ * longer the sulk (Big → None: about −0.4 for 5 games; A drink → None: about
+ * −0.2 for 3), and it knocks every player's morale (winBonusMoraleHit).
+ *
+ * Nothing happens in the menu: the preset you pick is what the squad play the
+ * NEXT game on (winBonusNextGame). The level they played their last game on
+ * is the one "in force" (winBonusRecord.idx), so switching back and forth
+ * before a game changes nothing, and the cut, the sulk, the morale and the
+ * mail all land when that game is played (clubReducer.commitWinBonusGame).
+ * Paying the old level again from the next game ends the sulk (the morale
+ * knock stays).
+ */
+export const WIN_BONUS_SETTLE_GAMES = 4;
+export function winBonusCutFor(fromIdx, toIdx) {
+  const drop = (WIN_BONUS_BOOST[fromIdx] || 0) - (WIN_BONUS_BOOST[toIdx] || 0);
+  if (!(drop > 0)) return null;
+  return { penalty: Math.round(drop * 0.5 * 100) / 100, games: 2 + Math.round(drop * 4) };
+}
+/** Squad morale lost to a cut (Big → None: −9, A drink → None: −4). */
+export const winBonusMoraleHit = (cut) => (cut ? Math.max(1, Math.round((cut.penalty || 0) * 20)) : 0);
+/** The level the squad played their last game on (old saves: whatever is set). */
+export function winBonusInForce(state) {
+  const r = state?.winBonusRecord;
+  return r && r.idx != null ? r.idx : budgetIndex(state, "winBonus");
+}
+/** The level in force has been paid long enough for the squad to count on it. */
+export function winBonusSettled(state) {
+  const r = state?.winBonusRecord;
+  // (old saves: whatever is set has been there a while)
+  if (!r || r.idx == null) return budgetIndex(state, "winBonus") > 0;
+  return (r.games || 0) >= WIN_BONUS_SETTLE_GAMES;
+}
+/** The preset picked in the menu differs from the one the squad last played on. */
+export const winBonusPending = (state) => budgetIndex(state, "winBonus") !== winBonusInForce(state);
+/**
+ * The next game, on the preset that's set now: { idx, was, cut, fresh,
+ * restored, boost }. `fresh`: this game starts a cut's sulk; `restored`:
+ * paying the old level again ends one; `cut`: the sulk this game is played
+ * under (null when none); `boost`: the match-engine strength from it.
+ */
+export function winBonusNextGame(state) {
+  const idx = budgetIndex(state, "winBonus");
+  const was = winBonusInForce(state);
+  let cut = state?.winBonusCut?.left > 0 ? state.winBonusCut : null;
+  let fresh = null;
+  let restored = false;
+  if (cut && idx >= cut.from) {
+    cut = null;
+    restored = true;
+  } else if (idx < was && (cut ? idx < cut.to : winBonusSettled(state))) {
+    // A cut (or a deeper one on top of a sulk, measured from the level they were used to)
+    const from = cut ? cut.from : was;
+    const c = winBonusCutFor(from, idx);
+    if (c) cut = fresh = { ...c, from, to: idx, left: c.games };
+  }
+  const sulk = cut ? cut.penalty * (cut.left / cut.games) : 0;
+  return { idx, was, cut, fresh, restored, boost: (cut ? 0 : WIN_BONUS_BOOST[idx] || 0) - sulk };
+}
+/** What's left of a cut's sulk for the next game (0 when there's none). */
+export function winBonusCutPenalty(state) {
+  const c = winBonusNextGame(state).cut;
+  return c ? c.penalty * (c.left / c.games) : 0;
+}
+/** Match-engine strength from the win bonus for the next game (a sulk: no bonus edge, and below par). */
+export const winBonusBoost = (state) => winBonusNextGame(state).boost;
 
 /** Weekly families mood from the community budget (core gets half). */
 export const COMMUNITY_MOOD = [0, 0.12, 0.25, 0.42];

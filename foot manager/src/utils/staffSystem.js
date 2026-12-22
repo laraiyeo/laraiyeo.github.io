@@ -13,7 +13,7 @@
  */
 import { STAFF_ROLES, staffStars, halfStars, getScoutAccuracy, getFacilityLevel } from "./clubSystems";
 import { hash01 } from "./clubScale";
-import { staffMember, staffRating, relativeMember, leagueContext, starGlyphs } from "./staffRelativity";
+import { staffMember, staffRating, relativeMember, leagueContext, starGlyphs, starsInLeague } from "./staffRelativity";
 import { budgetsForNewChair } from "./budgets";
 import { eliteMult } from "./training";
 
@@ -492,4 +492,65 @@ export function expiredUndecided(mail) {
   const d = mail?.data;
   if (d?.kind !== "staffExpired") return [];
   return (d.staff || []).filter((m) => !d.decisions?.[expiredKey(m)]);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Who comes calling for a member of staff
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** How often the approach is from a club in your own league, when clubs abroad want them too. */
+export const POACH_LEAGUE_SHARE = 0.4;
+/** A club in another league only asks for someone who'd still be this good there (stars). */
+export const POACH_MIN_STARS_THERE = 2.5;
+
+/**
+ * The club that approaches a member of staff (clubReducer staffWeek): a
+ * league rival of similar standing, or a club from another league or
+ * country (state.world) — one at your level or above, in a division where the
+ * member would still be at least POACH_MIN_STARS_THERE stars (staffRelativity:
+ * a League One 5★ is a ½★ in the Premier League, so the Premier League doesn't
+ * ask). A bigger club offers more: 35% over their wage, up to 70%.
+ * `roll(tag)` → [0, 1) (seeded by the caller).
+ * Returns { club, clubId, wageMult, from } — `from` = { key, league, country,
+ * flag, abroad, stars } for a club outside the league, else null.
+ */
+export function poachSuitor(state, m, { rep = 60, roll = Math.random } = {}) {
+  const mine = state?.playerTeam;
+  const rivals = (state?.teams || []).filter((t) => !t.guest && t.id !== mine && (t.reputation || 60) >= rep - 6);
+  const world = state?.world;
+  const ourKey = world?.userLeague;
+  const ourCountry = world?.meta?.[ourKey]?.country || null;
+  const myTeam = (state?.teams || []).find((t) => t.id === mine);
+  const top = [...(myTeam?.players || [])].map((p) => p.overall || 60).sort((a, b) => b - a).slice(0, 16);
+  const ourRating = Number(world?.teams?.[String(mine)]?.rating) || (top.length ? top.reduce((a, v) => a + v, 0) / top.length : 65);
+  const abroad = [];
+  if (m && world?.leagues) {
+    for (const [key, lg] of Object.entries(world.leagues)) {
+      if (key === ourKey) continue;
+      const stars = starsInLeague(m, state, key);
+      if (stars == null || stars < POACH_MIN_STARS_THERE) continue;
+      const meta = world.meta?.[key] || {};
+      for (const id of lg.teams || []) {
+        const w = world.teams?.[String(id)];
+        if (!w || String(id) === String(mine) || (w.rating || 60) < ourRating - 3) continue;
+        abroad.push({ id: String(id), w, key, meta, stars });
+      }
+    }
+  }
+  const pick = (list, tag) => list[Math.min(list.length - 1, Math.floor(roll(tag) * list.length))];
+  if (rivals.length && (!abroad.length || roll("where") < POACH_LEAGUE_SHARE)) {
+    const t = pick(rivals, "club");
+    return { club: t.name || t.displayName || "A rival club", clubId: t.id, wageMult: 1.35, from: null };
+  }
+  if (abroad.length) {
+    const x = pick(abroad, "club");
+    const step = Math.max(0, Math.min(0.35, ((x.w.rating || 60) - ourRating) * 0.025));
+    return {
+      club: x.w.name || "A club abroad",
+      clubId: x.id,
+      wageMult: Math.round((1.35 + step) * 100) / 100,
+      from: { key: x.key, league: x.meta.name || x.key, country: x.meta.country || "", flag: x.meta.flag || "", abroad: !!(x.meta.country && ourCountry && x.meta.country !== ourCountry), stars: x.stars },
+    };
+  }
+  return { club: "A rival club", clubId: null, wageMult: 1.35, from: null };
 }

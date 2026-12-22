@@ -178,7 +178,7 @@ const src = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
     const won = PT.awardPlayerTrophies(done);
     const title = (p) => (won.playerTrophies?.[String(p.id)] || []).find((x) => x.kind === "league");
     ok(title(p1) && title(p2) && !title(p3), `the title for those who played in the league (${title(p2)?.name})`);
-    ok(/clubTrophies = state\.playerTrophies/.test(src("src/screens/PlayerScreen.js")), "the Player screen's Honours show them");
+    ok(/clubTrophies = (state\.playerTrophies|allClubTrophies\(state, player\?\.id\))/.test(src("src/screens/PlayerScreen.js")), "the Player screen's Honours show them");
     ok(/require\("\.\/playerTrophies"\)\.awardPlayerTrophies/.test(src("src/utils/gameState.js")), "handed out after every matchday / week and before the rollover");
     // The Golden Ball World Cup bonus: the squad, not the nation
     const AW = h.req("src/utils/awards.js");

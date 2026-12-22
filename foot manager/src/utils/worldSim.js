@@ -28,6 +28,7 @@ import { leaguePairs, worldMatchSeed, totalRounds, fixedResult } from "./world";
 import { seeded, simulateScore } from "./sim";
 import { hashStr } from "./fictional";
 import { ageDbRow, clubOfAt, setDbTeamNames } from "./worldPlayers";
+import { withAlumni } from "./leagueAlumni";
 
 const str = (v) => (v == null ? "" : String(v));
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -56,12 +57,28 @@ export function setWorldPool(rows) {
   POOL = { rows: rows || [], byTeam, byId };
   poolVersion++;
   CACHE.clear();
+  SQUADS.clear();
   LEADERS.clear();
   listeners.forEach((fn) => fn(poolVersion));
   return POOL;
 }
 
 export const worldPoolReady = () => !!POOL;
+
+/**
+ * A pool row aged `years` seasons (worldPlayers.ageDbRow), the same object
+ * every time for the same row and years: the awards race and every club's
+ * replay ask for the same few thousand players over and over. Read-only.
+ */
+const AGED = new WeakMap();
+export function agedPoolRow(raw, years) {
+  if (!raw || !(years > 0)) return raw;
+  let byYears = AGED.get(raw);
+  if (!byYears) AGED.set(raw, (byYears = new Map()));
+  let row = byYears.get(years);
+  if (!row) byYears.set(years, (row = ageDbRow(raw, years)));
+  return row;
+}
 export const worldPool = () => POOL;
 export const worldPoolVersion = () => poolVersion;
 
@@ -89,7 +106,15 @@ export function onWorldPool(fn) {
 
 // ── Seasons, leagues and squads ──────────────────────────────────────────────
 
-export const seasonLengthOf = (state) => (state?.matches || []).reduce((mx, m) => (m.isCup ? mx : Math.max(mx, m.week || 0)), 0) || 38;
+// (asked for by every replay: worked out once per fixture list)
+const SEASON_LENGTH = new WeakMap();
+export const seasonLengthOf = (state) => {
+  const ms = state?.matches;
+  if (!Array.isArray(ms)) return 38;
+  let n = SEASON_LENGTH.get(ms);
+  if (n == null) SEASON_LENGTH.set(ms, (n = ms.reduce((mx, m) => (m.isCup ? mx : Math.max(mx, m.week || 0)), 0) || 38));
+  return n;
+};
 
 /** The week round r of a league of n clubs is played in (inverse of world.advanceWorld). */
 export const roundWeek = (r, n, seasonLength) => Math.max(1, Math.ceil(((r + 1) * seasonLength) / Math.max(1, totalRounds(n))));
@@ -118,13 +143,13 @@ export function leagueAt(state, clubId, season) {
   return { key: row[0], teams: lg.t, rr: lg.rr || 1, fx: lg.fx, res: lg.res, ws: lg.ws ?? season, played: totalRounds(lg.t.length), rating: (id) => (Array.isArray(arch[str(id)]) ? arch[str(id)][4] : null) ?? world.teams?.[id]?.rating ?? 65 };
 }
 
-/** A club's league matches of a season, replayed: [{ round, home, opp, gf, ga }]. */
-export function clubMatches(lg, clubId) {
+/** A club's league matches of a season, replayed: [{ round, home, opp, gf, ga }] (rounds `from` on). */
+export function clubMatches(lg, clubId, from = 0) {
   if (!lg) return [];
   const cid = str(clubId);
   const out = [];
   const league = { teams: lg.teams, rr: lg.rr, fx: lg.fx };
-  for (let r = 0; r < lg.played; r++) {
+  for (let r = Math.max(0, from); r < lg.played; r++) {
     const pairs = leaguePairs(league, r);
     for (let i = 0; i < pairs.length; i++) {
       const [hi, ai] = pairs[i];
@@ -230,12 +255,24 @@ export { clubOfAt };
  * Players since signed by the career's own clubs leave the squad when they
  * joined (their games from then are real matches).
  */
+const SQUADS = new Map();
 export function squadAt(state, clubId, season, seasonLength = seasonLengthOf(state)) {
   if (!POOL) return [];
   const world = state.world;
   const club = world?.teams?.[str(clubId)];
   if (!club || club.dbId == null) return [];
   const cid = str(clubId);
+  // The same squad until the club's deals, the career's signings or the pool change
+  const sk = `${cid}|${season}|${seasonLength}|${club.dbId}|${movesSig(world, cid)}|${poolVersion}|${careerSig(state, cid)}`;
+  const hit = SQUADS.get(sk);
+  if (hit) return hit;
+  const out = buildSquad(state, world, cid, club, season, seasonLength);
+  if (SQUADS.size >= CACHE_MAX) SQUADS.delete(SQUADS.keys().next().value);
+  SQUADS.set(sk, out);
+  return out;
+}
+
+function buildSquad(state, world, cid, club, season, seasonLength) {
   const idx = worldIndex(world);
   const mv = idx.byPid;
   const cands = new Map();
@@ -250,7 +287,7 @@ export function squadAt(state, clubId, season, seasonLength = seasonLengthOf(sta
   const years = Math.max(0, season - 1);
   const out = [];
   for (const [pid, raw] of cands) {
-    const row = ageDbRow(raw, years);
+    const row = agedPoolRow(raw, years);
     if (row.retired_season != null && season > row.retired_season) continue;
     const moves = mv.get(pid);
     const base = baseClubOf(world, raw);
@@ -266,9 +303,11 @@ export function squadAt(state, clubId, season, seasonLength = seasonLengthOf(sta
       }
     }
     if (from == null) continue;
-    // Signed into the career: his world games stop when he joined
+    // Signed into the career: his world games stop when he joined (a club
+    // that came up into the career's league brought him in at the start of
+    // careerSince: the seasons before were the world's)
     const live = career.get(pid);
-    if (live) {
+    if (live && !(live.careerSince > season)) {
       const join = [...(live.teamHistory || [])].reverse().find((h) => str(h.teamId) !== cid);
       if (!join || join.startSeason < season) continue;
       if (join.startSeason === season) to = Math.min(to, Math.max(0, (join.startWeek || 1) - 1));
@@ -394,21 +433,30 @@ const CACHE_MAX = 1600;
  * A club's season, played out: { key, matches, players: { [pid]: totals },
  * log: { [pid]: [entries] } } or null (no league, no squad yet).
  * totals = { ap, g, a, rs (rating ×10), rc, cs, gc, mp, motm, yc, rc2 }.
+ *
+ * Each match is played from its own seed, so a week later the season so far
+ * is the same: the cached season is carried on with the rounds played since
+ * (one match a club a week) instead of replayed from the first round. The
+ * squad (and so every match) only changes with the club's deals, the
+ * career's signings from it or the pool: those start it over.
  */
 export function clubSeason(state, clubId, season) {
   if (!POOL || !state?.world) return null;
   const lg = leagueAt(state, clubId, season);
   if (!lg) return null;
   const sl = seasonLengthOf(state);
-  // Keyed on what this club's season depends on: its league's progress, its own
-  // share of the world's deals and of the career's signings (not everyone's)
-  const ck = `${clubId}|${season}|${lg.played}|${movesSig(state.world, str(clubId))}|${sl}|${poolVersion}|${careerSig(state, clubId)}`;
-  const hit = CACHE.get(ck);
-  if (hit) return hit;
-  const squad = squadAt(state, clubId, season, sl);
-  const matches = clubMatches(lg, clubId);
-  const players = {};
-  const log = {};
+  // Keyed on what this club's season depends on: its league, its own share of
+  // the world's deals and of the career's signings (not everyone's)
+  const ck = `${clubId}|${season}|${lg.key}|${movesSig(state.world, str(clubId))}|${sl}|${poolVersion}|${careerSig(state, clubId)}`;
+  let prev = CACHE.get(ck);
+  if (prev && prev.upto === lg.played) return prev.out;
+  if (prev && prev.upto > lg.played) prev = null;
+  const squad = prev ? prev.squad : squadAt(state, clubId, season, sl);
+  const matches = clubMatches(lg, clubId, prev ? prev.upto : 0);
+  // (copies of what changes: a season handed out before stays as it was)
+  const players = prev ? { ...prev.out.players } : {};
+  const log = prev ? { ...prev.out.log } : {};
+  const fresh = new Set();
   if (squad.length >= 11) {
     const n = lg.teams.length;
     for (const m of matches) {
@@ -419,7 +467,12 @@ export function clubSeason(state, clubId, season) {
       const entries = playMatch(here, m, `${season}|${lg.key}|${clubId}|${m.round}`, avg);
       for (const e of entries.values()) {
         const pid = e.p.id;
-        const t = (players[pid] = players[pid] || { ap: 0, g: 0, a: 0, rs: 0, rc: 0, cs: 0, gc: 0, mp: 0, motm: 0, yc: 0, rc2: 0 });
+        if (!fresh.has(pid)) {
+          fresh.add(pid);
+          players[pid] = players[pid] ? { ...players[pid] } : { ap: 0, g: 0, a: 0, rs: 0, rc: 0, cs: 0, gc: 0, mp: 0, motm: 0, yc: 0, rc2: 0 };
+          log[pid] = log[pid] ? [...log[pid]] : [];
+        }
+        const t = players[pid];
         const mins = Math.max(1, e.off - e.on);
         t.ap++;
         t.g += e.g;
@@ -434,14 +487,15 @@ export function clubSeason(state, clubId, season) {
           t.gc += m.ga;
           if (m.ga === 0) t.cs++;
         }
-        (log[pid] = log[pid] || []).push({ rd: m.round + 1, wk: week, opp: m.opp, h: m.home ? 1 : 0, gf: m.gf, ga: m.ga, r: e.r, g: e.g, a: e.a, mins, motm: e.motm || 0, yc: e.yc, rc: e.rc });
+        log[pid].push({ rd: m.round + 1, wk: week, opp: m.opp, h: m.home ? 1 : 0, gf: m.gf, ga: m.ga, r: e.r, g: e.g, a: e.a, mins, motm: e.motm || 0, yc: e.yc, rc: e.rc });
       }
     }
   }
-  const out = { key: lg.key, played: matches.length, players, log };
+  const out = { key: lg.key, played: (prev ? prev.out.played : 0) + matches.length, players, log };
   // Oldest out first (the whole world is ~500 clubs a season)
+  CACHE.delete(ck);
   if (CACHE.size >= CACHE_MAX) CACHE.delete(CACHE.keys().next().value);
-  CACHE.set(ck, out);
+  CACHE.set(ck, { upto: lg.played, squad, out });
   return out;
 }
 
@@ -609,7 +663,10 @@ export function worldTeamHistory(state, player) {
  * (the season card) when he has none of his own.
  */
 export function worldSimPlayer(state, player) {
-  if (!POOL || !player) return player;
+  if (!player) return player;
+  // His seasons in the career's league, kept when he left it (leagueAlumni.js)
+  player = withAlumni(state, player);
+  if (!POOL) return player;
   let p = withWorldSim(state, player);
   const th = worldTeamHistory(state, player);
   if (th) p = { ...p, teamHistory: th };

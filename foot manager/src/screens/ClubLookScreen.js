@@ -10,6 +10,8 @@
  */
 import React, { useMemo, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Alert } from "react-native";
+// Follows dark / light mode (Settings → Appearance)
+import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
@@ -24,8 +26,9 @@ import { ColorPicker } from "../components/crest/EditorUI";
 import KitEditor from "../components/kit/KitEditor";
 import KitView from "../components/kit/KitView";
 import { generatedCrestSpec, normalizeCrest, readableOn } from "../utils/crest";
-import { teamKits, normalizeKits, keeperClash, quoteClubLook, rebrandFee } from "../utils/kits";
+import { teamKits, normalizeKits, keeperClash, quoteClubLook, rebrandFee, kitAutoNew, kitAutoAny, KIT_SLOTS } from "../utils/kits";
 import { formatMoney } from "../utils/clubSystems";
+import { fundsStyle } from "../utils/money";
 
 export default function ClubLookScreen({ navigation }) {
   const { state, dispatch } = useGame();
@@ -60,6 +63,9 @@ export default function ClubLookScreen({ navigation }) {
   const editCrest = draft.crest || generatedCrestSpec(team.name, team.teamColor);
   const changed = quote && (quote.nameChanged || quote.coloursChanged || quote.crestChanged || quote.kitsChanged);
   const keeperBad = keeperClash(kits).clash;
+  // New kits every season: which slots (state.kitAutoNew)
+  const auto = kitAutoNew(state);
+  const autoAny = kitAutoAny(state);
 
   const setKitColour = (slot, c) => {
     const k = kits[slot];
@@ -170,6 +176,45 @@ export default function ClubLookScreen({ navigation }) {
           ) : null}
         </View>
 
+        {/* New kits every season (kits.renewSeasonKits): a setting, applied at once */}
+        <Text style={styles.section}>New kits every season</Text>
+        <View style={styles.card} testID="cl-auto-kits">
+          <TouchableOpacity
+            style={styles.row}
+            onPress={() => dispatch({ type: gameActions.SET_KIT_AUTO_NEW, payload: { slot: "all", on: !autoAny } })}
+            testID="cl-auto-kits-all"
+          >
+            <View style={styles.rowIcon}>
+              <Ionicons name="sparkles-outline" size={18} color={theme.colors.accent} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.rowTitle}>{autoAny ? "On" : "Off"}</Text>
+              <Text style={styles.rowSub} numberOfLines={3}>
+                {autoAny
+                  ? "Each new season the ticked kits are redesigned (the home shirt keeps the club's colours), replacing your own designs for them. A mail shows the changes."
+                  : "The club keeps its kits until you change them."}
+              </Text>
+            </View>
+            <Ionicons name={autoAny ? "toggle" : "toggle-outline"} size={30} color={autoAny ? theme.colors.accent : theme.colors.textTertiary} />
+          </TouchableOpacity>
+          <View style={styles.autoRow}>
+            {KIT_SLOTS.map((slot) => {
+              const on = auto[slot];
+              return (
+                <TouchableOpacity
+                  key={slot}
+                  style={[styles.autoChip, on && styles.autoChipOn]}
+                  onPress={() => dispatch({ type: gameActions.SET_KIT_AUTO_NEW, payload: { slot, on: !on } })}
+                  testID={`cl-auto-kit-${slot}`}
+                >
+                  <Ionicons name={on ? "checkmark-circle" : "ellipse-outline"} size={15} color={on ? theme.colors.accent : theme.colors.textTertiary} />
+                  <Text style={[styles.autoChipText, on && { color: theme.colors.textPrimary }]}>{slot === "home" ? "Home" : slot === "away" ? "Away" : "Keeper"}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+
         {/* Rebrand (costly) */}
         <Text style={styles.section}>Rebrand · name & colours</Text>
         <View style={styles.card}>
@@ -178,9 +223,14 @@ export default function ClubLookScreen({ navigation }) {
             <View style={{ flex: 1 }}>
               <Text style={styles.feeTitle}>{usedThisSeason ? `Already rebranded in season ${season}` : `Rebrand fee ${formatMoney(fee)}`}</Text>
               <Text style={styles.feeSub}>
-                {usedThisSeason
-                  ? "The name and colours can be changed again next season."
-                  : `Name or colours: ${formatMoney(fee)} · both: ${formatMoney(Math.round(fee * 1.5))}. Once per season. Balance ${formatMoney(team.budget || 0)}.`}
+                {usedThisSeason ? (
+                  "The name and colours can be changed again next season."
+                ) : (
+                  <>
+                    {`Name or colours: ${formatMoney(fee)} · both: ${formatMoney(Math.round(fee * 1.5))}. Once per season. Balance `}
+                    <Text style={fundsStyle(team.budget)}>{formatMoney(team.budget || 0)}</Text>.
+                  </>
+                )}
               </Text>
             </View>
           </View>
@@ -265,7 +315,7 @@ export default function ClubLookScreen({ navigation }) {
           disabled={!changed}
           testID="cl-save"
         >
-          <Text style={styles.saveBtnText}>Save</Text>
+          <Text style={[styles.saveBtnText, (!changed || quote?.blocked || keeperBad) && { color: theme.colors.textSecondary }]}>Save</Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -316,7 +366,7 @@ function Row({ icon, title, sub, onPress, testID }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
   dim: { fontSize: 12, color: theme.colors.textTertiary },
   header: {
@@ -390,6 +440,10 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.cardBorder,
   },
   inputOff: { opacity: 0.5 },
+  autoRow: { flexDirection: "row", gap: 8, marginTop: 6 },
+  autoChip: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingVertical: 9, borderRadius: 10, borderWidth: 1, borderColor: theme.colors.cardBorder, backgroundColor: theme.colors.secondary },
+  autoChipOn: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accentSoft },
+  autoChipText: { fontSize: 12, fontWeight: "800", color: theme.colors.textTertiary },
   resetBtn: { flexDirection: "row", alignItems: "center", alignSelf: "center", gap: 6, marginTop: 18, padding: 8 },
   resetText: { fontSize: 12, fontWeight: "700", color: theme.colors.textSecondary },
   saveBar: {
@@ -409,6 +463,6 @@ const styles = StyleSheet.create({
   saveTitle: { fontSize: 14, fontWeight: "800", color: theme.colors.textPrimary },
   saveSub: { fontSize: 11, color: theme.colors.textTertiary, marginTop: 2 },
   saveBtn: { paddingHorizontal: 22, paddingVertical: 12, borderRadius: 12, backgroundColor: theme.colors.accent },
-  saveBtnOff: { backgroundColor: theme.colors.surfaceTertiary },
-  saveBtnText: { fontSize: 14, fontWeight: "800", color: "#04120C" },
+  saveBtnOff: { backgroundColor: theme.colors.disabled },
+  saveBtnText: { fontSize: 14, fontWeight: "800", color: "#FFFFFF" },
 });
