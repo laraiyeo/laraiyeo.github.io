@@ -18,7 +18,7 @@ import { overallToday } from "../utils/effectiveOverall";
 import { showYearBadge, yearBadge } from "../utils/aging";
 import { worldSimPlayer, worldPoolVersion, onWorldPool } from "../utils/worldSim";
 import { careerTables, intlOf } from "../utils/intlStats";
-import { lastName } from "../utils/playerName";
+import { ordinal } from "../components/InsightBits";
 
 const FILTERS = ["ALL", "GK", "DEF", "MID", "FWD"];
 // Column sorts: tap a column for its natural order, tap again to reverse.
@@ -244,7 +244,12 @@ function FieldView({ team, width, matches, season, onPressPlayer, careerOf }) {
   );
 }
 
-export default function SquadScreen({ navigation }) {
+/**
+ * `career`: the same squad inside a player career (My player → Team): list and
+ * field as in the main game, without what isn't his business (the money, the
+ * tactics, the training). { me, onMe } marks and opens his own row.
+ */
+export default function SquadScreen({ navigation, career = null }) {
   const { state } = useGame();
   const insets = useSafeAreaInsets();
   const { width, compact, split, headerTop } = useScreenSize();
@@ -282,19 +287,28 @@ export default function SquadScreen({ navigation }) {
   const value = team.players.reduce((s, p) => s + (p.value || 0), 0);
   const avg = Math.round(team.players.reduce((s, p) => s + p.overall, 0) / Math.max(1, team.players.length));
 
-  const summaryItems = [
-    ["Players", team.players.length],
-    ["Avg OVR", avg],
-    ["Value", formatMoney(value)],
-    ["Wages/wk", formatMoney(wages)],
-  ];
+  const age = team.players.reduce((s, p) => s + (p.age || 0), 0) / Math.max(1, team.players.length);
+  const summaryItems = career
+    ? [
+        ["Players", team.players.length],
+        ["Avg OVR", avg],
+        ["Avg age", age.toFixed(1)],
+        ["Your rank", ordinal(1 + team.players.filter((p) => p.overall > (team.players.find((x) => x.id === career.me)?.overall || 0)).length)],
+      ]
+    : [
+        ["Players", team.players.length],
+        ["Avg OVR", avg],
+        ["Value", formatMoney(value)],
+        ["Wages/wk", formatMoney(wages)],
+      ];
+  const sorts = career ? SORTS.filter((x) => x.id !== "value") : SORTS;
   const summaryCells = summaryItems.map(([l, v]) => (
     <View key={l} style={styles.summaryItem}>
       <Text style={styles.summaryVal}>{v}</Text>
       <Text style={styles.summaryLabel}>{l}</Text>
     </View>
   ));
-  const openPlayer = (p) => navigation.navigate("PlayerDetail", { player: p, team });
+  const openPlayer = (p) => (career && p.id === career.me ? career.onMe?.() : navigation.navigate("PlayerDetail", { player: p, team }));
   const filtersEl = (
     <View style={[styles.filters, compact && styles.filtersCompact]}>
       {FILTERS.map((f) => (
@@ -317,7 +331,7 @@ export default function SquadScreen({ navigation }) {
           <Text style={[styles.colText, sort === "position" && styles.colActive]}>PLAYER</Text>
           {sort === "position" ? <SortArrow dir={sortDir} size={9} /> : null}
         </TouchableOpacity>
-        {SORTS.map((s) => (
+        {sorts.map((s) => (
           <TouchableOpacity
             key={s.id}
             style={styles.colCell}
@@ -344,7 +358,7 @@ export default function SquadScreen({ navigation }) {
           const today = overallToday(p);
           const yb = yearWeek && showYearBadge(state, p) ? yearBadge(p) : null;
           return (
-            <TouchableOpacity testID={`squad-row-${p.id}`} style={styles.row} activeOpacity={0.75} onPress={() => navigation.navigate("PlayerDetail", { player: p, team })}>
+            <TouchableOpacity testID={`squad-row-${p.id}`} style={[styles.row, career?.me === p.id && styles.mine]} activeOpacity={0.75} onPress={() => openPlayer(p)}>
               <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <View style={[styles.posBar, { backgroundColor: theme.getPositionColor(p.position) }]} />
                 <PlayerFace name={p.name} faceUrl={p.playerFaceUrl} playerId={p.id} size={30} />
@@ -360,6 +374,7 @@ export default function SquadScreen({ navigation }) {
                     {p.injured > 0 && <Ionicons name="medkit" size={11} color={theme.colors.rose} />}
                     {p.suspended > 0 && <View style={styles.redMini} />}
                     {p.loanedOut && <Ionicons name="airplane" size={11} color={theme.colors.sky} />}
+                    {career?.me === p.id && <Text style={[styles.cap, { backgroundColor: theme.colors.accent, color: "#FFFFFF" }]}>YOU</Text>}
                     {p.id === team.captain && <Text style={styles.cap}>C</Text>}
                     {p.retiring && <Text style={styles.retTag}>RET</Text>}
                   </View>
@@ -382,7 +397,7 @@ export default function SquadScreen({ navigation }) {
                 </View>
               </View>
               <Text style={[styles.cell, r.form ? { color: theme.getRatingColor(r.form) } : null]}>{r.form ? r.form.toFixed(1) : "—"}</Text>
-              <Text style={[styles.cell, { fontSize: 10 }]}>{formatMoney(p.value || 0).replace("$", "")}</Text>
+              {career ? null : <Text style={[styles.cell, { fontSize: 10 }]}>{formatMoney(p.value || 0).replace("$", "")}</Text>}
             </TouchableOpacity>
           );
         }}
@@ -392,8 +407,25 @@ export default function SquadScreen({ navigation }) {
   // Split screen (a phone on its side, a tablet): the list and the field side by side
   const right = split ? Math.max(300, Math.round(width * 0.46)) : width;
 
+  const viewToggle = !split && (
+    <TouchableOpacity
+      testID="squad-view-toggle"
+      style={[styles.headerBtn, view === "field" && styles.headerBtnActive]}
+      onPress={() => setView((v) => (v === "list" ? "field" : "list"))}
+    >
+      <Ionicons name={view === "list" ? "grid" : "list"} size={15} color={theme.colors.accent} />
+      <Text style={styles.headerBtnText}>{view === "list" ? "Field" : "List"}</Text>
+    </TouchableOpacity>
+  );
+
   return (
-    <View style={styles.container}>
+    <View style={styles.container} testID={career ? "pc-team" : undefined}>
+      {career ? (
+        <View style={[styles.summary, { alignItems: "center", backgroundColor: "transparent", marginTop: 6 }]}>
+          {summaryCells}
+          {viewToggle}
+        </View>
+      ) : (
       <View style={[styles.header, compact && styles.headerCompact, { paddingTop: compact ? headerTop : insets.top + 10 }, headerEdge]}>
         <View style={compact ? null : { flex: 1 }}>
           {!compact && <Text style={styles.kicker}>FIRST TEAM</Text>}
@@ -409,19 +441,11 @@ export default function SquadScreen({ navigation }) {
           <Ionicons name="barbell" size={15} color={theme.colors.amber} />
           <Text style={styles.headerBtnText}>Training</Text>
         </TouchableOpacity>
-        {!split && (
-          <TouchableOpacity
-            testID="squad-view-toggle"
-            style={[styles.headerBtn, view === "field" && styles.headerBtnActive]}
-            onPress={() => setView((v) => (v === "list" ? "field" : "list"))}
-          >
-            <Ionicons name={view === "list" ? "grid" : "list"} size={15} color={theme.colors.accent} />
-            <Text style={styles.headerBtnText}>{view === "list" ? "Field" : "List"}</Text>
-          </TouchableOpacity>
-        )}
+        {viewToggle}
       </View>
+      )}
 
-      {!compact && <View style={styles.summary}>{summaryCells}</View>}
+      {!compact && !career && <View style={styles.summary}>{summaryCells}</View>}
 
       {split ? (
         <SplitPanes
@@ -473,6 +497,7 @@ const styles = trackStyles({
   colText: { fontSize: 9, fontWeight: "800", color: theme.colors.textTertiary, letterSpacing: 0.5, textAlign: "center" },
   colActive: { color: theme.colors.accent },
   row: { flexDirection: "row", alignItems: "center", paddingHorizontal: 12, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder },
+  mine: { backgroundColor: theme.colors.accentSoft },
   posBar: { width: 3, height: 30, borderRadius: 2 },
   name: { fontSize: 13, fontWeight: "700", color: theme.colors.textPrimary, flexShrink: 1 },
   meta: { fontSize: 10, color: theme.colors.textTertiary, marginTop: 1 },

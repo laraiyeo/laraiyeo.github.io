@@ -14,6 +14,7 @@ import { openJobCentre } from "./jobCentre";
 import { openInsolvency } from "./InsolvencyModal";
 import { useScreenSize } from "../utils/useScreenSize";
 import { edgeBorders } from "../utils/orientation";
+import { useMove } from "../screens/player/useMove";
 
 const ICONS = {
   Home: ["home", "home-outline"],
@@ -21,6 +22,13 @@ const ICONS = {
   Fixtures: ["calendar", "calendar-outline"],
   Transfers: ["swap-horizontal", "swap-horizontal-outline"],
   Club: ["business", "business-outline"],
+};
+
+// A player career (state.pc): the same five tabs, his own screens
+const PC_TABS = {
+  Squad: { label: "Player", icon: ["person", "person-outline"] },
+  Transfers: { label: "Career", icon: ["briefcase", "briefcase-outline"] },
+  Club: { label: "Life", icon: ["heart", "heart-outline"] },
 };
 
 /**
@@ -40,6 +48,8 @@ export default function FMTabBar({ state: navState, descriptors, navigation }) {
   const unread = (state.mailbox || []).filter((m) => !m.read).length;
   const hasTeam = !!state.playerTeam;
   const inTournament = tournamentActive(state);
+  const move = useMove(state, dispatch);
+  const gold = action.type === "match" || !!action.match;
 
   const onContinue = () => {
     if (busy) return;
@@ -58,6 +68,15 @@ export default function FMTabBar({ state: navState, descriptors, navigation }) {
       return;
     }
     if (action.type === "event") return; // modal is already showing
+    if (action.type === "pc") {
+      navigation.navigate(...action.go);
+      return;
+    }
+    if (action.type === "pc_return") {
+      setBusy(true);
+      move.comeBack().finally(() => setBusy(false));
+      return;
+    }
     // In the red at the season's end: sell players or move on (InsolvencyModal)
     if (action.type === "insolvency") {
       openInsolvency();
@@ -122,20 +141,21 @@ export default function FMTabBar({ state: navState, descriptors, navigation }) {
   const continueBtn = (
     <TouchableOpacity
       testID="continue-btn"
-      style={[styles.continueBtn, action.type === "match" && styles.continueMatch, busy && { opacity: 0.6 }]}
+      style={[styles.continueBtn, gold && styles.continueMatch, busy && { opacity: 0.6 }]}
       onPress={onContinue}
       activeOpacity={0.85}
     >
-      <Text style={[styles.continueText, action.type === "match" && { color: "#111111" }]}>{busy ? "…" : action.label}</Text>
-      <Ionicons name={action.type === "match" ? "football" : "play-forward"} size={15} color={action.type === "match" ? "#111111" : "#FFFFFF"} />
+      <Text style={[styles.continueText, gold && { color: "#111111" }]}>{busy ? "…" : action.label}</Text>
+      <Ionicons name={gold ? "football" : "play-forward"} size={15} color={gold ? "#111111" : "#FFFFFF"} />
     </TouchableOpacity>
   );
   const tabButtons = navState.routes.map((route, index) => {
     // No transfer window during a summer tournament
     if (route.name === "Transfers" && inTournament) return null;
     const focused = navState.index === index;
-    const label = descriptors[route.key].options.tabBarLabel ?? route.name;
-    const [on, off] = ICONS[route.name] || ["ellipse", "ellipse-outline"];
+    const his = state.pc ? PC_TABS[route.name] : null;
+    const label = his?.label ?? descriptors[route.key].options.tabBarLabel ?? route.name;
+    const [on, off] = his?.icon || ICONS[route.name] || ["ellipse", "ellipse-outline"];
     return (
       <TouchableOpacity
         key={route.key}
@@ -231,7 +251,7 @@ const styles = trackStyles({
   // Landscape on a phone: inbox · date · tabs · Continue in one row
   wrapRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingTop: 6 },
   tabsRow: { flexDirection: "row", flexShrink: 1 },
-  tabCompact: { flex: 0, width: 66 },
+  tabCompact: { flex: 0, flexBasis: 66, width: 66 }, // (the basis for the web, where flex: 0 means 0 %)
   iconPillCompact: { width: 40, height: 24, borderRadius: 12 },
   tab: { flex: 1, alignItems: "center", gap: 2, paddingVertical: 2 },
   // (a background from the start + clipping: Android drew one added later with square corners)

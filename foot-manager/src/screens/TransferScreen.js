@@ -48,6 +48,7 @@ import {
 } from "../utils/scouting";
 import { loanActions, loanAsk, loanedIn, MAX_LOANS_IN, MIN_WAGE_SHARE } from "../utils/loans";
 import { recentTransferRows, rowFeeLabel, RECENT_FILTERS, RECENT_SORTS, leagueSeasonOver, seasonTransferMoves, feeText } from "../utils/recentTransfers";
+import { diff } from "../utils/difficulty";
 import { negotiationOf, unlockLabel, negotiationActions, NEGOTIATION_TRIES, expectedWage, askingTerms, wageTooLow, offerScore } from "../utils/negotiations";
 import { withKnown, knownMarketEntries } from "../utils/knownPlayers";
 import { useSort, SortArrow } from "../components/SortControl";
@@ -844,7 +845,7 @@ const TransferMarket = ({ navigation, route }) => {
     }
 
     const player = negotiationPlayer;
-    const expectedFee = player.value;
+    const expectedFee = Math.round((player.value || 0) * diff(state, "ask")); // (difficulty.js: harder sellers)
     const wantWage = expectedWage(player);
     // Under the wage floor he says no, whatever the fee
     const lowWage = wageTooLow(player, wageNum);

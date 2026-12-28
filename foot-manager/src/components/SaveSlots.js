@@ -7,7 +7,7 @@ import { View, Text, TouchableOpacity, ActivityIndicator, Alert, StyleSheet } fr
 import { Ionicons } from "@expo/vector-icons";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles, theme } from "../styles/theme";
-import { TeamBadge } from "./UI";
+import { PlayerFace, TeamBadge } from "./UI";
 import { useGame } from "../context/GameContext";
 import { dateLabel, matchDateOf } from "../utils/schedule";
 
@@ -35,7 +35,9 @@ export function saveLines(save) {
   if (save.season) bits.push(`Season ${save.season}`);
   if (save.week) bits.push(`Week ${save.week}`);
   if (save.season && save.week) bits.push(dateLabel(matchDateOf({ week: save.week, day: 0 }, save.season), true));
-  const second = save.sacked
+  const second = save.player
+    ? `${save.retired ? "Retired · " : ""}${[save.teamName, save.overall && !save.retired ? `${save.overall} overall` : null].filter(Boolean).join(" · ")}`
+    : save.sacked
     ? "Out of work: choosing the next club"
     : [save.league, save.position && save.played ? ordinal(save.position) : null].filter(Boolean).join(" · ");
   return { first: bits.join(" · "), second };
@@ -68,14 +70,14 @@ export default function SaveSlots({ navigation }) {
       Alert.alert("Couldn't open this save", "Something went wrong while loading. Please try again.");
     }
   };
-  const start = (slot) => {
+  const start = (slot, player) => {
     if (busy) return;
     pickNewCareerSlot(slot);
-    navigation.navigate("LeagueSelect");
+    navigation.navigate(player ? "CreatePlayer" : "LeagueSelect");
   };
   const remove = (save) => {
     if (busy) return;
-    Alert.alert("Delete this career?", `${save.teamName}${save.season ? `, season ${save.season}` : ""} in slot ${save.slot} will be gone for good. Your other saves and Ultimate Team stay.`, [
+    Alert.alert("Delete this career?", `${save.player || save.teamName}${save.season ? `, season ${save.season}` : ""} in slot ${save.slot} will be gone for good. Your other saves and Ultimate Team stay.`, [
       { text: "Cancel", style: "cancel" },
       {
         text: "Delete",
@@ -104,21 +106,22 @@ export default function SaveSlots({ navigation }) {
       {saves.map((save) => {
         if (save.empty) {
           return (
-            <TouchableOpacity
-              key={save.slot}
-              testID={`save-new-${save.slot}`}
-              style={[styles.slot, styles.slotEmpty]}
-              activeOpacity={0.8}
-              onPress={() => start(save.slot)}
-              accessibilityLabel={`Start a new career in slot ${save.slot}`}
-            >
-              <Ionicons name="add-circle" size={24} color={theme.colors.accent} />
-              <View style={styles.text}>
-                <Text style={styles.name}>New career</Text>
-                <Text style={styles.line}>Slot {save.slot} is empty</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={theme.colors.textTertiary} />
-            </TouchableOpacity>
+            <View key={save.slot} style={styles.pair}>
+              <TouchableOpacity testID={`save-new-${save.slot}`} style={[styles.slot, styles.slotEmpty, styles.half]} activeOpacity={0.8} onPress={() => start(save.slot)} accessibilityLabel={`Start a new manager career in slot ${save.slot}`}>
+                <Ionicons name="clipboard" size={21} color={theme.colors.accent} />
+                <View style={styles.text}>
+                  <Text style={styles.name} numberOfLines={1}>Manager</Text>
+                  <Text style={styles.line} numberOfLines={1}>New career · slot {save.slot}</Text>
+                </View>
+              </TouchableOpacity>
+              <TouchableOpacity testID={`save-new-player-${save.slot}`} style={[styles.slot, styles.slotEmpty, styles.half]} activeOpacity={0.8} onPress={() => start(save.slot, true)} accessibilityLabel={`Start a new player career in slot ${save.slot}`}>
+                <Ionicons name="person-add" size={21} color={theme.colors.gold} />
+                <View style={styles.text}>
+                  <Text style={styles.name} numberOfLines={1}>Player</Text>
+                  <Text style={styles.line} numberOfLines={1}>New career · slot {save.slot}</Text>
+                </View>
+              </TouchableOpacity>
+            </View>
           );
         }
         const lines = saveLines(save);
@@ -131,11 +134,11 @@ export default function SaveSlots({ navigation }) {
               activeOpacity={0.8}
               onPress={() => open(save)}
               disabled={!!busy || save.broken}
-              accessibilityLabel={`Continue with ${save.teamName}`}
+              accessibilityLabel={`Continue with ${save.player || save.teamName}`}
             >
-              <TeamBadge teamName={save.teamName} teamColor={save.teamColor} logoUrl={save.logoUrl} size={40} />
+              {save.player ? <PlayerFace name={save.player} playerId={save.playerId} size={40} /> : <TeamBadge teamName={save.teamName} teamColor={save.teamColor} logoUrl={save.logoUrl} size={40} />}
               <View style={styles.text}>
-                <Text style={styles.name} numberOfLines={1}>{save.teamName}</Text>
+                <Text style={styles.name} numberOfLines={1}>{save.player || save.teamName}</Text>
                 {lines.first ? <Text style={styles.line} numberOfLines={2}>{lines.first}</Text> : null}
                 {lines.second ? <Text style={styles.line} numberOfLines={1}>{lines.second}</Text> : null}
                 <Text style={styles.saved} numberOfLines={1}>
@@ -173,6 +176,8 @@ const styles = trackStyles({
     borderColor: theme.colors.cardBorder,
     minHeight: 64,
   },
+  pair: { flexDirection: "row", gap: 8, alignSelf: "stretch" },
+  half: { flex: 1, alignSelf: "auto", minWidth: 0, gap: 10, paddingHorizontal: 11 },
   slotLatest: { borderWidth: 1.5, borderColor: theme.colors.accent },
   slotEmpty: { gap: 12, paddingHorizontal: 14, paddingVertical: 12, borderStyle: "dashed", borderWidth: 1, backgroundColor: "transparent" },
   main: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 12, paddingVertical: 10 },

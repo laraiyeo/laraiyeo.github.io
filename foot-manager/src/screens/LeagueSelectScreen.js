@@ -23,6 +23,7 @@ import {
 } from "react-native";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles } from "../styles/theme";
+import CareerSetup from "../components/CareerSetup";
 import { LinearGradient } from "expo-linear-gradient";
 import { TeamBadge } from "../components/UI";
 import CompetitionLogo from "../components/CompetitionLogo";
@@ -410,6 +411,8 @@ export default function LeagueSelectScreen({ navigation, route }) {
   const career = useRef(state);
   career.current = state;
   useEffect(() => () => void setWorldContext(career.current), []);
+  const hero = route?.params?.playerCareer || null; // a player career: CreatePlayerScreen's player looks for a club
+  const [setup, setSetup] = useState(route?.params?.setup || { difficulty: "normal", developer: false }); // CareerSetup.js
   const [step, setStep] = useState(0); // 0 = country, 1 = league, 2 = team
   const [loading, setLoading] = useState(true);
   const [allTeams, setAllTeams] = useState([]);
@@ -509,6 +512,10 @@ export default function LeagueSelectScreen({ navigation, route }) {
         realNames,
         customTeamOverride,
         edition: LATEST_EDITION,
+        // How the career is played (CareerSetup.js)
+        difficulty: setup.difficulty,
+        developer: hero ? false : setup.developer,
+        ...(hero ? { playerCareer: hero } : {}),
       },
     });
     navigation.navigate("Main");
@@ -694,10 +701,17 @@ export default function LeagueSelectScreen({ navigation, route }) {
   // Step 2: the clubs (custom team, list, start button)
   const teamsEl = (
     <>
-      <TouchableOpacity style={[styles.customBtn, compact && styles.customBtnCompact]} onPress={openCustomTeam}>
-        <Ionicons name="add-circle-outline" size={20} color={theme.colors.accent} />
-        <Text style={{ fontSize: 14, fontWeight: "700", color: theme.colors.accent }}>Create Custom Team</Text>
-      </TouchableOpacity>
+      {hero ? (
+        <Text style={styles.codeHint}>Where does {hero.name} start? A smaller club means more minutes; a bigger one, better team-mates and a longer wait.</Text>
+      ) : (
+        <>
+          <CareerSetup value={setup} onChange={setSetup} />
+          <TouchableOpacity style={[styles.customBtn, compact && styles.customBtnCompact]} onPress={openCustomTeam}>
+            <Ionicons name="add-circle-outline" size={20} color={theme.colors.accent} />
+            <Text style={{ fontSize: 14, fontWeight: "700", color: theme.colors.accent }}>Create Custom Team</Text>
+          </TouchableOpacity>
+        </>
+      )}
       <FlatList
         data={teams}
         keyExtractor={(item) => String(item.team_id)}
@@ -711,7 +725,7 @@ export default function LeagueSelectScreen({ navigation, route }) {
         <View style={[styles.confirmContainer, compact && styles.confirmContainerCompact, headerEdge]}>
           <TouchableOpacity style={[styles.confirmButton, compact && { paddingVertical: 11 }]} onPress={handleConfirm} testID="start-career">
             <Ionicons name="play" size={20} color="#fff" />
-            <Text style={styles.confirmText}>Start with {selectedTeam.shown_name || selectedTeam.team_name}</Text>
+            <Text style={styles.confirmText}>{hero ? "Sign for" : "Start with"} {selectedTeam.shown_name || selectedTeam.team_name}</Text>
           </TouchableOpacity>
         </View>
       )}

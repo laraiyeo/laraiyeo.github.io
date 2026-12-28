@@ -3,7 +3,8 @@
  * before players age and fixtures regenerate: objective bonuses and the
  * awards gala. Runs inside ADVANCE_SEASON.
  */
-import { evaluateAllObjectives, leagueWealth, formatBonus } from "./objectives";
+import { evaluateAllObjectives, leagueWealth, formatBonus, mainTrust } from "./objectives";
+import { scaleTrust } from "./difficulty";
 import { applySeasonAwards, AWARD_DEFS } from "./awards";
 import { awardsData, objectivesData } from "./mailReport";
 import { simulateLeagueTo } from "./world";
@@ -89,10 +90,11 @@ export function closeSeason(state) {
   const evaluated = evaluateAllObjectives(state);
   if (evaluated.length) {
     let paid = 0;
+    let nMain = 0;
     const lines = evaluated.map((o) => {
       const amt = o.progress.achieved ? o.progress.payout : 0;
       paid += amt;
-      if (o.main) trustDelta += o.progress.achieved ? 10 : -15;
+      if (o.main) trustDelta += scaleTrust(state, mainTrust(nMain++)[o.progress.achieved ? "met" : "missed"]);
       return `${o.progress.achieved ? "✅" : "❌"} ${o.label}${o.main ? " (main)" : ""} — ${o.progress.display}${amt ? ` · +${formatBonus(amt)}` : ""}`;
     });
     budgetDelta += paid;
@@ -111,7 +113,7 @@ export function closeSeason(state) {
     mails.push({
       id: `mail_obj_${season}_${now}`,
       subject: `Season ${season} Objectives: ${evaluated.filter((o) => o.progress.achieved).length}/${evaluated.length} met`,
-      body: `${lines.join("\n")}\n\nTotal bonus: ${formatBonus(paid)}.${trustDelta > 0 ? " The board are delighted." : trustDelta < 0 ? " The board are disappointed you missed the main objective." : ""}`,
+      body: `${lines.join("\n")}\n\nTotal bonus: ${formatBonus(paid)}.${trustDelta > 0 ? " The board are delighted." : trustDelta < 0 ? ` The board are disappointed you missed ${nMain > 1 ? "main objectives" : "the main objective"}.` : ""}`,
       type: "objective",
       data: objectivesData(season, evaluated, paid),
     });

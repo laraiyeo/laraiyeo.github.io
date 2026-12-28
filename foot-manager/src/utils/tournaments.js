@@ -1553,6 +1553,8 @@ function editionSquads(state, T) {
     }
   }
   const careerBy = statePlayersByNation(state);
+  // (player career: he goes only when the coach has called him up)
+  if (state.pc && !state.pc.cup) Object.values(careerBy).forEach((l) => l.splice(0, l.length, ...l.filter((x) => !x.p.isHero)));
   const out = new Map();
   for (const e of T.entrants) {
     let cands;
@@ -1651,6 +1653,69 @@ export function simulateEdition(state, key, year) {
     ki++;
   }
   return final ? { T, final } : null;
+}
+
+// ── An edition with one man in it (player career, playercareer/pcNation.js) ───
+// The same play-out as simulateEdition, round by round: his own nation's
+// matches are left for him to play, everything else is decided around them.
+/** The draw is made and the first round waits: the edition without its squads (they are rebuilt each round). */
+export function openEdition(state, key, year) {
+  const T = createTournament(state, key, year);
+  const def = TOURNAMENTS[key];
+  if (!T || T.entrants.length < Math.max(4, def.groups * 2)) return null;
+  const draw = drawGroups(T, seeded(hashStr(`${T.id}|draw`)));
+  return { ...T, phase: "play", round: 1, groups: draw.groups, matches: groupFixtures(T, draw.groups, state.currentSeason) };
+}
+const editionTeams = (T, squads) => T.entrants.map((e) => ({ id: e.id, name: e.name, nation: e.nation || "", teamColor: e.color || "", teamLogoUrl: e.logo || "", players: squads.get(e.id) || [] }));
+/** The two sides of a match of nations: full players where the career has them, light ones otherwise. */
+export function nationSides(state, T, ids) {
+  const squads = editionSquads(state, { ...T, entrants: T.entrants.filter((e) => ids.includes(e.id)) });
+  const own = new Map((state.teams || []).filter((t) => !t.guest).flatMap((t) => (t.players || []).map((p) => [str(p.id), p])));
+  return ids.map((id) => {
+    const e = T.entrants.find((x) => x.id === id);
+    const players = (squads.get(id) || []).map((p) => {
+      const o = p.overall || 60;
+      const lift = { GK: [-20, -40, -20, -25, -40, 0], DEF: [0, -22, -6, -8, 4, 4], MID: [0, -5, 3, 2, -8, -2], FWD: [5, 4, -5, 3, -32, 0] }[p.position] || [0, 0, 0, 0, 0, 0];
+      const base = own.has(p.id) ? { ...own.get(p.id), club: p.club } : { ...p, pace: o + lift[0], shooting: p.shooting || o + lift[1], passing: p.passing || o + lift[2], dribbling: o + lift[3], defending: o + lift[4], physical: o + lift[5] };
+      return { ...tournamentPlayer(base, id, p.club), potential: base.potential || o };
+    });
+    return { id, name: e?.name || id, teamColor: e?.color || "", teamLogoUrl: "", nation: e?.nation || "", reputation: Math.round(e?.rating || 65), formation: "4-3-3", players };
+  });
+}
+/** The current round is played: `own` = his finished match ({ id, homeScore, … events, lineups }) if his nation is still in. */
+export function playEditionRound(state, T0, own = null) {
+  const squads = editionSquads(state, T0);
+  const career = new Set((state.teams || []).filter((t) => !t.guest).flatMap((t) => (t.players || []).map((p) => str(p.id))));
+  let T = { ...T0, teams: editionTeams(T0, squads), trackIds: [...squads.values()].flat().map((p) => p.id).filter((id) => career.has(id)) };
+  const round = T.round;
+  const played = T.matches.filter((m) => m.week === round && !m.played).map((m) => (own && own.id === m.id ? { ...m, ...own, played: true } : playEditionMatch(T, m, squads)));
+  const byId = new Map(played.map((m) => [m.id, m]));
+  T = addStats({ ...T, matches: T.matches.map((m) => byId.get(m.id) || m) }, played);
+  T = { ...T, matches: T.matches.map((m) => (byId.has(m.id) ? { ...m, events: [], lineups: undefined } : m)) };
+  let final = null;
+  if (round >= 3) {
+    let pairs;
+    if (round === 3) pairs = firstKnockoutPairs(T);
+    else {
+      const done = T.matches.filter((m) => m.stage === "ko" && m.ko === round - 4).sort((a, b) => a.tie - b.tie);
+      if (done.length === 1) final = done[0];
+      const w = done.map(tieWinner);
+      pairs = [];
+      for (let i = 0; i + 1 < w.length; i += 2) pairs.push([w[i], w[i + 1]]);
+    }
+    if (!final && pairs.length) {
+      const n = pairs.length * 2, ki = round - 3;
+      T = { ...T, matches: [...T.matches, ...pairs.map(([h, a], i) => tMatch(T, T.season, `k${ki}_${i}`, h, a, round + 1, { stage: "ko", ko: ki, tie: i, round: koRoundName(n), isFinal: n === 2 }))] };
+    }
+  }
+  return { T: final ? T : { ...T, teams: [], round: round + 1 }, final };
+}
+/** The winners, the awards, the honours and everybody's country stats go into the career. */
+export function closeEdition(state, T, final) {
+  const s = finish({ ...state, tournament: T }, final, { unmanaged: true });
+  const out = { ...s, tournament: state.tournament };
+  if (state.tournament === undefined) delete out.tournament;
+  return out;
 }
 
 /**

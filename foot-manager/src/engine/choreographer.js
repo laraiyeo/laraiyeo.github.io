@@ -452,6 +452,18 @@ function buildKickoff(b, m) {
 }
 
 /**
+ * A goal scored in a chance somebody played himself (engine/arcade.js): the
+ * celebration from where everybody is, and the kick-off for the other side.
+ * o: { side, scorerId, scorerName, assistName, penalty, score: { home, away } after it, minute, id }
+ */
+export function buildGoalScript(o, ctx) {
+  const b = new ScriptBuilder(ctx, { id: o.id || o.minute || 1, minute: o.minute || 0, score: o.score }), at = ctx.positions?.[o.scorerId];
+  // (he starts from where he struck it)
+  if (at) b.hold(60, { over: { [o.scorerId]: { x: at.x, y: at.y } }, poss: o.side });
+  addCelebration(b, o.side, ctx.dirs[o.side], o.scorerId, o.scorerName, o.assistName, !!o.penalty);
+  return b.done({ kind: "goal", outcome: "goal", duration: b.frames.reduce((t, f) => t + f.d, 0), important: true });
+}
+/**
  * The trophy presentation after a final or on the day a league is won
  * (utils/trophyDay.js says when): a script of its own, played after full time.
  * o: { side, captain, name, look, colors, extras: [player] on the bench }

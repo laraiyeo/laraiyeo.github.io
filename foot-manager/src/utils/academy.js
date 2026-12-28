@@ -27,6 +27,7 @@ import { getFacilityLevel, staffStars } from "./clubSystems";
 import { staffRating } from "./staffRelativity";
 import { createdPositionRatings } from "./customSquad";
 import { poolFor } from "../data/namePools";
+import { diff } from "./difficulty";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -64,6 +65,7 @@ export function intakeContext(state, team) {
     reputation: t?.reputation ?? 60,
     youthBudget: state ? budgetIndex(state, "youth") : 0, // 0..3
     youthCoachRating: staffRating(state, "youthCoach"),
+    potShift: diff(state, "academyPot"), // the career's difficulty (difficulty.js)
   };
 }
 
@@ -112,7 +114,7 @@ export function rollIntakeSize(ctx = {}, rng = Math.random) {
 export function runAcademyIntake(existing = [], opts = {}) {
   const ctx = opts.ctx || {};
   const capacity = academyCapacity(ctx.level);
-  // Too old for the academy: promote them at 17-18 or they move on
+  // Too old for the academy: promote them at 16-18 or they move on
   const agedOut = existing.filter((p) => (p.age || 0) >= ACADEMY_LEAVE_AGE);
   let staying = existing.filter((p) => (p.age || 0) < ACADEMY_LEAVE_AGE);
   let released = [];
@@ -124,6 +126,7 @@ export function runAcademyIntake(existing = [], opts = {}) {
   const count = Math.min(rolled, Math.max(0, capacity - staying.length));
   const newPlayers = count > 0 ? generateAcademyPlayers(count, ctx.level || 1, { nationality: opts.nationality }) : [];
   newPlayers.forEach((p) => {
+    if (ctx.potShift && p.academyPotential) p.academyPotential = clamp(p.academyPotential + ctx.potShift, (p.overall || 40) + 2, 99);
     if (opts.team) {
       p.teamId = opts.team.id;
       p.teamName = opts.team.name || opts.team.displayName || "";

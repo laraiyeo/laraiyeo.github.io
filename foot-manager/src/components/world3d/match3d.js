@@ -39,6 +39,9 @@ export function seatAt(spec, id) {
   return [p[0], p[1] + 1.62, p[2]];
 }
 
+/** The cameras of engine/arcade.js (MatchView.playShot). */
+export const PLAY_CAMS = new Set(["play", "behind", "keeper", "dead", "yard"]);
+
 export class MatchView {
   /**
    * o: { low, model | spec, clubName, teamColors, awayColors, boardColors, homeKit, awayKit, homeColor, awayColor, awayName, noCrowd }
@@ -142,6 +145,7 @@ export class MatchView {
 
   /** Where the camera wants to be. */
   shot() {
+    if (this.focus) return this.playShot(this.focus);
     const b = this.cast.ball, f = this.follow, sp = this.spec, wide = clamp((this.e.aspect || 1.6) / 1.6, 0.75, 1.6);
     if (Math.abs(b.x) > 7) this.end = Math.abs(this.end) < 1 || Math.sign(b.x) !== this.end ? (Math.abs(b.x) > (this.camera === "goal" ? 14 : 7) ? Math.sign(b.x) : this.end) : this.end;
     if (this.camera === "stands") {
@@ -160,17 +164,79 @@ export class MatchView {
     return { eye: [f[0] * 0.5, 27, 34 + 44], at: [f[0] * 0.72, 0, f[2] * 0.3 + 1.5], fov: 0.50 / Math.min(1.25, wide) };
   }
 
-  /** Leave out a stand that would block the view, when the camera is in it or behind it. */
-  clearView(eye, at) {
-    const hide = new Set(), sp = this.spec;
+  /**
+   * The cameras of a chance you play yourself (engine/arcade.js; the hero's
+   * side always attacks towards x = +52.5):
+   *   play    from the side and close, moving with the ball and the hero
+   *   behind  over his shoulder, looking up the pitch
+   *   keeper  from behind his own goal, looking out
+   *   dead    behind a dead ball, looking where it's going
+   *   yard    from up high behind him: the whole circle of a drill
+   */
+  playShot(foc0) {
+    // Whichever end he attacks, it's filmed as if it were x = +52.5: turned half round before, and back again after
+    if (foc0.dir < 0) {
+      const turn = (p) => (p ? { ...p, x: 105 - p.x, y: 68 - p.y } : p), f = this.follow, half = (v) => [-v[0], v[1], -v[2]];
+      this.follow = half(f);
+      const s = this.playShot({ ...foc0, dir: 1, hero: turn(foc0.hero), spot: turn(foc0.spot), middle: turn(foc0.middle) });
+      this.follow = f;
+      return { ...s, eye: half(s.eye), at: half(s.at) };
+    }
+    const foc = foc0;
+    const f = this.follow, a = this.e.aspect || 1.6, tall = clamp(1.25 / a, 0, 2); // > 1: an upright picture
+    if (this.camera === "dead" && foc.spot) {
+      const sx = foc.spot.x - 52.5, sz = foc.spot.y - 34, corner = foc.corner;
+      const tx = corner ? 45.5 : 52.5, tz = corner ? 0 : sz * 0.12, d = Math.hypot(tx - sx, tz - sz) || 1, ux = (tx - sx) / d, uz = (tz - sz) / d;
+      const back = corner ? 10 : d < 13 ? 6.2 : 7.6, up = corner ? 7 : d < 13 ? 2.5 : 3.1, off = corner || d < 13 ? 0 : tall > 1 ? 0.25 : 1.5; // (a step to the side: the ball in sight past the taker, who has to fit in an upright picture too)
+      return { eye: [sx - ux * back - uz * off, up, sz - uz * back + ux * off], at: [lerp(sx, tx, 0.8), corner ? 0.8 : 1.35, lerp(sz, tz, 0.8)], fov: corner ? 0.72 : 0.62 };
+    }
+    if (this.camera === "keeper") {
+      const hz = foc.hero ? foc.hero.y - 34 : 0;
+      return { eye: [-52.5 - 6.4 - tall * 1.2, 4.7 + tall * 0.8, hz * 0.6], at: [-40 + clamp((f[0] + 40) * 0.3, 0, 9), 0.7, f[2] * 0.22 + hz * 0.45], fov: 0.86 };
+    }
+    // The hero always fits: the picture follows the ball only as far as he stays in it, and opens up while it's a long way off
+    const hx = foc.hero ? foc.hero.x - 52.5 : f[0], hz = foc.hero ? foc.hero.y - 34 : f[2], open = clamp((Math.hypot(...(this.apart || [0, 0])) - 14) / 50, 0, 0.3);
+    if (this.camera === "yard") {
+      const c = foc.middle ? [foc.middle.x - 52.5, foc.middle.y - 34] : [hx, hz], far = tall > 1 ? 1 : 0.62;
+      return { eye: [c[0] - 27 * far, 26 * far, c[1]], at: [c[0] + (tall > 1 ? 0.5 : 1.5), 0, c[1]], fov: 0.62 };
+    }
+    if (this.camera === "behind") {
+      const up = 8.2 + tall * 3.4, back = 13.5 + tall * 3.5, side = tall > 1 ? 5 : 11;
+      const x = Math.min(f[0], hx + 6), z = clamp(f[2], hz - side, hz + side);
+      return { eye: [Math.min(x - back, 34), up, z * 0.95], at: [Math.min(x + 9.5, 54), 0.4, z * 0.88], fov: (tall > 1 ? 0.65 : 0.72) + open * 0.6 };
+    }
+    const half = tall > 1 ? 7 : 14, lead = tall > 1 ? 1.5 : 3.5, x = clamp(Math.min(f[0] + lead, 49), hx - half, hx + half), z = Math.max(f[2], hz - 5);
+    return { eye: [x - lead - f[0] * 0.1, 11.5 + tall * 3, z * 0.55 + 25 + tall * 3], at: [x, 0.6, z * 0.9 - 1], fov: 0.54 + open };
+  }
+
+  /** Where a point of the world is on a w × h picture ([x, y], or null when it's behind the camera). */
+  project(x, y, z, w, h) {
+    const m = this.e.vp;
+    if (!m) return null;
+    const c = m[3] * x + m[7] * y + m[11] * z + m[15];
+    if (c < 0.05) return null;
+    return [((m[0] * x + m[4] * y + m[8] * z + m[12]) / c + 1) * 0.5 * w, (1 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / c) * 0.5 * h];
+  }
+
+  /**
+   * Leave out a stand that would block the view, when the camera is in it or
+   * behind it: across the middle of the picture, or its roof across the lower
+   * half. One that's out stays out until it's clear by a good bit.
+   */
+  clearView(eye, at, fov = 0.5) {
+    const hide = new Set(), sp = this.spec, was = this.e.hidden;
     if (this.camera !== "stands") {
-      const high = {};
+      const high = {}, dy = eye[1] - at[1], run = Math.hypot(eye[0] - at[0], eye[2] - at[2]) || 1, low = Math.atan2(dy, run) + fov * 0.36;
       Object.values(sp.stands).forEach((S) => {
         const de = eye[0] * S.o[0] + eye[2] * S.o[1], da = at[0] * S.o[0] + at[2] * S.o[1];
         if (de < S.front - 1) return;
+        const more = was?.has?.(`stand:${S.side}`) ? 1.5 : 0, out = Math.max(0, (de - da) / run); // (how square on it's seen)
         const y = (d) => lerp(eye[1], at[1], clamp((de - d) / Math.max(1, de - da), 0, 1));
-        const inTheWay = [[S.front, 1.4], [S.front + S.dB * 0.5, S.cover ? S.eave + 2 : S.top * 0.6 + 1], [S.front + S.dB, S.eave + (S.cover ? 4 : 0.5)]].some(([d, h]) => d <= de + 2 && y(d) < h);
-        if (inTheWay) high[S.side] = true;
+        const y2 = (d) => (out > 0.3 && low < 1.4 ? eye[1] - ((de - d) / out) * Math.tan(low) : 99);
+        const roof = S.cover ? S.eave + (S.style === "arch" || S.style === "cable" || S.style === "barrel" || S.style === "pitched" ? 5 : 3) : S.eave + 0.5;
+        const inTheWay = [[S.front, 1.4], [S.front + S.dB * 0.5, S.cover ? S.eave + 2 : S.top * 0.6 + 1], [S.front + S.dB, S.eave + (S.cover ? 4 : 0.5)]].some(([d, h]) => d <= de + 2 && y(d) < h + more);
+        const roofInTheWay = S.cover && [S.front + Math.max(0, S.r0), S.front + S.dB].some((d) => d <= de + 2 && y2(d) < roof + more);
+        if (inTheWay || roofInTheWay) high[S.side] = true;
       });
       Object.keys(high).forEach((k) => hide.add(`stand:${k}`));
       Object.keys(sp.corners).forEach((ck) => {
@@ -182,15 +248,28 @@ export class MatchView {
     this.e.hidden = hide;
   }
 
-  /** One frame. S: engine/playback.js refs · dt: seconds · pace: speed of play (0 paused) · carrier: { id, name } */
-  frame(S, dt, pace, w, h, carrier) {
+  /**
+   * One frame. S: engine/playback.js refs · dt: seconds · pace: speed of play (0 paused) · carrier: { id, name }
+   * win: { x, y (from the bottom left), full: [w, h] } when the picture is only part of the canvas
+   */
+  frame(S, dt, pace, w, h, carrier, win = null) {
     const e = this.e;
     const more = e.pump(this.ready ? 8 : 24);
     if (!more) this.ready = true;
     this.cast.step(S, dt, pace);
-    const b = this.cast.ball, f = this.follow;
+    // A chance being played (S.focusRef: { hero, spot, corner }): the camera minds the hero as well as the ball
+    const foc = (this.focus = PLAY_CAMS.has(this.camera) ? S.focusRef?.current || null : null), ball = this.cast.ball;
+    const b = foc?.hero && this.camera !== "dead" ? { x: ball.x * 0.55 + (foc.hero.x - 52.5) * 0.45, z: ball.z * 0.55 + (foc.hero.y - 34) * 0.45 } : ball;
+    // Nobody runs through a dead ball's camera, and at a corner the linesman doesn't stand in front of the taker
+    this.cast.room = this.camera === "dead" && foc ? (foc.corner ? 9 : 2.6) : 0;
+    this.cast.keep = foc?.id ?? null;
+    if (foc?.hero) {
+      const gap = [ball.x - (foc.hero.x - 52.5), ball.z - (foc.hero.y - 34)], q = this.apart ? 1 - Math.exp(-dt * 2.5) : 1;
+      this.apart = gap.map((v, i) => (q === 1 ? v : this.apart[i] + (v - this.apart[i]) * q));
+    } else this.apart = null;
+    const f = this.follow;
     const far = Math.hypot(b.x - f[0], b.z - f[2]) > 45 || this.cut || !this.cam;
-    const k = far ? 1 : 1 - Math.exp(-dt * (this.camera === "stands" ? 3.2 : 2.6) * Math.max(1, Math.min(2.4, pace || 1)));
+    const k = far ? 1 : 1 - Math.exp(-dt * (foc ? 4.4 : this.camera === "stands" ? 3.2 : 2.6) * Math.max(1, Math.min(2.4, pace || 1)));
     f[0] += (clamp(b.x, -54, 54) - f[0]) * k;
     f[2] += (clamp(b.z, -36, 36) - f[2]) * k;
     // The fans who have seen enough leave a few at a time (quicker when the match is played quicker)
@@ -224,7 +303,7 @@ export class MatchView {
       c.fov += (s.fov - c.fov) * q;
     }
     this.cut = false;
-    this.clearView(this.cam.eye, this.cam.at);
+    this.clearView(this.cam.eye, this.cam.at, this.cam.fov);
     e.view = this.cam;
     e.height = h;
     // Sharp shadows where the camera is looking
@@ -232,8 +311,11 @@ export class MatchView {
     this.cast.reach = clamp(span * this.cam.fov * 0.75, 16, e.low ? 40 : 56);
     this.cast.focusAt = [clamp(this.cam.at[0], -50, 50), 0, clamp(this.cam.at[2], -32, 32)];
     const p = carrier && this.cast.people.get(carrier.id);
-    e.labels.list = p && !st && carrier.name && Math.hypot(p.x - b.x, p.z - b.z) < 6 ? [{ p: [p.x, 2.0 * p.look.size, p.z], text: carrier.name, size: 6.5 }] : [];
-    e.render(w, h, dt);
+    e.labels.list = p && !st && carrier.name && !foc && Math.hypot(p.x - b.x, p.z - b.z) < 6 ? [{ p: [p.x, 2.0 * p.look.size, p.z], text: carrier.name, size: 6.5 }] : [];
+    // The star over your own player's head (player career), wherever he is
+    const hero = this.heroId != null && this.cast.people.get(this.heroId);
+    if (hero && this.cast.shown?.includes(hero)) e.labels.list.push({ p: [hero.x, (hero.y || 0) + (e.labels.list.length && carrier?.id === this.heroId ? 2.75 : 2.15) * hero.look.size, hero.z], star: true, size: this.starSize || 7 });
+    e.render(w, h, dt, win?.x || 0, win?.y || 0, win?.full || null);
     return this.ready;
   }
   destroy() {

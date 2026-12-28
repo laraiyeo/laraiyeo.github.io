@@ -46,7 +46,7 @@ const FREE_POOL_CAP = 80;
 const POS4 = ["GK", "DEF", "MID", "FWD"];
 const posOf = (p) => (POS4.includes(p?.position) ? p.position : "MID");
 // Players a club can't sell on: loanees (theirs or the manager's) and anyone already moved this season
-const tradeable = (p, season) => p && !p.isLoan && !p.loan && !p.loanOut && !p.loanedOut && p.lastTransferSeason !== season && !p.retiring && !freshIntake(p, season);
+const tradeable = (p, season) => p && !p.isHero && !p.isLoan && !p.loan && !p.loanOut && !p.loanedOut && p.lastTransferSeason !== season && !p.retiring && !freshIntake(p, season);
 // This summer's youth intake (aiYouth.js): kept, neither sold nor cut in its first season
 const freshIntake = (p, season) => p?.youthIntake?.season === season;
 /** Most players an AI club carries (aiYouth.AI_SQUAD_CAP; not imported: aiYouth → … cycle). */
@@ -244,7 +244,7 @@ export const processAITransfers = (teams, currentWeek, currentSeason, playerTeam
       // most over-stocked line (never below a line's depth)
       const surplus = (exceptId) => {
         // (not a player who has announced his retirement: he plays the season out and retires)
-        const lineOf = (pos) => team.players.filter((p) => posOf(p) === pos && !p.loanedOut && !p.isLoan && !p.loan && !p.retiring && !freshIntake(p, currentSeason) && p.id !== exceptId);
+        const lineOf = (pos) => team.players.filter((p) => posOf(p) === pos && !p.loanedOut && !p.isLoan && !p.loan && !p.isHero && !p.retiring && !freshIntake(p, currentSeason) && p.id !== exceptId);
         // (the signing is one of the line it joins)
         const over = (pos) => lineOf(pos).length + (pos === need.pos ? 1 : 0) - lineDepth(team, pos);
         const pos = [need.pos, ...POS4.filter((x) => x !== need.pos).sort((x, y) => over(y) - over(x))].find((x) => over(x) >= 1);

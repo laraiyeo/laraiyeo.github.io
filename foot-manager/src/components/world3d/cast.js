@@ -176,7 +176,7 @@ export class Cast {
       if (!pos || seen.has(id) || S.hiddenRef.current.has(id)) return;
       seen.add(id);
       const p = this.person(id, player, side);
-      this.move(p, wx(pos.x), wz(pos.y), !!pos.down, t, dt, bx, bz, b, { party, holder: S.holderRef.current, frame, does: st?.who[id] });
+      this.move(p, wx(pos.x), wz(pos.y), !!pos.down, t, dt, bx, bz, b, { dive: pos.dive, watch: pos.watch, party, holder: S.holderRef.current, frame, does: st?.who[id] });
       if (this.inTunnel(p)) return;
       list.push(p);
     };
@@ -184,16 +184,17 @@ export class Cast {
     ctx.onPitch.away.forEach((p) => put(p.id, p, "away"));
     S.ghostRef.current.forEach((g) => ctx.roster?.[g.id] && put(g.id, ctx.roster[g.id], g.side));
 
-    // The referee, and an assistant on each line level with the last defender but one
+    // The referee, and an assistant on each line level with the last defender but one (nobody at training: S.yard)
+    const yard = !!S.yard;
     const ref = this.official("__ref", REF_PAINT), r = S.refPos.current;
     if (ov.card && !ref.card) ref.act = { type: "signal", t: 0, dur: 2.2 };
     ref.card = ov.card;
     ref.f.prop = ov.card ? 1 : 0;
     if (ov.card) ref.f.propColor = ov.card.color === "red" ? [0.85, 0.05, 0.06] : [0.98, 0.80, 0.05];
     this.move(ref, wx(r.x), wz(r.y), false, t, dt, bx, bz, b, {});
-    if (!this.inTunnel(ref)) list.push(ref);
+    if (!yard && !this.inTunnel(ref)) list.push(ref);
     const xs = list.filter((p) => p.side && Math.abs(p.z) < 35).map((p) => p.x).sort((a, c) => a - c);
-    [["__ar1", 1, 34.9], ["__ar2", -1, -34.9]].forEach(([id, sg, z]) => {
+    (yard ? [] : [["__ar1", 1, 34.9], ["__ar2", -1, -34.9]]).forEach(([id, sg, z]) => {
       const a = this.official(id, REF_PAINT, 2);
       const line = sg > 0 ? Math.max(0, bx, xs[xs.length - 2] ?? 0) : Math.min(0, bx, xs[1] ?? 0);
       const want = clamp(line, -52, 52);
@@ -282,7 +283,16 @@ export class Cast {
     const way = d > 1e-4 ? Math.atan2(dx, dz) : p.yaw;
     // Running: face the way you go. Slow: watch the ball, stepping back if need be
     const look = Math.atan2(bx - x, bz - z);
-    let want = p.v > 2.3 ? way : Math.hypot(bx - x, bz - z) > 0.7 ? look : p.yaw;
+    const lo = o.watch ? 3.6 : 1.8, hi = o.watch ? 4.6 : 2.7;
+    p.runs = p.v > hi || (p.v > lo && p.runs);
+    // (which way he goes is smoothed too: a step to the side isn't a turn)
+    if (d > 1e-4) {
+      const q = Math.min(1, (t || 0) * 12);
+      p.wu = (p.wu || 0) + ((dx / d) * p.v - (p.wu || 0)) * q;
+      p.wd = (p.wd || 0) + ((dz / d) * p.v - (p.wd || 0)) * q;
+    }
+    const course = Math.hypot(p.wu || 0, p.wd || 0) > 0.6 ? Math.atan2(p.wu, p.wd) : way;
+    let want = p.runs ? course : Math.hypot(bx - x, bz - z) > 0.7 ? look : p.yaw;
     if (o.party && p.side) want = p.v > 1.2 ? way : z > 0 ? 0 : Math.PI;
     const does = o.does, doing = does?.act && ACTS[does.act] && (does.on || p.v < 1.3 || (p.doing === does.n && p.v < 2.4));
     if (does) {
@@ -296,13 +306,18 @@ export class Cast {
     const lift = does?.h && Math.hypot(d, 0) < 0.4 ? does.h : 0;
     p.y = Math.abs(lift - (p.y || 0)) < 0.004 ? lift : (p.y || 0) + (lift - (p.y || 0)) * Math.min(1, dt * (lift ? 9 : 7));
     const diving = p.act?.type === "dive" || p.act?.type === "slide" || p.act?.type === "fall";
-    if (!diving && !down) p.yaw += turn(p.yaw, want) * Math.min(1, (t || 0) * (p.v > 2.3 ? 10 : 6));
+    if (!diving && !down) p.yaw += turn(p.yaw, want) * Math.min(1, (t || 0) * (p.runs ? 9 : 5.5));
     const back = Math.cos(way - p.yaw) < -0.25 ? -1 : 1;
 
     // Down: a keeper's dive, a slide, or felled
+    const D = o.dive;
     if (down && !p.down) {
       const sp = Math.max(p.v, inst);
-      if (p.gk) {
+      if (p.gk && D) {
+        // He faces up the pitch and goes across: which way and how high engine/arcade.js knows
+        p.yaw = Math.atan2(-Math.sign(x || 1), 0.0001);
+        p.act = { type: "dive", t: 0, dur: DUR.dive, side: Math.sign(-Math.sin(p.yaw) * D.way) || 1, up: D.up };
+      } else if (p.gk) {
         if (!ball || Math.hypot(bx, 1) > 0) p.yaw = Math.atan2(-Math.sign(x || 1), 0.0001 + (bz - z) * 0.02);
         const left = Math.cos(p.yaw) * dx - Math.sin(p.yaw) * dz;
         p.act = { type: "dive", t: 0, dur: DUR.dive, side: left >= 0 ? 1 : -1, up: clamp((ball?.z || 0) / 2.2, 0, 1) };
@@ -361,6 +376,12 @@ export class Cast {
       else pose = POSES.celebrate(T, s);
       if (a.type === "kick") k = 1 - Math.exp(-dt * 34);
     } else if (p.kneels) pose = POSES.kneel();
+    else if (D?.small) {
+      // a shot near enough to him: both hands to it
+      const g = gait(), low = 1 - Math.min(1, D.up * 1.6);
+      pose = mixP(g, { ...POSES.catch(Math.min(1, D.t / 0.5)), y: -0.35 * low, spine: 0.12 + 0.6 * low, la: [1.75 - 1.1 * low, -0.02], ra: [1.75 - 1.1 * low, -0.02] }, Math.min(1, D.t / 0.12));
+      k = 1 - Math.exp(-dt * 24);
+    }
     else {
       o.ready = p.gk && near < 38 && !o.party;
       pose = gait();
@@ -474,7 +495,7 @@ export class Cast {
   draw() {
     const e = this.e, eye = e.eye, far = e.low ? 26 : 48, z = Math.tan(e.fovY / 2) * 2.4;
     // Close-ups: nobody walks through the camera or stands right in front of it
-    const shot = this.stage?.shot, room = !shot ? 0 : shot.type === "star" ? 4.4 : 3.3, star = shot?.who;
+    const shot = this.stage?.shot, room = !shot ? this.room || 0 : shot.type === "star" ? 4.4 : 3.3, star = shot ? shot.who : this.keep;
     (this.shown || []).forEach((p) => {
       const d = Math.hypot(p.x - eye[0], p.z - eye[2]);
       p.f.far = Math.hypot(d, eye[1]) * z > far;

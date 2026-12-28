@@ -22,6 +22,7 @@ import React, { memo, useCallback, useMemo, useRef, useState } from "react";
 import { View, Text, StyleSheet, TouchableOpacity } from "react-native";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles } from "../../styles/theme";
+import HeroStar from "../match/HeroStar";
 import KitPattern from "../kit/KitPattern";
 import Svg, { Defs, LinearGradient, RadialGradient, Stop, Rect, Polygon, Polyline, Circle, Line } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
@@ -278,7 +279,7 @@ const REF_COLORS = { kit: null, shirt: "#111111", sleeves: "#111111", shorts: "#
  * @param ball     { x, y, z }  ·  refPos { x, y }  ·  carrier: id of the player on the ball
  * @param model    the ground model (look.model) — falls back to a plain ground
  */
-function StandsView({ width, height, look, light = null, model: model0, homeColor, awayColor, homeKit, awayKit, sprites, ball, refPos, carrier, standNames, boardColors }) {
+function StandsView({ width, height, look, light = null, model: model0, homeColor, awayColor, homeKit, awayKit, sprites, ball, refPos, carrier, standNames, boardColors, star = null }) {
   const model = useMemo(() => model0 || look?.model || legacyLookModel(look || {}), [model0, look]);
   const hud = useSeat(model, standNames);
   const { seat } = hud;
@@ -333,6 +334,8 @@ function StandsView({ width, height, look, light = null, model: model0, homeColo
     const h = r2(clamp(FIGURE_H * f.s, 6, 140));
     return <Figure key={`p${f.id}`} tid={f.side === "ref" ? undefined : `sprite-${f.id}`} x={r2(f.x)} y={r2(f.y)} h={h} down={f.down} c={c} z={z} label={carrier != null && f.id === carrier ? lastName(f.name) : null} />;
   });
+  const own = star != null && frame.figures.find((f) => f.id === star);
+  if (own) nodes.push(<View key="star" pointerEvents="none" style={{ position: "absolute", left: 0, top: 0, zIndex: 999, transform: [{ translateX: own.x }, { translateY: own.y - clamp(FIGURE_H * own.s, 6, 140) }] }}><HeroStar x={0} y={0} /></View>);
   if (b) {
     const r = Math.max(2, b.s * 0.26);
     const z = ballZ == null ? n * 2 + 2 : ballZ;

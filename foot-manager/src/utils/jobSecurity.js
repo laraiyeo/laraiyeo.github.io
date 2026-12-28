@@ -32,6 +32,7 @@ import { sortStandings } from "./standings";
 import { endLoans } from "./loans";
 import { getBoardObjective } from "./weekFlow";
 import { leagueTable } from "./world";
+import { diff } from "./difficulty";
 
 /**
  * What the old club keeps when the manager walks out mid-season: its European
@@ -434,7 +435,13 @@ export function boardPatience(state, teamId = state?.playerTeam) {
   const temper = ((h % 11) - 5) * 0.8; // −4 (patient) … +4 (impatient)
   let review = 47 - pct * 14 + (level === 1 ? 2 : level >= 3 ? -3 : 0) + temper;
   review = clamp(Math.round(review), 30, 50);
-  const sackAt = clamp(Math.round((review - 30) / 2 + (((h >>> 8) % 7) - 3)), 0, 20);
+  let sackAt = clamp(Math.round((review - 30) / 2 + (((h >>> 8) % 7) - 3)), 0, 20);
+  // The career's difficulty: a more or less forgiving board (difficulty.js)
+  const strict = diff(state, "patience");
+  if (strict) {
+    review = clamp(review + strict, 24, 58);
+    sackAt = clamp(sackAt + strict, 0, 28);
+  }
   const ultimatum = clamp(Math.max(sackAt + 8, Math.round(review * 0.55)), sackAt + 1, review - 5);
   const label = sackAt >= 12 || review >= 50 ? "Ruthless" : review >= 46 ? "Demanding" : review <= 37 ? "Patient" : "Measured";
   const why =

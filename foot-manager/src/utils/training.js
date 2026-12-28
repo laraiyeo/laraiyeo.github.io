@@ -67,7 +67,7 @@ export function getTrainingMatchBoost(training) {
  * Apply one week of training.
  * @returns { teams, report }  report summarises growth for the inbox.
  */
-export function applyWeeklyTraining(teams, { playerTeamId, training, facilityLevel = 1, coachRating = 0, fitnessCoachRating = 0, medicalLevel = 1, rooms = 0, restDays = null, rng = Math.random }) {
+export function applyWeeklyTraining(teams, { playerTeamId, training, facilityLevel = 1, coachRating = 0, fitnessCoachRating = 0, medicalLevel = 1, rooms = 0, restDays = null, growth = 1, rng = Math.random }) {
   const t = training || defaultTraining();
   const focus = TRAINING_FOCUS[t.focus] || TRAINING_FOCUS.balanced;
   // A recovery week sets its own (gentle) pace: the intensity setting doesn't apply
@@ -98,7 +98,7 @@ export function applyWeeklyTraining(teams, { playerTeamId, training, facilityLev
         const side = focusGrowthShare(t.focus);
         const attrs = focus.attrs.length ? focus.attrs : ALL_ROUND;
         if (side > 0 && p.overall < pot) {
-          const chance = 0.11 * side * inten.growth * facilityMult * coachMult * ageFactor(p.age || 25) * headroomMult(p.overall, pot) * eliteMult(p.overall);
+          const chance = 0.11 * growth * side * inten.growth * facilityMult * coachMult * ageFactor(p.age || 25) * headroomMult(p.overall, pot) * eliteMult(p.overall);
           if (rng() < chance) {
             const attr = attrs[Math.floor(rng() * attrs.length)];
             const from = p[attr] || 50;

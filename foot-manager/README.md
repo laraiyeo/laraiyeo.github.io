@@ -189,9 +189,52 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
 - Career totals: games, record, win %, trophies by kind, clubs, countries and
   sackings, plus a club-by-club strip
 
+### 🎚️ Difficulty (`utils/difficulty.js`)
+
+Easy, Normal (default), Hard or Extreme, picked under **Career set-up** on the club picker
+(`components/CareerSetup.js`) and fixed for the whole career (Settings only shows it). One table of numbers moves: rivals' strength and how well
+they set up against you, your own players, tiredness and injuries, money coming in, the starting budget, training,
+the academy, board confidence and patience, transfer prices, and the number and toughness of objectives
+(main / extra: 1/2, 1/2, 2/3, 3/4). Normal is neutral, and careers saved before this play on Normal.
+
+### 🧪 Developer Mode (`utils/developer.js`, `screens/DeveloperScreen.js`)
+
+Switched on when a manager career starts (it can't be added later). **Club → Developer** then edits everything: funds,
+reputation, board confidence, table, names and colours; every figure of every player, the academy, staff, stands,
+buildings, fans and sponsors; whole-squad shortcuts; and "Everything free". All edits go through one action
+(`DEV_EDIT`), which keeps what follows from a number (value, wages, stars, capacity) in step.
+
+### 🧍 Player Career (`playercareer/`, `screens/player/`, `components/play/`)
+
+The other kind of career: one footballer, from **Player** on an empty slot (`CreatePlayerScreen`). The club plays on
+as an AI club would; the player only decides about himself.
+
+- **Player**: 21 skills, 13 archetypes with six perk tiers, levels and skill points, a soft potential
+  (points cost double past it), personality (professional / heart / showman), looks and number (`pcCore`, `pcData`)
+- **Match** (`pcMatch.js`, `HeroLive.js`): the manager's match view and live engine, walk-out to final whistle, with a
+  star over his head (`HeroStar`). The manager picks him or not (`heroDay`), and moments come at a rate set by his
+  team, the opponent, role, form and energy (`chanceRate`, `CHANCE_PLAN`). A moment has to be played
+- **Moments on the pitch**: `engine/arcade.js` with `arcadeCore.js` (ball, contact, keepers) and `arcadeMinds.js` (what
+  the other 21 do) is a small real-time football game in metres (15 kinds). `ArcadeStage` draws it with the 3D match
+  view. `hands.js` is the control: a ring round him, outside it he runs, back into it loads the kick in slow motion,
+  let go and `BallView` asks where to strike the ball. Keyboard: WASD or arrows, hold space to load, K for a trick
+- **Drills** (`engine/arcadeDrills.js`): 16 exercises with their own set-up, rules and marks, on an empty ground
+- **Growth** (`pcGrowth.js`): match sharpness and form (the overall on the day), badges, records, the weekly track
+  behind the charts (`ProgressView`, `PcCharts`), six growth shapes (`GROWTHS`)
+- **Week** (`pcLife.js`, `pcStories.js`): free afternoons, homes, boots, goods, events with follow-ups, press, season
+  goals, achievements
+- **People** (`pcPeople.js`): what the manager, dressing room, supporters and press think; rival challenges; injuries
+  and treatment; sponsor targets; the mid-season talk
+- **Career** (`pcAgent.js`, `pcAim.js`): agents, offers with bonuses and promotion clauses, talks, loans, requests,
+  sponsors, free agency. The dream club lists only clubs that might want him, says what each asks for by the summer or
+  winter window, and makes the offer once all of it is met
+- **Country** (`pcNation.js`): call-ups in the breaks and the summer tournaments
+- **The end**: from 33; a legacy score and five ways to go on, one of them managing the last club in the same save
+- State lives in `state.pc` (`pcReducer.js`); the five tabs swap to his screens through `withPlayerCareer`
+
 ### 🎯 Board Objectives
 
-- One main objective plus two secondary ones each season (league finish,
+- One main objective plus two secondary ones each season (more on Hard and Extreme) (league finish,
   cash per goal / win / clean sheet / assist, goal targets, U21 minutes, …)
 - Secondary objectives can be renegotiated before the first league match
 - Bonuses paid at the end of the season; all objectives visible on Home
@@ -704,9 +747,9 @@ and more from a bigger club. A player loaned abroad plays his weeks there
 Year, and comes home with a report. On the Career tab, loans show with a purple
 arrow: "Loan Start" when he goes, "Loan End" when he comes back.
 
-**Academy.** Auto-graduate is offered for prospects under 17: switch it on and
-he joins the senior squad the week he turns 17, with a mail (if the squad is
-full, you're told once and he goes up the first week there's room). At 17 or
+**Academy.** Auto-graduate is offered for prospects under 16: switch it on and
+he joins the senior squad the week he turns 16, with a mail (if the squad is
+full, you're told once and he goes up the first week there's room). At 16 or
 older it's the Promote button. The Graduates tab keeps everyone who came
 through, wherever they go: in your squad, at another club in the league, on
 loan (at home or abroad), and those who left the league (sold abroad,
@@ -1204,7 +1247,9 @@ foot manager/
 ├── metro.config.js           # Metro config (registers .wasm for expo-sqlite web)
 ├── package.json              # Dependencies and scripts
 ├── src/
+│   ├── playercareer/        # Player career: data, core, match, life, agent, country, reducer
 │   ├── engine/
+│   │   ├── arcade.js           # A chance you play yourself (player career)
 │   │   ├── liveMatchEngine.js  # Minute-by-minute live match engine
 │   │   ├── choreographer.js    # Engine moments → animated player/ball scripts
 │   │   └── matchdayFinalizer.js # Single post-match state transition
@@ -1292,6 +1337,9 @@ foot manager/
 │   ├── mail.js              # Read-all, must-read gating, reply effects
 │   ├── ut_core.js           # Card pricing, SBC and pack-odds edge cases
 │   ├── scenes.js            # Walkout, celebrations, trophy, leaving fans, the tunnel
+│   ├── difficulty_dev.js    # Difficulty levels and every developer edit
+│   ├── player_career.js     # Player career: chances, seasons, contracts, retiring
+│   ├── player_career_ui.js  # …and its screens
 │   ├── ut_new_modes.js      # Cup, draft, shootout, evolutions, season track
 │   ├── transfer_requests.js # Requests: listed, talked round, or sold
 │   ├── walkout.js           # Rare-card walkout timing data

@@ -43,6 +43,7 @@ function set(v) {
 function start() {
   if (started) return;
   started = true;
+  if (typeof window !== "undefined" && window.document) return; // a browser: a wide screen says nothing about a notch
   try {
     if (typeof SO?.getOrientationAsync === "function") SO.getOrientationAsync().then((o) => set(notchSideFor(o)), () => {});
     if (typeof SO?.addOrientationChangeListener === "function") SO.addOrientationChangeListener((e) => set(notchSideFor(e?.orientationInfo?.orientation)));

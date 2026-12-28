@@ -459,8 +459,10 @@ export class World3D {
     this.fwd = norm3(sub3(at, eye));
     this.planes = frustum(this.vp);
   }
-  render(outW, outH, dt = 0) {
+  /** ox, oy: where on the canvas the picture goes (from its bottom left), when it doesn't fill it; full: the whole canvas, blanked first. */
+  render(outW, outH, dt = 0, ox = 0, oy = 0, full = null) {
     const gl = this.gl;
+    const x0 = this.soften ? 0 : ox, y0 = this.soften ? 0 : oy;
     const pic = this.soften ? this.canvas(Math.round(outW * this.finer), Math.round(outH * this.finer)) : null;
     const w = this.soften ? pic.w : outW, h = this.soften ? pic.h : outH;
     this.time += dt;
@@ -478,12 +480,13 @@ export class World3D {
     } else this.nearM = null;
 
     if (this.soften) gl.bindFramebuffer(gl.FRAMEBUFFER, pic.fbo);
-    gl.viewport(0, 0, w, h);
+    if (full) gl.viewport(0, 0, full[0], full[1]);
     gl.clearColor(0, 0, 0, 1);
     gl.depthMask(true);
     gl.enable(gl.DEPTH_TEST);
     gl.disable(gl.BLEND);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.viewport(x0, y0, w, h);
     this.bindTextures();
 
     const shown = [];
@@ -510,7 +513,7 @@ export class World3D {
     Q.f("uAlpha", 1).v2("uHop", this.hop[0], this.hop[1]).v2("uGone", this.gone[0], this.gone[1]);
     // (the seats fans have left are only put on the card once somebody has gone)
     const left = this.gone[0] > 0.001 || this.gone[1] > 0.001;
-    [["seats", 0], ["fans", 1], ...(left ? [["under", 3]] : [])].forEach(([what, kind]) => {
+    [["seats", 0], ...(Math.min(...this.gone) < 1.12 ? [["fans", 1]] : []), ...(left ? [["under", 3]] : [])].forEach(([what, kind]) => {
       Q.i("uKind", kind);
       shown.forEach((p) =>
         p.blocks.length && Q.f("uGrow", p.grow ?? this.grow) &&
@@ -565,7 +568,8 @@ export class World3D {
     gl.disable(gl.BLEND);
     if (this.soften) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.viewport(0, 0, outW, outH);
+      if (full) gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.viewport(ox, oy, outW, outH);
       gl.disable(gl.DEPTH_TEST);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, pic.tex);

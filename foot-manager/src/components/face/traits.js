@@ -96,9 +96,25 @@ const CODE = new RegExp(`^(.*)_L([0-9a-z]{${CODED.length}})$`);
 const NO_BEARD = 0, SHADOW = BEARDS.length + 1; // beardStyle in a look: 0 none, 1.. BEARDS, last = unshaven
 
 const CACHE = new Map();
+const ALIAS = new Map();
+/** A player whose looks were changed later (a player career): his id is drawn as this seed from now on. */
+export function setFaceAlias(id, seed, { quiet = false } = {}) {
+  const key = String(id), next = seed && String(seed) !== key ? String(seed) : undefined;
+  if (ALIAS.get(key) === next) return;
+  if (next) ALIAS.set(key, next);
+  else ALIAS.delete(key);
+  if (!quiet) LISTENERS.forEach((f) => f());
+}
+const LISTENERS = new Set();
+/** The seed an id is drawn from now, and word when one changes (UI.PlayerFace). */
+export const faceSeed = (id) => ALIAS.get(String(id)) || id;
+export const onFaces = (f) => {
+  LISTENERS.add(f);
+  return () => LISTENERS.delete(f);
+};
 /** Everything about a seed's face. */
 export function faceTraits(seed) {
-  const key = String(seed ?? "x");
+  const own = String(seed ?? "x"), key = ALIAS.get(own) || own;
   const hit = CACHE.get(key);
   if (hit) return hit;
   const coded = CODE.exec(key);

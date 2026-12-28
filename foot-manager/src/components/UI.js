@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, memo } from "react";
+import React, { useState, useEffect, useCallback, useSyncExternalStore, memo } from "react";
 import {
   View,
   Text,
@@ -10,6 +10,7 @@ import {
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
+import { faceSeed, onFaces } from "./face/traits";
 import { theme, commonStyles } from "../styles/theme";
 import {
   getCachedFaceUri,
@@ -293,6 +294,8 @@ export const PlayerFace = memo(function PlayerFace({
   style,
   children,
 }) {
+  const face = () => faceSeed(playerId || name);
+  const seed = useSyncExternalStore(onFaces, face, face); // (a player career's look can change)
   const initials = (name || "")
     .split(" ")
     .map((n) => n[0])
@@ -315,7 +318,7 @@ export const PlayerFace = memo(function PlayerFace({
   return (
     <View style={[containerStyle, style]}>
       {playerId || name ? (
-        <GeneratedFace seed={playerId || name} size={size} />
+        <GeneratedFace seed={seed} size={size} />
       ) : (
         <Text
           style={{

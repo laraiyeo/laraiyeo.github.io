@@ -13,6 +13,7 @@ import {
 } from "react-native";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles } from "../styles/theme";
+import { difficultyOf, difficultyId, difficultyFacts } from "../utils/difficulty";
 import { Ionicons } from "@expo/vector-icons";
 import { useGame } from "../context/GameContext";
 import { startNextSeason } from "../utils/worldFlow";
@@ -597,20 +598,32 @@ const SettingsScreen = ({ navigation }) => {
               </View>
             </View>
 
-            <SettingRow
-              icon="options-outline"
-              title="Tactics & Formation"
-              subtitle={`Current: ${playerTeam.formation}`}
-              onPress={() => navigation.navigate("Tactics")}
-            />
-            <SettingRow
-              icon="briefcase-outline"
-              title="Manager Career"
-              subtitle="Your career year by year: clubs, leagues, cups, Europe and summer tournaments"
-              onPress={() => navigation.navigate("ManagerCareer")}
-              testID="settings-manager-career"
-            />
-            {!state.sacked && (
+            {state.pc ? null : (
+              <>
+                <SettingRow
+                  icon="options-outline"
+                  title="Tactics & Formation"
+                  subtitle={`Current: ${playerTeam.formation}`}
+                  onPress={() => navigation.navigate("Tactics")}
+                />
+                <SettingRow
+                  icon="briefcase-outline"
+                  title="Manager Career"
+                  subtitle="Your career year by year: clubs, leagues, cups, Europe and summer tournaments"
+                  onPress={() => navigation.navigate("ManagerCareer")}
+                  testID="settings-manager-career"
+                />
+              </>
+            )}
+            <View style={[styles.card, { marginTop: 8 }]} testID="settings-difficulty">
+              <Text style={styles.teamName}>Difficulty: {difficultyOf(state).label}</Text>
+              <Text style={styles.teamInfo}>{difficultyFacts(difficultyId(state), { player: !!state.pc }).join(" · ")}</Text>
+              <Text style={[styles.teamInfo, { marginTop: 4 }]}>Chosen when this career started. It stays the same for the whole career.</Text>
+            </View>
+            {state.developer?.on ? (
+              <SettingRow icon="code-slash-outline" title="Developer" subtitle="Change anything about your club and its players" onPress={() => navigation.navigate("Developer")} testID="settings-developer" />
+            ) : null}
+            {!state.sacked && !state.pc && (
               <SettingRow
                 icon="swap-horizontal-outline"
                 title="Resign & Change Club"

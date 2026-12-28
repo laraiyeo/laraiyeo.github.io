@@ -59,10 +59,11 @@ export function shootoutDecided(h, a, takenH, takenA) {
  * @param sides { home: { teamId, name, order: [player], gk: player }, away: {...} }
  * @param rng   () => [0,1)
  * @param first "home" | "away" (else a coin toss)
+ * @param given what the first kicks came to, when they have been taken already: [{ scored, saved, dive }]
  * @returns { home, away, first, winner: "home"|"away", kicks: [...] }
  *   kick = { side, teamId, playerId, name, gkId, gkName, scored, saved, dive, round, sd, score: {home, away} }
  */
-export function playShootout(sides, rng = Math.random, first = null) {
+export function playShootout(sides, rng = Math.random, first = null, given = []) {
   const start = first === "home" || first === "away" ? first : rng() < 0.5 ? "home" : "away";
   const sec = otherSide(start);
   const score = { home: 0, away: 0 };
@@ -76,9 +77,10 @@ export function playShootout(sides, rng = Math.random, first = null) {
     const gk = opp.gk || null;
     const sd = round > SHOOTOUT_ROUNDS;
     const p = Math.max(0.5, penaltyConversion(taker, gk) - (sd ? 0.03 : 0) - (taker?.position === "GK" ? 0.12 : 0));
-    const scored = rng() < p;
-    const saved = !scored && rng() < 0.62;
-    const dive = rng() < 0.5 ? -1 : 1;
+    const was = given[kicks.length];
+    const scored = was ? !!was.scored : rng() < p;
+    const saved = was ? !!was.saved : !scored && rng() < 0.62;
+    const dive = was ? was.dive || 1 : rng() < 0.5 ? -1 : 1;
     taken[side]++;
     if (scored) score[side]++;
     kicks.push({

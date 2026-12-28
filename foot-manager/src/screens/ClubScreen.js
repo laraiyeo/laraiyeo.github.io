@@ -17,6 +17,7 @@ import { overallMood, moodLabel } from "../utils/fans";
 import { helperMood } from "../utils/events";
 import { promotionMeter } from "../utils/grading";
 import { reputationLabel } from "../utils/clubScale";
+import { devOn } from "../utils/developer";
 
 const SECTIONS = [
   {
@@ -162,7 +163,9 @@ export default function ClubScreen({ navigation }) {
       </>
   );
 
-  const rooms = SECTIONS.map((sec) => (
+  // Developer mode (chosen when the career started): its editor comes first
+  const sections = devOn(state) ? [{ title: "Developer", items: [{ id: "Developer", label: "Edit everything", icon: "code-slash", color: "#F0526B", desc: "Funds, players, staff, fans, stadium" }] }, ...SECTIONS] : SECTIONS;
+  const rooms = sections.map((sec) => (
           <View key={sec.title}>
             <Text style={styles.section}>{sec.title}</Text>
             <View style={styles.grid}>

@@ -5,8 +5,12 @@
  * secondary objectives, each with a cash bonus paid at the end of the season.
  * Before the first league match the manager may swap the secondary
  * objectives for alternatives the board has offered.
+ *
+ * Harder careers (difficulty.js) get more main objectives (2 on Hard, 3 on
+ * Extreme), more secondary ones, and tougher targets for all of them.
  */
 import { getBoardObjective, getSeasonLength, groundFailedThisSeason } from "./weekFlow";
+import { difficultyOf } from "./difficulty";
 
 const ord = (n) => {
   const s = ["th", "st", "nd", "rd"];
@@ -120,6 +124,18 @@ function secondaryPool(state, wealth) {
   return pool;
 }
 
+/** Objectives that can be a second or third main one on Hard and Extreme. */
+const MAIN_TYPES = ["cup_wins", "points_target", "finish_above", "concede_max", "goals_target", "home_unbeaten", "clean_sheets_target"];
+const LOWER_IS_BETTER = new Set(["concede_max", "home_unbeaten"]);
+/** A target pulled up (or down) by the difficulty's squeeze. */
+function squeezed(o, squeeze) {
+  if (!squeeze || o.target == null) return o;
+  const by = LOWER_IS_BETTER.has(o.type) ? 1 - squeeze : 1 + squeeze;
+  return { ...o, target: Math.max(1, Math.round(o.target * by)) };
+}
+/** What meeting or missing main objective number `i` (0 = the league one) does to board confidence. */
+export const mainTrust = (i) => (i === 0 ? { met: 10, missed: -15 } : { met: 5, missed: -8 });
+
 function finalize(obj, i, main = false) {
   const { label, ...rest } = obj;
   return { ...rest, id: `${obj.type}_${i}`, main, label: label(obj) };
@@ -149,7 +165,8 @@ export function generateSeasonObjectives(state) {
     true,
   );
 
-  const pool = secondaryPool(state, wealth);
+  const D = difficultyOf(state);
+  const pool = secondaryPool(state, wealth).map((o) => squeezed(o, D.squeeze));
   // shuffle deterministically per season
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(rand() * (i + 1));
@@ -157,11 +174,23 @@ export function generateSeasonObjectives(state) {
   }
   const perUnit = pool.filter((p) => p.type.startsWith("per_"));
   const thresholds = pool.filter((p) => !p.type.startsWith("per_"));
-  const picked = [perUnit[0], thresholds[0]];
-  const rest = [...perUnit.slice(1, 3), ...thresholds.slice(1, 4)];
+  // More main objectives on the harder levels, each worth half as much again
+  const mains = [];
+  if (D.mains > 1) {
+    const cupTies = D.mains >= 3 ? 3 : 2;
+    const cup = { type: "cup_wins", target: cupTies, bonus: round(wealth * 1.4, 50000), label: (o) => `Win ${o.target} domestic cup ties` };
+    const options = [...(state.world ? [cup] : []), ...thresholds].filter((o) => MAIN_TYPES.includes(o.type));
+    const off = Math.floor(rand() * options.length);
+    for (let k = 0; k < options.length && mains.length < D.mains - 1; k++) mains.push(options[(off + k) % options.length]);
+  }
+  const free = thresholds.filter((o) => !mains.includes(o));
+  const picked = [perUnit[0], free[0], free[1], perUnit[1]].slice(0, D.extras);
+  const perLeft = perUnit.slice(D.extras >= 4 ? 2 : 1);
+  const rest = [...perLeft.slice(0, 2), ...free.slice(Math.min(2, D.extras - 1)).slice(0, 3)];
   return {
     season: state.currentSeason,
-    list: [main, ...picked.map((o, i) => finalize(o, i + 1))],
+    difficulty: D.id,
+    list: [main, ...mains.map((o, i) => finalize({ ...o, bonus: round((o.bonus || 0) * 1.5, 50000) }, `m${i + 1}`, true)), ...picked.map((o, i) => finalize(o, i + 1))],
     alternatives: rest.map((o, i) => finalize(o, i + 10)),
   };
 }
@@ -207,7 +236,16 @@ function seasonFacts(state) {
   // Every league fixture played: the standings are final ("Finished 2nd", not "Currently 2nd")
   const fixtures = (state.matches || []).filter((m) => !m.isCup && (m.homeTeam === me || m.awayTeam === me));
   const seasonOver = fixtures.length > 0 && fixtures.every((m) => m.played);
-  return { goals, conceded, wins, cleanSheets, homeLosses, assists, youthApps, topScorer, pos, points, sorted, played: mine.length, seasonOver };
+  // Domestic cup ties won (the national cup and the league cup), shoot-outs too
+  const cupNames = [state.cup?.name, state.leagueCup?.name].filter(Boolean);
+  const cupWins = (state.matches || []).filter((m) => {
+    if (!m.played || !m.isCup || !cupNames.includes(m.competition) || (m.homeTeam !== me && m.awayTeam !== me)) return false;
+    const home = m.homeTeam === me;
+    const f = (home ? m.homeScore : m.awayScore) + (m.shootout ? (home ? m.shootout.home : m.shootout.away) / 100 : 0);
+    const a = (home ? m.awayScore : m.homeScore) + (m.shootout ? (home ? m.shootout.away : m.shootout.home) / 100 : 0);
+    return f > a;
+  }).length;
+  return { cupWins, goals, conceded, wins, cleanSheets, homeLosses, assists, youthApps, topScorer, pos, points, sorted, played: mine.length, seasonOver };
 }
 
 /**
@@ -244,6 +282,8 @@ export function evaluateObjective(state, obj, facts = seasonFacts(state)) {
       return thresholdUp(f.points, obj, "pts");
     case "youth_apps":
       return thresholdUp(f.youthApps, obj, "U21 apps");
+    case "cup_wins":
+      return thresholdUp(f.cupWins || 0, obj, "cup ties won");
     case "top_scorer":
       return thresholdUp(f.topScorer, obj, "goals (best player)");
     case "concede_max": {

@@ -35,6 +35,7 @@ import { teamById } from "../utils/teamLookup";
 import { matchOrder, byMatchOrder } from "../utils/schedule";
 import { forfeitDue, forfeitResult, forfeitPenalties, awardTie, FORFEIT_TRUST, MIN_PLAYERS } from "../utils/forfeit";
 import { formatMoney } from "../utils/clubSystems";
+import { simEdge, scaleTrust } from "../utils/difficulty";
 
 const INJURY_TYPES = [
   "Hamstring strain",
@@ -84,6 +85,7 @@ export function finalizeMatchday(state, result, helpers) {
       Object.entries(result.fitness || {}).map(([k, v]) => [k, Math.round(v)]),
     ),
     liveSimulated: true,
+    ...(result.heroRatings ? { heroRatings: result.heroRatings } : {}),
     ...(result.aet ? { aet: true } : {}),
     // The shootout the live view played (engine/shootout.js): resolveShootout keeps it
     ...(result.shootout ? { shootout: result.shootout } : {}),
@@ -188,7 +190,7 @@ export function finalizeMatchday(state, result, helpers) {
   }
   // ── Board confidence ──
   // (a super cup is a curtain-raiser: half the weight of a competitive game)
-  const rawTrust = calculateTrustChange(state.playerTeam, finalMatch, state.teams, state);
+  const rawTrust = scaleTrust(state, calculateTrustChange(state.playerTeam, finalMatch, state.teams, state));
   const forfeited = finalMatch.forfeit != null;
   const trustChange = (finalMatch.isSuperCup ? Math.round(rawTrust / 2) : rawTrust) + (forfeited ? FORFEIT_TRUST : 0);
   if (trustChange) {
@@ -483,7 +485,7 @@ export function simulateRestOfWeek(state, helpers, { skipTeam = null } = {}) {
     const own = state.matches.filter((m) => m.week === week && !m.played && involves(m, me)).sort(byMatchOrder)[0];
     if (own && !own.isFriendly && forfeitDue(state, own)) return simulateRestOfWeek(finalizeMatchday(state, forfeitResult(state, own), helpers), helpers, { skipTeam });
   }
-  const aiMatches = simulateWeekMatches(state.matches, state.teams, week, skipTeam);
+  const aiMatches = simulateWeekMatches(state.matches, state.teams, week, skipTeam, simEdge(state));
   if (!aiMatches.length) return state;
   // The manager's own matchday this week already moved the injury and
   // suspension clocks on (finalizeMatchday) — once a week, not twice

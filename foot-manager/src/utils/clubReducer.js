@@ -110,7 +110,8 @@ let seq = 0;
 /** Move money and log it in state.finances. */
 export function pay(s, amount, type, description, extra = {}) {
   amount = Math.round(amount || 0);
-  if (!amount) return s;
+  // (developer mode with free building: the club never pays)
+  if (!amount || (amount < 0 && s.developer?.on && s.developer.free)) return s;
   const balance = budgetOf(s) + amount;
   seq = (seq + 1) % 100000;
   return {

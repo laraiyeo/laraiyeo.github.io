@@ -276,7 +276,7 @@ export default function HeadToHeadScreen({ navigation, route }) {
             <Ionicons name="close" size={20} color={theme.colors.textPrimary} />
           </TouchableOpacity>
         </View>
-        {String(openRow.id) !== String(state.playerTeam) && (
+        {String(openRow.id) !== String(state.playerTeam) && !state.pc && (
           <TouchableOpacity
             testID="h2h-arrange-friendly"
             style={styles.arrange}

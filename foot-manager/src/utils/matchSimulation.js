@@ -395,7 +395,8 @@ const defensiveWeight = (p) => {
 };
 
 // Simulate a single match
-export const simulateMatch = (homeTeam, awayTeam, teams, { neutral = false } = {}) => {
+// edge: { teamId, by } — quality points for that club (the career's difficulty: difficulty.simEdge)
+export const simulateMatch = (homeTeam, awayTeam, teams, { neutral = false, edge = null } = {}) => {
   const home = teams.find((t) => t.id === homeTeam);
   const away = teams.find((t) => t.id === awayTeam);
 
@@ -410,8 +411,9 @@ export const simulateMatch = (homeTeam, awayTeam, teams, { neutral = false } = {
   const awayMods = getTacticsModifiers(away);
 
   // Quality ratings (0-100, clamped)
-  const homeQuality = getTeamQualityRating(home, homeFormation) + (neutral ? 0 : 1.5); // Home advantage
-  const awayQuality = getTeamQualityRating(away, awayFormation);
+  const edgeOf = (id) => (edge && String(edge.teamId) === String(id) ? edge.by || 0 : 0);
+  const homeQuality = getTeamQualityRating(home, homeFormation) + (neutral ? 0 : 1.5) + edgeOf(homeTeam); // Home advantage
+  const awayQuality = getTeamQualityRating(away, awayFormation) + edgeOf(awayTeam);
 
   // Formation matchup bonus
   const formationBonus = getFormationMatchupBonus(homeFormation, awayFormation);
@@ -1001,7 +1003,7 @@ export const updateLeagueTable = (league, matchResult, teams) => {
 };
 
 // Simulate all matches for a given week
-export const simulateWeekMatches = (matches, teams, week, skipTeamId = null) => {
+export const simulateWeekMatches = (matches, teams, week, skipTeamId = null, { edge = null } = {}) => {
   // skipTeamId: the manager's club; its other fixture this week (e.g. a cup
   // tie) is played live later, so never auto-simulate it here
   const weekMatches = matches.filter(
@@ -1013,7 +1015,7 @@ export const simulateWeekMatches = (matches, teams, week, skipTeamId = null) => 
 
   return weekMatches
     .map((match) => {
-      const result = simulateMatch(match.homeTeam, match.awayTeam, teams, { neutral: isNeutral(match) });
+      const result = simulateMatch(match.homeTeam, match.awayTeam, teams, { neutral: isNeutral(match), edge });
       // Domestic cup ties against clubs from other divisions (no full squad here)
       const detached = !result && simulateDetachedMatch(match, teams);
       if (detached) return resolveShootout({ ...match, ...detached, played: true }, teams);
@@ -1440,7 +1442,8 @@ export const processAIMatchStats = (aiMatches, teams, season, opts = {}) => {
       // Compute & store match rating for ALL participants (starters + subbed-in)
       teamParticipants.forEach((p) => {
         const tally = tallies[p.id] || AI_EMPTY_TALLY;
-        const rating = aiComputeMatchRating(tally, p.position);
+        // (player career: his own rating, playercareer/pcMatch.js)
+        const rating = match.heroRatings?.[p.id] ?? aiComputeMatchRating(tally, p.position);
         push(p.id, "match_rating", 0, { rating });
         allRatings.push({
           playerId: p.id,

@@ -80,7 +80,7 @@ const TABS = [
 ];
 const FILTER_CHIPS = [
   { key: "ALL", label: "All" },
-  { key: "READY", label: "17+" },
+  { key: "READY", label: `${PROMOTE_AGE}+` },
   { key: "GK", label: "GK" },
   { key: "DEF", label: "DEF" },
   { key: "MID", label: "MID" },
@@ -436,7 +436,7 @@ const ProspectCard = React.memo(function ProspectCard({ p, season, hoy, onPress,
   const tier = prospectTier(p, hoy);
   const series = progressSeries(p, 14).map((x) => x.value);
   const leaving = (p.age || 0) + 1 >= ACADEMY_LEAVE_AGE;
-  const ready = (p.age || 0) >= 17;
+  const ready = (p.age || 0) >= PROMOTE_AGE;
   const ovrColor = theme.getOverallColor(p.overall);
   return (
     <TouchableOpacity style={[styles.playerCard, { borderLeftColor: posColor }]} onPress={() => onPress(p)} activeOpacity={0.7} testID={`prospect-${p.id}`}>
@@ -642,7 +642,7 @@ export default function AcademyScreen({ navigation, route }) {
     <View style={{ gap: 10, marginBottom: 4 }}>
       <View style={IS.grid}>
         <StatTile value={`${academyPlayers.length}/${capacity}`} label="Players" />
-        <StatTile value={agesMix.eligible.length} label="Ready (17+)" color={agesMix.eligible.length ? C.accent : undefined} />
+        <StatTile value={agesMix.eligible.length} label={`Ready (${PROMOTE_AGE}+)`} color={agesMix.eligible.length ? C.accent : undefined} />
         <StatTile value={academyPlayers.length - unlocked.length} label="Locked" color={academyPlayers.length - unlocked.length ? C.gold : undefined} />
         <StatTile
           value={academyPlayers.filter((p) => potentialStars(p, hoyStars) >= 3.5).length}
@@ -845,7 +845,7 @@ export default function AcademyScreen({ navigation, route }) {
               key: String(a.age),
               label: a.age === 13 ? "≤13" : String(a.age),
               value: a.count,
-              color: a.age + 1 >= ACADEMY_LEAVE_AGE ? C.rose : a.age >= 17 ? C.accent : C.violet,
+              color: a.age + 1 >= ACADEMY_LEAVE_AGE ? C.rose : a.age >= PROMOTE_AGE ? C.accent : C.violet,
             }))}
             max={agesMix.max}
             height={54}
@@ -872,7 +872,7 @@ export default function AcademyScreen({ navigation, route }) {
           </View>
           {!list.length && (
             <Text style={[IS.body, { marginTop: 8 }]}>
-              Nobody has come through yet. Promote a prospect once he's 17 and he'll be tracked here, wherever his career takes him.
+              Nobody has come through yet. Promote a prospect once he's {PROMOTE_AGE} and he'll be tracked here, wherever his career takes him.
             </Text>
           )}
         </Section>
@@ -1248,7 +1248,7 @@ export default function AcademyScreen({ navigation, route }) {
                         )}
                       </View>
                       {/* Auto-graduate: he goes up to the senior squad the week he's old enough.
-                          Only offered before he's 17 (then it's the Promote button); one already
+                          Only offered before he's 16 (then it's the Promote button); one already
                           waiting for room keeps the switch so it can be turned off */}
                       {(p.age || 0) < PROMOTE_AGE || p.autoGraduate ? (
                       <TouchableOpacity

@@ -27,6 +27,7 @@
 import { halfStars } from "./staffSystem";
 import { hashStr } from "./fictional";
 import { loanAsk } from "./loans";
+import { diff } from "./difficulty";
 import { staffMember } from "./staffRelativity";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -199,7 +200,8 @@ export const FREE_AGENT_FEE_SHARE = 0.2;
 export const transferValue = (player) => Math.round((player?.value || 0) * (player?.released && player.teamId == null ? FREE_AGENT_FEE_SHARE : 1));
 
 export function valuationRange(player, state) {
-  const value = transferValue(player);
+  // (clubs ask for more, or less, by the career's difficulty: difficulty.js)
+  const value = Math.round(transferValue(player) * diff(state, "ask"));
   const spread = feePct(readWidth(player, state));
   // Deterministic per player, so the range does not jump between renders
   const seedStr = String(player?.id || player?.name || "x");
@@ -238,7 +240,7 @@ export function widthsForEye(eye, network = 1) {
  */
 export function askingPrice(player, state) {
   const r = valuationRange(player, state);
-  return r.exact ? transferValue(player) : r.hi;
+  return r.exact ? r.mid : r.hi;
 }
 
 /**
@@ -249,7 +251,8 @@ export function askingPrice(player, state) {
 export function marketLoanTerms(player, state, opts = {}) {
   const r = valuationRange(player, state);
   const ask = loanAsk(player, state, opts);
-  const ratio = (player?.value || 0) > 0 ? ask.safeFee / player.value : 0;
+  // (the band carries the difficulty's price already: loan fees don't)
+  const ratio = (player?.value || 0) > 0 ? ask.safeFee / player.value / diff(state, "ask") : 0;
   return {
     fee: ask.safeFee,
     lo: Math.round(r.lo * ratio),

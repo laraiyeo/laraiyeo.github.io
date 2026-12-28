@@ -36,6 +36,7 @@ import { placesOf, specOfModel } from "../world3d/spec";
 import { buildStadiumScene, legacyLookModel } from "./stadiumModel";
 import StandsView from "../stands/StandsView";
 import Match3DView from "./Match3DView";
+import HeroStar from "./HeroStar";
 import { world3DReady } from "../world3d/glView";
 import KitPattern from "../kit/KitPattern";
 import { lastName } from "../../utils/playerName";
@@ -160,7 +161,7 @@ const NameLabel = ({ text }) => (
 // The plain panel striped, hooped and checked shirts have behind the number
 const plateFor = (kit, shirt) => (kit && kit.pattern && kit.pattern !== "plain" ? { backgroundColor: shirt, borderRadius: 2, paddingHorizontal: 1, overflow: "hidden" } : null);
 
-function Token({ id, number, sx, sy, size, shirt, label, down, highlight, kit }) {
+function Token({ id, number, sx, sy, size, shirt, label, down, highlight, kit, star = false }) {
   const numColor = kit ? kit.number.color : readableOn(shirt);
   return (
     <View testID={`sprite-${id}`} pointerEvents="none" style={{ position: "absolute", left: sx - size / 2, top: sy - size / 2, width: size, alignItems: "center" }}>
@@ -184,6 +185,7 @@ function Token({ id, number, sx, sy, size, shirt, label, down, highlight, kit })
       {label ? (
         <NameLabel text={label} />
       ) : null}
+      {star ? <HeroStar x={size / 2} y={label ? -14 : 0} /> : null}
     </View>
   );
 }
@@ -401,7 +403,7 @@ function readableOn(hex) {
   return r * 0.299 + g * 0.587 + b * 0.114 > 150 ? "#0B1220" : "#FFFFFF";
 }
 
-function Sprite({ id, number, sx, sy, s, unit, shirt, down, label, kit }) {
+function Sprite({ id, number, sx, sy, s, unit, shirt, down, label, kit, star = false }) {
   const h = 13 * unit * s;
   const w = 7 * unit * s;
   const head = 3 * unit * s;
@@ -411,6 +413,7 @@ function Sprite({ id, number, sx, sy, s, unit, shirt, down, label, kit }) {
       <View testID={`sprite-${id}`} pointerEvents="none" style={{ position: "absolute", left: sx - h * 0.55, top: sy - w }}>
         <View style={{ width: h * 0.8, height: w * 0.9, backgroundColor: shirt, borderRadius: w / 3, borderWidth: 0.5, borderColor: "rgba(0,0,0,0.5)" }} />
         <View style={{ position: "absolute", left: h * 0.78, top: w * 0.45 - head, width: head * 2, height: head * 2, borderRadius: head, backgroundColor: skin }} />
+        {star ? <HeroStar x={h * 0.5} y={-2} /> : null}
       </View>
     );
   }
@@ -421,6 +424,7 @@ function Sprite({ id, number, sx, sy, s, unit, shirt, down, label, kit }) {
       {label ? (
         <NameLabel text={label} />
       ) : null}
+      {star ? <HeroStar x={w} y={label ? -14 : 0} /> : null}
       <View style={{ width: head * 2, height: head * 2, borderRadius: head, backgroundColor: skin, marginBottom: -head * 0.25, zIndex: 2 }} />
       <View style={{ width: w, height: h * 0.6, backgroundColor: shirt, borderTopLeftRadius: w * 0.4, borderTopRightRadius: w * 0.4, borderBottomLeftRadius: 1.5, borderBottomRightRadius: 1.5, borderWidth: 0.6, borderColor: "rgba(0,0,0,0.5)", alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
         <KitPattern kit={kit} w={w} h={h * 0.6} />
@@ -480,9 +484,11 @@ export const nextCamera = (c) => {
 const SKIPS = { walkout: "Skip to kick-off", goal: "Skip", trophy: "Skip" };
 
 const MatchPitch = forwardRef(function MatchPitch(
-  { width, height, look, homeColor, awayColor, homeKit = null, awayKit = null, paused, speed = 1, camera = "wide", onGoalShown, onCue = null, active = true, standNames = null, conditions = null, minute = 0, clubName = "", score = null, gone = null },
+  { width: fullW, height: fullH, win = null, star = null, look, homeColor, awayColor, homeKit = null, awayKit = null, paused, speed = 1, camera = "wide", onGoalShown, onCue = null, active = true, standNames = null, conditions = null, minute = 0, clubName = "", score = null, gone = null },
   ref,
 ) {
+  // win: the picture is only part of the box it's in (screens/player/PlayerMatchScreen); star: whose head the star is over
+  const width = win ? win.width : fullW, height = win ? win.height : fullH;
   const top = camera === "top";
   const [flat, setFlat] = useState(() => !world3DReady()); // no 3D here (or it gave up)
   const solid = !flat && !top;
@@ -514,6 +520,7 @@ const MatchPitch = forwardRef(function MatchPitch(
   const ctxRef = useRef(null);
   const slotsRef = useRef({ home: {}, away: {} });
   const playRef = useRef(null);
+  const heldRef = useRef(false);
   const pausedRef = useRef(paused);
   const speedRef = useRef(speed);
   const ovRef = useRef({ banner: null, caption: null, card: null, sub: null, flash: 0, carrier: null, medic: null, flag: null });
@@ -541,7 +548,7 @@ const MatchPitch = forwardRef(function MatchPitch(
   // All motion lives in engine/playback.js (headless-testable); this component
   // owns the state boxes and renders them.
   const S = useMemo(
-    () => ({ posRef, ballRef, refPos, ctxRef, slotsRef, playRef, ovRef, hiddenRef, ghostRef, holderRef, anchorRef, onGoalRef, onCueRef, logRef: { current: world3DReady() ? [] : null }, clockRef: { current: 0 }, stageRef: { current: null }, idleRef: { current: true } }),
+    () => ({ posRef, ballRef, refPos, ctxRef, slotsRef, playRef, ovRef, hiddenRef, ghostRef, holderRef, anchorRef, onGoalRef, onCueRef, logRef: { current: world3DReady() ? [] : null }, clockRef: { current: 0 }, stageRef: { current: null }, idleRef: { current: true }, focusRef: { current: null } }),
     [],
   );
 
@@ -575,6 +582,25 @@ const MatchPitch = forwardRef(function MatchPitch(
       isPlaying() {
         return !!playRef.current;
       },
+      // For a chance you play yourself (components/play/ArcadeStage), which moves everybody itself
+      /** Hands the players over (on) and takes them back. */
+      hold(on) {
+        heldRef.current = !!on;
+        S.focusRef.current = null;
+        if (on) {
+          playRef.current = null;
+          S.stageRef.current = null;
+          Object.assign(ovRef.current, { banner: null, caption: null, card: null, sub: null, flash: 0, medic: null, flag: null });
+          hiddenRef.current.clear();
+          ghostRef.current = [];
+        }
+        setTick((t) => t + 1);
+      },
+      refs: () => S,
+      solid: () => solidRef.current,
+      draw: (dt, pace) => view3d.current?.frame(S, dt, pace),
+      project: (x, y, z) => view3d.current?.project(x, y, z) || null,
+      cut: () => view3d.current?.cut(),
       play(script, ctx) {
         return new Promise((resolve) => startScript(S, script, ctx, resolve));
       },
@@ -588,6 +614,10 @@ const MatchPitch = forwardRef(function MatchPitch(
     const loop = (ts) => {
       const rawDt = lastTs.current ? Math.min(0.05, (ts - lastTs.current) / 1000) : 0.016;
       lastTs.current = ts;
+      if (heldRef.current) {
+        raf = requestAnimationFrame(loop);
+        return;
+      }
       const ov = ovRef.current;
       if (!pausedRef.current) {
         // Between scripts the players keep moving off the ball (never a frozen pitch)
@@ -704,6 +734,7 @@ const MatchPitch = forwardRef(function MatchPitch(
           size={tokenSize}
           shirt={shirt}
           kit={kit}
+          star={star != null && s.p.id === star}
           down={s.pos.down}
           highlight={ov.carrier === s.p.id}
           label={ov.carrier === s.p.id ? lastName(s.p.name) : null}
@@ -723,6 +754,7 @@ const MatchPitch = forwardRef(function MatchPitch(
         unit={unit}
         shirt={shirt}
         kit={kit}
+        star={star != null && s.p.id === star}
         down={s.pos.down}
         label={ov.carrier === s.p.id ? lastName(s.p.name) : null}
       />,
@@ -737,12 +769,14 @@ const MatchPitch = forwardRef(function MatchPitch(
   const darkText = bannerKind === "goal" || (bannerKind === "card" && ov.banner.card !== "red");
 
   return (
-    <View testID="match-pitch" style={{ width, height, overflow: "hidden", backgroundColor: "#0A0A0A" }}>
+    <View testID="match-pitch" style={{ width: fullW, height: fullH, overflow: "hidden", backgroundColor: "#0A0A0A" }}>
       {flat ? null : (
         <Match3DView
           ref={view3d}
-          width={width}
-          height={height}
+          width={fullW}
+          height={fullH}
+          win={win}
+          star={star}
           look={look}
           clubName={clubName}
           homeColor={homeColor}
@@ -759,8 +793,9 @@ const MatchPitch = forwardRef(function MatchPitch(
           onFail={noFlat}
         />
       )}
+      <View pointerEvents="box-none" style={win ? { position: "absolute", left: win.x, top: win.y, width, height, overflow: "hidden" } : StyleSheet.absoluteFill}>
       {solid ? null : camera === "stands" ? (
-        <StandsView width={width} height={height} look={look} light={lightLook} homeColor={homeColor} awayColor={awayColor} homeKit={homeKit} awayKit={awayKit} sprites={sprites} ball={ball} refPos={refPos.current} carrier={ov.carrier} standNames={standNames} />
+        <StandsView star={star} width={width} height={height} look={look} light={lightLook} homeColor={homeColor} awayColor={awayColor} homeKit={homeKit} awayKit={awayKit} sprites={sprites} ball={ball} refPos={refPos.current} carrier={ov.carrier} standNames={standNames} />
       ) : (
       <View style={{ position: "absolute", width: cw, height: ch, left: cam.ox, top: cam.oy }}>
         {top ? <TopLayer cw={cw} ch={ch} look={look} surface={lightLook?.surface || null} /> : <StadiumLayer cw={cw} ch={ch} look={stadiumLook} />}
@@ -791,7 +826,7 @@ const MatchPitch = forwardRef(function MatchPitch(
       ) : null}
 
       {ov.caption ? (
-        <View pointerEvents="none" style={styles.caption}>
+        <View pointerEvents="none" style={[styles.caption, win && { bottom: 46 }]}>
           <Text style={styles.captionText}>{ov.caption}</Text>
         </View>
       ) : null}
@@ -842,6 +877,7 @@ const MatchPitch = forwardRef(function MatchPitch(
           </View>
         </View>
       ) : null}
+      </View>
     </View>
   );
 });

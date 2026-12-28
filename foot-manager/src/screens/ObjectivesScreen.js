@@ -10,6 +10,7 @@ import { gameActions } from "../utils/gameState";
 import { theme } from "../styles/theme";
 import { evaluateAllObjectives, objectivesLocked, objectiveRewardText, formatBonus } from "../utils/objectives";
 import { getBoardObjective } from "../utils/weekFlow";
+import { difficultyOf } from "../utils/difficulty";
 import { boardReviewStatus, patienceOf, REVIEW_MATCHES } from "../utils/jobSecurity";
 
 const TYPE_ICON = {
@@ -26,6 +27,7 @@ const TYPE_ICON = {
   top_scorer: "flame",
   home_unbeaten: "home",
   finish_above: "flag",
+  cup_wins: "trophy",
 };
 
 export function ObjectiveRow({ o, compact }) {
@@ -116,7 +118,7 @@ export default function ObjectivesScreen({ navigation }) {
 
   const objectivesEl = (
     <>
-        <Text style={[styles.section, split && styles.sectionFirst]}>Season {state.currentSeason} objectives</Text>
+        <Text style={[styles.section, split && styles.sectionFirst]}>Season {state.currentSeason} objectives · {difficultyOf(state).label}</Text>
         <View style={styles.card}>
           {objectives.map((o, i) => (
             <View key={o.id}>
@@ -150,8 +152,16 @@ export default function ObjectivesScreen({ navigation }) {
         <Text style={styles.dim}>
           {locked
             ? "Objectives are locked once the season is under way. Bonuses are paid when you end the season."
-            : "You can renegotiate the two secondary objectives until your first league match."}{" "}
-          Missing the main objective costs 15% board confidence; meeting it adds 10%.
+            : `You can renegotiate the ${objectives.filter((o) => !o.main).length === 2 ? "two " : ""}secondary objectives until your first league match.`}{" "}
+          {(() => {
+            const mains = objectives.filter((o) => o.main).length;
+            const D = difficultyOf(state);
+            const up = Math.round(10 * D.trustUp);
+            const down = Math.round(15 * D.trustDown);
+            return mains > 1
+              ? `Missing the league objective costs ${down}% board confidence and meeting it adds ${up}%; the other main objectives cost ${Math.round(8 * D.trustDown)}% or add ${Math.round(5 * D.trustUp)}% each.`
+              : `Missing the main objective costs ${down}% board confidence; meeting it adds ${up}%.`;
+          })()}
         </Text>
     </>
   );

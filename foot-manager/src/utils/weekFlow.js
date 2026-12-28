@@ -13,6 +13,7 @@ import { standingPosition } from "./standings";
 import { TIER_BY_KEY } from "../data/worldLeagues";
 import { tournamentContinueAction } from "./tournamentMode";
 import { forfeitCheck } from "./forfeit";
+import { difficultyOf } from "./difficulty";
 
 /**
  * Day of the week a fixture is played, as an offset from the week's
@@ -54,11 +55,27 @@ export function getNextFixture(state) {
     .sort((a, b) => (a.week || 0) - (b.week || 0) || byMatchOrder(a, b))[0];
 }
 
+/** What waits for the player himself: { type: "pc", go } a screen, "pc_return" back to the club that owns him. */
+function playerAction(state) {
+  const pc = state.pc;
+  if (pc.retired) return { type: "pc", label: "Legacy", sub: "Your playing days are over", go: ["Home"] };
+  if (pc.event) return { type: "event", label: "Decide", sub: pc.event.title };
+  if (pc.press) return { type: "event", label: "Answer", sub: "The press have a question" };
+  if (pc.mustRetire) return { type: "pc", label: "Retire", sub: "The body has had enough: time to stop", go: ["Transfers", { tab: "honours" }] };
+  if (pc.returnTo) return { type: "pc_return", label: "Go back", sub: `The loan is over: back to ${pc.returnTo.name}` };
+  if (pc.mustSign) return { type: "pc", label: "Pick a club", sub: "Your contract has run out", go: ["Transfers", { tab: "contract" }] };
+  const tie = require("../playercareer/pcNation").nationTie(state); // (it reads this file's calendar)
+  if (tie) return { type: "pc", match: true, label: tie.cup ? "Tournament" : "Your country", title: tie.title, sub: tie.sub, go: ["MatchDay", { nation: true }] };
+  return null;
+}
+
 /**
  * @returns {{ type: 'none'|'event'|'match'|'advance'|'season_end', label, sub?, matchId? }}
  */
 export function getContinueAction(state) {
   if (!state?.playerTeam) return { type: "none", label: "" };
+  const his = state.pc ? playerAction(state) : null; // a player career: his own business first
+  if (his) return his;
   if (state.sacked) return { type: "sacked", label: "Job Centre", sub: "Choose your next club" };
   // In the red at the season's end (insolvency.js): sell players or move on
   if (state.insolvency) return { type: "insolvency", label: "In the red", sub: "Sell players or move on to a new club" };
@@ -84,7 +101,7 @@ export function getContinueAction(state) {
 
   if (userMatch && !userMatch.played) {
     const home = userMatch.homeTeam === state.playerTeam;
-    const squad = forfeitCheck(state, userMatch);
+    const squad = state.pc ? { due: false } : forfeitCheck(state, userMatch); // (a player's club fills up from its youth team)
     return {
       type: "match",
       ...(squad.due ? { forfeit: true } : {}),
@@ -194,6 +211,17 @@ export function getBoardObjective(state) {
   if (mine?.isCustom && (state.currentSeason || 1) <= 1 && target < safe) {
     target = safe;
     label = SURVIVE;
+  }
+  // The career's difficulty (difficulty.js): a place or two more, or fewer, is asked for
+  const D = difficultyOf(state);
+  if (D.places) {
+    const next = D.squeeze > 0 ? Math.max(1, target - D.places) : Math.min(Math.max(safe, target), target + D.places);
+    if (next !== target) {
+      target = next;
+      const s = ["th", "st", "nd", "rd"];
+      const v = target % 100;
+      label = target === 1 ? "Win the league" : target >= safe - 2 && D.squeeze > 0 && label === SURVIVE ? `Stay well clear of trouble: ${target}${s[(v - 20) % 10] || s[v] || s[0]}` : `Finish in the top ${target}`;
+    }
   }
   const pos = standingPosition(state.league, state.playerTeam);
   const played = (state.league || []).find((e) => e.teamId === state.playerTeam)?.played || 0;

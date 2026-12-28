@@ -11,6 +11,7 @@ import { Ionicons } from "@expo/vector-icons";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles, theme } from "../styles/theme";
 import { useGame } from "../context/GameContext";
+import { pcOn } from "../playercareer/pcCore";
 import { HeaderBackButton } from "../components/BackButton";
 import SplitPanes from "../components/SplitPanes";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
@@ -18,7 +19,7 @@ import { GUIDE, searchGuide } from "../data/guide";
 import { markGuideSeen } from "../components/GuideCard";
 
 /** Text with the words before " → " or ":" of a point left as they are: plain text only. */
-function Block({ b, career, navigation }) {
+function Block({ b, career, player, navigation }) {
   return (
     <>
       {b.h ? <Text style={styles.h}>{b.h}</Text> : null}
@@ -51,7 +52,7 @@ function Block({ b, career, navigation }) {
           <Text style={styles.tipText}>{b.tip}</Text>
         </View>
       ) : null}
-      {b.go && (career || b.go.always) ? (
+      {b.go && (b.go.always || (career && (!player || PLAYER_GO.has(b.go.screen)))) ? (
         <TouchableOpacity testID={`guide-go-${b.go.screen}`} style={styles.go} onPress={() => navigation.navigate(b.go.screen, b.go.params)}>
           <Text style={styles.goText}>{b.go.label}</Text>
           <Ionicons name="arrow-forward" size={15} color="#FFFFFF" />
@@ -61,7 +62,7 @@ function Block({ b, career, navigation }) {
   );
 }
 
-function Chapter({ c, career, navigation, onOpen }) {
+function Chapter({ c, career, player, navigation, onOpen }) {
   const i = GUIDE.indexOf(c);
   const next = GUIDE[i + 1];
   return (
@@ -76,7 +77,7 @@ function Chapter({ c, career, navigation, onOpen }) {
         </View>
       </View>
       {c.blocks.map((b, k) => (
-        <Block key={k} b={b} career={career} navigation={navigation} />
+        <Block key={k} b={b} career={career} player={player} navigation={navigation} />
       ))}
       {next ? (
         <TouchableOpacity testID="guide-next" style={styles.next} onPress={() => onOpen(next.id)}>
@@ -89,16 +90,23 @@ function Chapter({ c, career, navigation, onOpen }) {
   );
 }
 
+/** Screens a footballer has too (the others are the manager's to run). */
+const PLAYER_GO = new Set(["Schedule", "LeagueTable", "Coins", "UltimateTeam", "Settings"]);
+
 export default function GuideScreen({ navigation, route }) {
   const { state } = useGame();
+  const player = pcOn(state);
   const { insets, compact, split, headerTop } = useScreenSize();
   const headerEdge = useHeaderEdge();
   const [open, setOpen] = useState(route?.params?.chapter || null);
   const [query, setQuery] = useState("");
   const scroller = useRef(null);
   const career = !!state.playerTeam;
-  const found = useMemo(() => searchGuide(query), [query]);
-  const chapter = GUIDE.find((c) => c.id === open) || (split ? GUIDE[0] : null);
+  const found = useMemo(() => {
+    const list = searchGuide(query);
+    return player && !query ? [...list].sort((a, b) => (b.id === "player") - (a.id === "player")) : list; // (his own chapter first)
+  }, [query, player]);
+  const chapter = GUIDE.find((c) => c.id === open) || (split ? found[0] || GUIDE[0] : null);
 
   useEffect(() => {
     markGuideSeen();
@@ -179,13 +187,13 @@ export default function GuideScreen({ navigation, route }) {
           }
           right={
             <ScrollView ref={scroller} contentContainerStyle={[styles.scroll, pad]} showsVerticalScrollIndicator={false}>
-              <Chapter c={chapter} career={career} navigation={navigation} onOpen={show} />
+              <Chapter c={chapter} career={career} player={player} navigation={navigation} onOpen={show} />
             </ScrollView>
           }
         />
       ) : (
         <ScrollView ref={scroller} contentContainerStyle={[styles.scroll, pad]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-          {chapter ? <Chapter c={chapter} career={career} navigation={navigation} onOpen={show} /> : listEl}
+          {chapter ? <Chapter c={chapter} career={career} player={player} navigation={navigation} onOpen={show} /> : listEl}
         </ScrollView>
       )}
     </View>

@@ -225,7 +225,7 @@ export function ageMix(players = []) {
   return {
     ages,
     max: Math.max(1, ...ages.map((x) => x.count)),
-    eligible: players.filter((p) => num(p?.age) >= 17),
+    eligible: players.filter((p) => num(p?.age) >= PROMOTE_AGE),
     leaving: players.filter((p) => num(p?.age) + 1 >= ACADEMY_LEAVE_AGE).sort((a, b) => num(b.overall) - num(a.overall)),
   };
 }
@@ -437,7 +437,7 @@ export const PROSPECT_SORTS = {
  */
 export function sortProspects(players = [], { sort = "potential", filter = "ALL", dir, hoy } = {}) {
   const keep = (p) =>
-    filter === "ALL" ? true : filter === "READY" ? num(p.age) >= 17 : filter === "LOCKED" ? !!p.locked : p.position === filter;
+    filter === "ALL" ? true : filter === "READY" ? num(p.age) >= PROMOTE_AGE : filter === "LOCKED" ? !!p.locked : p.position === filter;
   const key = PROSPECT_SORTS[sort] ? sort : "potential";
   // With a Head of Youth level (`hoy`, 0 = none), potential sorts by the midpoint
   // of the ceiling band the club can see, never the hidden figure
@@ -451,7 +451,7 @@ export function sortProspects(players = [], { sort = "potential", filter = "ALL"
 // ── Promotion to the senior squad ──────────────────────────────────────────
 
 /** Old enough for the senior squad. */
-export const PROMOTE_AGE = 17;
+export const PROMOTE_AGE = 16;
 /** Most players a senior squad can hold. */
 export const SENIOR_SQUAD_MAX = 30;
 

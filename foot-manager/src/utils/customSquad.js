@@ -41,7 +41,7 @@ export const SQUAD_MAX = 22;
 export const SQUAD_DISCOUNT = 0.25;
 /** "25% off" — for UI text. */
 export const DISCOUNT_PCT = Math.round(SQUAD_DISCOUNT * 100);
-export const CREATE_AGE = [18, 38];
+export const CREATE_AGE = [16, 38];
 export const CREATE_OVR = [40, 99];
 export const POSITIONS = ["GK", "DEF", "MID", "FWD"];
 

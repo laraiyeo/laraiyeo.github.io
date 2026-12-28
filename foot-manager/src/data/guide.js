@@ -15,7 +15,7 @@ export const GUIDE = [
     intro: "From the home menu to your first full-time whistle.",
     blocks: [
       { steps: [
-        "On the home menu tap an empty slot, then pick a league and a club. A big club gives you money and high demands; a small one gives you time.",
+        "On the home menu tap Manager on an empty slot, then pick a league and a club. A big club gives you money and high demands; a small one gives you time.",
         "Or tap Create Custom Team to start with your own name, badge, kits and squad. It takes the place of the league's weakest club.",
         "Open Squad to meet your players. The number on each card is his overall rating (OVR) out of 99.",
         "Open Tactics from there, pick a formation and tap Auto pick to fill it with your best eleven.",
@@ -201,7 +201,7 @@ export const GUIDE = [
       { list: [
         "New prospects arrive every season. A better academy and youth coach bring better ones.",
         "Potential is shown as a range that narrows as you get to know them.",
-        "From 17 you can promote a prospect to the first team. Then loan the prospect out or give minutes yourself.",
+        "From 16 you can promote a prospect to the first team. Then loan the prospect out or give minutes yourself.",
         "The Graduates tab follows everyone who came through, wherever they are.",
       ] },
       { tip: "A free academy player who becomes a star is the best business in the game.", go: { screen: "Academy", label: "Open the academy" } },
@@ -295,7 +295,7 @@ export const GUIDE = [
     intro: "Keeping the job, and finding a better one.",
     blocks: [
       { list: [
-        "At the start of a season the board sets one main objective and two smaller ones. You can renegotiate the smaller ones before the first league match.",
+        "At the start of a season the board sets one main objective and two smaller ones (more on Hard and Extreme). You can renegotiate the smaller ones before the first league match.",
         "Confidence moves with every result, measured against what your squad should manage. A small club losing narrowly to a giant loses almost nothing.",
         "Every board has its own limits. When confidence falls below them your position is reviewed, then you get a final warning, then you are out.",
         "After a dismissal you choose from offers, also from abroad. Your career and its records go on.",
@@ -355,6 +355,96 @@ export const GUIDE = [
     ],
   },
   {
+    id: "difficulty",
+    title: "Difficulty and developer mode",
+    icon: "options",
+    color: "#FFA53D",
+    intro: "How hard the game is, and how to change anything about your club.",
+    blocks: [
+      { p: "Both are under Career set-up when you pick a club. Neither can be changed once the career has started, so choose with care. Settings shows the difficulty you're on." },
+      { h: "Difficulty" },
+      { table: [
+        ["Easy", "Rivals a touch weaker, more money, quicker training and a patient board"],
+        ["Normal", "The game as it was made to be played"],
+        ["Hard", "Rivals raise their game and plan for you, money is tight, two main objectives and three extra ones"],
+        ["Extreme", "Every rival at its best, little money, slow progress, three main objectives and four extra ones"],
+      ] },
+      { list: [
+        "It also moves injuries, tiredness, the academy, transfer prices and how quickly the board loses patience.",
+      ] },
+      { h: "Developer mode" },
+      { list: [
+        "Club → Developer changes any number: funds, reputation, board confidence, the league table, colours and names.",
+        "Players: every rating, age, value, contract and position, one at a time or the whole squad at once. Add new players or remove them.",
+        "Academy, staff, stands, buildings, fans and sponsors each have their own tab.",
+        "Everything free makes building, hiring and bills cost nothing.",
+      ] },
+      { go: { screen: "Settings", label: "Open Settings", always: true } },
+    ],
+  },
+  {
+    id: "player",
+    title: "Player career",
+    icon: "person",
+    color: "#E83E8C",
+    intro: "Be one footballer, from a first contract to the last match.",
+    blocks: [
+      { steps: [
+        "On the home menu tap Player on an empty slot.",
+        "Give him a name, a country and a start in life: an academy boy, a late bloomer or a wonderkid all begin differently.",
+        "Pick a position, an archetype and a personality. The archetype decides what he learns cheaply and which perks he can unlock.",
+        "Choose a league and a club. A smaller club gives you minutes, a bigger one makes you wait for them.",
+      ] },
+      { p: "You only control yourself. The manager picks the team, and the club signs whoever it likes." },
+      { h: "Your chances in a match" },
+      { list: [
+        "You watch the match as a manager does: the walk-out, the stretches, every move and every goal. The star shows where you are.",
+        "When the ball is for you, the moment is yours to play. It can't be skipped. Next moment takes you to the following one.",
+        "How many you get depends on your team, the opponent, your position, your form and your energy.",
+        "There is a ring round your player. Drag outside it and he runs that way, faster the further out you go.",
+        "Drag back into the ring to load a kick: time slows down, and the closer to the middle the harder it is. It goes from your finger towards where you came in.",
+        "Let go and you see the ball close up. Tap where he should strike it: a side bends it, low lifts it, high keeps it down.",
+        "Without the ball the same pull is a tackle, and deep in the ring a slide. A goalkeeper dives the way the pull points.",
+        "A quick tap in the ring is a trick with the ball, or a shout for it without.",
+        "Changed your mind? Drag back out of the ring and he runs on.",
+      ] },
+      { h: "Getting better" },
+      { list: [
+        "Matches, drills and goals give XP. Each level brings points to spend on any skill.",
+        "The bar shows your potential for each skill. Past it, points cost double. Great seasons raise it.",
+        "Three drills a week. Each one trains what it is called: gates to dribble through, a circle to pass in, crosses to claim. Play them for a grade, or let them run. Practice is free.",
+        "Badges come from what you do in matches, and lift the skills they are about: +1, +2 or +3.",
+        "Playing keeps you match sharp. Form, morale, sharpness and knocks decide how good you are on the day.",
+        "Players grow in different ways: some early, some late, some steadily.",
+        "Career, then Stats shows it all in charts, week by week and season by season.",
+      ] },
+      { h: "People" },
+      { list: [
+        "The manager, the dressing room, the supporters and the press all have a view of you. Each view changes something.",
+        "Rivals may challenge you over a few matches. Accept, or do your talking on the pitch.",
+        "Hurt? Pay for a specialist, or play with it strapped up and risk more.",
+      ] },
+      { h: "Life" },
+      { list: [
+        "Two free afternoons a week: rest, study the opposition, take the team out, meet the fans.",
+        "What you do and say makes you a professional, a heart of the team or a showman. Each has its own effects.",
+        "Money buys homes, boots, cars and more. Some give energy or morale back every week.",
+        "Followers bring sponsors. Sponsors want something in return.",
+      ] },
+      { h: "Career" },
+      { list: [
+        "Your agent brings the offers. A better agent reaches bigger clubs and takes a bigger cut.",
+        "Ask for more in talks, but every question can annoy the other side.",
+        "The club you dream of: you see only clubs that might want you. Pick one to see what it asks for by the summer or winter window. Do all of it and the offer comes.",
+        "You can also ask for a loan or hand in a transfer request. When a contract runs out you must sign somewhere.",
+        "Rivals: one for your shirt, one in the league. Beat them over the season.",
+        "Play well and your country calls, up to the big summer tournaments.",
+        "From 33 you can retire. Come back as the manager of your last club, or pick another way out.",
+      ] },
+      { go: { screen: "Settings", label: "Open Settings", always: true } },
+    ],
+  },
+  {
     id: "saves",
     title: "Saves and settings",
     icon: "save",
@@ -362,7 +452,7 @@ export const GUIDE = [
     intro: "Three careers, two themes, and how much mail you get.",
     blocks: [
       { list: [
-        "You can have three careers. Each has its own slot on the home menu.",
+        "You can have three careers, as a manager or as a player. Each has its own slot on the home menu.",
         "Settings → Home Menu saves the career you are in and takes you back there.",
         "The bin on a slot deletes that career only. Ultimate Team and your coins are shared by all three.",
         "Settings → Appearance switches between dark and light. The app icon changes with it.",

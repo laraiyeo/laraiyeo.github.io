@@ -193,6 +193,9 @@ export function createLiveMatch({
   homeEdge = 0,
   seed,
   conditions = null,
+  // How well a computer side plans for the manager (difficulty.js): 1 = as ever;
+  // 2-3 pick the set-up that suits them best against his and react more often
+  aiSkill = 1,
 }) {
   const rng = makeRng(seed ?? Date.now());
   const mkSide = (team, key) => {
@@ -252,9 +255,10 @@ export function createLiveMatch({
     if (!side.tactics) side.tactics = aiInitialTactics(avg(side) - avg(opp), Math.floor(rng() * 1000));
     side.mentality = side.tactics.mentality;
   }
-  return {
+  const m = {
     matchId: match.id,
     week: match.week,
+    aiSkill,
     // Level at full time → penalties (cup ties, tournament knockouts, a second leg level on aggregate)
     knockout: !!(match?.isCup && !match?.noShootout && !match?.isFriendly),
     // Extra time first, where the competition has it (utils/extraTime.js)
@@ -295,6 +299,39 @@ export function createLiveMatch({
     moments: [],
     commentary: [],
   };
+  if (aiSkill >= 2 && playerTeamId != null) planForUser(m, aiSkill);
+  return m;
+}
+
+/** A clever computer side tries a few set-ups against the manager's and keeps the one it does best with. */
+function planForUser(m, skill) {
+  const side = m.home.isUser ? "away" : m.away.isUser ? "home" : null;
+  if (!side) return;
+  const base = m[side].tactics;
+  const value = () => {
+    const o = estimateOdds(m);
+    return (side === "home" ? o.home - o.away : o.away - o.home);
+  };
+  const ideas = [
+    { mentality: "positive", pressing: 3, line: 3, tempo: 3 },
+    { mentality: "cautious", pressing: 2, counter: true, line: 1 },
+    { mentality: "offensive", pressing: 3, line: 2, tempo: 3 },
+    { mentality: "neutral", pressing: 3, line: 2, counter: false },
+    { mentality: "neutral", pressing: 2, width: 3, line: 2 },
+  ].slice(0, skill >= 3 ? 5 : 2);
+  let best = base;
+  let top = value();
+  for (const idea of ideas) {
+    m[side].tactics = { ...base, ...idea };
+    m[side].mentality = m[side].tactics.mentality;
+    const v = value();
+    if (v > top + 0.005) {
+      top = v;
+      best = m[side].tactics;
+    }
+  }
+  m[side].tactics = best;
+  m[side].mentality = best.mentality;
 }
 
 // ── Strength ─────────────────────────────────────────────────────────────────
@@ -429,18 +466,18 @@ function stamp(m) {
   return m.minute > cap ? { minute: cap, added: m.minute - cap } : { minute: m.minute };
 }
 
-function pushEvent(m, side, type, extra = {}) {
+export function pushEvent(m, side, type, extra = {}) {
   const teamId = m[side].teamId;
   const ev = { ...stamp(m), type, team: teamId, teamId, ...extra };
   m.events.push(ev);
   return ev;
 }
 
-function say(m, text, kind = "info", side = null) {
+export function say(m, text, kind = "info", side = null) {
   m.commentary.push({ ...stamp(m), period: m.period, text, kind, side });
 }
 
-function pushMoment(m, moment) {
+export function pushMoment(m, moment) {
   m.moments.push({
     id: m.moments.length,
     minute: m.minute,
@@ -450,14 +487,15 @@ function pushMoment(m, moment) {
   });
 }
 
-function gkOf(m, side) {
+export function gkOf(m, side) {
   return (
     m[side].onPitch.find((p) => p.position === "GK") || m[side].onPitch[0]
   );
 }
 
 function outfield(m, side) {
-  return m[side].onPitch.filter((p) => p.position !== "GK");
+  // (player career: the man you play has his own chances, playercareer/pcMatch.js)
+  return m[side].onPitch.filter((p) => p.position !== "GK" && p.id !== m.heroId);
 }
 
 /** Average injury-risk multiplier of a side's outfielders (fitness + jadedness). */
@@ -678,7 +716,7 @@ function sendOff(m, side, player) {
   s.sentOff.push(player);
 }
 
-function bookPlayer(m, side, player, straightRed = false) {
+export function bookPlayer(m, side, player, straightRed = false) {
   const s = m[side];
   const idx = idxOf(side);
   if (straightRed) {
@@ -755,7 +793,7 @@ export function stepMinute(m) {
   if (m.period === "2H" || m.aet) {
     autoSubs(m, "home");
     autoSubs(m, "away");
-    if ([60, 70, 78, 85, 92, 106, 113].includes(m.minute)) {
+    if (([60, 70, 78, 85, 92, 106, 113].includes(m.minute) && !(m.aiSkill === 0 && m.minute < 78)) || (m.aiSkill >= 3 && m.minute > 60 && m.minute % 4 === 0)) {
       for (const side of ["home", "away"]) {
         const s = m[side];
         if (s.isUser) continue;
@@ -782,10 +820,11 @@ export function stepMinute(m) {
   const wx = m.wx || {};
   const w = (k) => wx[k] ?? 1;
   for (const side of ["home", "away"]) {
-    table.push([side, "goal", (xg[side] * w("goals")) / 92]);
+    const own = m.heroScale?.[side]; // (what's left once the hero's chances are taken out)
+    table.push([side, "goal", ((xg[side] * w("goals")) / 92) * (own?.goal ?? 1)]);
     // ~0.3 penalties a match between the two sides (fouls in the box)
     table.push([side, "penalty", (0.075 + poss[side] * 0.15) / 92]);
-    table.push([side, "shot", ((1.3 + xg[side] * 4.8) * w("shots")) / 92]);
+    table.push([side, "shot", (((1.3 + xg[side] * 4.8) * w("shots")) / 92) * (own?.shot ?? 1)]);
     const os = other(side);
     table.push([side, "corner", ((1.8 + poss[side] * 5) * eff[side].corner * w("corners")) / 92]);
     table.push([side, "foul_on", (10.5 * eff[os].foulsCommitted * w("fouls")) / 92]);
@@ -804,7 +843,9 @@ export function stepMinute(m) {
 
   if (picked) {
     const [side, kind] = picked;
-    if (kind === "goal") resolveGoalChance(m, side, rng() < 0.78 / Math.max(0.7, eff[side].cornerGoal) ? "open" : "corner");
+    if (m.heroTakes?.(side, kind)) {
+      // (a penalty or corner for the hero to take, or to face)
+    } else if (kind === "goal") resolveGoalChance(m, side, rng() < 0.78 / Math.max(0.7, eff[side].cornerGoal) ? "open" : "corner");
     else if (kind === "penalty") resolvePenalty(m, side);
     else if (kind === "shot") resolveShot(m, side);
     else if (kind === "corner") resolveCorner(m, side, false);
@@ -896,7 +937,7 @@ export const needsShootout = (m) => !!m?.knockout && !m.shootout && levelTie(m);
  * shootout_kick per kick, shootout_end (the winners to a corner). Each moment
  * carries the commentary it reveals (commentaryEnd).
  */
-export function runShootout(m) {
+export function runShootout(m, given = null) {
   // The last minute's play and the whistle (this same step) reveal the
   // commentary up to here, not the shootout's
   for (const x of m.moments) if (x.commentaryEnd == null) x.commentaryEnd = m.commentary.length;
@@ -911,7 +952,9 @@ export function runShootout(m) {
     };
   };
   const sides = { home: sideOf("home"), away: sideOf("away") };
-  const so = playShootout(sides, m.rng);
+  // (where the match stood, for retakeKick)
+  m._soMark = { commentary: m.commentary.length, moments: m.moments.length, events: m.events.length };
+  const so = playShootout(sides, m.rng, given?.first || null, given?.kicks || []);
   const kicks = so.kicks.map((k, i) => ({ ...k, n: i }));
   m.shootout = { home: so.home, away: so.away, first: so.first, kicks };
   const say2 = (text, kind = "info", side = null) => m.commentary.push({ minute: m.aet ? 120 : 90, period: "PENS", text, kind, side });
@@ -960,6 +1003,23 @@ export function runShootout(m) {
   return m.shootout;
 }
 
+/**
+ * Kick number n of the shootout went another way than the one decided at the
+ * whistle: somebody took it (or faced it) himself (playercareer/pcMatch.js).
+ * What came before stands; the rest is decided again.
+ */
+export function retakeKick(m, n, { scored, saved = false, dive = 1 }) {
+  const so = m.shootout, at = m._soMark;
+  if (!so || !at || !so.kicks[n]) return so;
+  if (!!so.kicks[n].scored === !!scored) return so;
+  const kicks = [...so.kicks.slice(0, n), { scored, saved, dive }];
+  m.commentary.length = at.commentary;
+  m.moments.length = at.moments;
+  m.events.length = at.events;
+  m.shootout = null;
+  return runShootout(m, { first: so.first, kicks });
+}
+
 // ── Resolvers ────────────────────────────────────────────────────────────────
 function resolveOpenPlay(m, side) {
   const rng = m.rng;
@@ -1003,7 +1063,7 @@ function resolveOpenPlay(m, side) {
   pushMoment(m, { kind: "buildup", side, depth: 0.35 + rng() * 0.5 });
 }
 
-function scoreGoal(m, side, scorer, assister, how) {
+export function scoreGoal(m, side, scorer, assister, how) {
   const idx = idxOf(side);
   m.score[side]++;
   m.stats.shots[idx]++;
@@ -1291,7 +1351,7 @@ function resolveFoul(m, victimSide) {
     told, // the commentary mentions it, so the live view shows the foul even when it is not a highlight
   });
 
-  if (loc.x > 72 && Math.abs(loc.y - 34) < 22) resolveFreeKick(m, victimSide, loc, { victim: victim.id, fouler: fouler.id });
+  if (loc.x > 72 && Math.abs(loc.y - 34) < 22 && !m.heroTakes?.(victimSide, "free_kick", loc)) resolveFreeKick(m, victimSide, loc, { victim: victim.id, fouler: fouler.id });
 }
 
 function resolveFreeKick(m, side, loc, foul = {}) {
@@ -1344,7 +1404,7 @@ function resolveFreeKick(m, side, loc, foul = {}) {
   });
 }
 
-function resolvePenalty(m, side) {
+export function resolvePenalty(m, side) {
   const rng = m.rng;
   const opp = other(side);
   const idx = idxOf(side);
@@ -1531,6 +1591,7 @@ export function buildMatchResult(m) {
       [m.away.teamId]: { starters: m.away.lineupIds, subs: subsIn("away") },
     },
     fitness: { ...m.home.fitness, ...m.away.fitness },
+    ...(m.heroRatings ? { heroRatings: m.heroRatings } : {}),
     sentOff: [
       ...m.home.sentOff.map((p) => ({ playerId: p.id, teamId: m.home.teamId })),
       ...m.away.sentOff.map((p) => ({ playerId: p.id, teamId: m.away.teamId })),

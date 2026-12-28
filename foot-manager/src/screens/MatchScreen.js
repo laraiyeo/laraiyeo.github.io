@@ -807,6 +807,11 @@ const MatchScreen = ({ navigation, route }) => {
       return;
     }
     if (gate.type === "event") return;
+    if (gate.type === "pc") {
+      navigation.navigate(...gate.go);
+      return;
+    }
+    if (gate.type === "pc_return") return; // (the Continue button takes him back)
     // Clear early-match cache when advancing to new week
     earlyMatchCacheRef.current = { week: null, matches: null };
     debugLog(

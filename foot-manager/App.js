@@ -37,6 +37,7 @@ import CupScreen from "./src/screens/CupScreen";
 import HeadToHeadScreen from "./src/screens/HeadToHeadScreen";
 import ManagerCareerScreen from "./src/screens/ManagerCareerScreen";
 import ChangeClubScreen from "./src/screens/ChangeClubScreen";
+import DeveloperScreen from "./src/screens/DeveloperScreen";
 import FriendliesScreen from "./src/screens/FriendliesScreen";
 import ScheduleScreen from "./src/screens/ScheduleScreen";
 import DynamicsScreen from "./src/screens/DynamicsScreen";
@@ -63,6 +64,15 @@ import DrawScreen from "./src/screens/DrawScreen";
 import TournamentHistoryScreen from "./src/screens/tournament/TournamentHistoryScreen";
 import TournamentStatsScreen from "./src/screens/tournament/TournamentStatsScreen";
 import { tournamentScreens } from "./src/components/tournament/TournamentScope";
+import { withPlayerCareer } from "./src/components/play/withPlayerCareer";
+import PcPrompts from "./src/components/play/PcPrompts";
+import HubScreen from "./src/screens/player/HubScreen";
+import MyPlayerScreen from "./src/screens/player/MyPlayerScreen";
+import CareerScreen from "./src/screens/player/CareerScreen";
+import LifeScreen from "./src/screens/player/LifeScreen";
+import PlayerMatchScreen from "./src/screens/player/PlayerMatchScreen";
+import DrillScreen from "./src/screens/player/DrillScreen";
+import CreatePlayerScreen from "./src/screens/player/CreatePlayerScreen";
 import ToastManager from "./src/components/ToastManager";
 import AppServices from "./src/components/AppServices";
 import CoinsScreen from "./src/screens/CoinsScreen";
@@ -99,8 +109,10 @@ const TOURNAMENT_SCREENS = tournamentScreens({
   MatchDetail: MatchDetailScreen,
   MatchDay: MatchDayScreen,
 });
-const tournamentAware = (Screen) => TOURNAMENT_SCREENS.get(Screen) || Screen;
-const LIVE_SCREENS = new Set([MatchDayScreen, UTMatchScreen, TOURNAMENT_SCREENS.get(MatchDayScreen)]);
+// Player careers (state.pc, src/playercareer): the same routes show the player's screens
+const PLAYER_SCREENS = new Map([[PortalScreen, HubScreen], [SquadScreen, MyPlayerScreen], [TransferScreen, CareerScreen], [ClubScreen, LifeScreen], [MatchDayScreen, PlayerMatchScreen]].map(([Base, His]) => [Base, withPlayerCareer(TOURNAMENT_SCREENS.get(Base) || Base, His)]));
+const tournamentAware = (Screen) => PLAYER_SCREENS.get(Screen) || TOURNAMENT_SCREENS.get(Screen) || Screen;
+const LIVE_SCREENS = new Set([MatchDayScreen, UTMatchScreen, DrillScreen, TOURNAMENT_SCREENS.get(MatchDayScreen), PLAYER_SCREENS.get(MatchDayScreen)]);
 const held = new Map();
 function holdWhenBlurred(Base) {
   const Screen = tournamentAware(Base); // (its tournament version in tournament mode)
@@ -124,6 +136,8 @@ function holdWhenBlurred(Base) {
 const guard = (Screen) => withScreenBoundary(holdWhenBlurred(Screen), Screen?.displayName || Screen?.name);
 const Tab = createBottomTabNavigator();
 const Stack = createStackNavigator();
+/** In a browser a card grows with its content (the page scrolls): a bar at the bottom would leave the screen. */
+const WEB_CARD = Platform.OS === "web" ? { flex: 1, minHeight: 0, overflow: "hidden" } : null;
 
 // Stable references so the navigators never see new props/options objects.
 const renderTabBar = (props) => <FMTabBar {...props} />;
@@ -159,7 +173,7 @@ const keepNavState = (s) => {
   lastNavState = s;
 };
 
-function TabNavigator() {
+function TabNavigator({ navigation }) {
   return (
     <View style={{ flex: 1, backgroundColor: theme.colors.primary }}>
       <Tab.Navigator
@@ -172,6 +186,7 @@ function TabNavigator() {
         <Tab.Screen name="Transfers" component={guard(TransferScreen)} />
         <Tab.Screen name="Club" component={guard(ClubScreen)} />
       </Tab.Navigator>
+      <PcPrompts navigation={navigation} />
     </View>
   );
 }
@@ -204,7 +219,7 @@ function useSideInsets() {
 
 function RootStack() {
   const side = useSideInsets();
-  const options = useMemo(() => ({ ...STACK_OPTIONS, cardStyle: { paddingLeft: side.left, paddingRight: side.right } }), [side.left, side.right]);
+  const options = useMemo(() => ({ ...STACK_OPTIONS, cardStyle: { ...WEB_CARD, paddingLeft: side.left, paddingRight: side.right } }), [side.left, side.right]);
   return (
         <Stack.Navigator screenOptions={options}>
           <Stack.Screen name="Main" component={MainTabs} />
@@ -337,6 +352,21 @@ function RootStack() {
             name="ChangeClub"
             component={guard(ChangeClubScreen)}
             options={{ presentation: "card" }}
+          />
+          <Stack.Screen
+            name="Developer"
+            component={guard(DeveloperScreen)}
+            options={{ presentation: "card" }}
+          />
+          <Stack.Screen
+            name="CreatePlayer"
+            component={guard(CreatePlayerScreen)}
+            options={{ presentation: "card" }}
+          />
+          <Stack.Screen
+            name="Drill"
+            component={guard(DrillScreen)}
+            options={{ presentation: "card", gestureEnabled: false }}
           />
           <Stack.Screen
             name="Friendlies"

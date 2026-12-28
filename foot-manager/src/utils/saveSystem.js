@@ -330,6 +330,8 @@ const saveInfo = (state) => {
     position: table.findIndex((e) => e.teamId === state.playerTeam) + 1 || null,
     played: table.find((e) => e.teamId === state.playerTeam)?.played || 0,
     sacked: !!state.sacked,
+    // A player career: his name and rating
+    ...(state.pc ? { player: state.pc.name, playerId: state.pc.heroId, overall: club?.players?.find((p) => p.id === state.pc.heroId)?.overall || null, retired: !!state.pc.retired } : {}),
   };
 };
 

@@ -33,6 +33,7 @@ import { applyWeeklyTraining, defaultTraining } from "./training";
 import { weeklyRestDays } from "./fitness";
 import { recoveryRooms } from "./groundBuilder";
 import { generateSeasonObjectives } from "./objectives";
+import { diff, difficultyId, difficultyIncome } from "./difficulty";
 import { closeSeason, seasonEndPlayers, fairWeeklyWage } from "./seasonClose";
 import { applyNewYear } from "./aging";
 import { withoutFreeAgent } from "./retirement";
@@ -851,6 +852,7 @@ const coreReducer = (state, action) => {
     case gameActions.INITIALIZE_GAME_WITH_DATA: {
       const { selectedLeague, customTeamOverride, worldTeams } = action.payload;
       let { selectedTeam, dbTeams, dbPlayers } = action.payload;
+      const difficulty = difficultyId({ difficulty: action.payload.difficulty });
       const realNames = action.payload.realNames !== false;
       const customId = customTeamOverride?.teamId != null ? String(customTeamOverride.teamId) : null;
 
@@ -970,12 +972,13 @@ const coreReducer = (state, action) => {
       const startRep = realTeams.find((t) => t.id === selectedTeamId)?.reputation ?? 60;
       const { newPlayers: academyPlayers } = runAcademyIntake([], {
         nationality: selectedLeague?.country || selectedLeague?.nation || "",
-        ctx: { level: 1, reputation: startRep, youthBudget: startRep >= 70 ? 1 : 0, youthCoachRating: 0 },
+        ctx: { level: 1, reputation: startRep, youthBudget: startRep >= 70 ? 1 : 0, youthCoachRating: 0, potShift: diff({ difficulty }, "academyPot") },
         team: { id: selectedTeamId, name: selectedTeam.display_name || selectedTeam.team_name },
         season: 1,
       });
       const teamsWithAcademy = realTeams.map((t) =>
-        t.id === selectedTeamId ? { ...t, academyPlayers } : t,
+        // (the starting budget follows the difficulty; a custom team's was chosen by the manager)
+        t.id === selectedTeamId ? { ...t, academyPlayers, ...(customId ? null : { budget: Math.round(t.budget * diff({ difficulty }, "budget")) }) } : t,
       );
 
       const firstRules = LEAGUE_RULES[String(selectedLeague?.league_id ?? "")] || null;
@@ -1044,6 +1047,8 @@ const coreReducer = (state, action) => {
           destinations: selectedLeague.destinations || [],
         },
         realNames,
+        difficulty,
+        ...(action.payload.developer ? { developer: { on: true, edits: 0 } } : null),
         // The database this career is played on (edition.js), and its league's own format
         edition: activeEdition(),
         leagueFormat: seasonFormatOf(firstRules, teamsWithAcademy, 1),
@@ -1100,7 +1105,7 @@ const coreReducer = (state, action) => {
         releasedIds: aiReleasedIds = [],
         signedFreeIds: aiSignedFreeIds = [],
         releases: aiReleases = [],
-      } = processAITransfers(state.teams, state.currentWeek + 1, state.currentSeason, state.playerTeam, { freeAgents: state.freeAgents });
+      } = processAITransfers(state.teams, state.currentWeek + 1, state.currentSeason, state.pc ? null : state.playerTeam, { freeAgents: state.freeAgents });
       // Database players let go leave the market's list at their old club (as
       // contracts.js does); a released player signed again is back on it
       const aiRetiredIds =
@@ -1212,6 +1217,7 @@ const coreReducer = (state, action) => {
             decayRate *
             traitMultiplier *
             academyBoostMult *
+            diff(state, "academy") *
             (0.8 + Math.random() * 0.4);
           const newExact = Math.min(
             potential,
@@ -1307,6 +1313,7 @@ const coreReducer = (state, action) => {
           fitnessCoachRating: staffRating(state, "fitnessCoach"),
           medicalLevel: getFacilityLevel(state.facilities, "medicalCentre"),
           rooms: recoveryRooms(state.ground),
+          growth: diff(state, "training"), // the career's difficulty (difficulty.js)
           // Days of rest left this week after each club's fixtures (fitness.js)
           restDays: weeklyRestDays(state.matches, state.currentWeek, teamsWithBudget.map((t) => t.id)),
         });
@@ -1453,7 +1460,7 @@ const coreReducer = (state, action) => {
         let ids = youthRun?.retiredIds || rolledPlayers.retiredIds || [];
         const round = { transfers: [], releases: [] };
         for (let pass = 0; pass < 3; pass++) {
-          const r = AT.processAITransfers(leagueTeams, 1, state.currentSeason + 1, state.playerTeam, { freeAgents: fa, preseason: true });
+          const r = AT.processAITransfers(leagueTeams, 1, state.currentSeason + 1, state.pc ? null : state.playerTeam, { freeAgents: fa, preseason: true });
           leagueTeams = r.updatedTeams;
           fa = r.freeAgents;
           round.transfers.push(...r.transfers);
@@ -2869,7 +2876,7 @@ const coreReducer = (state, action) => {
       };
     }
 
-    // One prospect's auto-graduate (academyInsights.js): only offered before he's 17 (then it's the Promote button)
+    // One prospect's auto-graduate (academyInsights.js): only offered before he's 16 (then it's the Promote button)
     case gameActions.SET_ACADEMY_AUTO_GRADUATE:
       return setAutoGraduate(state, action.payload?.playerId, action.payload?.on);
 
@@ -3730,9 +3737,11 @@ export const gameReducer = (state, action) => {
   else if (action.type === gameActions.INITIALIZE_GAME_WITH_DATA) {
     if (action.payload?.edition) setActiveEdition(action.payload.edition);
   } else if (state?.playerTeam) setActiveEdition(editionOf(state));
+  // A player career: the same club and league, but it's the player's life (playercareer/pcReducer.js)
+  if (state?.pc || action.payload?.playerCareer) return require("../playercareer/pcReducer").pcReducer(state, action, editionReducer);
   return editionReducer(state, action);
 };
-const editionReducer = (state, action) => withCoins(state, insolvencyHooks(worldRecordHooks(state, relativityHooks(withMailSettings(state, action, drawsReducerCore)), action), action), action);
+const editionReducer = (state, action) => withCoins(state, insolvencyHooks(worldRecordHooks(state, relativityHooks(difficultyIncome(state, withMailSettings(state, action, drawsReducerCore), action)), action), action), action);
 // Coins for the manager's achievements (coinRewards.js)
 function withCoins(prev, next, action) {
   try {
@@ -3793,6 +3802,8 @@ const inTableOrder = (next, prev) => {
 const scheduledReducerCore = (state, action) => inTableOrder(ensureSchedule(tournamentHooks(state, gameReducerCore(state, action), action), state), state);
 
 const gameReducerCore = (state, action) => {
+  // Developer mode (developer.js): everything about the club and its players
+  if (action.type === "DEV_EDIT") return require("./developer").devReducer(state, action);
   // World Cup / continental / Club World Cup mode (tournaments.js, tournamentMode.js)
   if (isTournamentAction(action.type)) return tournamentReducer(state, action, { convertDbPlayerToGamePlayer, createTeam, reduce: coreReducer });
   // Ground builder, stands, sponsors, fans and staff live in clubReducer.js

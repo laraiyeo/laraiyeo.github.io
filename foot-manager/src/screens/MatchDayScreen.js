@@ -86,6 +86,7 @@ import { teamById } from "../utils/teamLookup";
 import { matchConditions, weatherBadge, conditionNotes, PHASES, lightAt } from "../utils/matchConditions";
 import { kickoffLabel } from "../utils/schedule";
 import { forfeitCheck, forfeitResult } from "../utils/forfeit";
+import { diff, matchEdge } from "../utils/difficulty";
 import { SIM_EARLY_KICKOFFS } from "../engine/earlyKickoffs";
 import { competitionStanding, groupGoals } from "../utils/matchContext";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -484,7 +485,8 @@ export default function MatchDayScreen({ route, navigation }) {
       homeTeam: userSide === "home" ? { ...userTeam, mentality: preMentality, tactics: { ...teamTactics(userTeam), mentality: preMentality } } : homeTeam,
       awayTeam: userSide === "away" ? { ...userTeam, mentality: preMentality, tactics: { ...teamTactics(userTeam), mentality: preMentality } } : awayTeam,
       playerTeamId: state.playerTeam,
-      boosts: { [userSide]: { strength: userBoost, injuryMult: Math.max(0.5, 1 - (medical - 1) * 0.05) * (isUserHome ? pitchInjuryMult(state) : 1), drainMult: Math.max(0.8, 1 - (state.staff?.fitnessCoach?.rating || 0) * 0.002) } },
+      boosts: { [userSide]: { strength: userBoost + matchEdge(state), injuryMult: Math.max(0.5, 1 - (medical - 1) * 0.05) * (isUserHome ? pitchInjuryMult(state) : 1) * diff(state, "knocks"), drainMult: Math.max(0.8, 1 - (state.staff?.fitnessCoach?.rating || 0) * 0.002) * diff(state, "legs") } },
+      aiSkill: diff(state, "aiSkill"),
       homeEdge,
       seed: (Date.now() ^ (match.week * 7919)) >>> 0,
       conditions,
@@ -899,6 +901,9 @@ export default function MatchDayScreen({ route, navigation }) {
       playerTeamId: state.playerTeam,
       seed: 1,
       conditions,
+      // (the career's difficulty is in the odds too)
+      boosts: { [userSide]: { strength: matchEdge(state) } },
+      aiSkill: diff(state, "aiSkill"),
     });
     const odds = estimateOdds(previewEng);
     const myLineup = getMatchLineup(userTeam);

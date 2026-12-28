@@ -1,7 +1,14 @@
-- For the final matches of the league or cup games, if your team is the winner (or champion of the league), have an animation at the end of the game to hold the trophy celebration (look at a sample trophy celebration video to see how it's done)
-- When a player scores a goal, they should do a celebration (or team celebration) for 6 seconds. Like knee slide, stand on ad board, run with ball, etc and camera should zoom in on them
-- Have the fans be dynamic. If their team is losing badly, fans will leave and the stadium will empty. If away team scores, only fans in away end and a few away fans around the stadium should be jumping and celebrating
-- Have a walkout and stretch animation when game starts. Players walk out from tunnel (if available. Also, add tunnel extra in stands. Only 1 available. If no stand, then players come from their benches). After they walk on field, they should do stretches for 12s (some doing jogging drills, some doing shooting drills, etc.) before getting to their spot and starting the game
-- When players say they hand in transfer request because of morale, then it should auto put them in the transfer market for quick sell price for 5 weeks. If you don't talk to them and get their morale back up in time, then they will be sold to the best offer
-- Red cards seem too frequent
-- Look to add more features and modes to ultimate team to make it more interactive, fun and intersting
+- For main game, change academy promotion age to 16 and allow for created players to start from 16 years old
+- For create a player, for match sims, I should actually be able to play the matches not just sim my events
+- For match sim, it should follow practically the same logic as the regular game with the walk out, stretch animation, goal celebrations, everything. At all times, there will be a star above my players head
+- For game play, in portrait mode, it should cover the entire screen. Also, you can get rid of the dream league like controls. The way I want the controls is like how football legacy does so with a giant circle around your player and the ball. Drag out of the circle and you're controlling your player, drag back into the circle and you're controlling the power at which you hit the ball the closer you get to the circle (work this around for goalies, defenders, etc for tackling or saving the ball) (time then moves slowly around you). Release and you will be shown a view of the ball. Tap to decide where you will strike the ball (hitting to the right will add right spin, etc.). Look at videos of Football Legacy, info boards, etc. to understand the full gameplay
+- While waiting between chances, it should show the regular pitch view of how main game shows so you can actually see all the players moving around. When a moment for your player happens, you won't be able to skip
+- For Player tab, team view should look exactly like main game (except with the budget, wage, etc. It should have list/field view though)
+- In career tab, for the club you dream of, make it more like fc where you can only see clubs that might be interested in you. Selecting one will show you what you need to do in order to sign for in the upcoming transfer window (summer and winter)
+- Add views to see player overall progression through charts
+- Show me my players remaining energy as well and also, add player badges
+- Have the cpu controlling the other team, goalie and my teammates as well be more logical. There are times when the ball will phase through the goalkeeper, opponent taking ball away from me even though they're not close, etc.
+- Add a whole lot more detail, logic, game building, etc. into the player career. Fully study FC 27 career mode and football legacy game
+- I shouldn't be allowed to change difficulty after I create a save
+- A lot of the training drills aren't actually what they're meant to be
+- For goalie career, the diving and moving mechanics are very janky, same for field players. A lot of the movement does not feel fluid

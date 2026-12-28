@@ -44,6 +44,7 @@ import { playerValue } from "./customSquad";
 import { aiTransferWindow } from "./aiTransfers";
 import { seeded } from "./sim";
 import { hashStr } from "./fictional";
+import { diff } from "./difficulty";
 import { clubRating, homeLeague, loanListing, loanActions, isLastKeeper } from "./loans";
 
 export const saleActions = {
@@ -256,7 +257,7 @@ export function makeSaleOffer(state, player, x, terms, rng = Math.random) {
   const keen = clamp(0.82 + (x.fit || 0) * 0.01 + rng() * 0.3, 0.75, 1.2);
   const clubMax = Math.min(worth * level * keen * (1 - t.sellOn * 0.6), x.maxPay);
   if (clubMax < t.price * 0.7) return null;
-  const amount = clubMax >= t.price ? (rng() < 0.4 ? t.price : t.price * (0.85 + rng() * 0.15)) : clubMax * (0.94 + rng() * 0.06);
+  const amount = diff(state, "bid") * (clubMax >= t.price ? (rng() < 0.4 ? t.price : t.price * (0.85 + rng() * 0.15)) : clubMax * (0.94 + rng() * 0.06));
   return offerFrom(state, player, x, Math.min(t.price, roundFee(amount)), t.sellOn);
 }
 
