@@ -187,6 +187,9 @@ function stab(A, p, dt) {
   }
 }
 
+/** What a tackler has to beat, and what his body takes off the tackler's chance (0.1 = ten in a hundred). */
+export const dribbling = (h) => h.control * 0.6 + h.agility * 0.4;
+export const holdsOff = (h, perks) => (h.strength - 60) / 420 + (perks.has("shield") ? 0.1 : 0);
 /** A foot on the ball: his, or not. */
 function tackle(A, p, o) {
   const hero = o.hero, r = A.rng;
@@ -197,9 +200,9 @@ function tackle(A, p, o) {
     A.beat = { id: p.id, t: A.t };
     return;
   }
-  const dri = hero ? A.h.control * 0.6 + A.h.agility * 0.4 : o.a.dri, quick = hyp(o.vu, o.vv) / o.max;
+  const dri = hero ? dribbling(A.h) : o.a.dri, quick = hyp(o.vu, o.vv) / o.max;
   let win = 0.42 + (p.a.def - dri) / 95 + (A.rivals - 1) * 0.28 + (quick > 0.9 ? 0.07 : quick < 0.25 ? -0.08 : 0);
-  if (hero) win -= (A.h.strength - 60) / 420 + (A.perks.has("shield") ? 0.1 : 0) + (A.help - 1) * 0.2 + (A.aiming ? 0.08 : 0);
+  if (hero) win -= holdsOff(A.h, A.perks) + (A.help - 1) * 0.2 + (A.aiming ? 0.08 : 0);
   // From behind it's hard to get the ball cleanly
   const front = ((p.u - o.u) * o.fu + (p.v - o.v) * o.fv) / (dist(p, o) || 1);
   if (front < -0.1) win -= 0.16;

@@ -27,7 +27,7 @@ export function dayOf(state) {
 }
 export const todayOf = (state) => clamp(Math.round(overallOf(state.pc) + dayOf(state).total), 30, 99);
 /** After a week: matches keep him sharp, drills help a little, sitting out costs. */
-export const sharpWeek = (pc, minutes, drills, injured) => clamp(sharpOf(pc) + (minutes > 0 ? 3 + minutes * 0.07 : injured ? -11 : -6) + drills * 1.8, 0, 100);
+export const sharpWeek = (pc, minutes, drills, injured) => clamp(sharpOf(pc) + (minutes > 0 ? 3 + minutes * 0.07 : (injured ? -11 : -6) * (hasPerk(pc, "ready") ? 0.5 : 1)) + drills * 1.8, 0, 100);
 
 // ── The record behind the charts ─────────────────────────────────────────────
 const one = (v) => Math.round(v * 10) / 10;
@@ -119,7 +119,7 @@ export function matchAttrs(state, { big = false, home = false } = {}) {
   const pc = state.pc, out = { ...pc.attrs }, add = (o) => Object.entries(o || {}).forEach(([k, v]) => (out[k] = Math.min(99, out[k] + v)));
   add(BOOTS.find((b) => b.id === pc.boots)?.bonus);
   add(badgeBonus(myPlayer(state)));
-  const mood = dayOf(state).total + crowdLift(pc, home) + (big && hasPerk(pc, "biggame") ? 4 : 0) + (pc.edge ? 1.5 : 0);
+  const mood = dayOf(state).total + crowdLift(pc, home) + (big && hasPerk(pc, "biggame") ? 4 : 0) + (home && hasPerk(pc, "homehero") ? 2 : 0) + (pc.edge ? 1.5 : 0);
   ATTRS.forEach((k) => !GK_ATTRS.includes(k) === !isKeeper(pc) && (out[k] = clamp(out[k] + mood, 10, 99)));
   if (isKeeper(pc)) GK_ATTRS.forEach((k) => (out[k] = clamp(out[k], 10, 99)));
   return out;

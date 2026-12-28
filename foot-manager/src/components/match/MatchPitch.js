@@ -474,6 +474,12 @@ export const nextCamera = (c) => {
  *
  * gone = { home, away }: the share of each side's fans who have left (utils/crowdMood.js).
  *
+ * mate = { id, side, player, up }: your own player (player career) while he's on
+ * the bench, `up` when he's warming up; camera "bench" stays on him.
+ *
+ * onStage(kind, was) is called when a scene (engine/scenes.js) begins or ends:
+ * the "walkout" lasts until the banner for the kick-off.
+ *
  * onCue(cue) is called when a frame with a `cue` starts (the shootout
  * scoreboard in MatchDayScreen).
  *
@@ -484,7 +490,7 @@ export const nextCamera = (c) => {
 const SKIPS = { walkout: "Skip to kick-off", goal: "Skip", trophy: "Skip" };
 
 const MatchPitch = forwardRef(function MatchPitch(
-  { width: fullW, height: fullH, win = null, star = null, look, homeColor, awayColor, homeKit = null, awayKit = null, paused, speed = 1, camera = "wide", onGoalShown, onCue = null, active = true, standNames = null, conditions = null, minute = 0, clubName = "", score = null, gone = null },
+  { width: fullW, height: fullH, win = null, star = null, look, homeColor, awayColor, homeKit = null, awayKit = null, paused, speed = 1, camera = "wide", onGoalShown, onCue = null, active = true, standNames = null, conditions = null, minute = 0, clubName = "", score = null, gone = null, mate = null, onStage = null },
   ref,
 ) {
   // win: the picture is only part of the box it's in (screens/player/PlayerMatchScreen); star: whose head the star is over
@@ -496,7 +502,8 @@ const MatchPitch = forwardRef(function MatchPitch(
   const solidRef = useRef(solid);
   solidRef.current = solid;
   const noFlat = useCallback(() => setFlat(true), []);
-  const zoom = camera === "broadcast" || camera === "goal" ? 1.75 : 1;
+  const onBench = camera === "bench"; // (the flat views have a plain bench: a spot off the line)
+  const zoom = onBench ? 2.6 : camera === "broadcast" || camera === "goal" ? 1.75 : 1;
   const cw = width * zoom;
   const ch = height * zoom;
   const P = useMemo(() => (top ? makeTopProjector(cw, ch) : makeProjector(cw, ch)), [cw, ch, top]);
@@ -528,6 +535,11 @@ const MatchPitch = forwardRef(function MatchPitch(
   const ghostRef = useRef([]);
   const onGoalRef = useRef(onGoalShown);
   const onCueRef = useRef(onCue);
+  const onStageRef = useRef(onStage), stageSeen = useRef(null);
+  onStageRef.current = onStage;
+  const seat = mate ? { x: PITCH_L / 2 + (mate.side === "home" ? -13.5 : 13.5) * (mate.up ? 1.7 : 1), y: PITCH_W + (mate.up ? 1.4 : 2.6) } : null;
+  const seatRef = useRef(null);
+  seatRef.current = seat;
   const lastTs = useRef(0);
   const holderRef = useRef(null);
   const anchorRef = useRef({ x: PITCH_L / 2, y: PITCH_W / 2 });
@@ -600,6 +612,7 @@ const MatchPitch = forwardRef(function MatchPitch(
       solid: () => solidRef.current,
       draw: (dt, pace) => view3d.current?.frame(S, dt, pace),
       project: (x, y, z) => view3d.current?.project(x, y, z) || null,
+      ballOn: () => view3d.current?.ballOn?.() || null,
       cut: () => view3d.current?.cut(),
       play(script, ctx) {
         return new Promise((resolve) => startScript(S, script, ctx, resolve));
@@ -625,6 +638,14 @@ const MatchPitch = forwardRef(function MatchPitch(
         if (playRef.current) stepPlayback(S, pitchMs);
         else idleStep(S, pitchMs);
       }
+      {
+        const was = stageSeen.current, f = playRef.current?.script?.frames?.[playRef.current.idx];
+        const kind = S.stageRef.current?.kind || (was === "walkout" && f?.mode === "kickoff" && !ov.banner ? was : null);
+        if (kind !== was) {
+          stageSeen.current = kind;
+          onStageRef.current?.(kind, was);
+        }
+      }
       if (ov.flash > 0) ov.flash = Math.max(0, ov.flash - rawDt * 1.6);
 
       if (solidRef.current) {
@@ -642,7 +663,7 @@ const MatchPitch = forwardRef(function MatchPitch(
       if (S.logRef.current?.length > 40) S.logRef.current.length = 0;
       const cam = camRef.current;
       if (zoom > 1) {
-        const bp = P(ballRef.current.x, ballRef.current.y, 0);
+        const look = (onBench && seatRef.current) || ballRef.current, bp = P(look.x, look.y, 0);
         const tx = Math.min(0, Math.max(width - cw, width / 2 - bp.x));
         const ty = Math.min(0, Math.max(height - ch, height * 0.55 - bp.y));
         if (!cam.init) {
@@ -669,7 +690,7 @@ const MatchPitch = forwardRef(function MatchPitch(
       if (raf) cancelAnimationFrame(raf);
       lastTs.current = 0;
     };
-  }, [P, zoom, width, height, cw, ch, S, active]);
+  }, [P, zoom, width, height, cw, ch, S, active, onBench]);
 
   useEffect(() => {
     camRef.current.init = false;
@@ -695,6 +716,8 @@ const MatchPitch = forwardRef(function MatchPitch(
       if (!pos) continue;
       sprites.push({ ...e, pos, pr: P(pos.x, pos.y, 0) });
     }
+    // Your own player waits by the bench
+    if (mate?.player && seat && !seen.has(mate.id) && camera !== "stands") sprites.push({ p: mate.player, side: mate.side, pos: seat, pr: P(seat.x, seat.y, 0) });
     sprites.sort((a, b) => a.pos.y - b.pos.y);
   }
   const ball = ballRef.current;
@@ -777,6 +800,7 @@ const MatchPitch = forwardRef(function MatchPitch(
           height={fullH}
           win={win}
           star={star}
+          mate={mate}
           look={look}
           clubName={clubName}
           homeColor={homeColor}
@@ -826,7 +850,7 @@ const MatchPitch = forwardRef(function MatchPitch(
       ) : null}
 
       {ov.caption ? (
-        <View pointerEvents="none" style={[styles.caption, win && { bottom: 46 }]}>
+        <View pointerEvents="none" style={styles.caption}>
           <Text style={styles.captionText}>{ov.caption}</Text>
         </View>
       ) : null}
@@ -853,7 +877,7 @@ const MatchPitch = forwardRef(function MatchPitch(
       ) : null}
 
       {ov.banner ? (
-        <View pointerEvents="none" style={styles.bannerWrap} testID="pitch-banner">
+        <View pointerEvents="none" style={[styles.bannerWrap, camera === "bench" && styles.bannerAside]} testID="pitch-banner">
           <View
             style={[
               styles.banner,
@@ -931,6 +955,7 @@ const styles = trackStyles({
   subArrow: { fontSize: 10, fontWeight: "900" },
   subName: { flex: 1, fontSize: 12, fontWeight: "800", color: "#fff" },
   bannerWrap: { position: "absolute", left: 0, right: 0, top: "26%", alignItems: "center" },
+  bannerAside: { top: 10, left: 10, alignItems: "flex-start" }, // (the picture is of your own player: not over his face)
   banner: {
     paddingHorizontal: 20,
     paddingVertical: 8,

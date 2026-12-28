@@ -66,6 +66,7 @@ import {
   sortProspects,
   PROSPECT_SORTS,
 } from "../utils/academyInsights";
+import { formerPlayer } from "../utils/formerPlayer";
 import ModalSides from "../components/ModalSides";
 
 const RT_CHART_H = 160;
@@ -527,7 +528,17 @@ export default function AcademyScreen({ navigation, route }) {
   // Head of Youth stars (0 = none): how wide the potential bands are
   const hoyStars = youthEyeStars(state);
   const listed = useMemo(() => sortProspects(academyPlayers, { sort: sortKey, filter, dir: sortDir, hoy: hoyStars }), [academyPlayers, sortKey, filter, sortDir, hoyStars]);
-  const graduates = useMemo(() => (tab === "graduates" ? academyGraduates(state) : null), [tab, state.teams, state.playerTeam, state.loansAbroad, state.academyGradRecords]);
+  // (those who left the league as they are now: older, where they play, or retired — formerPlayer.js)
+  const graduates = useMemo(
+    () =>
+      tab === "graduates"
+        ? academyGraduates(state).map((g) => {
+            const f = g.gone ? formerPlayer(state, g.player.id) : null;
+            return f ? { ...g, player: f.player, team: f.team, where: f.status.kind === "sold" || f.status.kind === "left" ? graduateGoneText(g.gone) : `${f.status.title}${f.status.stopped != null ? ` · S${f.status.stopped}` : ""}` } : g;
+          })
+        : null,
+    [tab, state.teams, state.playerTeam, state.loansAbroad, state.academyGradRecords, state.freeAgents, state.knownPlayers, state.lastAgedYear],
+  );
   const mode = intakeMode(state);
   const unlocked = academyPlayers.filter((p) => !p.locked);
   // Places open at the next intake: after the 18-year-olds leave (and, on auto-release, the unlocked)
@@ -884,8 +895,7 @@ export default function AcademyScreen({ navigation, route }) {
             <TouchableOpacity
               key={p.id}
               style={[styles.playerCard, { borderLeftColor: posColor, marginTop: 0 }]}
-              onPress={() => (g.gone ? null : navigation.navigate("PlayerDetail", { player: p, team: g.team }))}
-              disabled={!!g.gone}
+              onPress={() => navigation.navigate("PlayerDetail", { player: p, team: g.team, ...(g.gone ? { former: true } : {}) })}
               testID={`graduate-${p.id}`}
               activeOpacity={0.7}
             >
@@ -901,7 +911,7 @@ export default function AcademyScreen({ navigation, route }) {
                   <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 }}>
                     {g.team?.name ? <TeamBadge teamName={g.team.name} teamColor={g.team.teamColor} logoUrl={g.team.teamLogoUrl} size={16} /> : <Ionicons name="exit-outline" size={14} color={C.textTertiary} />}
                     <Text style={[styles.cardMeta, { marginTop: 0, flexShrink: 1, color: g.atClub ? C.accent : g.onLoan ? C.violet : C.textSecondary }]} numberOfLines={1}>
-                      {g.atClub ? "In your squad" : g.gone ? graduateGoneText(g.gone) : g.onLoan || p.loanedOut ? `On loan at ${g.team?.name || "another club"}` : g.team?.name}
+                      {g.atClub ? "In your squad" : g.gone ? g.where || graduateGoneText(g.gone) : g.onLoan || p.loanedOut ? `On loan at ${g.team?.name || "another club"}` : g.team?.name}
                     </Text>
                     <Text style={[styles.cardMeta, { marginTop: 0 }]}>
                       • {g.apps} app{g.apps === 1 ? "" : "s"}
@@ -911,7 +921,7 @@ export default function AcademyScreen({ navigation, route }) {
                 </View>
                 <View style={{ alignItems: "center", minWidth: 38 }}>
                   <View style={[styles.ovrCircle, { borderColor: theme.getOverallColor(p.overall) }]}>
-                    <Text style={[styles.ovrText, { color: theme.getOverallColor(p.overall) }]}>{p.overall}</Text>
+                    <Text style={[styles.ovrText, { color: theme.getOverallColor(p.overall) }]}>{p.overall ?? "–"}</Text>
                   </View>
                   {grew ? <Text style={[styles.gainText, grew < 0 && { color: C.rose }]}>{grew > 0 ? `+${grew}` : grew}</Text> : null}
                 </View>

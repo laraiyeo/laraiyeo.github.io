@@ -3,6 +3,8 @@
  * and every screen that lists goals.
  *
  *   • isPenaltyGoal / goalMinuteText — "45' (P.)" wherever a goal time is shown
+ *   • byOverall / leaderOf — who wears the armband and takes the set pieces
+ *     when nobody has been named: the highest overall on the pitch
  *   • penaltySkill / penaltyTaker / penaltyConversion — who steps up and how
  *     often he scores, for the live engine and the rating-simulated AI matches
  */
@@ -37,6 +39,25 @@ const attr = (p, k) => {
   return v && v > 0 ? v : null;
 };
 
+/** Highest overall first. Level: the career's own player, then the older one. */
+export const byOverall = (a, b) =>
+  (b?.overall || 0) - (a?.overall || 0) || (b?.isHero ? 1 : 0) - (a?.isHero ? 1 : 0) || (b?.age || 0) - (a?.age || 0) || (String(a?.id) < String(b?.id) ? -1 : 1);
+
+/**
+ * The one rule for captain, penalties, free kicks and corners: the man the
+ * manager named if he is among `players`, else the highest overall
+ * (outfield: a keeper can wear the armband, but takes no set pieces).
+ */
+export function leaderOf(players, designatedId = null, { outfield = false } = {}) {
+  const pool = (players || []).filter((p) => p && (!outfield || p.position !== "GK"));
+  const want = designatedId && typeof designatedId === "object" ? designatedId.id : designatedId;
+  const named = want != null ? pool.find((p) => String(p.id) === String(want)) : null;
+  return named || pool.reduce((best, p) => (!best || byOverall(p, best) < 0 ? p : best), null);
+}
+
+/** The club's captain: named by its manager, else its highest overall. */
+export const clubCaptain = (team) => leaderOf((team?.players || []).filter((p) => !p.loanedOut), team?.captain);
+
 /** 0–100: how good a player is from 12 yards. */
 export function penaltySkill(p) {
   if (!p) return 0;
@@ -58,26 +79,9 @@ export function keeperPenaltySkill(gk) {
 
 /**
  * The man who takes it: the club's designated taker if he is on the pitch,
- * otherwise the best penalty/finishing player among the outfielders.
+ * otherwise the outfielder with the highest overall.
  */
-export function penaltyTaker(players, designatedId = null) {
-  const pool = (players || []).filter((p) => p && p.position !== "GK");
-  const want = designatedId && typeof designatedId === "object" ? designatedId.id : designatedId;
-  if (want != null) {
-    const d = pool.find((p) => String(p.id) === String(want));
-    if (d) return d;
-  }
-  let best = null;
-  let bs = -1;
-  for (const p of pool) {
-    const s = penaltySkill(p);
-    if (s > bs) {
-      bs = s;
-      best = p;
-    }
-  }
-  return best;
-}
+export const penaltyTaker = (players, designatedId = null) => leaderOf(players, designatedId, { outfield: true });
 
 /** Probability that a penalty is scored (≈0.77 for an average taker vs keeper). */
 export function penaltyConversion(taker, gk) {

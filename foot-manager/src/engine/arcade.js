@@ -15,7 +15,7 @@
  *   x, y      which way to run and how hard (length 0..1): x towards their goal, y towards v = 68
  *   aiming    he's picking his spot: slow motion, while his concentration lasts
  *   striking  he's looking at the ball: time all but stops
- *   events    kick { du, dv, power, sx, sy }  a kick that way, hitting the ball right (+) or left of its middle and below (+) or above it
+ *   events    kick { du, dv, power, sx, sy, chip }  a kick that way, hitting the ball right (+) or left of its middle and below (+) or above it; chip: lifted, not driven
  *             skill { y } · lunge { du, dv, power } a tackle, a slide when it's hard · dive { y, z, power } a keeper: across, how high · call
  */
 import { buildSlotTable, shapeTarget } from "./choreographer";
@@ -26,20 +26,20 @@ export { BAR, botInput, crossing, end, GOAL_V, L, mkRng, POST, W };
 
 /** What each kind of chance is called and asks for. */
 export const CHANCES = {
-  through: { title: "Through on goal", tip: "Stay level with the last man, then go. Drag back into the ring to shoot", side: "attack", limit: 13 },
-  counter: { title: "Counter-attack", tip: "Drag out of the ring to run at them, back into it to pass or shoot", side: "attack", limit: 16 },
-  box: { title: "Edge of the box", tip: "Make a yard, then drag back into the ring: the deeper, the harder", side: "attack", limit: 12 },
-  wing: { title: "Out wide", tip: "A quick tap in the ring is a trick. Then cross it or cut inside", side: "attack", limit: 14 },
+  through: { title: "Through on goal", tip: "Stay level with the last man, then go. Bring your finger back into the ring to shoot", side: "attack", limit: 13 },
+  counter: { title: "Counter-attack", tip: "Drag out of the ring and he runs the other way. Back into it to pass or shoot", side: "attack", limit: 16 },
+  box: { title: "Edge of the box", tip: "Make a yard, then back into the ring. The closer to the middle, the softer the shot", side: "attack", limit: 12 },
+  wing: { title: "Out wide", tip: "Double tap for a trick. Then cross it or cut inside", side: "attack", limit: 14 },
   cross: { title: "Ball into the box", tip: "Get under it, and set your header while it's in the air", side: "attack", limit: 9 },
-  create: { title: "On the ball", tip: "Pull back on the line to a team-mate, or drive forward", side: "attack", limit: 17 },
-  freekick: { title: "Free kick", tip: "Pull back to aim, let go, then tap where to strike the ball", side: "dead", limit: 25 },
-  penalty: { title: "Penalty", tip: "Pull back to aim, let go, then tap where to strike the ball", side: "dead", limit: 25 },
-  corner: { title: "Your corner", tip: "Pull back towards the man you want: further is longer", side: "dead", limit: 25 },
+  create: { title: "On the ball", tip: "Pull away from a team-mate to find him, or drive forward", side: "attack", limit: 17 },
+  freekick: { title: "Free kick", tip: "Pull back to aim, let go, then tap the ball. Hit its right side and it bends left", side: "dead", limit: 25 },
+  penalty: { title: "Penalty", tip: "Pull back to aim, let go, then tap the ball where he should strike it", side: "dead", limit: 25 },
+  corner: { title: "Your corner", tip: "Pull away from the man you want: further is longer. Tap for a chip to hang it up", side: "dead", limit: 25 },
   cornerIn: { title: "Corner: attack it", tip: "Lose your marker, and set your header while it's in the air", side: "attack", limit: 9 },
-  defend: { title: "They're breaking", tip: "Stay goal side. Drag into the ring and let go to tackle: deep for a slide", side: "defend", limit: 14 },
-  press: { title: "Win it back", tip: "Close him down, then drag into the ring and let go to nick it", side: "defend", limit: 13 },
-  keeper: { title: "Shot coming", tip: "Drag out to get in line. Drag in, and let go to dive the way it points", side: "keeper", limit: 11 },
-  keeperOne: { title: "One on one", tip: "Come out to narrow the goal, then drag in and let go to dive", side: "keeper", limit: 9 },
+  defend: { title: "They're breaking", tip: "Stay goal side. Finger into the ring and let go to tackle: near its edge is a slide", side: "defend", limit: 14 },
+  press: { title: "Win it back", tip: "Close him down, then bring your finger into the ring and let go to nick it", side: "defend", limit: 13 },
+  keeper: { title: "Shot coming", tip: "Drag out to get in line. Back in and let go: he dives away from your finger", side: "keeper", limit: 11 },
+  keeperOne: { title: "One on one", tip: "Come out to narrow the goal, then finger into the ring and let go to dive", side: "keeper", limit: 9 },
   keeperPen: { title: "Penalty to face", tip: "Pull back the other way from where you'll dive, and let go as he strikes it", side: "keeper", limit: 9 },
 };
 
@@ -73,8 +73,8 @@ export function createArcade(o) {
     };
     ps.push({
       id: p.id, name: p.name, side, gk, hero, pos: p.position, a, u: 50, v: 34, vu: 0, vv: 0, fu: side === "us" ? 1 : -1, fv: 0,
-      max: topSpeed(a.pace) * tired * (side === "them" ? 0.97 + 0.03 * (o.rivals || 1) : 1) * (hero && perks.has("rapid") ? 1.05 : 1),
-      acc: hero ? 11 + (h.agility / 100) * 6 + (perks.has("quickstep") ? 3 : 0) : 10.5 + (a.pace / 100) * 2, // (m/s²)
+      max: topSpeed(hero ? h.sprint : a.pace) * tired * (side === "them" ? 0.97 + 0.03 * (o.rivals || 1) : 1) * (hero && perks.has("rapid") ? 1.05 : 1),
+      acc: hero ? pushOf(h, perks) : 10.5 + (a.pace / 100) * 2, // (m/s²)
       cool: 0, stun: 0, down: 0, tack: 0.4 + rng() * 0.8, run: null, think: rng() * 0.3, seed: rng(), have: 0,
     });
   };
@@ -84,7 +84,7 @@ export function createArcade(o) {
     kind: o.kind, def, t: 0, limit: def.limit, dir: o.dir || 1, usKey: o.usKey || "home", ps, byId: Object.fromEntries(ps.map((p) => [p.id, p])), slots, rng,
     ball: { u: 52, v: 34, z: 0, vu: 0, vv: 0, vz: 0, curl: 0, owner: null, last: null, shot: null, air: false },
     phase: def.side === "dead" ? "aim" : "live", over: 0, result: null, log: [], buf: null, call: 0, skill: 0, skillCool: 0,
-    help: o.help || 1, rivals: o.rivals || 1, h, perks, energy: o.energy ?? 90, wet: o.conditions?.weather === "rain" || o.conditions?.weather === "heavyRain", wind: o.conditions?.weather === "wind" ? (rng() - 0.5) * 1.6 : 0,
+    help: o.help || 1, rivals: o.rivals || 1, h, perks, energy: o.energy ?? 90, stam: 1, gear: 0.3, wet: o.conditions?.weather === "rain" || o.conditions?.weather === "heavyRain", wind: o.conditions?.weather === "wind" ? (rng() - 0.5) * 1.6 : 0,
     passer: null, themHad: 0, stats: { shots: 0, passes: 0, passesOk: 0, dribbles: 0, tackles: 0, interceptions: 0, touches: 0, distance: 0 }, slow: 1, loc: o.loc || null, note: null, wall: [],
   };
   A.heroP = A.byId[o.heroId];
@@ -300,14 +300,16 @@ function setUp(A, o) {
 }
 
 // ── What a kick would be ─────────────────────────────────────────────────────
-const deadSigma = (A) => ((1.18 - clamp((A.h.setPieces - 25) / 72, 0, 1)) * (A.kind === "penalty" ? 0.42 : 0.95) * (A.perks.has("deadball") ? 0.7 : 1)) / clamp(A.help, 0.6, 1.5);
+export const deadSigma = (A) => ((1.18 - clamp((A.h.setPieces - 25) / 74, 0, 1)) * (A.kind === "penalty" ? 0.42 : 0.95) * (A.perks.has("deadball") ? 0.7 : 1) * (A.kind === "penalty" && A.perks.has("nerveless") ? 0.6 : 1)) / clamp(A.help, 0.6, 1.5);
+/** How much of the pressure on him gets to him. */
+export const nerves = (h) => 1.15 - h.composure / 160;
 /** Finishing error in metres at the goal. */
 export function heroSigma(A, { head = false } = {}) {
   const p = A.heroP, D = hyp(L - p.u, GOAL_V - p.v), far = clamp((D - 17) / 6, 0, 1);
   const skill = head ? A.h.heading : lerp(A.h.finishing, A.h.longShots, far);
-  const press = pressure(A, p) * (1.15 - A.h.composure / 160);
+  const press = pressure(A, p) * nerves(A.h) * (A.perks.has("snapshot") ? 0.5 : 1);
   const run = clamp(hyp(p.vu, p.vv) / 9, 0, 1) * 0.22;
-  let s = (0.2 + (1 - clamp((skill - 30) / 68, 0, 1)) * 1.0) * Math.pow(Math.max(6, D) / 15, 0.8) * (1 + press * 0.55 + run);
+  let s = (0.2 + (1 - clamp((skill - 30) / 69, 0, 1)) * 1.0) * Math.pow(Math.max(6, D) / 15, 0.8) * (1 + press * 0.55 + run);
   if (head) s *= A.kind === "cornerIn" ? 3.7 : 2.6; // (a crowd round him at a corner)
   if (A.perks.has("clinical") && !far && !head) s *= 0.78;
   if (A.perks.has("aerial") && head) s *= 0.7;
@@ -337,10 +339,10 @@ export function heroBall(A) {
  * What a kick in the direction (du, dv) at this power means: a shot if it's
  * going at the goal, a pass or a cross if a team-mate is there or thereabouts,
  * else just a ball into that space.
- * → { type: shot | pass | cross | space, label, q (the man), a (angle), vg (where it meets the goal line), D, through }
+ * → { type: shot | pass | cross | space, label, q (the man), a (angle), vg (where it meets the goal line), D, through, chip }
  */
-export function intent(A, du, dv, power = 0.5) {
-  const f = kickFrom(A), p = A.heroP, n = hyp(du, dv) || 1, x = du / n, y = dv / n, a = Math.atan2(y, x), out = { a, x, y, from: { u: f.u, v: f.v }, power };
+export function intent(A, du, dv, power = 0.5, chip = false) {
+  const f = kickFrom(A), p = A.heroP, n = hyp(du, dv) || 1, x = du / n, y = dv / n, a = Math.atan2(y, x), out = { a, x, y, from: { u: f.u, v: f.v }, power, chip: !!chip };
   const vg = x > 0.05 ? f.v + (y * (L - f.u)) / x : null, D = vg == null ? 99 : hyp(L - f.u, vg - f.v);
   const goalward = vg != null && A.kind !== "corner" && D < 37 && Math.abs(vg - GOAL_V) < POST + 1.1 + D * 0.1;
   // The team-mate nearest that way, at about the distance it would travel
@@ -360,45 +362,49 @@ export function intent(A, du, dv, power = 0.5) {
     }
   }
   const layOff = mate && power < 0.42 && mate.off < 0.16 && D > 13 && mate.d < D - 5;
-  if (goalward && !layOff) return { ...out, type: "shot", label: "Shot", vg, D };
+  if (goalward && !layOff) return { ...out, type: "shot", label: chip ? "Chip" : "Shot", vg, D };
   const wide = f.u > 74 && Math.abs(f.v - GOAL_V) > 11;
   if (A.kind === "corner" || (wide && mate && mate.q.u > 87 && Math.abs(mate.q.v - GOAL_V) < 15)) {
     const d = A.kind === "corner" ? clamp(14 + power * 34, 14, 50) : mate.d, u = clamp(f.u + x * d, 84, 103), v = clamp(f.v + y * d, 14, 54);
     const near = A.kind === "corner" && mate && hyp(mate.q.u - u, mate.q.v - v) < 6 ? mate.q : A.kind === "corner" ? null : mate.q;
     return { ...out, type: "cross", label: near ? `Cross: ${last(near.name)}` : "Cross", q: near, u, v };
   }
-  if (mate) return { ...out, type: "pass", label: `${mate.through ? "Through ball" : "Pass"}: ${last(mate.q.name)}`, q: mate.q, through: mate.through && mate.q.u > 45 };
+  if (mate) return { ...out, type: "pass", label: `${chip ? "Lofted pass" : mate.through ? "Through ball" : "Pass"}: ${last(mate.q.name)}`, q: mate.q, through: mate.through && mate.q.u > 45 };
   return { ...out, type: "space", label: f.u < 40 && !A.drill ? "Clear it" : "Into space" };
 }
 const last = (name) => String(name || "").split(" ").slice(-1)[0];
 
 /** Height at the goal for a strike of this power that hits the ball sy below (+) or above (−) its middle. */
 const shotHeight = (power, sy) => Math.max(0.12, 0.15 + (0.55 + 0.75 * power) * (1 + sy) + Math.max(0, sy) ** 2 * (1.2 + 2.2 * power));
-/** Bend, m/s²: hit it on the right and it goes round to the right. */
-const bend = (A, sx) => sx * (A.kind === "freekick" ? 9 : 7.5) * (A.perks.has("curler") || (A.perks.has("deadball") && A.phase === "aim") ? 1.35 : 1);
+/** Bend, m/s² to the right: hit it on the right and it goes round to the left. How much is his curl. */
+export const bend = (A, sx) => -sx * (A.kind === "freekick" ? 9.5 : 8.2) * (0.6 + (A.h.curl ?? 60) / 150) * (A.perks.has("curler") || (A.perks.has("deadball") && A.phase === "aim") ? 1.35 : 1);
 const shotPower = (A, it) => (A.kind === "penalty" ? 0.32 + it.power * 0.6 : A.kind === "freekick" ? 0.02 + it.power * 0.5 : Math.max(0.12, it.power));
 
 /** Everything about a shot before anybody misses anything. */
 function shotOf(A, it, sx, sy, head = false) {
-  const g = keeper(A, "them"), power = shotPower(A, it), speed = shotSpeed(A, A.heroP, power, head), T = it.D / speed, curl = head ? 0 : bend(A, sx);
-  const chip = !head && A.phase !== "aim" && it.power < 0.5 && sy > 0.45 && g && L - g.u > 3 && it.D > 7 && it.D < 28;
-  return { power, T, curl, chip, v: clamp(it.vg - GOAL_V + 0.5 * curl * T * T, -9, 9), z: head ? 0.3 + it.power * 1.1 - sy * 0.8 : shotHeight(it.power, sy) };
+  const chip = !head && !!it.chip, power = shotPower(A, it), curl = head ? 0 : bend(A, sx);
+  // (a chip hangs: the softer, the higher over the keeper and the longer it takes)
+  const T = chip ? clamp(it.D / lerp(10.5, 17, it.power), 0.75, 2.3) : it.D / shotSpeed(A, A.heroP, power, head);
+  const ground = !head && !chip && sy < -0.45; // over the top of it: along the grass
+  return { power, T, curl, chip, ground, v: clamp(it.vg - GOAL_V + 0.5 * curl * T * T, -9, 9), z: ground ? 0.12 : head ? 0.3 + it.power * 1.1 - sy * 0.8 : chip ? clamp(0.95 + sy * 0.9 + Math.max(0, it.power - 0.6) * 1.6, 0.2, 3) : shotHeight(it.power, sy) };
 }
+/** How much of a kick's line he sees beforehand, 0.4..1. */
+export const seen = (A) => clamp(0.45 + ((A.phase === "aim" ? A.h.setPieces : A.h.vision) / 100) * 0.5 * A.help + (A.perks.has("deadball") && A.phase === "aim" ? 0.2 : 0), 0.4, 1);
 /** The line of a kick as he sees it: [{ u, v, z }], and `.end` where it's going if he can see that far. */
 export function kickLine(A, it, sx = 0, sy = 0) {
   const f = it.from, pts = [];
   if (it.type === "shot") {
-    const s = shotOf(A, it, sx, sy), see = clamp(0.45 + ((A.phase === "aim" ? A.h.setPieces : A.h.vision) / 100) * 0.5 * A.help + (A.perks.has("deadball") && A.phase === "aim" ? 0.2 : 0), 0.4, 1);
-    const T = s.chip ? clamp(it.D / 13, 0.8, 1.7) : s.T, tz = s.chip ? 1 : s.z, tv = GOAL_V + s.v, du = L - f.u, dv = tv - f.v, d = hyp(du, dv) || 1, nu = -dv / d, nv = du / d, vz = (tz - 0.1) / T + 0.5 * G * T;
+    const s = shotOf(A, it, sx, sy), see = seen(A);
+    const T = s.T, tz = s.z, tv = GOAL_V + s.v, du = L - f.u, dv = tv - f.v, d = hyp(du, dv) || 1, nu = -dv / d, nv = du / d, vz = (tz - 0.1) / T + 0.5 * G * T;
     for (let i = 1; i <= 18; i++) {
       const k = (i / 18) * see, t = T * k, side = 0.5 * s.curl * (t * t - T * t);
-      pts.push({ u: f.u + du * k + nu * side, v: f.v + dv * k + nv * side, z: Math.max(0.05, 0.1 + vz * t - 0.5 * G * t * t) });
+      pts.push({ u: f.u + du * k + nu * side, v: f.v + dv * k + nv * side, z: s.ground ? 0.1 : Math.max(0.05, 0.1 + vz * t - 0.5 * G * t * t) });
     }
     pts.end = see >= 0.8 ? { u: L, v: tv, z: tz } : null;
     return pts;
   }
-  const lob = it.type === "cross" ? sy > -0.35 : sy > 0.35, to = it.type === "cross" ? { u: it.u, v: it.v } : it.q ? leadOf(A, { ...A.heroP, u: f.u, v: f.v }, it.q, { through: it.through, lob }) : { u: f.u + it.x * (8 + it.power * 26), v: f.v + it.y * (8 + it.power * 26) };
-  const d = hyp(to.u - f.u, to.v - f.v), T = clamp(d / 18, 0.7, 2.2), nu = -(to.v - f.v) / (d || 1), nv = (to.u - f.u) / (d || 1), c = lob ? bend(A, sx) * 0.7 : 0;
+  const lob = it.type === "cross" ? it.chip || sy > -0.35 : lofted(it, sy), to = it.type === "cross" ? { u: it.u, v: it.v } : it.q ? leadOf(A, { ...A.heroP, u: f.u, v: f.v }, it.q, { through: it.through, lob }) : { u: f.u + it.x * (8 + it.power * 26), v: f.v + it.y * (8 + it.power * 26) };
+  const d = hyp(to.u - f.u, to.v - f.v), T = clamp(d / 18, 0.7, 2.2) * (it.type === "cross" && it.chip ? HANG : 1), nu = -(to.v - f.v) / (d || 1), nv = (to.u - f.u) / (d || 1), c = lob ? bend(A, sx) * 0.7 : 0;
   for (let i = 1; i <= 14; i++) {
     const k = i / 14, t = T * k, side = 0.5 * c * (t * t - T * t);
     pts.push({ u: lerp(f.u, to.u, k) + nu * side, v: lerp(f.v, to.v, k) + nv * side, z: lob ? Math.max(0.05, 0.5 * G * t * (T - t)) : 0.05 });
@@ -407,42 +413,53 @@ export function kickLine(A, it, sx = 0, sy = 0) {
   return pts;
 }
 
+const HANG = 1.28; // how much longer a chipped cross is in the air
+/** Does a pass leave the ground? */
+const lofted = (it, sy) => !!it.chip || sy > 0.35;
+
+/** How good his crosses are, 0..1.1 (from a corner his set pieces count too). */
+export const crossSkill = (h, perks, dead = false) => clamp((h.crossing * (dead ? 0.6 : 1) + (dead ? h.setPieces * 0.4 : 0) - 33) / 66, 0, 1) * (has(perks, "whipped") ? 1.1 : 1);
 /** He kicks it (or heads it). sx, sy: where on the ball, −1..1, right and down. */
 function doKick(A, it, sx = 0, sy = 0, head = false) {
   const p = A.heroP, b = A.ball, dead = A.phase === "aim", miss = Math.max(0, it.power - 0.82) * 1.9 + Math.max(0, hyp(sx, sy) - 0.85) * 1.6;
   if (it.type === "shot") {
     const f = dead ? A.spot : b, s = shotOf(A, { ...it, D: hyp(L - f.u, it.vg - f.v) }, sx, sy, head);
-    if (s.chip) {
-      const D = hyp(L - p.u, GOAL_V - p.v), T = clamp(D / 13, 0.8, 1.7), tv = it.vg + gauss(A.rng) * heroSigma(A) * 0.8;
-      strike(A, p, (L + 0.4 - b.u) / T, (tv - b.v) / T, (0.9 + 0.5 * G * T * T) / T, { shot: { by: p.id, side: "us", tv, tz: 0.9, T, at: A.t, D, chip: true }, cool: 0.7 });
-      Object.assign(b.shot, { on: Math.abs(tv - GOAL_V) < POST, v0: { u: b.u, v: b.v, vu: b.vu, vv: b.vv, vz: b.vz, z: 0.1, curl: 0, nu: 0, nv: 0 } });
-      A.stats.shots++;
-      readShot(A, keeper(A, "them"));
-      return;
-    }
-    shootAt(A, p, { v: s.v, z: s.z }, { power: s.power, sigma: (dead ? deadSigma(A) * (1 + Math.abs(sx) * 2.6 * clamp(1.05 - A.h.setPieces / 100, 0, 0.7)) : heroSigma(A, { head })) * (1 + miss), head, curl: s.curl, spot: dead ? { ...A.spot } : null });
+    shootAt(A, p, { v: s.v, z: s.z }, { power: s.power, time: s.chip ? s.T : 0, ground: s.ground, sigma: (s.chip ? (A.perks.has("dink") ? 0.4 : 0.8) : 1) * (A.first && A.perks.has("firsttime") ? 0.7 : 1) * (dead ? deadSigma(A) * (1 + Math.abs(sx) * 2.6 * clamp(1.05 - A.h.setPieces / 100, 0, 0.7)) : heroSigma(A, { head })) * (1 + miss), head, curl: s.curl, spot: dead ? { ...A.spot } : null });
     if (dead) b.shot.v0.z = 0.1;
     return;
   }
   A.stats.passes++;
   A.heroPass = { t: A.t, to: it.q?.id };
+  if (A.perks.has("onetwo")) A.burst = { t: 2, k: 1 };
   if (it.type === "cross") {
-    const q = it.q, u = q ? clamp(q.u + q.vu * 0.75 + 1, 86, 101.5) : it.u, v = q ? q.v + q.vv * 0.75 : it.v, k = clamp((A.h.crossing * (dead ? 0.6 : 1) + (dead ? A.h.setPieces * 0.4 : 0) - 33) / 60, 0, 1) * (A.perks.has("whipped") ? 1.1 : 1);
-    if (sy <= -0.35 && q) return passTo(A, p, { ...q, u, v, vu: 0, vv: 0 }, { pace: 1.25 }); // drilled across the ground
+    const q = it.q, u = q ? clamp(q.u + q.vu * 0.75 + 1, 86, 101.5) : it.u, v = q ? q.v + q.vv * 0.75 : it.v, k = crossSkill(A.h, A.perks, dead);
+    if (sy <= -0.35 && q && !it.chip) return passTo(A, p, { ...q, u, v, vu: 0, vv: 0 }, { pace: 1.25 }); // drilled across the ground
     // (from a dead ball it goes where it was put, not to the man)
-    return crossTo(A, p, dead ? lerp(it.u, u, 0.35) : u, dead ? lerp(it.v, v, 0.35) : v, k, bend(A, sx) * 0.6);
+    return crossTo(A, p, dead ? lerp(it.u, u, 0.35) : u, dead ? lerp(it.v, v, 0.35) : v, k, bend(A, sx) * 0.6, it.chip ? HANG : 1);
   }
-  if (it.q) return passTo(A, p, it.q, { through: it.through, lob: sy > 0.35, curl: sy > 0.35 ? bend(A, sx) * 0.5 : 0 });
-  const sp = 9 + it.power * 17, up = Math.max(0, sy);
+  if (it.q) return passTo(A, p, it.q, { through: it.through, lob: lofted(it, sy), curl: lofted(it, sy) ? bend(A, sx) * 0.5 : 0 });
+  const sp = 9 + it.power * 17, up = Math.max(it.chip ? 0.7 : 0, sy);
   return strike(A, p, it.x * sp * (1 - up * 0.25), it.y * sp * (1 - up * 0.25), up * (4 + it.power * 7), { curl: bend(A, sx) * 0.4 });
 }
+
+/** How quick the step of a trick is, m/s. */
+export const stepSpeed = (h) => 4.6 + h.agility / 34;
+/** Chance (0..1) of winning the ball off a man with this dribbling; front: 1 = square in front of him. */
+export const tackleWin = (h, perks, dri, { front = 0.6, slide = false } = {}) => 0.38 + (h.tackling - dri) / 105 + front * 0.12 + (slide ? 0.08 : 0) + (has(perks, "ironman") ? 0.13 : 0);
+/** A keeper's dive in m/s, and how many metres he puts right by himself when he goes the right way. */
+export const diveSpeed = (h, perks, pen = false) => (pen ? 3.3 : 3.8) + (h.diving / 100) * 1.9 + (has(perks, "reach") ? 0.5 : 0) + (pen && has(perks, "spotreader") ? 0.6 : 0);
+export const diveSure = (h, perks, pen = false, help = 1) => 0.35 + (h.reflexes / 100) * 0.75 * clamp(help, 0.6, 1.4) + (has(perks, "reach") ? 0.2 : 0) + (pen && has(perks, "spotreader") ? 0.3 : 0);
+/** Chance of holding a shot: off = metres from his middle, pace in m/s. */
+export const holdChance = (hands, perks, off, pace, wet = false) => clamp(0.35 + hands / 190 - off * 0.32 - Math.max(0, pace - 20) * 0.03 - (wet ? 0.15 : 0) + (has(perks, "catcher") ? 0.2 : 0), 0.03, 0.94);
+/** Chance of taking the ball off a man's feet once he's down at it. */
+export const smotherChance = (h, perks) => 0.5 + h.positioning / 260 + (has(perks, "sweeper") ? 0.18 : 0);
 
 // ── What the hero does ───────────────────────────────────────────────────────
 function heroPress(A, e, x, y) {
   const p = A.heroP, b = A.ball, mine = b.owner === p.id;
   if (e.type === "kick") {
     if (p.stun > 0 && mine) return;
-    const it = e.it || intent(A, e.du, e.dv, e.power ?? 0.5);
+    const it = e.it || intent(A, e.du, e.dv, e.power ?? 0.5, e.chip);
     if (mine) {
       const at = it.type === "shot" ? it : { ...it, from: { u: b.u, v: b.v } };
       return void doKick(A, at, e.sx, e.sy);
@@ -462,7 +479,7 @@ function heroPress(A, e, x, y) {
     let sy = Math.abs(e.y || 0) > 0.3 ? Math.sign(e.y) : near ? Math.sign(p.v - near.v) || 1 : 1;
     if (p.v < 5) sy = 1;
     if (p.v > W - 5) sy = -1;
-    A.step = { t: 0.24, v: sy * (4.6 + A.h.agility / 34), u: Math.max(1.5, p.vu * 0.85) };
+    A.step = { t: 0.24, v: sy * stepSpeed(A.h), u: Math.max(1.5, p.vu * 0.85) };
     return;
   }
   if (e.type === "lunge" && !mine && !p.gk && p.tack <= 0 && !p.lunge && p.down <= 0 && p.stun <= 0) {
@@ -475,7 +492,7 @@ function heroPress(A, e, x, y) {
     const m = hyp(du, dv) || 1;
     p.lunge = { t: 0, T: slide ? 0.55 : 0.3, du: du / m, dv: dv / m, sp: slide ? 8.6 : 6.4, slide };
     p.tack = slide ? 1.7 : 1.05;
-    if (slide) p.down = 0.95;
+    if (slide) p.down = A.perks.has("cleanslide") ? 0.6 : 0.95;
     note(A, "tackle", p);
     return;
   }
@@ -483,11 +500,11 @@ function heroPress(A, e, x, y) {
     const y1 = clamp(e.y || 0, -1, 1), pow = clamp(e.power ?? 0.8, 0.15, 1), pen = A.kind === "keeperPen";
     let v = p.v + y1 * 3.3, z = 0.2 + clamp(e.z ?? 0.3, 0, 1) * 2.1;
     // Near enough where it's going and good hands do the rest
-    const c = b.shot && b.shot.side === "them" ? crossing(A, p) : null, sure = 0.35 + (A.h.reflexes / 100) * 0.75 * clamp(A.help, 0.6, 1.4) + (A.perks.has("reach") ? 0.2 : 0);
+    const c = b.shot && b.shot.side === "them" ? crossing(A, p) : null, sure = diveSure(A.h, A.perks, pen, A.help);
     if (c && Math.sign(c.v - p.v) === Math.sign(v - p.v) && Math.abs(c.v - p.v) > 0.5) v = Math.abs(c.v - v) < sure * 1.9 ? c.v : v + Math.sign(c.v - v) * sure;
     if (c && Math.abs(c.v - v) < 0.7 && Math.abs(c.z - z) < sure * 1.3) z = c.z;
     if (!c && b.owner && dist(p, b) < 3) (v = p.v + Math.sign(y1 || b.v - p.v) * Math.min(1.6, Math.abs(b.v - p.v) + 0.3)), (z = 0.2);
-    dive(A, p, v, z, { speed: ((pen ? 3.3 : 3.8) + (A.h.diving / 100) * 1.9 + (A.perks.has("reach") ? 0.5 : 0)) * (0.7 + pow * 0.3) });
+    dive(A, p, v, z, { speed: diveSpeed(A.h, A.perks, pen) * (0.7 + pow * 0.3) });
     if (!c && b.owner) p.dive.feet = true;
   }
 }
@@ -507,14 +524,14 @@ function heroLunge(A, dt) {
     l.done = true;
     if (!o) return void (p.cool <= 0 && takeBall(A, p));
     const front = ((p.u - o.u) * o.fu + (p.v - o.v) * o.fv) / (dist(p, o) || 1); // 1 = square in front of him
-    const win = 0.38 + (A.h.tackling - o.a.dri) / 105 + front * 0.12 + (l.slide ? 0.08 : 0) + (A.perks.has("ironman") ? 0.13 : 0) - (A.rivals - 1) * 0.12 + (A.help - 1) * 0.15 - (A.kind === "press" ? 0.07 : 0);
+    const win = tackleWin(A.h, A.perks, o.a.dri, l.slide ? { front, slide: true } : { front }) - (A.rivals - 1) * 0.12 + (A.help - 1) * 0.15 - (A.kind === "press" ? 0.07 : 0);
     if (A.rng() < clamp(win, 0.12, 0.93)) {
       A.stats.tackles++;
       o.stun = 0.9;
       takeBall(A, p, true);
       return;
     }
-    const foul = (l.slide ? 0.3 : 0.1) * (front < -0.2 ? 2 : 1) * (A.perks.has("cleansheet") ? 0.6 : 1);
+    const foul = (l.slide ? 0.3 : 0.1) * (front < -0.2 ? 2 : 1) * careful(A, l);
     if (A.rng() < foul) fouled(A, o, l.slide);
     else p.stun = l.slide ? 0 : 0.7;
     return;
@@ -522,7 +539,7 @@ function heroLunge(A, dt) {
   // The man and not the ball
   if (o && o.side === "them" && dist(p, o) < 0.55 && d > 1) {
     l.done = true;
-    if (A.rng() < (l.slide ? 0.75 : 0.35) * (A.perks.has("cleansheet") ? 0.6 : 1)) fouled(A, o, l.slide);
+    if (A.rng() < (l.slide ? 0.75 : 0.35) * careful(A, l)) fouled(A, o, l.slide);
     return;
   }
   if (l.t > l.T) {
@@ -530,9 +547,46 @@ function heroLunge(A, dt) {
     if (!l.slide) p.stun = Math.max(p.stun, 0.3); // off balance for a moment
   }
 }
+const careful = (A, l) => (A.perks.has("cleansheet") ? 0.6 : 1) * (l.slide && A.perks.has("cleanslide") ? 0.4 : 1);
 const fouled = (A, o, slide) => end(A, "foulBy", { spot: { u: o.u, v: o.v }, pen: o.u < 16.5 && Math.abs(o.v - GOAL_V) < 20.2, card: slide && A.rng() < 0.45 ? "yellow" : A.rng() < 0.12 ? "yellow" : null, on: o.id });
 
 // ── Winning and losing the ball ──────────────────────────────────────────────
+/** From how far a loose ball comes to his feet, in metres. */
+export const magnetOf = (A) => 2.6 + ((A.h.control ?? 60) / 100) * 0.8 + (A.perks.has("velcro") ? 0.7 : 0);
+/** … and how close a pass of theirs has to come for him to cut it out: he sees it coming. */
+export const cutReach = (A) => magnetOf(A) * (0.4 + (A.h.marking ?? 60) / 400) * (A.perks.has("reader") ? 1.35 : 1);
+/** Chance that a pass this quick (m/s) bounces off him. */
+export const heavyTouch = (h, perks, sp) => (has(perks, "cushion") || sp <= 15 ? 0 : clamp((sp - 13) * 0.028 * (1.25 - h.control / 100), 0, 1));
+/**
+ * A loose ball near the hero comes to him, and one he has passed does the same
+ * for the man it's meant for (or whoever of his is near). The others get no
+ * such help: they have to get a foot to it.
+ */
+function magnet(A, dt) {
+  const b = A.ball, h = A.heroP, by = b.last && A.byId[b.last];
+  if (b.owner || b.shot || b.z > 1 || A.net || A.result) return;
+  const can = (p) => p && !p.gk && p.cool <= 0 && p.stun <= 0 && p.down <= 0 && !p.lunge;
+  const near = (p, r) => {
+    const d = dist(p, b);
+    // (a ball he has just played away from himself is let go)
+    return d < r && !(by === p && (b.vu * (b.u - p.u) + b.vv * (b.v - p.v)) / (d || 1) > 2.5) ? 1 - d / r : 0;
+  };
+  // (a pass of theirs has to come closer to him than one of his own)
+  const theirs = by && by.side === "them" && b.target;
+  let p = can(h) && !(by === h && b.target) ? h : null, k = p ? near(p, theirs ? cutReach(A) : magnetOf(A)) : 0;
+  if (!k && by === h) {
+    for (const q of A.ps) {
+      if (q.side !== "us" || q === h || !can(q)) continue;
+      const n = near(q, q.id === b.target ? 3 : 2.2);
+      if (n > k) (p = q), (k = n);
+    }
+  }
+  if (!k) return;
+  const d = dist(p, b) || 1, sp = clamp(hyp(b.vu, b.vv) * 0.8, 5, 13), q = 1 - Math.exp(-dt * (4 + k * 14));
+  b.vu += (p.vu + ((p.u - b.u) / d) * sp - b.vu) * q;
+  b.vv += (p.vv + ((p.v - b.v) / d) * sp - b.vv) * q;
+}
+
 /** Has anybody got to a loose ball? */
 function contest(A) {
   const b = A.ball;
@@ -544,7 +598,7 @@ function contest(A) {
   for (const p of A.ps) {
     if (p.cool > 0 || p.stun > 0 || (p.down > 0 && !p.lunge) || (p.dive && !p.dive.small && p.dive.ext > 0.9 && p.dive.lie)) continue;
     const d = p.dive && !p.dive.small && p.dive.ext > 0.1 ? (keeperTouches(p, b) && Math.abs(p.u - b.u) < 0.7 ? 0.3 : 9) : dist(p, b);
-    const r = p.gk ? (inBox(p) ? 1.15 : 0.9) : p.hero ? (A.perks.has("velcro") ? 1.2 : 1.0) : p.side === "them" ? 0.8 : 0.92;
+    const r = p.gk ? (inBox(p) ? 1.15 : 0.9) : p.hero ? (A.perks.has("velcro") ? 1.4 : 1.2) : p.side === "them" ? (b.last && A.byId[b.last].side === "us" ? (b.last === A.heroP.id && A.perks.has("disguise") ? 0.36 : 0.55) : 0.8) : b.last === A.heroP.id ? 1.1 : 0.92;
     if (d > r) continue;
     if (!best || d < best.d) best = { p, d };
   }
@@ -552,7 +606,8 @@ function contest(A) {
   const p = best.p;
   // A hard ball can get away from him
   const touch = p.hero ? A.h.control : p.side === "them" && b.last && A.byId[b.last].side === "us" ? p.a.def * 0.9 : p.a.dri;
-  if (!p.gk && !(p.hero && A.buf) && sp > 15 && A.rng() < (sp - 13) * 0.028 * (1.25 - touch / 100)) {
+  const cuts = p.side === "them" && b.last && A.byId[b.last].side === "us"; // (a boot in the way of a pass isn't the ball won)
+  if (!p.gk && !(p.hero && A.buf) && sp > (cuts ? 10 : 15) && A.rng() < (p.hero ? heavyTouch(A.h, A.perks, sp) : (sp - (cuts ? 6 : 13)) * 0.028 * (1.25 - touch / 100))) {
     b.vu *= 0.35 + A.rng() * 0.2;
     b.vv = b.vv * 0.35 + (A.rng() - 0.5) * 4;
     p.cool = 0.3;
@@ -567,7 +622,7 @@ function contest(A) {
 function header(A) {
   const b = A.ball;
   if (b.vz > 0.5) return; // still going up
-  const near = A.ps.filter((p) => p.cool <= 0 && p.stun <= 0 && p.down <= 0 && dist(p, b) < (p.gk ? 1.4 : p.hero ? 1.7 : 1.05));
+  const near = A.ps.filter((p) => p.cool <= 0 && p.stun <= 0 && p.down <= 0 && dist(p, b) < (p.gk ? (p.hero && A.perks.has("command") ? 2.3 : 1.4) : p.hero ? 1.7 : 1.05));
   if (!near.length) return;
   // (he's coming for it, and nobody gets up three metres: a moment later they all go together)
   if (b.z > 2.25 && A.buf && A.buf.until > A.t && !near.some((p) => p.hero) && dist(A.heroP, b.drop || b) < 2.6) return;
@@ -576,7 +631,7 @@ function header(A) {
   const want = hero && A.buf && A.buf.until > A.t;
   const from = b.last && A.byId[b.last], served = b.cross && from ? clamp((from.hero ? A.h.crossing : from.a.pas) - 40, 0, 60) * (from.hero ? 0.55 : 0.28) : 0;
   const k = (p) => p.a.head * 0.9 + p.a.phy * 0.3 - dist(p, b) * 26 + A.rng() * 34 + (from && p.side === from.side ? served : 0) + (p.hero ? (want ? (A.kind === "cornerIn" ? 14 : 20) : -30) + (A.perks.has("aerial") ? 14 : 0) + (A.help - 1) * 22 : p.side === "them" ? (A.kind === "cornerIn" ? 26 : 12) + (A.rivals - 1) * 16 : hero && want ? -9 : 0);
-  if (gk && A.rng() < (0.55 + gk.a.ovr / 400) * (want ? 0.45 : 1)) {
+  if (gk && A.rng() < (0.55 + gk.a.ovr / 400 + (gk.hero && A.perks.has("command") ? 0.2 : 0)) * (want ? 0.45 : 1)) {
     takeBall(A, gk);
     end(A, "claimed", { by: gk.id });
     return;
@@ -657,7 +712,7 @@ function shotContact(A) {
   b.curl = 0;
   A.saved = { by: g.id, shooter: s.by, t: A.t };
   const off = Math.abs(b.v - g.v), pace = hyp(b.vu, b.vv), hands = g.hero ? A.h.handling : g.a.ovr;
-  const hold = A.rng() < clamp(0.35 + hands / 190 - off * 0.32 - Math.max(0, pace - 20) * 0.03 - (A.wet ? 0.15 : 0), 0.03, 0.9);
+  const hold = A.rng() < holdChance(hands, g.hero ? A.perks : null, off, pace, A.wet);
   note(A, hold ? "receive" : "parry", g);
   if (hold) {
     give(A, g);
@@ -683,7 +738,7 @@ function smother(A) {
   if (!d || !d.feet || A.t < d.at || d.ext < 0.25 || !inBox(g)) return;
   if (Math.abs(b.u - g.u) > 1.15 || !keeperTouches(g, { ...b, u: g.u })) return;
   d.feet = false;
-  const p = g.hero ? 0.5 + A.h.positioning / 260 + (A.perks.has("sweeper") ? 0.18 : 0) : 0.72;
+  const p = g.hero ? smotherChance(A.h, A.perks) : 0.72;
   if (A.rng() > p || (o.hero && A.skill > 0 && A.rng() < 0.7)) return;
   takeBall(A, g, true);
   end(A, "claimed", { by: g.id });
@@ -707,7 +762,7 @@ function moveBall(A, dt) {
   const sp = hyp(b.vu, b.vv);
   if (sp > 0.01) {
     // curl pushes it sideways
-    if (b.curl && b.z > 0.02) {
+    if (b.curl && (b.z > 0.02 || b.shot)) {
       const nu = -b.vv / sp, nv = b.vu / sp;
       b.vu += nu * b.curl * dt;
       b.vv += nv * b.curl * dt;
@@ -771,8 +826,39 @@ function moveBall(A, dt) {
   if ((b.v < 0 || b.v > W) && !A.result) end(A, A.saved ? "saved" : A.blocked ? "blocked" : "out", { by: A.saved?.by || A.blocked?.by || b.last, shooter: A.saved?.shooter || A.blocked?.shooter });
 }
 
+// ── His legs ─────────────────────────────────────────────────────────────────
+/** The share of his top speed he can keep up all day; beyond it he's sprinting. */
+export const JOG = 0.72;
+const has = (perks, id) => !!(perks?.has ? perks.has(id) : perks?.includes?.(id));
+/** How much of his sprint a second flat out takes (1 = all of it). h: his attributes. */
+export const stamDrain = (h, perks) => (has(perks, "engine") ? 0.78 : 1) * (has(perks, "economy") ? 0.78 : 1) / (4.6 + ((h?.stamina ?? 60) / 100) * 6.4);
+/** … and how much a second without sprinting gives back. */
+export const stamGain = (h, perks) => (0.09 + ((h?.stamina ?? 60) / 100) * 0.12) * (has(perks, "engine") ? 1.2 : 1) * (has(perks, "lungs") ? 1.5 : 1);
+/** The share of his top speed he's at in a stride or two; the rest comes over this many seconds of running flat out. */
+export const GEAR0 = 0.84;
+export const gearTime = (h, perks) => (4.4 - clamp(((h?.acceleration ?? 60) - 30) / 69, 0, 1.02) * 2.9) * (has(perks, "quickstep") ? 0.55 : 1);
+/** Top speed in m/s, fresh and without the ball; and the share of it he keeps with it at his feet. */
+export const topOf = (h, perks) => topSpeed(h?.sprint ?? 60) * (has(perks, "rapid") ? 1.05 : 1);
+export const onBall = (h, perks) => (has(perks, "glue") ? 1 : 0.93 + ((h?.control ?? 60) / 100) * 0.04);
+/** How well he turns with the ball (a share of what he can without it), and his legs' push in m/s². */
+export const ballTurn = (h) => 0.72 + (h?.agility ?? 60) / 450;
+export const pushOf = (h, perks) => 11 + ((h?.agility ?? 60) / 100) * 6 + (has(perks, "quickstep") ? 3 : 0);
+
+/** Opponents about to be on him: [{ id, u, v (from him), k 0..1 how close }], the nearest first. */
+export function closing(A) {
+  const h = A.heroP, out = [];
+  if (h.gk || A.result || A.phase === "aim") return out;
+  for (const p of A.ps) {
+    if (p.side === h.side || p.gk || p.stun > 0 || p.down > 0) continue;
+    const u = p.u - h.u, v = p.v - h.v, d = hyp(u, v), to = ((h.vu - p.vu) * u + (h.vv - p.vv) * v) / (d || 1);
+    // (right on him, or there within a second or so: a man who only keeps an eye on him from six metres isn't news)
+    if (d < 1.7 || (d < 7 && to > 1 && (d - 1) / to < 1.15)) out.push({ id: p.id, u, v, k: clamp((7.4 - d) / 5.6, 0.15, 1) });
+  }
+  return out.sort((a, b) => b.k - a.k).slice(0, 3);
+}
+
 // ── A step ───────────────────────────────────────────────────────────────────
-function heroMove(A, dt, x, y) {
+export function heroMove(A, dt, x, y) {
   const p = A.heroP, b = A.ball;
   if (p.tack > 0) p.tack -= dt;
   if (p.dive) {
@@ -799,7 +885,12 @@ function heroMove(A, dt, x, y) {
     return;
   }
   const len = Math.min(1, hyp(x, y)), mine = b.owner === p.id;
-  let max = p.max * (mine ? 0.93 + (A.h.control / 100) * 0.04 : 1);
+  // Past a man, or on after a pass (perks): a moment in top gear at once
+  if (A.perks.has("burst") && A.stats.dribbles > (A.beaten || 0)) A.burst = { t: 1.8, k: 1.07 };
+  A.beaten = A.stats.dribbles;
+  if (A.burst && (A.burst.t -= dt) <= 0) A.burst = null;
+  let max = p.max * (mine ? onBall(A.h, A.perks) : 1) * (A.burst?.k || 1);
+  if (!mine && p.u < L / 2 && b.owner && A.byId[b.owner].side === "them" && A.perks.has("lastman")) max *= 1.07;
   if (p.gk) max *= A.kind === "keeperPen" ? 0.18 : 0.72;
   // Told to hit it first time, or no hand on him: he runs onto a ball that's meant for him
   if (!b.owner && !p.gk && !b.shot && ((A.buf && A.buf.until > A.t) || (len < 0.12 && (b.target === p.id || b.cross)))) {
@@ -807,13 +898,19 @@ function heroMove(A, dt, x, y) {
     if (len < 0.12 || hyp(m.u - p.u, m.v - p.v) < 8) return void steer(p, m.u, m.v, dt, max);
   }
   if (len < 0.12) return void go(p, 0, 0, dt, 0.8);
+  // Flat out only while there's something left in his legs
+  // … and once he has got going: the last of his speed takes a few seconds in a line (acceleration)
+  const v = hyp(p.vu, p.vv), on = v < 1 ? 1 : (x * p.vu + y * p.vv) / (hyp(x, y) * v);
+  A.gear = A.burst ? 1 : clamp(A.gear + (len > 0.8 && on > 0.6 ? dt / gearTime(A.h, A.perks) : -dt / 0.8), 0, 1);
+  const sp = Math.min(len, JOG + (1 - JOG) * clamp(A.stam / 0.16, 0, 1), GEAR0 + (1 - GEAR0) * A.gear);
+  if (!p.gk) A.effort = clamp((sp - JOG) / (1 - JOG), 0, 1);
   // Turning on the ball is slower, and quicker the better he handles it
-  go(p, (x / hyp(x, y)) * len * max, (y / hyp(x, y)) * len * max, dt, mine ? 0.72 + A.h.agility / 450 : 1);
+  go(p, (x / hyp(x, y)) * sp * max, (y / hyp(x, y)) * sp * max, dt, mine ? ballTurn(A.h) : 1);
 }
 
 const NONE = { x: 0, y: 0, press: [] };
 /** Seconds of slow motion he has for one ball (utils: composure buys a little more). */
-const focusFor = (A) => 3.2 + (A.h.composure || 60) / 40;
+export const focusFor = (A) => 3.2 + (A.h.composure || 60) / 40;
 
 /** Move it on by dt seconds (real time; slow motion is taken off here). input: { x, y, press, aiming, striking } */
 export function stepArcade(A, dt, input = NONE) {
@@ -832,7 +929,7 @@ export function stepArcade(A, dt, input = NONE) {
   const lent = input.aiming && !A.result && A.focus > 0;
   A.focus = input.aiming ? Math.max(0, A.focus - dt) : Math.min(focusFor(A), A.focus + dt * 0.8);
   A.aiming = !!input.aiming;
-  const want = A.result ? 0.85 : input.striking ? 0.02 : lent ? clamp(0.2 - (A.help - 1) * 0.12, 0.12, 0.3) * (incoming ? 0.8 : 1) : incoming ? 0.36 / clamp(A.help, 0.8, 1.3) : 1;
+  const want = A.result ? 0.85 : input.striking ? 0.05 : lent ? clamp(0.2 - (A.help - 1) * 0.12, 0.12, 0.3) * (incoming ? 0.8 : 1) : incoming ? (A.perks.has("cat") ? 0.25 : 0.36) / clamp(A.help, 0.8, 1.3) : 1;
   A.slow += (want - A.slow) * Math.min(1, dt * (want < A.slow ? 16 : 9));
   let left = Math.min(0.1, dt) * A.slow;
   if (!A.result) press.forEach((e) => heroPress(A, e, input.x || 0, input.y || 0));
@@ -850,6 +947,9 @@ function tick(A, dt, input) {
   A.skill = Math.max(0, A.skill - dt);
   A.skillCool = Math.max(0, A.skillCool - dt);
   const b = A.ball;
+  A.stam = clamp(A.stam + (A.effort > 0 ? -A.effort * stamDrain(A.h, A.perks) * (1 + clamp((65 - A.energy) / 60, 0, 0.6)) : stamGain(A.h, A.perks)) * dt, 0, 1);
+  A.effort = 0;
+  if (A.stam < 0.03 && !A.fresh2 && A.perks.has("secondwind")) (A.stam = 0.6), (A.fresh2 = true); // (once in a chance)
   if (A.pen && !A.kicked) {
     const p = A.byId[A.pen.by];
     if (A.t > A.pen.at - 0.7) steer(p, 11.4, GOAL_V + 0.3, dt, 5);
@@ -870,6 +970,7 @@ function tick(A, dt, input) {
     integrate(A, p, dt);
   }
   apart(A, dt);
+  magnet(A, dt);
   moveBall(A, dt);
   if (b.owner) smother(A);
   else if (!A.net) contest(A);
@@ -879,7 +980,11 @@ function tick(A, dt, input) {
     A.got = false;
     const e = A.buf;
     A.buf = null;
-    if (e && e.until > A.t && !A.result && b.owner === A.heroP.id) doKick(A, e.it, e.sx, e.sy);
+    if (e && e.until > A.t && !A.result && b.owner === A.heroP.id) {
+      A.first = true;
+      doKick(A, e.it, e.sx, e.sy);
+      A.first = false;
+    }
   }
   if (A.buf && A.buf.until <= A.t) A.buf = null;
   if (A.result) return;
@@ -934,7 +1039,7 @@ function lastResort(A) {
   return { du: (to.u - s.u) / d, dv: (to.v - s.v) / d, power: 0.55, sx: 0, sy: A.kind === "corner" ? 0 : 0.1 };
 }
 function deadBall(A, e) {
-  const it = intent(A, e.du, e.dv, e.power ?? 0.5);
+  const it = intent(A, e.du, e.dv, e.power ?? 0.5, e.chip);
   A.t = 0;
   doKick(A, it, e.sx || 0, e.sy || 0);
   A.kicked = true;

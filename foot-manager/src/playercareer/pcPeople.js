@@ -4,7 +4,8 @@
  * treatment, and what sponsors want to see. Every function: state → state.
  */
 import { clamp, count, form, isKeeper, kindOf, money, myClub, myPlayer, pcMail, post, roll, seasonLine } from "./pcCore";
-import { applyFx, gainXp, rivalTable, withMe } from "./pcLife";
+import { applyFx, gainXp, withMe } from "./pcLife";
+import { rivalTable } from "./pcRivals";
 import { crowdOf, mediaOf, sharpOf } from "./pcGrowth";
 import { diff } from "../utils/difficulty";
 

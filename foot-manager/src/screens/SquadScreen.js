@@ -19,6 +19,7 @@ import { showYearBadge, yearBadge } from "../utils/aging";
 import { worldSimPlayer, worldPoolVersion, onWorldPool } from "../utils/worldSim";
 import { careerTables, intlOf } from "../utils/intlStats";
 import { ordinal } from "../components/InsightBits";
+import { clubCaptain } from "../engine/matchEvents";
 
 const FILTERS = ["ALL", "GK", "DEF", "MID", "FWD"];
 // Column sorts: tap a column for its natural order, tap again to reverse.
@@ -283,6 +284,7 @@ export default function SquadScreen({ navigation, career = null }) {
 
   if (!team) return <View style={styles.container} />;
 
+  const captainId = clubCaptain(team)?.id;
   const wages = team.players.reduce((s, p) => s + (p.wage || 0), 0);
   const value = team.players.reduce((s, p) => s + (p.value || 0), 0);
   const avg = Math.round(team.players.reduce((s, p) => s + p.overall, 0) / Math.max(1, team.players.length));
@@ -375,7 +377,7 @@ export default function SquadScreen({ navigation, career = null }) {
                     {p.suspended > 0 && <View style={styles.redMini} />}
                     {p.loanedOut && <Ionicons name="airplane" size={11} color={theme.colors.sky} />}
                     {career?.me === p.id && <Text style={[styles.cap, { backgroundColor: theme.colors.accent, color: "#FFFFFF" }]}>YOU</Text>}
-                    {p.id === team.captain && <Text style={styles.cap}>C</Text>}
+                    {p.id === captainId && <Text style={styles.cap}>C</Text>}
                     {p.retiring && <Text style={styles.retTag}>RET</Text>}
                   </View>
                   <Text style={styles.meta} numberOfLines={1}>{p.position} · {p.nationality || "—"} · {r.apps} {r.apps === 1 ? "app" : "apps"}{r.goals ? ` · ${r.goals}⚽` : ""}</Text>

@@ -44,12 +44,12 @@ import {
 } from "../../utils/customSquad";
 import { lookSeed, lookDetail } from "./lookSeed";
 import LookPicker from "../../components/face/LookPicker";
+import { faceSalt, sameLook } from "../../components/face/traits";
 import { useHeaderEdge } from "../../utils/useScreenSize";
 
 const LEVELS = [null, "bronze", "silver", "gold", "diamond"];
 const LEVEL_COLOR = themed({ bronze: theme.colors.bronze, silver: theme.colors.silver, gold: theme.colors.gold, diamond: theme.colors.diamond });
 const POS_COLOR = themed({ GK: theme.colors.goalkeeper, DEF: theme.colors.defender, MID: theme.colors.midfielder, FWD: theme.colors.forward });
-const sameLook = (a, b) => Object.keys(a).every((k) => a[k] === b[k]);
 
 function Stepper({ label, value, onChange, min, max, steps = [1], suffix, hint }) {
   const set = (v) => onChange(Math.max(min, Math.min(max, v)));
@@ -108,7 +108,7 @@ function Stars({ label, value, onChange }) {
 export default function PlayerCreator({ budgetLeft = 0, squadFull = false, initial = null, onSave, onCancel, bottomInset = 16 }) {
   const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const [spec, setSpec] = useState(() => normSpec(initial?.creatorSpec || DEFAULT_SPEC));
-  const [salt, setSalt] = useState(() => newCreateSalt());
+  const [salt, setSalt] = useState(() => (initial?.id ? faceSalt(initial.id) : newCreateSalt())); // (an edit starts from the face he has)
   // Every feature of the look, also for players made before there were so many
   const look = useMemo(() => {
     const d = lookDetail(initial?.id || lookSeed(spec.look, salt));
@@ -143,7 +143,7 @@ export default function PlayerCreator({ budgetLeft = 0, squadFull = false, initi
 
   const save = () => {
     if (blocked) return;
-    onSave?.(createCustomPlayer(spec, { id: seed }));
+    onSave?.(createCustomPlayer(spec, { id: seed, height: look.height, build: look.build }));
     if (!initial) {
       setSalt(newCreateSalt());
       setSpec((s) => normSpec({ ...s, name: "" }));
@@ -274,7 +274,7 @@ export default function PlayerCreator({ budgetLeft = 0, squadFull = false, initi
 
         <Text style={styles.section}>Look</Text>
         <View style={styles.card}>
-          <LookPicker look={look} onChange={setLook} salt={salt} />
+          <LookPicker look={look} onChange={setLook} salt={salt} keeper={spec.role === "GK"} />
         </View>
 
         <Text style={styles.section}>Badges</Text>

@@ -28,3 +28,11 @@ export async function getCacheSize() {
 }
 
 export async function clearFaceCache() {}
+
+// (as in imageCache.js: which cached picture a badge is, and whether an address is on the device)
+export function logoKey(name, url) {
+  let n = 5381;
+  for (const c of String(url || "")) n = ((n * 33) ^ c.charCodeAt(0)) >>> 0;
+  return `team_${String(name || "").replace(/[^A-Za-z0-9]+/g, "_")}_${n.toString(36)}`;
+}
+export const isLocalUri = (u) => /^(file|content|data|blob|ph|assets-library):/i.test(String(u || ""));

@@ -14,7 +14,7 @@ import { worldPoolVersion, onWorldPool, worldPool } from "../utils/worldSim";
 import { ageDbRow } from "../utils/worldPlayers";
 import { renameRows } from "../utils/fictional";
 import { convertDbPlayerToGamePlayer } from "../utils/gameState";
-import { AWARD_DEFS, AWARD_ORDER, AWARD_PLACES, GOLDEN_BALL_RULES, awardStarsStale, computeSeasonAwards, peekSeasonAwards, defaultAwardsSeason } from "../utils/awards";
+import { AWARD_DEFS, AWARD_ORDER, AWARD_PLACES, GOLDEN_BALL_RULES, awardStanding, awardStarsStale, computeSeasonAwards, peekSeasonAwards, defaultAwardsSeason } from "../utils/awards";
 import useDeferred from "../components/useDeferred";
 import { ensureAwardStars } from "../utils/worldFlow";
 import ModalSides from "../components/ModalSides";
@@ -73,6 +73,13 @@ export default function AwardsScreen({ navigation }) {
   const [showGbInfo, setShowGbInfo] = useState(false);
   const record = sel === "live" ? { awards: liveAwards } : pastSeasons.find((h) => String(h.season) === sel);
   const isWorld = !!state.world;
+  // A player career: his own place in every race, however far down
+  const hero = state.pc?.heroId ? String(state.pc.heroId) : null;
+  const standing = useMemo(() => {
+    if (!hero) return null;
+    if (sel === "live") return liveAwards ? awardStanding(state, hero) : null;
+    return state.pc.seasons?.find((r) => String(r.season) === sel)?.races || null;
+  }, [hero, sel, liveAwards, state]);
 
   // A Golden Ball entry can be a spell at a club he has since left: open him
   // wherever he plays now
@@ -174,14 +181,14 @@ export default function AwardsScreen({ navigation }) {
               </View>
               {list.length === 0 && <Text style={styles.dim}>No contenders yet.</Text>}
               {list.map((e, i) => {
-                const mine = e.teamId === state.playerTeam;
+                const mine = hero ? String(e.playerId) === hero : e.teamId === state.playerTeam;
                 return (
                   <TouchableOpacity key={`${e.playerId}_${e.teamId}_${i}`} style={[styles.row, i > 0 && styles.rowGap, mine && styles.rowMine]} onPress={() => openPlayer(e)}>
                     <Text style={[styles.rank, { color: MEDAL[i] }]}>{i + 1}</Text>
                     <PlayerFace name={e.name} faceUrl={e.faceUrl} playerId={e.playerId} size={i === 0 ? 34 : 28} />
                     <View style={{ flex: 1 }}>
                       <Text style={[styles.name, i === 0 && { fontSize: 14 }]} numberOfLines={1}>
-                        {e.name}
+                        {e.name}{hero && mine ? " (you)" : ""}
                       </Text>
                       <View style={styles.teamLine}>
                         <TeamBadge teamName={e.teamName} teamColor={e.teamColor} logoUrl={e.teamLogoUrl} size={14} />
@@ -211,12 +218,31 @@ export default function AwardsScreen({ navigation }) {
                   </TouchableOpacity>
                 );
               })}
+              {hero && standing ? <HisPlace me={standing[k]} live={sel === "live"} pc={state.pc} award={k} /> : null}
             </View>
           );
         }))}
       </ScrollView>
 
       <GoldenBallInfo visible={showGbInfo} onClose={() => setShowGbInfo(false)} isWorld={isWorld} />
+    </View>
+  );
+}
+
+/** A player career: his own line under the podium, with how far away it is (or why he isn't in the race). */
+function HisPlace({ me, live, pc, award }) {
+  if (!me) return live ? null : <Text style={[styles.dim, { marginTop: 8 }]}>You weren't in this race.</Text>;
+  if (me.out) return <Text style={[styles.dim, { marginTop: 8 }]} testID={`award-${award}-me`}>You: {me.out.charAt(0).toLowerCase() + me.out.slice(1)}.</Text>;
+  if (me.rank <= AWARD_PLACES) return me.rank > 1 && me.gap ? <Text style={[styles.dim, { marginTop: 8 }]} testID={`award-${award}-me`}>You: {me.gap.charAt(0).toLowerCase() + me.gap.slice(1)}.</Text> : null;
+  return (
+    <View style={[styles.row, styles.rowGap, styles.rowMine]} testID={`award-${award}-me`}>
+      <Text style={[styles.rank, { width: 26, color: theme.colors.accent }]}>{me.rank}</Text>
+      <PlayerFace name={pc.name} playerId={pc.heroId} size={28} />
+      <View style={{ flex: 1 }}>
+        <Text style={styles.name} numberOfLines={1}>{pc.short} (you)</Text>
+        <Text style={styles.dim}>{me.gap ? `${me.gap.replace(" behind", "")} behind the leader` : `Of ${me.of} in the race`}{me.podium ? ` · ${me.podium.replace(" behind", "")} from the top three` : ""}</Text>
+      </View>
+      {me.entry ? <Text style={styles.value}>{me.entry.display}</Text> : null}
     </View>
   );
 }

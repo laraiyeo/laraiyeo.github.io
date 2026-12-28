@@ -1,12 +1,14 @@
 /**
  * pcLife.js — everything between the matches: free afternoons, the shop and
- * the house, drills, story events, the press, followers, rivals, season
- * goals, achievements and awards. Every function: state → state.
+ * the house, drills, story events, followers, season goals and achievements.
+ * (The rivals are in pcRivals.js, the press conferences in pcPress.js.) Every function: state → state.
  */
-import { ACHIEVEMENTS, ACTIVITIES, BOOTS, DRILL, HOMES, ORIGIN, SHOP, TIER_STYLE } from "./pcData";
+import { ACHIEVEMENTS, ACTIVITIES, BOOTS, DRILL, HOMES, ORIGIN, TIER_STYLE } from "./pcData";
 import { addFans, addXp, careerTotals, clamp, count, form, hasPerk, isKeeper, kindOf, lineOf, mainTrait, money, myClub, myPlayer, overallOf, pcMail, pickOf, post, roll, seasonLine, shiftTraits, autoSpend } from "./pcCore";
 import { crowdOf, mediaOf, mediaRate, nudgeOf } from "./pcGrowth";
 import { STORIES } from "./pcStories";
+import { GOOD } from "./lifeData";
+import { lifePerks } from "./lifeState";
 import { diff, difficultyId } from "../utils/difficulty";
 import { getSeasonLength } from "../utils/weekFlow";
 
@@ -16,14 +18,15 @@ export const withMe = (state, fn) => ({
   ...state,
   teams: state.teams.map((t) => (t.id === state.playerTeam ? { ...t, players: t.players.map((p) => (p.id === state.pc.heroId ? { ...p, ...fn(p) } : p)) } : t)),
 });
-const goods = (pc) => (pc.goods || []).map((id) => SHOP.find((g) => g.id === id)).filter(Boolean);
+const goods = (pc) => (pc.goods || []).map((id) => GOOD[id]).filter(Boolean);
 export const homeOf = (pc) => HOMES.find((h) => h.id === pc.home) || HOMES[0];
 /** What the house, the cars and the rest do for him each week. */
 export function comforts(pc) {
-  const g = goods(pc), h = homeOf(pc);
+  const g = goods(pc), h = homeOf(pc), life = lifePerks(pc), fame = (list) => list.reduce((a, x) => a * (x.fame || 1), 1);
   return {
-    energy: h.energy + g.reduce((a, x) => a + (x.energy || 0), 0), mood: h.mood + Math.min(14, g.reduce((a, x) => a + (x.mood || 0), 0)) * 0.35, gym: h.gym || 0, heal: g.some((x) => x.heal) ? 1 : 0,
-    fame: (h.fame || 1) * g.reduce((a, x) => a * (x.fame || 1), 1),
+    energy: h.energy + g.reduce((a, x) => a + (x.energy || 0), 0) + life.energy, mood: h.mood + Math.min(14, g.reduce((a, x) => a + (x.mood || 0), 0)) * 0.35 + life.mood, gym: h.gym || 0, heal: g.some((x) => x.heal) ? 1 : 0,
+    // (the newer cars together count for no more than one of the old ones)
+    fame: (h.fame || 1) * fame(g.filter((x) => !x.fresh)) * Math.min(1.03, fame(g.filter((x) => x.fresh))) * life.fame,
   };
 }
 
@@ -121,9 +124,10 @@ export function doActivity(state, id) {
 
 // ── Drills ───────────────────────────────────────────────────────────────────
 export const drillEnergy = (d) => (d.kind === "penalty" || d.kind === "freekick" || d.kind === "corner" || d.kind === "keeperPen" ? 3 : 5);
+export const drillsAWeek = (pc) => DRILLS_A_WEEK + (hasPerk(pc, "overtime") ? 1 : 0);
 export function drillBlock(state) {
   const me = myPlayer(state);
-  if (weekOf(state).drills >= DRILLS_A_WEEK) return "Three sessions a week is the limit";
+  if (weekOf(state).drills >= drillsAWeek(state.pc)) return `${drillsAWeek(state.pc) > 3 ? "Four" : "Three"} sessions a week is the limit`;
   if (me?.injured > 0) return "Not while he's injured";
   if ((me?.fitness ?? 100) < 35) return "Too tired to train";
   return null;
@@ -155,13 +159,13 @@ export const autoDrillScore = (state, id) => (roll(weekKey(state), id, weekOf(st
 
 // ── The shop ─────────────────────────────────────────────────────────────────
 export function buy(state, id) {
-  const pc = state.pc, g = SHOP.find((x) => x.id === id);
+  const pc = state.pc, g = GOOD[id];
   if (!g || pc.goods.includes(id) || pc.cash < g.price) return state;
   const s = setPc(state, { cash: pc.cash - g.price, goods: [...pc.goods, id] });
   return withMe(s, (p) => ({ morale: clamp((p.morale ?? 75) + (g.mood || 0), 5, 100) }));
 }
 export function sell(state, id) {
-  const pc = state.pc, g = SHOP.find((x) => x.id === id);
+  const pc = state.pc, g = GOOD[id];
   if (!g || !pc.goods.includes(id)) return state;
   return setPc(state, { cash: pc.cash + Math.round(g.price / 2), goods: pc.goods.filter((x) => x !== id) });
 }
@@ -263,28 +267,6 @@ export function answerEvent(state, i) {
   return setPc(r.state, { report: { kind: "event", title: ev.title, icon: "chatbubbles", text: text || label, lines: r.lines, n: (state.pc.report?.n || 0) + 1 } });
 }
 
-// ── The press after a match ──────────────────────────────────────────────────
-const PRESS = {
-  star: [["\"What a performance! Tell us about it.\"", [["\"The lads made it easy.\"", { team: 4, heart: 2 }], ["\"I've got more where that came from.\"", { fans: 0.03, showman: 3 }], ["\"Work. Nothing but work.\"", { manager: 2, pro: 2 }]]], ["\"Is that the best you've ever played?\"", [["\"So far.\"", { fans: 0.025, showman: 2, mood: 2 }], ["\"The result matters, not me.\"", { manager: 2, team: 2, heart: 1 }], ["\"I'll watch it back and tell you.\"", { xp: 15, pro: 2 }]]]],
-  win: [["\"Three points. What's the mood like in there?\"", [["\"Loud. Very loud.\"", { team: 3, mood: 2 }], ["\"On to the next one.\"", { manager: 2, pro: 2 }], ["\"They'll be hearing about us.\"", { fans: 0.02, showman: 2 }]]]],
-  bad: [["\"A difficult afternoon for you personally?\"", [["\"I was poor. That's on me.\"", { manager: 3, heart: 2, mood: -2 }], ["\"The ball never came.\"", { team: -4, manager: -1, showman: 1 }], ["\"I'll put it right in training.\"", { xp: 20, pro: 2 }]]]],
-  loss: [["\"Where did it go wrong today?\"", [["\"We win together, we lose together.\"", { team: 3, heart: 2 }], ["\"Ask the manager.\"", { manager: -5, fans: 0.02, showman: 2 }], ["\"We'll be ready next week.\"", { mood: 2, manager: 1 }]]]],
-  bench: [["\"Only a few minutes today. Frustrated?\"", [["\"I'm here to help however I can.\"", { manager: 3, heart: 2 }], ["\"I want to play. Who doesn't?\"", { fans: 0.015, showman: 1, manager: -1, xp: 10 }], ["\"The manager sees training, I don't pick the side.\"", { manager: 1, pro: 1 }]]]],
-};
-export function askPress(state, h) {
-  const wk = `${state.currentSeason}:${state.currentWeek}:${h.matchId}`;
-  if (state.pc.event || !h.played || roll(wk, "press") > (h.big || h.rating >= 8 ? 0.7 : 0.3)) return state;
-  const mood = h.rating >= 7.9 ? "star" : h.minutes < 40 && !h.started ? "bench" : h.rating < 6 ? "bad" : h.won ? "win" : "loss", q = pickOf(PRESS[mood], wk, "q");
-  return setPc(state, { press: { mood, i: PRESS[mood].indexOf(q), text: q[0], choices: q[1].map(([l]) => l) } });
-}
-export function answerPress(state, i) {
-  const p = state.pc.press, ch = PRESS[p?.mood]?.[p.i]?.[1]?.[i];
-  let s = setPc(state, { press: null });
-  if (!ch) return s;
-  const r = applyFx(s, ch[1]);
-  return setPc(r.state, { report: { kind: "press", title: "In the papers", icon: "newspaper", text: ch[0].replace(/^"|"$/g, ""), quote: true, lines: r.lines, n: (state.pc.report?.n || 0) + 1 } });
-}
-
 // ── Followers ────────────────────────────────────────────────────────────────
 export function matchFans(state, h) {
   const pc = state.pc, st = h.stats, w = state.world?.teams?.[String(state.playerTeam)], stage = clamp(((w?.rating || 65) - 50) / 32, 0.15, 1.3), show = 1 + clamp((pc.traits.showman - 30) / 160, 0, 0.45);
@@ -320,97 +302,11 @@ export function goalProgress(state, g, season = state.currentSeason) {
 /** At the end of the season: paid, and the manager remembers. */
 export function closeGoals(state) {
   let s = state;
-  const out = (state.pc.goals || []).map((g) => ({ ...g, ...goalProgress(state, g) })), met = out.filter((g) => g.done);
+  const out = (state.pc.goals || []).map((g) => ({ ...g, ...goalProgress(state, g), want: g.text })), met = out.filter((g) => g.done);
   met.forEach((g) => (s = gainXp(setPc(s, { cash: s.pc.cash + g.cash }), g.xp).state));
   const mains = out.filter((g) => g.main), d = mains.reduce((a, g) => a + (g.done ? 6 * diff(state, "trustUp") : -8 * diff(state, "trustDown")), 0) / Math.max(1, mains.length) * 1.4;
-  s = setPc(s, { manager: clamp(s.pc.manager + d, 5, 100), goals: [], lastGoals: out.map(({ id, text, main, done, text: t }) => ({ id, text: t || text, main, done })) });
+  s = setPc(s, { manager: clamp(s.pc.manager + d, 5, 100), goals: [], lastGoals: out.map(({ id, want, main, done }) => ({ id, text: want, main, done })) });
   return { state: s, goals: out, met: met.length };
-}
-
-// ── Rivals ───────────────────────────────────────────────────────────────────
-export function duelScore(line, kind) {
-  if (kind === "GK") return line.cleanSheets * 3 + (line.rating ? (line.rating - 6) * 10 : 0) + line.apps * 0.2;
-  if (kind === "CB" || kind === "FB" || kind === "CDM") return line.goals * 2.5 + line.assists * 2 + line.cleanSheets * 1.5 + (line.rating ? (line.rating - 6) * 12 : 0) + line.apps * 0.2;
-  return line.goals * 3 + line.assists * 2 + (line.rating ? (line.rating - 6) * 8 : 0) + line.apps * 0.1;
-}
-const lineOfPlayer = (p, season) => {
-  const s = p?.statistics?.[season] || {}, n = s.matchRatingCount || 0;
-  return { apps: s.appearances || 0, goals: s.goals || 0, assists: s.assists || 0, cleanSheets: s.cleanSheets || 0, motm: s.motm || 0, rating: n ? s.matchRating / n : 0 };
-};
-/** Clean sheets of an outfield rival, whose own statistics don't count them: his club's, for the share of its matches he played. */
-function shutOuts(state, teamId, apps) {
-  let n = 0, zero = 0;
-  for (const m of state.matches || []) {
-    if (!m.played || m.isFriendly) continue;
-    const home = String(m.homeTeam) === String(teamId);
-    if (!home && String(m.awayTeam) !== String(teamId)) continue;
-    n++;
-    if ((home ? m.awayScore : m.homeScore) === 0) zero++;
-  }
-  return n ? Math.round(zero * Math.min(1, apps / n)) : 0;
-}
-/** Both rivals with their numbers this season: { rival, player, team, mine, theirs, lead } */
-export function rivalTable(state) {
-  const season = state.currentSeason, kind = kindOf(state.pc), mine = seasonLine(state, season);
-  return (state.pc.rivals || []).map((r) => {
-    for (const t of state.teams || []) {
-      const p = t.players?.find((x) => String(x.id) === String(r.id));
-      if (p) {
-        const theirs = lineOfPlayer(p, season);
-        if (p.position !== "GK" && !theirs.cleanSheets) theirs.cleanSheets = shutOuts(state, t.id, theirs.apps);
-        return { rival: r, player: p, team: t, mine, theirs, lead: Math.round((duelScore(mine, kind) - duelScore(theirs, kind)) * 10) / 10 };
-      }
-    }
-    return { rival: r, player: null, team: null, mine, theirs: null, lead: 0 };
-  });
-}
-/** One in his own dressing room (his place in the side), one across the league (his place in the papers). */
-export function ensureRivals(state) {
-  const pc = state.pc, me = myPlayer(state), club = myClub(state);
-  if (!me || !club) return state;
-  let list = rivalTable(state).filter((r) => r.player && (r.rival.kind === "club") === (r.team.id === club.id)).map((r) => ({ ...r.rival, name: r.player.name, teamName: r.team.name }));
-  let feed = pc;
-  if (!list.some((r) => r.kind === "club")) {
-    const c = club.players.filter((p) => p.id !== me.id && p.position === me.position && !p.loanedOut).sort((a, b) => Math.abs(a.overall - me.overall - 2) + Math.abs((a.age || 25) - me.age) * 0.2 - (Math.abs(b.overall - me.overall - 2) + Math.abs((b.age || 25) - me.age) * 0.2))[0];
-    if (c) list = [{ id: c.id, kind: "club", name: c.name, teamName: club.name, since: state.currentSeason, wins: 0, losses: 0 }, ...list];
-  }
-  if (!list.some((r) => r.kind === "league")) {
-    const past = new Set((pc.pastRivals || []).map((r) => String(r.id)));
-    let best = null;
-    for (const t of state.teams || []) {
-      if (t.guest || t.id === club.id) continue;
-      for (const p of t.players || []) {
-        if (p.position !== me.position || past.has(String(p.id))) continue;
-        const gap = Math.abs((p.age || 25) - me.age) * 1.3 + Math.abs(p.overall - me.overall - 5) * 1.1 - ((p.potential || p.overall) - 78) * 0.25;
-        if (!best || gap < best.gap) best = { p, t, gap };
-      }
-    }
-    if (best) {
-      list = [...list, { id: best.p.id, kind: "league", name: best.p.name, teamName: best.t.name, since: state.currentSeason, wins: 0, losses: 0 }];
-      const heir = (pc.pastRivals || []).length > 0;
-      feed = post(pc, state, "Sports pages", heir ? `Every era needs a rivalry. The new name next to ${pc.short}'s: ${best.p.name} of ${best.t.name}.` : `${pc.short} or ${best.p.name}? ${best.t.name}'s ${best.p.age <= 21 ? "youngster" : "man"} is the one they'll compare him to.`, "rival");
-    }
-  }
-  return { ...state, pc: { ...feed, rivals: list.slice(0, 2) } };
-}
-/** The season's duels are settled. */
-export function closeRivals(state) {
-  let s = state, beaten = state.pc.rivalsBeaten || 0;
-  const past = [...(state.pc.pastRivals || [])], lines = [];
-  const list = rivalTable(state).flatMap((r) => {
-    if (!r.player) return past.push({ ...r.rival, gone: state.currentSeason }), [];
-    const win = r.lead >= 0, next = { ...r.rival, wins: (r.rival.wins || 0) + (win ? 1 : 0), losses: (r.rival.losses || 0) + (win ? 0 : 1) };
-    lines.push({ name: r.player.name, kind: r.rival.kind, win, mine: r.mine, theirs: r.theirs });
-    if (next.wins >= 3 && next.wins > next.losses) {
-      beaten++;
-      past.push({ ...next, gone: state.currentSeason, beaten: true });
-      s = gainXp(s, 250).state;
-      s = setPc(s, post(s.pc, s, "Sports pages", `The argument is over: ${s.pc.short} has seen off ${r.player.name}.`, "good"));
-      return [];
-    }
-    return [next];
-  });
-  return { state: setPc(s, { rivals: list, pastRivals: past.slice(-12), rivalsBeaten: beaten }), lines };
 }
 
 // ── Achievements ─────────────────────────────────────────────────────────────

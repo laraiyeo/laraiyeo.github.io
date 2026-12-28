@@ -13,6 +13,7 @@ import { theme } from "../styles/theme";
 import { PlayerFace } from "../components/UI";
 import { STATUS, TALKS, squadStatuses, hierarchy, moraleLabel, teamMood, canTalk, personality, REQUEST_SETTLED } from "../utils/dynamics";
 import { saleListing } from "../utils/sales";
+import { clubCaptain } from "../engine/matchEvents";
 import ModalSides from "../components/ModalSides";
 
 /** Dressing room: squad mood, hierarchy, promises and one-to-one talks. */
@@ -57,6 +58,7 @@ export default function DynamicsScreen({ navigation, route }) {
   const talkWeeks = talkListing ? Math.max(0, (talkListing.weeks || 1) - (talkListing.ticks || 0)) : 0;
   const lastTalk = d.lastTalk && d.lastTalk.playerId === talkTo ? d.lastTalk : null;
   const trend = (d.history || []).slice(-8);
+  const captainId = clubCaptain(team)?.id;
 
   const squadList = (
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
@@ -130,7 +132,7 @@ export default function DynamicsScreen({ navigation, route }) {
                   <PlayerFace name={p.name} faceUrl={p.playerFaceUrl} playerId={p.id} size={24} />
                   <Text style={[styles.name, { flex: 1 }]} numberOfLines={1}>
                     {p.name}
-                    {team.captain === p.id ? " (C)" : ""}
+                    {captainId === p.id ? " (C)" : ""}
                   </Text>
                   <Text style={styles.dim}>{personality(p)}</Text>
                   <Text style={[styles.morale, { color: moraleLabel(p.morale ?? 75).color, marginLeft: 8 }]}>{Math.round(p.morale ?? 75)}</Text>

@@ -622,7 +622,8 @@ const entry = (r, value, display) => ({
 });
 
 // The last race worked out, by the inputs it read (the Awards screen opens on
-// the result GameContext worked out in the background after the week)
+// the result GameContext worked out in the background after the week):
+// { inputs, out: the podiums, lists: every contender in order (awardStanding) }
 let RACE = null;
 const raceInputs = (state) => [state?.teams, state?.matches, state?.world, state?.worldTables, state?.currentSeason, state?.currentWeek, state?.realNames, state?.cup, state?.transferHistory, worldPoolReady() ? worldPool() : null];
 
@@ -636,8 +637,8 @@ export function peekSeasonAwards(state) {
 export function computeSeasonAwards(state) {
   const inputs = raceInputs(state);
   if (RACE && RACE.inputs.length === inputs.length && RACE.inputs.every((x, i) => x === inputs[i])) return RACE.out;
-  const out = raceFor(state);
-  RACE = { inputs, out };
+  const { out, lists } = raceFor(state);
+  RACE = { inputs, out, lists };
   return out;
 }
 
@@ -648,13 +649,11 @@ function raceFor(state) {
   const regular = all.filter((r) => r.apps >= minApps);
   // Golden Ball: each club spell on its own, against the same appearance bar
   const spells = spellRows(state).filter((r) => r.apps >= minApps);
-  const top = (list, score, display) =>
-    [...list]
-      .sort((a, b) => score(b) - score(a) || b.avg - a.avg)
-      .slice(0, AWARD_PLACES)
-      .map((r) => entry(r, Math.round(score(r) * 100) / 100, display(r)));
+  const top = (list, score, display) => ({ rows: [...list].sort((a, b) => score(b) - score(a) || b.avg - a.avg), score, display });
+  const place = (l, r) => entry(r, Math.round(l.score(r) * 100) / 100, l.display(r));
+  const youngApps = Math.max(2, Math.round(minApps * 0.6));
 
-  return {
+  const lists = {
     goldenBall: top(
       withGoldenBallHonours(state, goldenBallPool(state, spells)),
       goldenBallPoints,
@@ -669,11 +668,48 @@ function raceFor(state) {
       (r) => `${r.avg.toFixed(2)} avg · ${r.tackles} tkl+int`,
     ),
     youngPlayer: top(
-      all.filter((r) => (r.p.age || 30) <= 21 && r.apps >= Math.max(2, Math.round(minApps * 0.6))),
+      all.filter((r) => (r.p.age || 30) <= 21 && r.apps >= youngApps),
       (r) => r.avg + (r.goals + r.assists) / Math.max(1, r.apps) * 0.8,
       (r) => `${r.avg.toFixed(2)} avg · ${r.goals}G ${r.assists}A`,
     ),
   };
+  return {
+    out: Object.fromEntries(Object.entries(lists).map(([k, l]) => [k, l.rows.slice(0, AWARD_PLACES).map((r) => place(l, r))])),
+    lists: { ...lists, place, need: { goldenBall: minApps, bestDefender: minApps, youngPlayer: youngApps } },
+  };
+}
+
+// What a gap is counted in (the others: their points or score)
+const COUNTED = { goldenBoot: ["goals", "goal"], playmaker: ["assists", "assist"], goldenGlove: ["cleanSheets", "clean sheet"] };
+/**
+ * Where one player stands in every race (the player career shows his own
+ * place, however far down): { [awardKey]: { rank, of, entry, gap, podium } },
+ * or { out: "why he isn't in it" }. `gap` / `podium`: words for how far he is
+ * behind the leader / the third place (null when he's there).
+ */
+export function awardStanding(state, playerId) {
+  computeSeasonAwards(state);
+  const { lists } = RACE, id = String(playerId), out = {};
+  const me = rows(state).find((r) => String(r.p.id) === id), age = me?.p.age || 30, pos = me?.p.position;
+  for (const key of AWARD_ORDER) {
+    const l = lists[key], i = l.rows.findIndex((r) => String(r.p.id) === id);
+    if (i >= 0) {
+      const r = l.rows[i], [stat, word] = COUNTED[key] || [];
+      const behind = (to) => {
+        if (!to || to === r) return null;
+        const d = word ? to[stat] - r[stat] : l.score(to) - l.score(r);
+        return word ? (d > 0 ? `${plural(d, word)} behind` : "Level") : `${d.toFixed(d >= 10 ? 0 : d >= 1 ? 1 : 2)} ${key === "goldenBall" ? "points" : ""} behind`.replace("  ", " ");
+      };
+      out[key] = { rank: i + 1, of: l.rows.length, entry: lists.place(l, r), gap: i ? behind(l.rows[0]) : null, podium: i >= AWARD_PLACES ? behind(l.rows[AWARD_PLACES - 1]) : null, lead: i === 0 && l.rows[1] ? (word ? r[stat] - l.rows[1][stat] : Math.round((l.score(r) - l.score(l.rows[1])) * 100) / 100) : null };
+      continue;
+    }
+    const need = lists.need[key];
+    out[key] = {
+      out: key === "goldenGlove" && pos && pos !== "GK" ? "For goalkeepers" : key === "bestDefender" && pos && pos !== "DEF" ? "For defenders" : key === "youngPlayer" && me && age > 21 ? "For players aged 21 or younger"
+        : !me ? "No league match yet" : COUNTED[key] ? `No ${COUNTED[key][1]} in the league yet` : need && me.apps < need ? `Needs ${need} league matches (${me.apps} so far)` : "Only for clubs in Europe's top flights",
+    };
+  }
+  return out;
 }
 
 /**

@@ -33,8 +33,10 @@ function useView(box, fail, fn, deps) {
  * win: { x, y, width, height } — the picture fills only that part of the
  * canvas (the canvas stays, so it can go from a strip to the whole screen
  * without the ground being built again). star: whose head the star is over.
+ * mate: { id, side, player, up } your own player while he's on the bench (up:
+ * warming up); camera "bench" films him there.
  */
-const Match3DView = forwardRef(function Match3DView({ width, height, look, clubName, homeColor, awayColor, homeKit, awayKit, camera, conditions, minute = 0, score = null, standNames, gone = null, hidden = false, onFail, win = null, star = null }, ref) {
+const Match3DView = forwardRef(function Match3DView({ width, height, look, clubName, homeColor, awayColor, homeKit, awayKit, camera, conditions, minute = 0, score = null, standNames, gone = null, hidden = false, onFail, win = null, star = null, mate = null }, ref) {
   const View3D = glView();
   const box = useRef({ view: null, gl: null });
   const [ready, setReady] = useState(false);
@@ -102,6 +104,7 @@ const Match3DView = forwardRef(function Match3DView({ width, height, look, clubN
         const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, k = H / Math.max(1, box.current.h || H), q = box.current.win, who = p ? { id, name: lastName(p.name) } : null;
         view.e.dpr = k;
         view.heroId = box.current.star;
+        view.cast.mate = box.current.mate;
         if (q) {
           const w = Math.min(W, Math.round(q.width * k)), h = Math.min(H, Math.round(q.height * k));
           view.frame(S, dt, pace, w, h, who, { x: Math.round(q.x * k), y: Math.max(0, H - h - Math.round(q.y * k)), full: [W, H] });
@@ -116,6 +119,11 @@ const Match3DView = forwardRef(function Match3DView({ width, height, look, clubN
       const q = box.current.win, p = box.current.view?.project(x - 52.5, z, y - 34, q?.width || box.current.w, q?.height || box.current.h) || null;
       return p && q ? [p[0] + q.x, p[1] + q.y] : p;
     },
+    /** The ball on the screen: { x, y, r }. */
+    ballOn() {
+      const q = box.current.win, b = box.current.view?.ballOn(q?.width || box.current.w, q?.height || box.current.h) || null;
+      return b && q ? { ...b, x: b.x + q.x, y: b.y + q.y } : b;
+    },
     /** The next frame starts with the camera already in place. */
     cut() {
       if (box.current.view) box.current.view.cut = true;
@@ -126,6 +134,7 @@ const Match3DView = forwardRef(function Match3DView({ width, height, look, clubN
   box.current.w = width;
   box.current.win = win;
   box.current.star = star;
+  box.current.mate = mate;
 
   // The free camera
   const pan = useMemo(() => {

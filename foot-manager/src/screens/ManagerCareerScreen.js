@@ -17,6 +17,7 @@ import { useGame } from "../context/GameContext";
 import { theme, themed } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
 import { careerTimeline } from "../utils/managerCareer";
+import { formerPlayer } from "../utils/formerPlayer";
 import { useHeaderEdge } from "../utils/useScreenSize";
 
 const ord = (n) => {
@@ -31,23 +32,43 @@ const KIND = themed({
 });
 const STATUS_COLOR = themed({ won: theme.colors.gold, final: theme.colors.textPrimary, alive: theme.colors.accent, left: theme.colors.textSecondary, out: theme.colors.textTertiary });
 const TROPHY_COLOR = themed({ league: theme.colors.gold, cup: theme.colors.sky, europe: theme.colors.violet, tournament: theme.colors.rose });
-const record = (x) => `${x.w}W ${x.d}D ${x.l}L`;
+// Won green, drawn yellow, lost red (scored / conceded take the outer two)
+const RES = themed({ w: theme.colors.win, d: theme.colors.draw, l: theme.colors.loss });
 
-function Stat({ value, label, color }) {
+/** "12W 8D 11L", each figure in its colour (inside a Text). */
+const Record = ({ x }) => (
+  <>
+    <Text style={{ color: RES.w }}>{x.w}W</Text> <Text style={{ color: RES.d }}>{x.d}D</Text> <Text style={{ color: RES.l }}>{x.l}L</Text>
+  </>
+);
+
+function Stat({ value, label, color, small, testID }) {
   return (
     <View style={styles.stat}>
-      <Text style={[styles.statValue, color && { color }]}>{value}</Text>
-      <Text style={styles.statLabel}>{label}</Text>
+      <Text style={[styles.statValue, small && styles.statValueSmall, color && { color }]} numberOfLines={1} adjustsFontSizeToFit testID={testID}>{value}</Text>
+      <Text style={[styles.statLabel, small && styles.statLabelSmall]} numberOfLines={1} adjustsFontSizeToFit>{label}</Text>
     </View>
   );
 }
 
-function SpellBlock({ sp, onPlayer }) {
+/** Won, drawn, lost, scored and conceded as figures of their own. */
+function ResultStats({ x, small, id }) {
+  return (
+    <View style={[styles.statsRow, small && styles.statsRowSmall]} testID={`career-results-${id}`}>
+      {small ? <Stat small value={x.p} label="Played" /> : null}
+      <Stat small={small} value={x.w} label="Wins" color={RES.w} testID={`career-${id}-w`} />
+      <Stat small={small} value={x.d} label="Draws" color={RES.d} testID={`career-${id}-d`} />
+      <Stat small={small} value={x.l} label="Losses" color={RES.l} testID={`career-${id}-l`} />
+      {x.gf != null ? <Stat small={small} value={x.gf} label="Scored" color={RES.w} testID={`career-${id}-gf`} /> : null}
+      {x.ga != null ? <Stat small={small} value={x.ga} label="Conceded" color={RES.l} testID={`career-${id}-ga`} /> : null}
+    </View>
+  );
+}
+
+function SpellBlock({ sp, season, onPlayer }) {
   const leagueLine = [
     sp.pos ? `${ord(sp.pos)}${sp.of ? ` of ${sp.of}` : ""}` : null,
     sp.pts != null ? `${sp.pts} pts` : null,
-    sp.p ? `P${sp.p} ${record(sp)}` : null,
-    sp.p && sp.gf != null ? `${sp.gf}-${sp.ga}` : null,
   ].filter(Boolean);
   const when = sp.fromWeek && sp.toWeek ? `Weeks ${sp.fromWeek}–${sp.toWeek}` : sp.fromWeek ? `From week ${sp.fromWeek}` : sp.toWeek ? `Until week ${sp.toWeek}` : null;
   const people = [
@@ -79,10 +100,11 @@ function SpellBlock({ sp, onPlayer }) {
         <Ionicons name="podium-outline" size={14} color={sp.pos === 1 && !sp.inProgress && !sp.ended ? theme.colors.gold : theme.colors.textSecondary} />
         <Text style={styles.lineName}>League</Text>
         <Text style={styles.lineValue} numberOfLines={2}>
-          {leagueLine.length ? leagueLine.join(" · ") : "No league games"}
+          {leagueLine.length ? leagueLine.join(" · ") : sp.p ? "" : "No league games"}
           {sp.inProgress ? " (so far)" : sp.ended ? " (when you left)" : ""}
         </Text>
       </View>
+      {sp.p ? <ResultStats x={sp} small id={`${sp.clubId}-${season}`} /> : null}
       {(sp.move || sp.qualified || (sp.pos === 1 && !sp.inProgress && !sp.ended)) && (
         <Text style={[styles.note, sp.move === "relegated" && { color: theme.colors.error }]}>
           {[
@@ -104,7 +126,7 @@ function SpellBlock({ sp, onPlayer }) {
               <Text style={[styles.lineValue, { color: STATUS_COLOR[c.status] || theme.colors.textSecondary, fontWeight: c.status === "won" ? "900" : "700" }]} numberOfLines={1}>
                 {c.label}{c.by ? ` · ${c.by}` : ""}
               </Text>
-              {c.p > 0 && <Text style={styles.dim}>P{c.p} {record(c)} · {c.gf}-{c.ga}</Text>}
+              {c.p > 0 && <Text style={styles.dim}>P{c.p} · <Record x={c} /> · {c.gf}-{c.ga}</Text>}
             </View>
           </View>
         );
@@ -148,8 +170,9 @@ function SpellBlock({ sp, onPlayer }) {
 }
 
 function SeasonCard({ x, open, onToggle, onPlayer, onTournament }) {
-  const head = x.spells.map((sp) => sp.name).join(" → ");
-  const main = x.spells[x.spells.length - 1];
+  // Newest spell first: the club the season ended (or stands) with leads the card
+  const [main, ...before] = x.spells;
+  const head = main ? `${main.name}${before.length ? ` (from ${before.map((sp) => sp.name).join(", ")})` : ""}` : "";
   return (
     <View style={styles.card} testID={`career-season-${x.season}`}>
       <TouchableOpacity style={styles.cardHead} onPress={onToggle} activeOpacity={0.8}>
@@ -180,8 +203,8 @@ function SeasonCard({ x, open, onToggle, onPlayer, onTournament }) {
               ))}
             </View>
           )}
-          {x.spells.map((sp) => (
-            <SpellBlock key={sp.clubId} sp={sp} onPlayer={onPlayer} />
+          {x.spells.map((sp, i) => (
+            <SpellBlock key={`${sp.clubId}|${i}`} sp={sp} season={x.season} onPlayer={onPlayer} />
           ))}
           {x.awards.length > 0 && (
             <View style={styles.section}>
@@ -240,6 +263,9 @@ export default function ManagerCareerScreen({ navigation }) {
       const hit = (t.players || []).find((x) => String(x.id) === String(p.id));
       if (hit) return navigation.navigate("PlayerDetail", { player: hit, team: t });
     }
+    // Sold abroad, released or retired since: what the save kept of him
+    const gone = formerPlayer(state, p.id);
+    if (gone) navigation.navigate("PlayerDetail", { player: gone.player, team: gone.team, former: true });
   };
   const onTournament = (t) => navigation.navigate("TournamentHistory", { key: t.key });
   const s = tl.summary;
@@ -260,11 +286,9 @@ export default function ManagerCareerScreen({ navigation }) {
             <Stat value={s.seasons} label={s.seasons === 1 ? "Season" : "Seasons"} />
             <Stat value={s.clubs} label={s.clubs === 1 ? "Club" : "Clubs"} />
             <Stat value={s.p} label="Games" />
-            <Stat value={`${s.winPct}%`} label="Won" color={theme.colors.accent} />
+            <Stat value={`${s.winPct}%`} label="Win rate" color={theme.colors.accent} />
           </View>
-          <Text style={styles.heroLine}>
-            {record(s)} · {s.gf} scored, {s.ga} conceded
-          </Text>
+          <ResultStats x={s} id="all" />
           <View style={styles.statsRow}>
             <Stat value={s.trophies} label="Trophies" color={s.trophies ? theme.colors.gold : undefined} />
             <Stat value={s.titles} label="Titles" />
@@ -286,7 +310,7 @@ export default function ManagerCareerScreen({ navigation }) {
               <View>
                 <Text style={styles.club} numberOfLines={1}>{c.name}</Text>
                 <Text style={styles.dim}>
-                  P{c.p} {record(c)}{c.trophies ? ` · ${c.trophies} 🏆` : ""}
+                  P{c.p} · <Record x={c} />{c.trophies ? ` · ${c.trophies} 🏆` : ""}
                 </Text>
               </View>
             </View>
@@ -307,10 +331,13 @@ const styles = trackStyles({
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingBottom: 12, backgroundColor: theme.colors.secondary },
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
   title: { fontSize: 19, fontWeight: "800", color: theme.colors.textPrimary },
-  hero: { padding: 14, borderRadius: 14, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder, gap: 8 },
+  hero: { padding: 14, borderRadius: 14, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder, gap: 12 },
   statsRow: { flexDirection: "row" },
   stat: { flex: 1, alignItems: "center" },
   statValue: { fontSize: 20, fontWeight: "900", color: theme.colors.textPrimary },
+  statValueSmall: { fontSize: 16 },
+  statLabelSmall: { fontSize: 8.5, letterSpacing: 0.3 },
+  statsRowSmall: { paddingVertical: 6, borderRadius: 10, backgroundColor: theme.colors.cardBackground },
   statLabel: { fontSize: 10, fontWeight: "700", color: theme.colors.textTertiary, textTransform: "uppercase", letterSpacing: 0.6 },
   heroLine: { fontSize: 12, color: theme.colors.textSecondary, textAlign: "center" },
   sectionHead: { fontSize: 11, fontWeight: "800", letterSpacing: 1, color: theme.colors.textTertiary, textTransform: "uppercase", marginTop: 18, marginBottom: 8 },

@@ -8,45 +8,26 @@ import { useUT } from "./UTContext";
 import UTCard from "./UTCard";
 import { todayKey, PACK_BY_ID, chemistry, squadRating, cardRating } from "./utCore";
 import { getFormationSlots } from "../utils/formations";
-import { DRAFT_REWARDS, DRAFT_ROUNDS, draftEntry, draftFormations, draftNext, draftOptions, draftOrder, draftXi } from "./utModes";
+import { DRAFT_REWARDS, draftEntry, draftFormations, draftNext, draftOptions, draftOrder, draftRounds, draftXi } from "./utModes";
+import { DRAFT_BUDGET, DRAFT_PLACES, draftMoney, draftShapes, fmtPrice } from "./utDraft";
+import DraftBuilder, { DraftPitch, plain } from "./DraftBuilder";
 import { ms, fmtCoins } from "./modeStyles";
 
 const ROLE_NAME = { GK: "a goalkeeper", CB: "a centre-back", LB: "a left-back", RB: "a right-back", LWB: "a left wing-back", RWB: "a right wing-back", CDM: "a holding midfielder", CM: "a central midfielder", CAM: "an attacking midfielder", LM: "a left midfielder", RM: "a right midfielder", LW: "a left winger", RW: "a right winger", ST: "a striker", CF: "a forward" };
-const plain = (role) => String(role || "").replace(/\d+$/, "").replace(/^[LR](?=(CB|CM|CDM|CAM|ST|CF)$)/, "");
 
-/** The XI so far on a pitch; the slot being filled is lit. */
-function DraftPitch({ run, xi, chem, current, width }) {
-  const h = Math.round(width * 1.08), cw = Math.min(52, width / 6.6);
-  return (
-    <LinearGradient colors={["#1B6B3A", "#124D2A"]} style={{ width, height: h, borderRadius: 14, overflow: "hidden" }}>
-      <View style={[s.line, { top: h / 2 }]} />
-      <View style={[s.circle, { left: width / 2 - 34, top: h / 2 - 34 }]} />
-      {xi.map((e, i) => {
-        const x = (e.slot.x / 100) * width, y = ((96 - e.slot.y * 0.94) / 100) * h;
-        return (
-          <View key={e.slot.id || i} style={{ position: "absolute", left: Math.max(2, Math.min(width - cw - 2, x - cw / 2)), top: Math.max(2, Math.min(h - cw * 1.15 - 2, y - cw * 0.57)) }}>
-            {e.card ? (
-              <UTCard card={e.card} size="pitch" width={cw} chem={chem.per[e.card.uid] ?? 0} />
-            ) : (
-              <View style={[s.slot, { width: cw, height: cw * 1.14 }, i === current && s.slotOn]}>
-                <Text style={[s.slotText, i === current && { color: "#04120C" }]}>{plain(e.role)}</Text>
-              </View>
-            )}
-          </View>
-        );
-      })}
-    </LinearGradient>
-  );
-}
-
-/** Draft: build a team from what you're offered, then play until you lose. */
+/**
+ * Draft: buy a team on a budget (DraftBuilder), then play until you lose. A run
+ * from before the budget is seen through as it began: five cards a position.
+ */
 export default function DraftView({ navigation }) {
   const { ut, dispatch, pool, showCard } = useUT();
   const [width, setWidth] = useState(0);
   const day = todayKey(), run = ut.draft?.run, entry = draftEntry(ut, day), live = run && !run.over;
   const step = run?.step || 0;
-  const options = useMemo(() => (live && run.formation ? draftOptions(pool, run) : []), [pool, live, run?.seed, run?.formation, step]);
-  const xi = draftXi(run), chem = chemistry(xi), current = live && run.formation && step < 11 ? draftOrder(run.formation, run.seed)[step] : -1;
+  const budget = !!run?.budget, rounds = draftRounds(run), money = live && budget && run.formation ? draftMoney(run) : null;
+  const [building, setBuilding] = useState(false);
+  const options = useMemo(() => (live && run.formation && !budget ? draftOptions(pool, run) : []), [pool, live, budget, run?.seed, run?.formation, step]);
+  const xi = draftXi(run), chem = chemistry(xi), current = live && run.formation && !budget && step < 11 ? draftOrder(run.formation, run.seed)[step] : -1;
   const next = draftNext(run);
   // (half a team: the average of who's in it so far)
   const picked = xi.map((e) => e.card).filter(Boolean);
@@ -69,7 +50,7 @@ export default function DraftView({ navigation }) {
           <View style={{ flex: 1 }}>
             <Text asWritten style={ms.kicker}>BUILD A TEAM, PLAY IT</Text>
             <Text asWritten style={ms.heroTitle}>Draft</Text>
-            <Text asWritten style={ms.heroDim}>Five players offered for every position; keep one. Then up to {DRAFT_ROUNDS.length} matches, harder each time, until you lose.</Text>
+            <Text asWritten style={ms.heroDim}>{fmtPrice(DRAFT_BUDGET).replace(".0", "")} for eleven players and a bench. Then up to {rounds.length} matches, harder each time, until you lose.</Text>
           </View>
           <View style={{ alignItems: "center" }}>
             <Text asWritten style={[ms.big, { color: "#FFC94A" }]} testID="draft-best">{ut.draft?.best || 0}</Text>
@@ -80,7 +61,7 @@ export default function DraftView({ navigation }) {
 
       {run?.over ? (
         <View style={[ms.card, { marginTop: 10 }]} testID="draft-over">
-          <Text style={ms.title}>{run.wins >= DRAFT_ROUNDS.length ? "Unbeaten: draft champions!" : `Draft over after ${run.wins} ${run.wins === 1 ? "win" : "wins"}`}</Text>
+          <Text style={ms.title}>{run.wins >= rounds.length ? "Unbeaten: draft champions!" : `Draft over after ${run.wins} ${run.wins === 1 ? "win" : "wins"}`}</Text>
           <Text style={ms.dim}>
             Paid: {DRAFT_REWARDS[run.wins].coins.toLocaleString()} coins{DRAFT_REWARDS[run.wins].pack ? ` + ${PACK_BY_ID[DRAFT_REWARDS[run.wins].pack].name}` : ""}.
           </Text>
@@ -98,8 +79,8 @@ export default function DraftView({ navigation }) {
         <>
           <Text style={ms.section}>Pick a formation</Text>
           <View style={[ms.row, { flexWrap: "wrap" }]}>
-            {draftFormations(run.seed).map((f) => (
-              <TouchableOpacity key={f} testID={`draft-formation-${f}`} style={s.formation} onPress={() => dispatch({ type: "DRAFT_FORMATION", formation: f })}>
+            {(budget ? draftShapes : draftFormations)(run.seed).map((f) => (
+              <TouchableOpacity key={f} testID={`draft-formation-${f}`} style={s.formation} onPress={() => (dispatch({ type: "DRAFT_FORMATION", formation: f }), budget && setBuilding(true))}>
                 <View style={s.mini}>
                   {getFormationSlots(f).map((x, i) => <View key={i} style={[s.miniDot, { left: (x.x / 100) * 62, top: ((100 - x.y) / 100) * 66 }]} />)}
                 </View>
@@ -110,7 +91,19 @@ export default function DraftView({ navigation }) {
         </>
       ) : (
         <>
-          {step < 11 ? (
+          {step < 11 && budget ? (
+            <>
+              <View style={[ms.row, { marginTop: 10 }]}>
+                <TouchableOpacity testID="draft-build" style={[ms.playBtn, !pool && ms.off]} disabled={!pool} onPress={() => setBuilding(true)}>
+                  <Ionicons name="cart" size={16} color="#FFFFFF" />
+                  <Text style={ms.playText}>{money.open === DRAFT_PLACES ? "Buy your team" : money.open ? "Carry on buying" : "Look it over and settle it"}</Text>
+                </TouchableOpacity>
+              </View>
+              <Text style={[ms.dim, { textAlign: "center" }]} testID="draft-money">
+                {fmtPrice(money.left)} left{money.open ? `, ${money.open} of ${DRAFT_PLACES} still to buy (${fmtPrice(money.average)} each)` : ". Everyone is bought."}
+              </Text>
+            </>
+          ) : step < 11 ? (
             <>
               <Text style={ms.section}>Pick {step + 1} of 11 · {ROLE_NAME[plain(xi[current]?.role)] || plain(xi[current]?.role)}</Text>
               <View style={[ms.row, { justifyContent: "center", flexWrap: "wrap" }]}>
@@ -144,7 +137,7 @@ export default function DraftView({ navigation }) {
             <Text style={ms.text} testID="draft-chem">Chemistry {chem.total}/33</Text>
             <Text style={ms.text}>{run.formation}</Text>
           </View>
-          {width ? <DraftPitch run={run} xi={showCard ? xi.map((e) => (e.card ? { ...e, card: showCard(e.card) } : e)) : xi} chem={chem} current={current} width={Math.min(width, 460)} /> : null}
+          {width ? <DraftPitch xi={showCard ? xi.map((e) => (e.card ? { ...e, card: showCard(e.card) } : e)) : xi} chem={chem} current={current} width={Math.min(width, 460)} onSlot={budget && step < 11 && pool ? () => setBuilding(true) : undefined} /> : null}
         </>
       )}
 
@@ -152,23 +145,19 @@ export default function DraftView({ navigation }) {
       <View style={ms.card}>
         {DRAFT_REWARDS.map((r, i) => (
           <View key={i} style={[ms.row, { paddingVertical: 5 }, run && i === run.wins && { opacity: 1 }]} testID={`draft-reward-${i}`}>
-            <Text style={[ms.text, { flex: 1 }, run && i === run.wins && { color: theme.colors.accent }]}>{i === 1 ? "1 win" : `${i} wins`}{i ? ` · the last against ~${DRAFT_ROUNDS[i - 1]}` : ""}</Text>
+            <Text style={[ms.text, { flex: 1 }, run && i === run.wins && { color: theme.colors.accent }]}>{i === 1 ? "1 win" : `${i} wins`}{i ? ` · the last against ~${rounds[i - 1]}` : ""}</Text>
             {r.pack ? <View style={ms.packTag}><Ionicons name="albums" size={10} color={theme.colors.gold} /><Text style={ms.packTagText}>{PACK_BY_ID[r.pack].name}</Text></View> : null}
             <Text style={ms.gold}>+{fmtCoins(r.coins)}</Text>
           </View>
         ))}
         <Text style={ms.dim}>Drafted players leave when the run ends. A run in progress waits for you, whatever the day.</Text>
       </View>
+      {budget && live && run.formation && step < 11 ? <DraftBuilder visible={building} run={run} pool={pool} dispatch={dispatch} showCard={showCard} onClose={() => setBuilding(false)} /> : null}
     </View>
   );
 }
 
 const s = trackStyles({
-  line: { position: "absolute", left: 0, right: 0, height: 1, backgroundColor: "rgba(255,255,255,0.35)" },
-  circle: { position: "absolute", width: 68, height: 68, borderRadius: 34, borderWidth: 1, borderColor: "rgba(255,255,255,0.35)" },
-  slot: { borderRadius: 8, borderWidth: 1, borderStyle: "dashed", borderColor: "rgba(255,255,255,0.6)", alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.2)" },
-  slotOn: { backgroundColor: "#FFC94A", borderColor: "#FFC94A", borderStyle: "solid" },
-  slotText: { fontSize: 11, fontWeight: "900", color: "#FFFFFF" },
   formation: { alignItems: "center", gap: 6, padding: 10, borderRadius: 12, backgroundColor: theme.colors.cardBackground, borderWidth: 1, borderColor: theme.colors.cardBorder, flexGrow: 1, minWidth: 96 },
   mini: { width: 68, height: 74, borderRadius: 6, backgroundColor: "#1B6B3A" },
   miniDot: { position: "absolute", width: 6, height: 6, borderRadius: 3, backgroundColor: "#FFFFFF" },

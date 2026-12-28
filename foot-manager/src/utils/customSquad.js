@@ -510,6 +510,9 @@ function detailedFrom(st, spec, id) {
  *   opts.id: the player id — pass lookSeed(spec.look, newCreateSalt()) so the
  *   face matches the look (customTeam/lookSeed.js); reuse it when editing.
  */
+/** Height and weight: the ones chosen with his look (height in cm, build 0..4), else what was drawn for him. */
+export const bodyOf = ({ height, build }, cm, kg) => (height ? { heightCm: height, weightKg: Math.round(((height - 100) * (0.84 + (build ?? 2) * 0.05))) } : { heightCm: cm, weightKg: kg });
+
 export function createCustomPlayer(spec, opts = {}) {
   const s = normSpec(spec);
   const id = String(opts.id || `${opts.salt || newCreateSalt()}_0`);
@@ -539,8 +542,7 @@ export function createCustomPlayer(spec, opts = {}) {
     yellowCardAccumulation: 0,
     nationality: s.nationality,
     preferredFoot: s.foot,
-    heightCm: Math.round((position === "GK" ? 189 : position === "DEF" ? 184 : 178) + (r() - 0.5) * 12),
-    weightKg: Math.round(70 + r() * 16),
+    ...bodyOf(opts, Math.round((position === "GK" ? 189 : position === "DEF" ? 184 : 178) + (r() - 0.5) * 12), Math.round(70 + r() * 16)),
     skillMoves: s.skillMoves,
     weakFoot: s.weakFoot,
     internationalReputation: s.overall >= 85 ? 3 : s.overall >= 75 ? 2 : 1,

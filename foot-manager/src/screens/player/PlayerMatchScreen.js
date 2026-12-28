@@ -119,7 +119,7 @@ export default function PlayerMatchScreen({ route, navigation }) {
               {d.slot === "bench" ? <Text style={P.dim}>{d.minute ? "Stay warm: he likes to change things after the break." : "He may not need a change today."}</Text> : null}
             </View>
           </View>
-          {d.rival && d.slot !== "out" ? <Text style={[P.dim, { marginTop: 6 }]}>Your rival for the shirt: {d.rival.name} ({d.rival.overall})</Text> : null}
+          {d.rival && d.slot !== "out" ? <Text style={[P.dim, { marginTop: 6 }]}>{d.slot === "start" ? "Next in line for your place" : "Ahead of you today"}: {d.rival.name} ({d.rival.overall})</Text> : null}
         </View>
         <View style={P.card}>
           <Gauge icon="flash" label="Energy" value={me?.fitness ?? 100} />

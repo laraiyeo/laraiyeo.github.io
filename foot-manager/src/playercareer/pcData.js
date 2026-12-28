@@ -8,7 +8,7 @@
 // ── Attributes ───────────────────────────────────────────────────────────────
 export const ATTR_GROUPS = [
   { id: "pace", label: "Pace", color: "#4DA3FF", attrs: ["acceleration", "sprint"] },
-  { id: "shooting", label: "Shooting", color: "#F0526B", attrs: ["finishing", "power", "longShots", "setPieces"] },
+  { id: "shooting", label: "Shooting", color: "#F0526B", attrs: ["finishing", "power", "longShots", "curl", "setPieces"] },
   { id: "passing", label: "Passing", color: "#22C55E", attrs: ["shortPass", "vision", "crossing"] },
   { id: "dribbling", label: "Dribbling", color: "#FFC94A", attrs: ["control", "agility", "composure"] },
   { id: "defending", label: "Defending", color: "#9B7BFF", attrs: ["tackling", "marking"] },
@@ -16,7 +16,7 @@ export const ATTR_GROUPS = [
   { id: "keeping", label: "Goalkeeping", color: "#2EC4B6", attrs: ["diving", "reflexes", "handling", "positioning"] },
 ];
 export const ATTR_LABEL = {
-  acceleration: "Acceleration", sprint: "Sprint speed", finishing: "Finishing", power: "Shot power", longShots: "Long shots", setPieces: "Set pieces",
+  acceleration: "Acceleration", sprint: "Sprint speed", finishing: "Finishing", power: "Shot power", longShots: "Long shots", curl: "Curl", setPieces: "Set pieces",
   shortPass: "Passing", vision: "Vision", crossing: "Crossing", control: "Ball control", agility: "Agility", composure: "Composure",
   tackling: "Tackling", marking: "Marking", strength: "Strength", stamina: "Stamina", heading: "Heading",
   diving: "Diving", reflexes: "Reflexes", handling: "Handling", positioning: "Positioning",
@@ -28,12 +28,12 @@ export const GK_ATTRS = ["diving", "reflexes", "handling", "positioning"];
 export const ROLE_WEIGHTS = {
   GK: { diving: 3, reflexes: 3, handling: 2.2, positioning: 2.4, strength: 0.4, shortPass: 0.4 },
   CB: { marking: 3.2, tackling: 3.2, strength: 1.9, heading: 1.9, sprint: 0.9, shortPass: 0.9, composure: 0.9 },
-  FB: { tackling: 2.2, marking: 2.1, sprint: 1.5, acceleration: 1.3, stamina: 1.5, crossing: 1.7, shortPass: 1.1, control: 1 },
+  FB: { tackling: 2.2, marking: 2.1, sprint: 1.5, acceleration: 1.3, stamina: 1.5, crossing: 1.7, shortPass: 1.1, control: 1, curl: 0.2 },
   CDM: { tackling: 2.8, marking: 2.4, shortPass: 2.1, strength: 1.4, stamina: 1.6, vision: 1.1, control: 1.1, heading: 0.7 },
   CM: { shortPass: 2.9, vision: 2.4, control: 2, stamina: 1.6, tackling: 1.1, marking: 0.9, composure: 1.2, longShots: 1.1, strength: 0.5 },
-  CAM: { vision: 2.9, shortPass: 2.6, control: 2.6, agility: 1.2, composure: 1.5, longShots: 1.3, finishing: 1.3, acceleration: 0.8, setPieces: 0.6 },
-  W: { acceleration: 1.8, sprint: 1.8, control: 2.8, agility: 1.9, crossing: 2, finishing: 1.7, shortPass: 1.1, vision: 1, longShots: 0.7, stamina: 0.5 },
-  ST: { finishing: 3.8, composure: 2, control: 1.9, sprint: 1.4, acceleration: 1.4, power: 1.5, heading: 1.4, strength: 1, longShots: 0.6, shortPass: 0.7 },
+  CAM: { vision: 2.9, shortPass: 2.6, control: 2.6, agility: 1.2, composure: 1.5, longShots: 1.3, finishing: 1.3, acceleration: 0.8, setPieces: 0.6, curl: 0.5 },
+  W: { acceleration: 1.8, sprint: 1.8, control: 2.8, agility: 1.9, crossing: 2, finishing: 1.7, shortPass: 1.1, vision: 1, longShots: 0.7, stamina: 0.5, curl: 0.5 },
+  ST: { finishing: 3.8, composure: 2, control: 1.9, sprint: 1.4, acceleration: 1.4, power: 1.5, heading: 1.4, strength: 1, longShots: 0.6, shortPass: 0.7, curl: 0.3 },
 };
 export const ROLE_KIND = { GK: "GK", CB: "CB", LB: "FB", RB: "FB", LWB: "FB", RWB: "FB", CDM: "CDM", CM: "CM", CAM: "CAM", LM: "W", RM: "W", LW: "W", RW: "W", ST: "ST", CF: "ST" };
 
@@ -58,7 +58,7 @@ export const ARCHETYPES = [
   { id: "hound", name: "The Hound", kinds: ["CDM", "CM", "FB"], icon: "paw", color: "#F0526B", blurb: "Hunts the ball down and never stops running.", strong: ["tackling", "stamina", "acceleration"], weak: ["longShots", "setPieces"], signature: "interceptor" },
   { id: "conductor", name: "The Conductor", kinds: ["CM", "CAM", "CDM"], icon: "musical-notes", color: "#FFC94A", blurb: "Everything goes through him.", strong: ["vision", "shortPass", "setPieces"], weak: ["sprint", "tackling"], signature: "deadball" },
   { id: "dynamo", name: "The Dynamo", kinds: ["CM", "CAM", "W"], icon: "flash", color: "#4DA3FF", blurb: "Box to box, a goal threat from anywhere.", strong: ["stamina", "longShots", "power"], weak: ["crossing", "heading"], signature: "rangefinder" },
-  { id: "magician", name: "The Magician", kinds: ["CAM", "W", "ST"], icon: "color-wand", color: "#E83E8C", blurb: "Tricks, turns and the pass nobody else saw.", strong: ["control", "agility", "vision"], weak: ["strength", "heading", "tackling"], signature: "trickster" },
+  { id: "magician", name: "The Magician", kinds: ["CAM", "W", "ST"], icon: "color-wand", color: "#E83E8C", blurb: "Tricks, turns and the pass nobody else saw.", strong: ["control", "agility", "vision", "curl"], weak: ["strength", "heading", "tackling"], signature: "trickster" },
   { id: "flyer", name: "The Flyer", kinds: ["W", "ST", "FB"], icon: "rocket", color: "#29B6D8", blurb: "Give him grass to run into and he's gone.", strong: ["acceleration", "sprint", "agility"], weak: ["strength", "heading", "marking"], signature: "rapid" },
   { id: "hunter", name: "The Hunter", kinds: ["ST", "W", "CAM"], icon: "locate", color: "#F0526B", blurb: "One chance, one goal.", strong: ["finishing", "composure"], weak: ["crossing", "marking", "vision"], signature: "clinical" },
   { id: "tower", name: "The Tower", kinds: ["ST", "CB"], icon: "barbell", color: "#9B7BFF", blurb: "Holds it up, wins it in the air, bullies defenders.", strong: ["heading", "strength", "power"], weak: ["agility", "acceleration"], signature: "aerial" },
@@ -68,35 +68,74 @@ export const ARCHETYPE = Object.fromEntries(ARCHETYPES.map((a) => [a.id, a]));
 
 // ── Perks ────────────────────────────────────────────────────────────────────
 export const PERKS = {
-  clinical: { name: "Ice Cold", icon: "snow", text: "Finishes inside the box are far more accurate." },
-  hammer: { name: "Hammer", icon: "hammer", text: "Shots are struck harder and stay down." },
-  curler: { name: "Curler", icon: "return-up-forward", text: "Bends shots round the keeper." },
-  rangefinder: { name: "Rangefinder", icon: "telescope", text: "Long shots are far more accurate." },
-  aerial: { name: "Head and Shoulders", icon: "arrow-up-circle", text: "Wins more headers and puts them where they hurt." },
-  poacher: { name: "Poacher", icon: "eye", text: "One more chance to score in most matches." },
-  rapid: { name: "Afterburner", icon: "rocket", text: "A higher top speed." },
-  quickstep: { name: "First Step", icon: "footsteps", text: "Up to speed in an instant." },
-  trickster: { name: "Trickster", icon: "color-wand", text: "Skill moves last longer and come back sooner." },
-  velcro: { name: "Velcro", icon: "magnet", text: "Pulls down any ball near him." },
+  clinical: { name: "Ice Cold", icon: "snow", text: "Shots from inside 17 metres go over a fifth straighter." },
+  hammer: { name: "Hammer", icon: "hammer", text: "Shots are struck about 6% harder." },
+  curler: { name: "Curler", icon: "return-up-forward", text: "Everything he bends, bends a third more." },
+  rangefinder: { name: "Rangefinder", icon: "telescope", text: "Shots from further out go a quarter straighter." },
+  aerial: { name: "Head and Shoulders", icon: "arrow-up-circle", text: "Wins more headers, and they go 30% straighter." },
+  poacher: { name: "Poacher", icon: "eye", text: "Half as many chances again in the box and from crosses." },
+  rapid: { name: "Afterburner", icon: "rocket", text: "A top speed 5% higher." },
+  quickstep: { name: "First Step", icon: "footsteps", text: "Flat out in little more than half the time." },
+  trickster: { name: "Trickster", icon: "color-wand", text: "Skill moves last a third longer and come back a third sooner." },
+  velcro: { name: "Velcro", icon: "magnet", text: "Loose balls come to him from 70 centimetres further away." },
   shield: { name: "Shield", icon: "shield-half", text: "Hard to knock off the ball." },
-  incisive: { name: "Needle", icon: "git-commit", text: "Passes go exactly where he means them." },
+  incisive: { name: "Needle", icon: "git-commit", text: "Passes go 40% straighter." },
   whipped: { name: "Whipped In", icon: "swap-horizontal", text: "Crosses find heads far more often." },
   deadball: { name: "Dead-Ball Artist", icon: "radio-button-on", text: "Free kicks, penalties and corners: straighter, with a longer aiming line." },
-  magnet: { name: "Go-To Man", icon: "people", text: "Team-mates look for him first." },
+  magnet: { name: "Go-To Man", icon: "people", text: "Team-mates look for him first: 18% more chances." },
   ironman: { name: "Iron Tackle", icon: "hammer-outline", text: "Wins more tackles." },
-  interceptor: { name: "Interceptor", icon: "hand-right", text: "More chances to win the ball back in a match." },
-  cleansheet: { name: "Clean Hands", icon: "ribbon", text: "Fewer fouls and cards when he goes in." },
-  engine: { name: "Big Engine", icon: "battery-full", text: "Energy drops a quarter slower." },
-  leader: { name: "Leader", icon: "megaphone", text: "The whole team plays a little better with him on the pitch." },
-  supersub: { name: "Super Sub", icon: "swap-vertical", text: "More chances after coming off the bench." },
-  biggame: { name: "Big-Game Player", icon: "trophy", text: "Sharper in derbies, cup ties and against the best." },
+  interceptor: { name: "Interceptor", icon: "hand-right", text: "A quarter more chances to win the ball back in a match." },
+  cleansheet: { name: "Clean Hands", icon: "ribbon", text: "40% fewer fouls when he goes in, and half the cards." },
+  engine: { name: "Big Engine", icon: "battery-full", text: "Energy drops a quarter slower, and sprints last longer." },
+  leader: { name: "Leader", icon: "megaphone", text: "The whole team plays better when he starts." },
+  biggame: { name: "Big-Game Player", icon: "trophy", text: "4 better in everything in derbies, cup ties and against the best." },
   reach: { name: "Long Arms", icon: "resize", text: "Dives reach further." },
   sweeper: { name: "Sweeper", icon: "walk", text: "Better at smothering one-on-ones." },
   catcher: { name: "Safe Hands", icon: "hand-left", text: "Holds shots others would spill." },
   student: { name: "Student of the Game", icon: "school", text: "Earns 10% more XP from everything." },
-  fanfav: { name: "Fan Favourite", icon: "heart", text: "Followers grow faster and sponsors pay more." },
-  bounceback: { name: "Rubber Man", icon: "medkit", text: "Fewer injuries, shorter ones." },
+  fanfav: { name: "Fan Favourite", icon: "heart", text: "A third more new followers, and sponsors pay 25% more." },
+  bounceback: { name: "Rubber Man", icon: "medkit", text: "Half as many injuries, and they're over sooner." },
 };
+/**
+ * Perks nobody gives him: he learns them by doing (deed: { tally: how often };
+ * pcPerks.js keeps count) and wears as many as he has places for (SLOT_LEVELS).
+ * for: field · gk · all. area: where they help.
+ */
+export const LEARNED = {
+  glue: { name: "Glued On", icon: "ellipse", area: "dribbling", for: "field", deed: { dribbles: 10 }, text: "As quick with the ball at his feet as without it." },
+  burst: { name: "Gone", icon: "flash", area: "dribbling", for: "field", deed: { dribbles: 30 }, text: "Past a man he's flat out at once, and 7% quicker, for two seconds." },
+  cushion: { name: "Feather Touch", icon: "leaf", area: "touch", for: "field", deed: { passesOk: 30 }, text: "However hard a ball is hit at him, it never bounces off." },
+  firsttime: { name: "First Time", icon: "timer", area: "touch", for: "field", deed: { onTarget: 15 }, text: "Shots he doesn't stop first go 30% straighter." },
+  disguise: { name: "No-Look", icon: "eye-off", area: "passing", for: "field", deed: { keyPasses: 12 }, text: "They read his passes late: a defender has to be a third nearer to cut one out." },
+  longball: { name: "Postman", icon: "paper-plane", area: "passing", for: "all", deed: { passesOk: 90 }, text: "Passes over 22 metres, or lifted, go twice as straight." },
+  onetwo: { name: "Give and Go", icon: "repeat", area: "passing", for: "field", deed: { assists: 6 }, text: "The moment he has passed he's at full speed, for two seconds." },
+  snapshot: { name: "Snap Shot", icon: "camera", area: "shooting", for: "field", deed: { goals: 8 }, text: "A defender on him spoils his shot only half as much." },
+  dink: { name: "Dink", icon: "umbrella", area: "shooting", for: "field", deed: { goals: 18 }, text: "Chips drop twice as close to where he wants them." },
+  knuckle: { name: "Knuckleball", icon: "pulse", area: "shooting", for: "field", deed: { onTarget: 40 }, text: "Struck without bend, his shots wobble: the keeper goes a tenth of a second later." },
+  nerveless: { name: "Nerves of Steel", icon: "disc", area: "shooting", for: "field", deed: { pens: 3 }, text: "Penalties go 40% straighter, shootouts too." },
+  cleanslide: { name: "Clean Slide", icon: "trending-down", area: "defending", for: "field", deed: { tackles: 12 }, text: "Sliding tackles give away 60% fewer fouls, and he's up a third sooner." },
+  reader: { name: "Reads the Game", icon: "book", area: "defending", for: "field", deed: { interceptions: 10 }, text: "Cuts out their passes from a third further away." },
+  lastman: { name: "Last Man", icon: "lock-closed", area: "defending", for: "field", deed: { won: 25 }, text: "7% quicker while they have the ball and he's in his own half." },
+  economy: { name: "Easy Stride", icon: "speedometer", area: "stamina", for: "field", deed: { minutes: 900 }, text: "A sprint lasts over a quarter longer." },
+  lungs: { name: "Deep Lungs", icon: "cloud", area: "stamina", for: "field", deed: { minutes: 1800 }, text: "Gets his breath back half as quick again." },
+  secondwind: { name: "Second Wind", icon: "refresh", area: "stamina", for: "field", deed: { minutes: 3200 }, text: "Once in every chance, when his sprint has gone, more than half of it comes back." },
+  supersub: { name: "Super Sub", icon: "swap-vertical", area: "stamina", for: "field", deed: { subs: 6 }, text: "45% more chances after coming off the bench." },
+  cat: { name: "Cat Reactions", icon: "paw", area: "keeping", for: "gk", deed: { saves: 25 }, text: "Time slows a third more as a shot comes at him." },
+  command: { name: "Commands His Box", icon: "hand-right", area: "keeping", for: "gk", deed: { clean: 8 }, text: "Comes nearly a metre further for a high ball, and gets it more often." },
+  spotreader: { name: "Spot Reader", icon: "help-buoy", area: "keeping", for: "gk", deed: { saves: 60 }, text: "At penalties he dives quicker and puts more of a near miss right." },
+  quickstudy: { name: "Quick Study", icon: "bulb", area: "off", for: "all", deed: { drills: 10 }, text: "25% more XP from every training session." },
+  overtime: { name: "Last Off the Pitch", icon: "moon", area: "off", for: "all", deed: { drills: 30 }, text: "Four training sessions a week, not three." },
+  sleeper: { name: "Good Sleeper", icon: "bed", area: "off", for: "all", deed: { apps: 12 }, text: "6 more energy back every week." },
+  thickskin: { name: "Thick Skin", icon: "shield-checkmark", area: "off", for: "all", deed: { apps: 25 }, text: "Bad games cost half the morale and half the manager's trust." },
+  ready: { name: "Always Ready", icon: "alarm", area: "off", for: "all", deed: { apps: 40 }, text: "Weeks without a match cost half the sharpness." },
+  homehero: { name: "Home Hero", icon: "home", area: "off", for: "all", deed: { wins: 15 }, text: "2 better in everything in front of his own crowd." },
+  bargainer: { name: "Hard Bargainer", icon: "cash", area: "off", for: "all", deed: { motm: 3 }, text: "Sponsors pay 20% more, and clubs offer 8% more wages." },
+};
+export const PERK_AREAS = [["dribbling", "Dribbling"], ["touch", "First touch"], ["passing", "Passing"], ["shooting", "Shooting"], ["defending", "Defending"], ["keeping", "Goalkeeping"], ["stamina", "Stamina"], ["off", "Off the pitch"]];
+export const DEEDS = { dribbles: "men beaten", passesOk: "passes completed", onTarget: "shots on target", keyPasses: "chances created", assists: "goals set up", goals: "goals", pens: "penalties scored", tackles: "tackles won", interceptions: "passes cut out", won: "balls won back", minutes: "minutes played", saves: "saves", clean: "clean sheets", drills: "training sessions", apps: "matches", subs: "matches off the bench", wins: "wins", motm: "man of the match" };
+/** The level each place for a learned perk opens at. */
+export const SLOT_LEVELS = [2, 7, 13, 20, 29, 40];
+export const perkInfo = (id) => PERKS[id] || LEARNED[id];
 /** Perks on offer at each tier (pick one a tier; the signature perk is there from the start). */
 export const PERK_TIERS = [
   { level: 5, kinds: { GK: ["catcher", "engine"], D: ["cleansheet", "engine"], M: ["incisive", "engine"], A: ["quickstep", "velcro"] } },
@@ -110,7 +149,7 @@ export const KIND_LINE = { GK: "GK", CB: "D", FB: "D", CDM: "M", CM: "M", CAM: "
 
 // ── Badges (utils/badgeSystem.js) ─ what each lifts on match day ─────────────
 export const BADGE_ATTRS = {
-  POWER: ["power"], ACCURACY: ["longShots"], FINISHER: ["finishing"], HAT_TRICK_HERO: ["composure"], PLAYMAKER: ["vision"], PASSER: ["shortPass"], CREATOR: ["crossing", "vision"],
+  POWER: ["power"], ACCURACY: ["longShots", "curl"], FINISHER: ["finishing"], HAT_TRICK_HERO: ["composure"], PLAYMAKER: ["vision"], PASSER: ["shortPass"], CREATOR: ["crossing", "vision"],
   DEFENDER: ["tackling"], INTERCEPTOR: ["marking"], ROCK: ["strength", "marking"], AERIAL: ["heading"], SPEEDSTER: ["sprint", "acceleration"], DRIBBLER: ["control"], SHOWBOAT: ["agility"], FOUL_MAGNET: ["strength"],
   WORKHORSE: ["stamina"], ENGINE: ["stamina"], IRON_MAN: ["stamina"], WINNER: ["composure"], CONSISTENT: ["composure", "positioning"], CAPTAIN: ["composure"],
   SHOT_STOPPER: ["reflexes", "diving"], SAFE_HANDS: ["handling"], PENALTY_STOPPER: ["diving"],
@@ -228,7 +267,7 @@ export const DRILLS = [
   { id: "finish", name: "Finishing", icon: "locate", kind: "box", attrs: ["finishing", "composure"], who: ["ST", "W", "CAM", "CM"] },
   { id: "oneone", name: "One on one", icon: "person", kind: "through", attrs: ["finishing", "acceleration"], who: ["ST", "W", "CAM"] },
   { id: "long", name: "Shooting from distance", icon: "rocket", kind: "box", attrs: ["longShots", "power"], who: ["ST", "W", "CAM", "CM", "CDM"] },
-  { id: "freekicks", name: "Free kicks", icon: "radio-button-on", kind: "freekick", attrs: ["setPieces", "longShots"], who: ["ST", "W", "CAM", "CM", "CDM", "FB"] },
+  { id: "freekicks", name: "Free kicks", icon: "radio-button-on", kind: "freekick", attrs: ["setPieces", "curl"], who: ["ST", "W", "CAM", "CM", "CDM", "FB"] },
   { id: "pens", name: "Penalties", icon: "disc", kind: "penalty", attrs: ["setPieces", "composure"], who: ["ST", "W", "CAM", "CM", "CB", "FB", "CDM"] },
   { id: "wing", name: "Take on and cross", icon: "swap-horizontal", kind: "wing", attrs: ["crossing", "agility"], who: ["W", "FB", "CAM"] },
   { id: "headers", name: "Attacking crosses", icon: "arrow-up-circle", kind: "cross", attrs: ["heading", "strength"], who: ["ST", "CB", "CDM"] },

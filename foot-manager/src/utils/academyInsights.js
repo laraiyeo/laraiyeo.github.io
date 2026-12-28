@@ -25,6 +25,7 @@ import { getSeasonLength } from "./weekFlow";
 import { sortBy } from "./sorting";
 import { bandAround } from "./scouting";
 import { staffMember } from "./staffRelativity";
+import { worldYearsOf } from "./worldPlayers";
 
 const num = (v, d = 0) => (Number.isFinite(Number(v)) ? Number(v) : d);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -338,6 +339,10 @@ export function graduateGoneText(gone) {
   return `Left the league${gone.to ? ` (${gone.to})` : ""}${when}`;
 }
 
+const GRAD_FIELDS = [
+  "name", "position", "age", "overall", "potential", "nationality", "playerFaceUrl", "originalPositions", "positionRatings", "preferredFoot", "weakFoot", "skillMoves",
+  "heightCm", "weightKg", "jerseyNumber", "value", "wage", "pace", "shooting", "passing", "defending", "dribbling", "physical", "badges", "teamHistory",
+];
 /** Graduates kept on record after leaving the league (the oldest departures go first). */
 export const GRAD_RECORD_CAP = 300;
 const GRAD_SKIP = new Set(["LOAD_GAME", "INITIALIZE_GAME", "INITIALIZE_GAME_WITH_DATA", "INIT_WORLD"]);
@@ -370,13 +375,18 @@ export function noteGraduateLeavers(prev, next, action) {
   for (const { p, t, clubId } of leavers) {
     const sale = [...(next.transferHistory || [])].reverse().find((h) => sid(h.playerId) === sid(p.id) && h.type === "OUT" && !h.loan);
     const recent = sale && sale.season === next.currentSeason && (next.currentWeek || 0) - (sale.week || 0) <= 1;
-    const how = retired.has(sid(p.id)) || p.retired ? "retired" : recent ? "sold" : t?.id != null && !(next.teams || []).some((x) => sid(x.id) === sid(t.id)) ? "left" : "released";
+    // (a contract that ran out puts his id on retiredIds too, so the market stops
+    // listing him at his old club: he is in the free agents then, not retired)
+    const loose = (next.freeAgents || []).some((f) => sid(f?.id) === sid(p.id));
+    const how = loose ? "released" : retired.has(sid(p.id)) || p.retired ? "retired" : recent && sale.toTeamId != null ? "sold" : t?.id != null && !(next.teams || []).some((x) => sid(x.id) === sid(t.id)) ? "left" : "released";
     const tot = careerTotals(p);
     records[sid(p.id)] = {
       id: p.id,
       clubId,
       tag: p.academyGraduate || graduateTag({ id: clubId, name: "" }, p.teamHistory?.[0]?.startSeason ?? null, null, null),
-      player: { name: p.name, position: p.position, age: p.age, overall: p.overall, nationality: p.nationality, playerFaceUrl: p.playerFaceUrl },
+      y: worldYearsOf(next),
+      // Enough of him for his player page (formerPlayer.js)
+      player: Object.fromEntries(GRAD_FIELDS.filter((k) => p[k] != null && p[k] !== "").map((k) => [k, p[k]])),
       apps: tot.apps,
       goals: tot.goals,
       left: {

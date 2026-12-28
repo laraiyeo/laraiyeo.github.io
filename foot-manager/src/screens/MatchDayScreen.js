@@ -54,6 +54,7 @@ import {
   PITCH_L,
 } from "../engine/choreographer";
 import FastForwardView from "../components/match/FastForwardView";
+import { MatchCommentary, MatchStats, MatchTabs, possessionOf, StatBar, useWarmUp } from "../components/match/MatchPanels";
 import ShootoutHud, { teamCode, shootoutTally } from "../components/match/ShootoutHud";
 import { crowdGone, leavingLine } from "../utils/crowdMood";
 import { trophyWon } from "../utils/trophyDay";
@@ -122,8 +123,7 @@ function withKickoffLineups(result, eng) {
   });
   return { ...result, lineups };
 }
-const fmtMin = (e) => `${e.minute}${e.added ? `+${e.added}` : ""}'`;
-const TABS = ["Commentary", "Stats", "Squad", "Tactics"];
+const TABS = ["Commentary", "Stats", "Squad", "Tactics"].map((t) => ({ id: t, label: t, testID: `tab-${t}` }));
 
 // ── Colour clash handling ────────────────────────────────────────────────────
 // Each club wears its own kit (utils/kits.js): the away side switches to its
@@ -181,39 +181,6 @@ function FormPills({ form }) {
     </View>
   );
 }
-
-function StatBar({ label, home, away, homeColor, awayColor, fmt = (v) => v }) {
-  const total = (Number(home) || 0) + (Number(away) || 0);
-  const hp = total > 0 ? (home / total) * 100 : 50;
-  return (
-    <View style={styles.statRow}>
-      <View style={styles.statHead}>
-        <Text style={styles.statVal}>{fmt(home)}</Text>
-        <Text style={styles.statLabel}>{label}</Text>
-        <Text style={[styles.statVal, { textAlign: "right" }]}>{fmt(away)}</Text>
-      </View>
-      <View style={styles.statTrack}>
-        <View style={{ flex: hp, backgroundColor: theme.legible(homeColor), borderTopLeftRadius: 3, borderBottomLeftRadius: 3 }} />
-        <View style={{ width: 2 }} />
-        <View style={{ flex: 100 - hp, backgroundColor: theme.legible(awayColor), borderTopRightRadius: 3, borderBottomRightRadius: 3 }} />
-      </View>
-    </View>
-  );
-}
-
-const COMMENT_ICON = {
-  goal: { icon: "football", color: "#00E08A" },
-  card: { icon: "square", color: "#FFD23F" },
-  red: { icon: "square", color: "#E63946" },
-  sub: { icon: "swap-vertical", color: "#4DA3FF" },
-  chance: { icon: "flash", color: "#FFA53D" },
-  penalty: { icon: "alert-circle", color: "#FF8C42" },
-  whistle: { icon: "megaphone", color: "#C9D2E3" },
-  injury: { icon: "medkit", color: "#FF5C7A" },
-  tactic: { icon: "clipboard", color: "#A78BFA" },
-  set: { icon: "flag", color: "#9AA8C2" },
-  info: { icon: "ellipse", color: "#66748F" },
-};
 
 /** FM-style pre-match press conference: two questions, three answers each. */
 function PressConference({ match, state, dispatch, underdog }) {
@@ -323,6 +290,8 @@ export default function MatchDayScreen({ route, navigation }) {
   const [camera, setCamera] = useState("wide");
   // Pitch / Stands: watch from a seat in the ground (remembered for the session)
   const [standsView, setStandsView] = useStandsView();
+  // Walking out and warming up: always the pitch view, nothing to choose; the picks above count from kick-off
+  const { warming, onStage, start: startWarmUp, end: endWarmUp } = useWarmUp();
   const [display, setDisplay] = useState({ minute: 0, period: "PRE", home: 0, away: 0, commentary: 0, v: 0 });
   const [halfTime, setHalfTime] = useState(false);
   const [finishing, setFinishing] = useState(null); // the career as it was before the result went in
@@ -701,6 +670,7 @@ export default function MatchDayScreen({ route, navigation }) {
       if (pitchRef.current) await pitchRef.current.play(script, ctx);
       else await sleep(110 / speedRef.current);
       if (!mounted.current) break;
+      if (mo.kind === "kickoff") endWarmUp();
       // The scoreboard never lags the pitch (the cues normally got there first)
       if (mo.kind === "shootout_start") onPitchCue({ pens: "up", n: 0, side: eng.shootout?.first, name: eng.shootout?.kicks?.[0]?.name });
       if (mo.kind === "shootout_kick") onPitchCue({ pens: "kick", n: mo.n, side: mo.side, name: mo.takerName });
@@ -712,7 +682,7 @@ export default function MatchDayScreen({ route, navigation }) {
       }));
     }
     loopRunning.current = false;
-  }, [finishMatch, makeCtx, onPitchCue]);
+  }, [finishMatch, makeCtx, onPitchCue, endWarmUp]);
 
   const kickOff = useCallback(() => {
     const userTeam = userSide === "home" ? homeTeam : awayTeam;
@@ -724,6 +694,7 @@ export default function MatchDayScreen({ route, navigation }) {
     ffRef.current = false;
     setFastForwarding(false);
     setPens(null);
+    startWarmUp();
     setDisplay({ minute: 0, period: "1H", home: 0, away: 0, commentary: 0, v: 0 });
     setStage("live");
     setTimeout(() => {
@@ -731,7 +702,7 @@ export default function MatchDayScreen({ route, navigation }) {
       if (pitchRef.current) pitchRef.current.reset(makeCtx(eng, "1H"));
       runLoop();
     }, 50);
-  }, [createEngine, makeCtx, runLoop, userSide, homeTeam, awayTeam, preMentality, dispatch]);
+  }, [createEngine, makeCtx, runLoop, userSide, homeTeam, awayTeam, preMentality, dispatch, startWarmUp]);
 
   const instantResult = useCallback(() => {
     // Over already (the trophy is out there): on to the full-time screen
@@ -1421,9 +1392,8 @@ export default function MatchDayScreen({ route, navigation }) {
 
   // ════════════════════════ LIVE ════════════════════════
   const eng = engineRef.current;
-  const comm = eng ? eng.commentary.slice(0, display.commentary).slice(-60).reverse() : [];
   const st = eng?.stats;
-  const poss = eng ? Math.round((eng.possession.home / Math.max(1, eng.possession.home + eng.possession.away)) * 100) : 50;
+  const poss = possessionOf(eng);
   const periodCap = PERIOD_CAP[display.period] || 90;
   const clock =
     ["HT", "FT", "PENS"].includes(display.period) ? display.period : `${Math.min(display.minute, periodCap)}'${display.minute > periodCap ? `+${display.minute - periodCap}` : ""}`;
@@ -1489,12 +1459,13 @@ export default function MatchDayScreen({ route, navigation }) {
           awayKit={kits.awayKit}
           paused={paused || halfTime}
           speed={speed}
-          camera={standsView ? "stands" : camera}
+          camera={warming ? "wide" : standsView ? "stands" : camera}
           standNames={standNames}
           conditions={conditions}
           minute={display.minute || 0}
           onGoalShown={onGoalShown}
           onCue={onPitchCue}
+          onStage={onStage}
           gone={gone}
           clubName={neutral ? "" : homeTeam.name}
           score={boardScore}
@@ -1512,8 +1483,8 @@ export default function MatchDayScreen({ route, navigation }) {
             style={{ position: "absolute", top: 6, left: padX + 8, right: padX + 8 }}
           />
         ) : null}
-        {/* Pitch / Stands switch — hidden with the pitch while fast-forwarding */}
-        {!fastForwarding && (
+        {/* Pitch / Stands switch — hidden with the pitch while fast-forwarding, and until kick-off */}
+        {!fastForwarding && !warming && (
           <PitchStandsToggle value={standsView} onChange={setStandsView} style={{ position: "absolute", [pens ? "bottom" : "top"]: 8, right: padX + 8 }} />
         )}
         {/* Key mode between key moments: a simplified view stands in for the pitch (kept mounted, render loop stopped) */}
@@ -1571,14 +1542,16 @@ export default function MatchDayScreen({ route, navigation }) {
             {HIGHLIGHT_LABEL[highlights] || "Full"}
           </Text>
         </TouchableOpacity>
-        <TouchableOpacity
-          testID="camera-btn"
-          style={[styles.pillBtn, camera !== "wide" && styles.pillBtnActive]}
-          onPress={() => setCamera(nextCamera)}
-        >
-          <Ionicons name={camera === "top" ? "grid" : "videocam"} size={13} color={camera !== "wide" ? theme.colors.accent : theme.colors.textSecondary} />
-          <Text style={[styles.pillText, camera !== "wide" && { color: theme.colors.accent }]}>{CAMERA_LABEL[camera]}</Text>
-        </TouchableOpacity>
+        {warming ? null : (
+          <TouchableOpacity
+            testID="camera-btn"
+            style={[styles.pillBtn, camera !== "wide" && styles.pillBtnActive]}
+            onPress={() => setCamera(nextCamera)}
+          >
+            <Ionicons name={camera === "top" ? "grid" : "videocam"} size={13} color={camera !== "wide" ? theme.colors.accent : theme.colors.textSecondary} />
+            <Text style={[styles.pillText, camera !== "wide" && { color: theme.colors.accent }]}>{CAMERA_LABEL[camera]}</Text>
+          </TouchableOpacity>
+        )}
         <TouchableOpacity testID="skip-btn" style={styles.pillBtn} onPress={() => {
           const e = engineRef.current;
           if (!e) return;
@@ -1592,45 +1565,12 @@ export default function MatchDayScreen({ route, navigation }) {
         </TouchableOpacity>
       </View>
 
-      <View style={styles.tabs}>
-        {TABS.map((t) => (
-          <TouchableOpacity key={t} testID={`tab-${t}`} style={[styles.tab, tab === t && styles.tabActive]} onPress={() => setTab(t)}>
-            <Text style={[styles.tabText, tab === t && styles.tabTextActive]}>{t}</Text>
-          </TouchableOpacity>
-        ))}
-      </View>
+      <MatchTabs tabs={TABS} value={tab} onChange={setTab} />
 
       <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ padding: 12, paddingBottom: insets.bottom + 30 }}>
-        {tab === "Commentary" && (
-          comm.length === 0 ? (
-            <Text style={styles.dim}>Waiting for kick-off…</Text>
-          ) : (
-            comm.map((c, i) => {
-              const ic = COMMENT_ICON[c.kind] || COMMENT_ICON.info;
-              const big = c.kind === "goal" || c.kind === "red" || c.kind === "penalty";
-              return (
-                <View key={`${c.minute}-${i}-${c.text.length}`} style={[styles.commRow, big && styles.commRowBig, big && { borderLeftColor: ic.color }]}>
-                  <Text style={styles.commMin}>{fmtMin(c)}</Text>
-                  <Ionicons name={ic.icon} size={12} color={ic.color} style={{ marginTop: 2 }} />
-                  <Text style={[styles.commText, big && { color: theme.colors.textPrimary, fontWeight: "700" }]}>{c.text}</Text>
-                </View>
-              );
-            })
-          )
-        )}
+        {tab === "Commentary" && <MatchCommentary lines={eng?.commentary} shown={display.commentary} />}
 
-        {tab === "Stats" && st && (
-          <View style={styles.card}>
-            <StatBar label="Possession %" home={poss} away={100 - poss} homeColor={kits.home} awayColor={kits.away} />
-            <StatBar label="Shots" home={st.shots[0]} away={st.shots[1]} homeColor={kits.home} awayColor={kits.away} />
-            <StatBar label="On Target" home={st.shotsOnTarget[0]} away={st.shotsOnTarget[1]} homeColor={kits.home} awayColor={kits.away} />
-            <StatBar label="xG" home={st.xg[0]} away={st.xg[1]} homeColor={kits.home} awayColor={kits.away} fmt={(v) => Number(v).toFixed(2)} />
-            <StatBar label="Corners" home={st.corners[0]} away={st.corners[1]} homeColor={kits.home} awayColor={kits.away} />
-            <StatBar label="Fouls" home={st.fouls[0]} away={st.fouls[1]} homeColor={kits.home} awayColor={kits.away} />
-            <StatBar label="Yellow Cards" home={st.yellowCards[0]} away={st.yellowCards[1]} homeColor={kits.home} awayColor={kits.away} />
-            <StatBar label="Offsides" home={st.offsides[0]} away={st.offsides[1]} homeColor={kits.home} awayColor={kits.away} />
-          </View>
-        )}
+        {tab === "Stats" && st && <MatchStats eng={eng} homeColor={kits.home} awayColor={kits.away} />}
 
         {tab === "Squad" && mySide && (
           <View>
@@ -1916,20 +1856,6 @@ const styles = trackStyles({
   pillBtn: { height: 30, paddingHorizontal: 8, borderRadius: 8, flexDirection: "row", gap: 4, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: "transparent" },
   pillBtnActive: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accentSoft },
   pillText: { fontSize: 11, fontWeight: "800", color: theme.colors.textSecondary },
-  tabs: { flexDirection: "row", marginTop: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder },
-  tab: { flex: 1, alignItems: "center", paddingVertical: 9, borderBottomWidth: 2, borderBottomColor: "transparent" },
-  tabActive: { borderBottomColor: theme.colors.accent },
-  tabText: { fontSize: 12, fontWeight: "700", color: theme.colors.textTertiary },
-  tabTextActive: { color: theme.colors.accent },
-  commRow: { flexDirection: "row", gap: 8, paddingVertical: 6, paddingHorizontal: 6, borderLeftWidth: 2, borderLeftColor: "transparent" },
-  commRowBig: { backgroundColor: theme.colors.surface, borderRadius: 6, marginVertical: 2 },
-  commMin: { width: 30, fontSize: 11, fontWeight: "900", color: theme.colors.textTertiary },
-  commText: { flex: 1, fontSize: 12, color: theme.colors.textSecondary, lineHeight: 17 },
-  statRow: { paddingVertical: 6 },
-  statHead: { flexDirection: "row", justifyContent: "space-between", marginBottom: 4 },
-  statVal: { fontSize: 12, fontWeight: "900", color: theme.colors.textPrimary, minWidth: 30 },
-  statLabel: { fontSize: 11, fontWeight: "700", color: theme.colors.textSecondary },
-  statTrack: { flexDirection: "row", height: 6, borderRadius: 3, overflow: "hidden" },
   landRow: { flex: 1, flexDirection: "row" },
   portCol: { flex: 1 },
   portPanel: { flex: 1 },

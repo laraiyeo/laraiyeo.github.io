@@ -187,7 +187,10 @@ export function mapUTCards(state, fn) {
   const market = state.market?.listings ? { ...state.market, listings: state.market.listings.map((l) => (l?.card ? { ...l, card: fn(l.card) } : l)) } : state.market;
   const next = { ...state, cards, market };
   if (Array.isArray(state.transferList)) next.transferList = state.transferList.map((l) => (l?.card ? { ...l, card: fn(l.card) } : l));
-  if (state.draft?.run?.picks) next.draft = { ...state.draft, run: { ...state.draft.run, picks: Object.fromEntries(Object.entries(state.draft.run.picks).map(([k, c]) => [k, fn(c)])) } };
+  if (state.draft?.run?.picks) {
+    const each = (o) => Object.fromEntries(Object.entries(o).map(([k, c]) => [k, fn(c)])), run = state.draft.run;
+    next.draft = { ...state.draft, run: { ...run, picks: each(run.picks), ...(run.bench ? { bench: each(run.bench) } : {}) } };
+  }
   if (Array.isArray(state.unassigned)) next.unassigned = state.unassigned.map((c) => (c ? fn(c) : c));
   if (state.stats?.best?.card) {
     const card = fn(state.stats.best.card);

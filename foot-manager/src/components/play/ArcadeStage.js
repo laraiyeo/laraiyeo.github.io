@@ -1,7 +1,8 @@
 /**
  * ArcadeStage — a chance you play yourself, on the whole screen: one finger
- * and the ring round the player (hands.js), the line of the kick, the ball
- * close up (BallView), and what's marked over the picture.
+ * and the ring round the player (hands.js), which is also how much running is
+ * left in him; the line of the kick; the view from behind the ball (BallView,
+ * MatchView.ballShot); and what's marked over the picture.
  *
  * The picture comes from `pitch` (a MatchPitch ref: the match's own ground
  * with everybody on it) or, without one, from a 3D pitch of its own (training);
@@ -12,15 +13,17 @@
 import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { LinearGradient } from "expo-linear-gradient";
+import Svg, { Circle, Path } from "react-native-svg";
 import Match3DView from "../match/Match3DView";
 import HeroStar from "../match/HeroStar";
 import { world3DReady } from "../world3d/glView";
 import { createPitchRefs } from "../../engine/playback";
-import { arcadeDone, heroBall, intent, kickLine, stepArcade, toWorld, writeRefs } from "../../engine/arcade";
+import { arcadeDone, closing, heroBall, intent, kickLine, stepArcade, toWorld, writeRefs } from "../../engine/arcade";
 import { DRILL_PLAY } from "../../engine/arcadeDrills";
-import { ballBox, cameraFor, clearHands, createHands, handDown, handMove, handUp, isDead, isKeeperKind, keyDown, keyUp, LOOK_MS, pointed, pullOf, readHands, ringSize, screenToPitch } from "./hands";
+import { ballBox, cameraFor, clearHands, createHands, handDown, handMove, handUp, isDead, isKeeperKind, keyDown, keyUp, LOOK_MS, neverMind, pointed, pullOf, readHands, ringSize, screenToPitch, strikeWords, switchKick } from "./hands";
 import { loadPlayView, playView, savePlayView } from "./playPrefs";
-import BallView, { strikeWords } from "./BallView";
+import BallView from "./BallView";
 import FlatPitch, { flatPoint } from "./FlatPitch";
 import { trackStyles } from "../../styles/theme";
 
@@ -39,9 +42,11 @@ export function jobOf(A) {
   if (heroBall(A)) return "ball";
   return own && own.side === "us" ? "call" : own || A.def.side === "defend" ? "tackle" : "call";
 }
+/** Which edge of the picture something is towards (x right, y up). */
+const sideOf = (x, y) => (Math.abs(x) > Math.abs(y) * 0.7 ? (x > 0 ? "right" : "left") : y > 0 ? "top" : "bottom");
 const PULLS = { tackle: (p) => (p > 0.55 ? "Slide tackle" : "Tackle"), dive: () => "Dive", call: () => "Call for it" };
 
-const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape = false, edge = { left: 0, right: 0 }, topPad = 44, pitch = null, look, clubName, kits, conditions, minute = 0, score = null, standNames, gone = null, visible = true, onCamera }, ref) {
+const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape = false, edge = { left: 0, right: 0 }, topPad = 44, pitch = null, look, clubName, kits, conditions, minute = 0, score = null, standNames, gone = null, visible = true, energy = true, onCamera }, ref) {
   const [flat, setFlat] = useState(() => !world3DReady());
   const [view, setView] = useState(() => playView(landscape));
   const [run, setRun] = useState(null); // { A, kind }
@@ -66,6 +71,8 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
   const S = () => host()?.refs() || own;
   const draw = (dt, pace) => (host() ? host().draw(dt, pace) : view3d.current?.frame(own, dt, pace));
   const cut = () => (host() || view3d.current)?.cut?.();
+  /** The ball he's looking at, on the screen: the real one, or the one drawn over a flat pitch. */
+  const ballNow = () => (live.current.flat ? live.current.box3 : (host() || view3d.current)?.ballOn?.() || live.current.box3);
   const project = (x, y, z) => (host() || view3d.current)?.project?.(x, y, z) || null;
 
   useEffect(() => {
@@ -112,6 +119,11 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
   /** The ring: round him and the ball, and what a pull in it would do. */
   const ringNow = (A) => {
     const L = live.current, h = A.heroP, b = A.ball, dead = A.phase === "aim", with1 = b.owner === h.id && !h.gk;
+    // (while the camera is down behind the ball the ring stays as it was)
+    if (L.ring && (H.current.look || L.fly)) {
+      L.ring.job = jobOf(A);
+      return L.ring;
+    }
     const u = dead ? A.spot.u : with1 ? (h.u + b.u) / 2 : h.u, v = dead ? A.spot.v : with1 ? (h.v + b.v) / 2 : h.v;
     const p = point(u, v, dead ? 0.1 : 0.9), c = L.ring || (L.ring = { cx: L.width / 2, cy: L.height * 0.6 });
     if (p) {
@@ -129,21 +141,42 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
 
   /** Everything drawn over the picture. */
   const marks = (A, c) => {
-    const L = live.current, h = A.heroP, b = A.ball, W = L.width, Hh = L.height, G = H.current, out = { ring: { x: c.cx, y: c.cy, job: c.job } };
+    const L = live.current, h = A.heroP, b = A.ball, W = L.width, Hh = L.height, G = H.current, out = { ring: { x: c.cx, y: c.cy, job: c.job }, stam: A.stam, chip: G.chip, kick: c.job === "ball" || c.job === "dead", dim: A.result || G.look || L.fly ? 0 : Math.max(0, 1 - (A.slow ?? 1)) * (h.gk && !out0(G) ? 0 : 1) };
     out.hero = L.flat || !L.run ? point(h.u, h.v, 2.1) : null;
     out.own = b.owner === h.id;
     if (!A.result && (G.mode === "pull" || G.look)) {
       const p = G.look ? { ...G.look } : pullOf(G, c), way = G.look || pointed(p, c);
-      out.pull = G.look ? null : { ax: G.keyPull ? c.cx : G.ax, ay: G.keyPull ? c.cy : G.ay, x: G.keyPull ? c.cx - p.dx * p.power * G.R : G.x, y: G.keyPull ? c.cy - p.dy * p.power * G.R : G.y, power: p.power, dx: p.dx, dy: p.dy };
-      if ((c.job === "ball" || c.job === "dead") && (p.power >= 0.09 || G.look)) {
-        const it = intent(A, way.du, way.dv, p.power), s = G.look?.spot || { sx: 0, sy: 0 }, pts = kickLine(A, it, s.sx, s.sy);
-        out.label = it.label;
+      const free = G.from || { x: c.cx, y: c.cy };
+      out.pull = G.look ? null : { ax: free.x, ay: free.y, x: G.keyPull ? c.cx - p.dx * p.power * G.R : G.x, y: G.keyPull ? c.cy - p.dy * p.power * G.R : G.y, power: p.power, on: p.on, dx: p.dx, dy: p.dy };
+      if (out.kick && (p.on || G.look)) {
+        const it = intent(A, way.du, way.dv, p.power, G.chip), s = G.look?.spot || { sx: 0, sy: 0 }, pts = kickLine(A, it, s.sx, s.sy);
+        out.label = `${it.label} · ${Math.round(p.power * 100)}%`;
         out.dots = pts.map((q) => point(q.u, q.v, q.z)).filter(Boolean);
         out.end = pts.end ? point(pts.end.u, pts.end.v, pts.end.z) : null;
         out.shotAt = it.type === "shot";
         out.mate = it.q ? point(it.q.u, it.q.v, 2.2) : null;
-        if (G.look) out.look = { spot: G.look.spot, label: it.label, words: strikeWords(G.look.spot, it.type), left: Math.max(0, 1 - (now() - G.look.t0) / LOOK_MS) };
-      } else if (PULLS[c.job] && p.power >= 0.09) out.label = PULLS[c.job](p.power);
+        if (G.look) out.look = { spot: G.look.spot, label: out.label, words: strikeWords(G.look.spot, it.type, G.chip), box: ballNow(), drawn: L.flat, left: Math.max(0, 1 - (now() - G.look.t0) / LOOK_MS) };
+      } else if (PULLS[c.job] && p.on) out.label = PULLS[c.job](p.power);
+      else if (out.pull && !p.on) out.label = "Let go: never mind";
+    }
+    if (!A.result && G.mode === "run") {
+      // The way he's off, from the ring
+      const dx = c.cx - G.x, dy = c.cy - G.y, d = Math.hypot(dx, dy) || 1;
+      out.way = { dx: dx / d, dy: dy / d, x: G.x, y: G.y };
+    }
+    // Somebody about to be on him: that side of the picture glows
+    if (!A.result && out.kick && !L.fly) {
+      const back = G.look ? null : [c.toPitch(1, 0), c.toPitch(0, -1)], edges = {};
+      closing(A).forEach((m) => {
+        const x = G.look ? m.v * G.look.du - m.u * G.look.dv : m.u * back[0].x + m.v * back[0].y, y = G.look ? m.u * G.look.du + m.v * G.look.dv : m.u * back[1].x + m.v * back[1].y, s = sideOf(x, y);
+        edges[s] = Math.max(edges[s] || 0, m.k);
+      });
+      const pulse = 0.55 + 0.45 * Math.sin(now() / 260);
+      out.edges = Object.entries(edges).map(([side, k]) => ({ side, o: (0.12 + 0.4 * k) * pulse }));
+    }
+    // Who's who among his own while he looks for somebody
+    if (!A.result && c.job === "ball" && !G.look && !L.fly && !A.drill) {
+      out.names = A.ps.filter((p) => p.side === "us" && p !== h && !p.gk && Math.hypot(p.u - h.u, p.v - h.v) < 34).map((p) => ({ id: p.id, name: String(p.name || "").split(" ").slice(-1)[0], at: point(p.u, p.v, 0) })).filter((p) => p.at && p.at[0] > 20 && p.at[0] < W - 20 && p.at[1] > 60 && p.at[1] < Hh - 10);
     }
     if (A.phase === "live" && !A.result) {
       if (b.drop && b.z > 0.4) {
@@ -160,6 +193,7 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
     }
     if (A.props) out.props = A.props.map((p) => propAt(A, p, point)).filter(Boolean);
     if (A.tally) out.tally = { good: A.tally.good, of: A.tally.of, clock: A.tally.clock ?? null, left: A.tally.left ?? null, last: A.tally.last && A.t - A.tally.last.t < 0.7 ? A.tally.last.ok : null };
+    out.fly = !!L.fly;
     out.wait = L.wait > 0;
     out.energy = A.energy;
     return out;
@@ -175,10 +209,17 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
     if (L.flat) L.box = { w: L.width, h: L.height, u: L.box ? L.box.u + ((A.ball.u * 0.5 + A.heroP.u * 0.5) - L.box.u) * 0.16 : A.heroP.u, A, n: (L.box?.n || 0) + 1 };
     const c = ringNow(A);
     if (L.wait > 0) L.wait -= dt;
-    else stepArcade(A, dt, readHands(H.current, now(), c));
+    else {
+      const look = L.look, was = A.ball.shot; // (the finger let go between two pictures: what he was looking at in the last one)
+      stepArcade(A, dt, readHands(H.current, now(), c));
+      // A shot of his: the camera stays down there and sees it go
+      if (look && !H.current.look && A.ball.shot && A.ball.shot !== was && A.ball.shot.by === A.heroP.id) L.fly = look;
+      else if (L.fly && !A.ball.shot && !A.result) L.fly = null;
+      L.look = H.current.look;
+    }
     writeRefs(A, refs);
     const spot = A.spot ? toWorld(A, A.spot.u, A.spot.v) : null;
-    refs.focusRef.current = { id: A.heroP.id, hero: refs.posRef.current[A.heroP.id], spot, corner: A.kind === "corner", dir: A.dir, middle: A.middle ? toWorld(A, A.middle.u, A.middle.v) : null };
+    refs.focusRef.current = { id: A.heroP.id, hero: refs.posRef.current[A.heroP.id], spot, ball: L.flat ? null : ballView(A, H.current.look, L.fly), corner: A.kind === "corner", dir: A.dir, middle: A.middle ? toWorld(A, A.middle.u, A.middle.v) : null };
     if (!L.flat) draw(dt, L.wait > 0 ? 0.001 : A.slow || 1);
     if (A.result && !L.settled) {
       L.settled = true;
@@ -198,13 +239,14 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
       const L = live.current, refs = S();
       stop();
       clearHands(H.current);
+      H.current.chip = false;
       const ours = A.usKey === "home" ? A.dir : -A.dir;
       if (!host()) refs.ctxRef.current = { onPitch: { home: hs, away: as }, dirs: { home: ours, away: -ours }, roster, formations };
       refs.posRef.current = {};
       refs.yard = !!A.drill;
       refs.playRef.current = null;
       writeRefs(A, refs);
-      Object.assign(L, { A, settled: false, onResult, last: 0, beat: 1, box: null, ring: null, ringSet: false, wait: isDead(A.kind) ? 0.35 : A.drill ? 0.8 : READY });
+      Object.assign(L, { A, settled: false, onResult, last: 0, beat: 1, box: null, ring: null, ringSet: false, fly: null, look: null, wait: isDead(A.kind) ? 0.35 : A.drill ? 0.8 : READY });
       setNote(null);
       setRun({ A, kind: A.kind });
       onCamera?.(cameraFor(A.kind, playView(landscape), drillCam(A)));
@@ -219,8 +261,8 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
 
   // ── The finger ──
   const ready = () => live.current.A && !live.current.A.result && live.current.wait <= 0.45 && live.current.ring?.toPitch;
-  const start = (key, x, y) => ready() && handDown(H.current, key, x, y, now(), live.current.ring, live.current.box3);
-  const move = (key, x, y) => ready() && handMove(H.current, key, x, y, live.current.ring, live.current.box3);
+  const start = (key, x, y) => ready() && handDown(H.current, key, x, y, now(), live.current.ring, H.current.look ? ballNow() : null);
+  const move = (key, x, y) => ready() && handMove(H.current, key, x, y, live.current.ring, H.current.look ? ballNow() : null);
   const up = (key) => (ready() ? handUp(H.current, key, now(), live.current.ring) : clearHands(H.current));
   const each = (fn) => (e) => {
     const n = e.nativeEvent, list = n.changedTouches?.length ? n.changedTouches : [n];
@@ -260,9 +302,9 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
       {isFlat ? (
         run ? <FlatPitch box={live.current.box} kits={kits} heroId={A.heroP?.id} beat={hud} /> : null
       ) : pitch ? null : (
-        <Match3DView ref={view3d} width={width} height={height} look={look} clubName={clubName} homeColor={kits.home} awayColor={kits.away} homeKit={kits.homeKit} awayKit={kits.awayKit} camera={camera} star={run ? A.heroP?.id : null} conditions={conditions} minute={minute} score={score} standNames={standNames} gone={gone} onFail={() => setFlat(true)} />
+        <Match3DView ref={view3d} width={width} height={height} look={look} clubName={clubName} homeColor={kits.home} awayColor={kits.away} homeKit={kits.homeKit} awayKit={kits.awayKit} camera={camera} star={run ? A.heroP?.id : null} conditions={conditions} minute={minute} score={score} standNames={standNames} gone={gone} hidden={off} onFail={() => setFlat(true)} />
       )}
-      {run && hud ? <Marks hud={hud} R={R} flat={isFlat} box={box} /> : null}
+      {run && hud ? <Marks hud={hud} R={R} flat={isFlat} width={width} height={height} top={topPad + 4} /> : null}
       {run ? (
         <View
           ref={surface}
@@ -280,10 +322,10 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
       ) : null}
       {run ? (
         <View pointerEvents="box-none" style={[styles.top, { top: topPad, justifyContent: "space-between", paddingLeft: 12 + (landscape ? edge.left : 0), paddingRight: 12 + (landscape ? edge.right : 0) }]}>
-          <View style={styles.titleBox} pointerEvents="none">
+          <View style={[styles.titleBox, hud?.look && { opacity: 0 }]} pointerEvents="none">
             <Text asWritten style={styles.title} numberOfLines={1}>{A.def.title}</Text>
             {hud?.wait || A.phase === "aim" ? <Text asWritten style={styles.tip} numberOfLines={3}>{A.def.tip}</Text> : null}
-            <Energy value={hud?.energy ?? A.energy} />
+            {energy ? <Energy value={hud?.energy ?? A.energy} /> : null}
           </View>
           {hud?.tally ? (
             <View style={styles.tally} pointerEvents="none" testID="arcade-tally">
@@ -291,12 +333,21 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
               {hud.tally.clock != null || hud.tally.left != null ? <Text asWritten style={styles.tallyTime}>{(hud.tally.clock ?? hud.tally.left).toFixed(1)}s</Text> : null}
             </View>
           ) : null}
-          {!isDead(kind) && !isKeeperKind(kind) && !drillCam(A) ? (
-            <TouchableOpacity testID="arcade-view" style={styles.round} onPress={switchView} accessibilityLabel="Change the camera">
-              <Ionicons asWritten name="videocam" size={16} color="#FFFFFF" />
-            </TouchableOpacity>
-          ) : null}
+          <View style={{ alignItems: "flex-end", gap: 8 }} pointerEvents="box-none">
+            {!isDead(kind) && !isKeeperKind(kind) && !drillCam(A) && !hud?.look ? (
+              <TouchableOpacity testID="arcade-view" style={styles.round} onPress={switchView} accessibilityLabel="Change the camera">
+                <Ionicons asWritten name="videocam" size={16} color="#FFFFFF" />
+              </TouchableOpacity>
+            ) : null}
+            {!isKeeperKind(kind) && !hud?.look && !hud?.fly && !A.result ? <KickType chip={!!hud?.chip} onPress={() => switchKick(H.current)} /> : null}
+          </View>
         </View>
+      ) : null}
+      {run && hud?.look ? (
+        <TouchableOpacity testID="arcade-cancel" style={[styles.cancel, { bottom: landscape ? 14 : 34, left: 16 + (landscape ? edge.left : 0) }]} onPress={() => neverMind(H.current)} accessibilityLabel="Don't kick it">
+          <Ionicons asWritten name="arrow-undo" size={15} color="#FFFFFF" />
+          <Text asWritten style={styles.cancelText}>Cancel</Text>
+        </TouchableOpacity>
       ) : null}
       {note ? (
         <View pointerEvents="none" style={styles.noteWrap} testID="arcade-note">
@@ -305,6 +356,28 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
         </View>
       ) : null}
     </View>
+  );
+});
+
+/** Whether he has his mind on the ball or the ring just now. */
+const out0 = (G) => G.mode === "pull" || !!G.look;
+/** For the camera behind the ball: which way on the real pitch, and whether it has gone. */
+const ballView = (A, look, fly) => {
+  const l = look || fly;
+  return l ? { x: l.du * A.dir, y: l.dv * A.dir, fly: !look } : null;
+};
+
+/** What a tap changes: driven, or lifted over them. */
+const KickType = memo(function KickType({ chip, onPress }) {
+  return (
+    <TouchableOpacity testID="arcade-type" style={styles.type} onPress={onPress} accessibilityLabel={chip ? "Chip: tap for a shot" : "Shot: tap for a chip"}>
+      {[["Shot", false, "M3 16 L23 8 M17 6.5 L23 8 L20 13.5"], ["Chip", true, "M3 17 Q12 -3 22 14 M22.6 7.5 L22 14 L15.8 12.4"]].map(([name, is, d]) => (
+        <View key={name} style={[styles.typeOne, chip === is && { backgroundColor: GOLD }]}>
+          <Svg width={26} height={20} viewBox="0 0 26 20"><Path d={d} stroke={chip === is ? "#14181F" : "#FFFFFF"} strokeWidth="2.4" fill="none" strokeLinecap="round" strokeLinejoin="round" /></Svg>
+          <Text asWritten style={[styles.typeText, chip === is && { color: "#14181F" }]}>{name}</Text>
+        </View>
+      ))}
+    </TouchableOpacity>
   );
 });
 
@@ -352,11 +425,41 @@ export const Energy = memo(function Energy({ value }) {
 
 const powerColor = (p) => (p > 0.86 ? "#F0526B" : p > 0.55 ? "#FF9F43" : "#22C55E");
 
+const legsColor = (s) => (s > 0.5 ? "#22C55E" : s > 0.22 ? "#FFC94A" : "#F0526B");
+
+/** The ring round him, filled as far as his legs are. */
+function Ring({ x, y, R, stam, on }) {
+  const c = 2 * Math.PI * R, n = R + 5;
+  return (
+    <View testID="arcade-ring" style={{ position: "absolute", left: x - n, top: y - n, width: n * 2, height: n * 2, borderRadius: n, backgroundColor: on ? "rgba(10,14,20,0.22)" : "transparent" }}>
+      <Svg width={n * 2} height={n * 2}>
+        <Circle cx={n} cy={n} r={R} stroke="rgba(255,255,255,0.4)" strokeWidth="3" fill="none" />
+        <Circle cx={n} cy={n} r={R} stroke={legsColor(stam)} strokeWidth={on ? 7 : 5} fill="none" strokeLinecap="round" strokeDasharray={`${(c * Math.max(0.004, stam)).toFixed(1)} ${c.toFixed(1)}`} transform={`rotate(-90 ${n} ${n})`} />
+      </Svg>
+    </View>
+  );
+}
+/** Which way he's running: an arrowhead off the ring. */
+const Way = ({ ring, way, R }) => (
+  <View style={{ position: "absolute", left: ring.x + way.dx * (R + 17) - 13, top: ring.y + way.dy * (R + 17) - 13, width: 26, height: 26, alignItems: "center", justifyContent: "center", transform: [{ rotate: `${Math.atan2(way.dy, way.dx)}rad` }] }}>
+    <Ionicons asWritten name="chevron-forward" size={26} color={GOLD} />
+  </View>
+);
+/** Somebody is coming from there. */
+const EDGE = { left: { x: 0, y: 0.5 }, right: { x: 1, y: 0.5 }, top: { x: 0.5, y: 0 }, bottom: { x: 0.5, y: 1 } }, AWAY = { left: EDGE.right, right: EDGE.left, top: EDGE.bottom, bottom: EDGE.top };
+function Glow({ side, o, width, height }) {
+  const flat = side === "top" || side === "bottom", deep = Math.min(width, height) * 0.22;
+  return <LinearGradient testID={`arcade-near-${side}`} colors={["rgba(240,82,60,0.95)", "rgba(240,82,60,0)"]} start={EDGE[side]} end={AWAY[side]} style={{ position: "absolute", [side]: 0, ...(flat ? { left: 0, right: 0, height: deep } : { top: 0, bottom: 0, width: deep }), opacity: o }} />;
+}
+
 /** The ring and the sling, the line of the kick, where a cross comes down, the ball when it's out of the picture. */
-const Marks = memo(function Marks({ hud, R, flat, box }) {
+const Marks = memo(function Marks({ hud, R, flat, width, height, top }) {
   const { ring, pull, dots, end, off, drop, look, label, hero, mate, focus } = hud, on = !!pull;
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
+      {hud.dim > 0.05 ? <View style={[StyleSheet.absoluteFill, { backgroundColor: "#060A12", opacity: hud.dim * 0.42 }]} /> : null}
+      {(hud.edges || []).map((e) => <Glow key={e.side} {...e} width={width} height={height} />)}
+      {(hud.names || []).map((p) => <Text key={p.id} asWritten numberOfLines={1} style={[styles.name, { left: p.at[0] - 50, top: p.at[1] + 5 }]}>{p.name}</Text>)}
       {hud.props && !look ? <Props list={hud.props} /> : null}
       {drop ? (
         <>
@@ -366,8 +469,8 @@ const Marks = memo(function Marks({ hud, R, flat, box }) {
       ) : null}
       {!look ? (
         <>
-          <View testID="arcade-ring" style={[styles.ring, { left: ring.x - R, top: ring.y - R, width: R * 2, height: R * 2, borderRadius: R }, on && { borderColor: powerColor(pull.power), backgroundColor: "rgba(10,14,20,0.18)" }]} />
-          {on ? <View style={{ position: "absolute", left: ring.x - R * pull.power, top: ring.y - R * pull.power, width: R * 2 * pull.power, height: R * 2 * pull.power, borderRadius: R, backgroundColor: powerColor(pull.power), opacity: 0.22 }} /> : null}
+          {hud.fly ? null : <Ring x={ring.x} y={ring.y} R={R} stam={hud.stam} on={on} />}
+          {hud.way ? <Way ring={ring} way={hud.way} R={R} /> : null}
           {focus != null ? <View style={[styles.focus, { left: ring.x - 36, top: ring.y + R + 8 }]}><View style={{ width: `${Math.round(focus * 100)}%`, height: 4, borderRadius: 2, backgroundColor: "#4DA3FF" }} /></View> : null}
         </>
       ) : null}
@@ -384,18 +487,18 @@ const Marks = memo(function Marks({ hud, R, flat, box }) {
           <Ionicons asWritten name="caret-forward" size={22} color="#FFFFFF" />
         </View>
       ) : null}
-      {look ? <BallView box={box} {...look} /> : null}
+      {look ? <BallView {...look} top={top} /> : null}
     </View>
   );
 });
-/** From where the finger came in to where it is. */
+/** From the middle, where nothing is kicked, to the finger. */
 function Sling({ p }) {
-  const len = Math.hypot(p.x - p.ax, p.y - p.ay), a = Math.atan2(p.y - p.ay, p.x - p.ax);
+  const len = Math.hypot(p.x - p.ax, p.y - p.ay), a = Math.atan2(p.y - p.ay, p.x - p.ax), c = p.on ? powerColor(p.power) : "#CBD5E1";
   return (
     <>
-      <View style={{ position: "absolute", left: (p.x + p.ax) / 2 - len / 2, top: (p.y + p.ay) / 2 - 2, width: len, height: 4, borderRadius: 2, backgroundColor: powerColor(p.power), transform: [{ rotate: `${a}rad` }] }} />
-      <View style={[styles.anchor, { left: p.ax - 8, top: p.ay - 8 }]} />
-      <View style={[styles.thumb, { left: p.x - 21, top: p.y - 21, borderColor: powerColor(p.power) }]} />
+      <View style={{ position: "absolute", left: (p.x + p.ax) / 2 - len / 2, top: (p.y + p.ay) / 2 - 2, width: len, height: 4, borderRadius: 2, backgroundColor: c, opacity: 0.85, transform: [{ rotate: `${a}rad` }] }} />
+      <View style={[styles.anchor, { left: p.ax - 11, top: p.ay - 11, borderColor: p.on ? "rgba(255,255,255,0.55)" : "#FFFFFF" }]} />
+      <View style={[styles.thumb, { left: p.x - 21, top: p.y - 21, borderColor: c }]} />
     </>
   );
 }
@@ -412,9 +515,14 @@ const styles = trackStyles({
   energy: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 4, alignSelf: "flex-start", height: 14 },
   energyTrack: { width: 70, height: 5, borderRadius: 3, backgroundColor: "rgba(255,255,255,0.22)", overflow: "hidden" },
   energyText: { color: "#FFFFFF", fontSize: 10.5, fontWeight: "900", fontVariant: ["tabular-nums"] },
-  ring: { position: "absolute", borderWidth: 3, borderColor: "rgba(255,255,255,0.62)" },
+  type: { padding: 3, borderRadius: 12, backgroundColor: "rgba(10,14,20,0.6)", borderWidth: 1, borderColor: "rgba(255,255,255,0.25)" },
+  typeOne: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 8, paddingVertical: 5, borderRadius: 9 },
+  typeText: { color: "#FFFFFF", fontSize: 11.5, fontWeight: "900" },
+  cancel: { position: "absolute", flexDirection: "row", alignItems: "center", gap: 6, height: 42, paddingHorizontal: 16, borderRadius: 21, backgroundColor: "rgba(10,14,20,0.72)", borderWidth: 1, borderColor: "rgba(255,255,255,0.35)" },
+  cancelText: { color: "#FFFFFF", fontSize: 13.5, fontWeight: "900" },
+  name: { position: "absolute", width: 100, textAlign: "center", color: "rgba(255,255,255,0.92)", fontSize: 10.5, fontWeight: "800", textShadowColor: "rgba(0,0,0,0.95)", textShadowRadius: 3, textShadowOffset: { width: 0, height: 1 } },
   focus: { position: "absolute", width: 72, height: 4, borderRadius: 2, backgroundColor: "rgba(0,0,0,0.5)", overflow: "hidden" },
-  anchor: { position: "absolute", width: 16, height: 16, borderRadius: 8, borderWidth: 3, borderColor: "#FFFFFF" },
+  anchor: { position: "absolute", width: 22, height: 22, borderRadius: 11, borderWidth: 2.5, borderColor: "#FFFFFF" },
   thumb: { position: "absolute", width: 42, height: 42, borderRadius: 21, borderWidth: 3, backgroundColor: "rgba(255,255,255,0.3)" },
   mate: { position: "absolute", width: 0, height: 0, borderLeftWidth: 6, borderRightWidth: 6, borderTopWidth: 9, borderLeftColor: "transparent", borderRightColor: "transparent", borderTopColor: "#FFFFFF" },
   dot: { position: "absolute", width: 7, height: 7, borderRadius: 4, backgroundColor: "#FFFFFF" },

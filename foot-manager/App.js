@@ -70,6 +70,7 @@ import HubScreen from "./src/screens/player/HubScreen";
 import MyPlayerScreen from "./src/screens/player/MyPlayerScreen";
 import CareerScreen from "./src/screens/player/CareerScreen";
 import LifeScreen from "./src/screens/player/LifeScreen";
+import LifeWorldScreen from "./src/screens/player/LifeWorldScreen";
 import PlayerMatchScreen from "./src/screens/player/PlayerMatchScreen";
 import DrillScreen from "./src/screens/player/DrillScreen";
 import CreatePlayerScreen from "./src/screens/player/CreatePlayerScreen";
@@ -112,7 +113,7 @@ const TOURNAMENT_SCREENS = tournamentScreens({
 // Player careers (state.pc, src/playercareer): the same routes show the player's screens
 const PLAYER_SCREENS = new Map([[PortalScreen, HubScreen], [SquadScreen, MyPlayerScreen], [TransferScreen, CareerScreen], [ClubScreen, LifeScreen], [MatchDayScreen, PlayerMatchScreen]].map(([Base, His]) => [Base, withPlayerCareer(TOURNAMENT_SCREENS.get(Base) || Base, His)]));
 const tournamentAware = (Screen) => PLAYER_SCREENS.get(Screen) || TOURNAMENT_SCREENS.get(Screen) || Screen;
-const LIVE_SCREENS = new Set([MatchDayScreen, UTMatchScreen, DrillScreen, TOURNAMENT_SCREENS.get(MatchDayScreen), PLAYER_SCREENS.get(MatchDayScreen)]);
+const LIVE_SCREENS = new Set([MatchDayScreen, UTMatchScreen, DrillScreen, LifeWorldScreen, TOURNAMENT_SCREENS.get(MatchDayScreen), PLAYER_SCREENS.get(MatchDayScreen)]);
 const held = new Map();
 function holdWhenBlurred(Base) {
   const Screen = tournamentAware(Base); // (its tournament version in tournament mode)
@@ -366,6 +367,11 @@ function RootStack() {
           <Stack.Screen
             name="Drill"
             component={guard(DrillScreen)}
+            options={{ presentation: "card", gestureEnabled: false }}
+          />
+          <Stack.Screen
+            name="LifeWorld"
+            component={guard(LifeWorldScreen)}
             options={{ presentation: "card", gestureEnabled: false }}
           />
           <Stack.Screen

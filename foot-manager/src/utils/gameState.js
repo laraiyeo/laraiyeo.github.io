@@ -3738,7 +3738,7 @@ export const gameReducer = (state, action) => {
     if (action.payload?.edition) setActiveEdition(action.payload.edition);
   } else if (state?.playerTeam) setActiveEdition(editionOf(state));
   // A player career: the same club and league, but it's the player's life (playercareer/pcReducer.js)
-  if (state?.pc || action.payload?.playerCareer) return require("../playercareer/pcReducer").pcReducer(state, action, editionReducer);
+  if (state?.pc || action.payload?.playerCareer || (action.type === gameActions.LOAD_GAME && action.payload?.pc)) return require("../playercareer/pcReducer").pcReducer(state, action, editionReducer);
   return editionReducer(state, action);
 };
 const editionReducer = (state, action) => withCoins(state, insolvencyHooks(worldRecordHooks(state, relativityHooks(difficultyIncome(state, withMailSettings(state, action, drawsReducerCore), action)), action), action), action);

@@ -209,20 +209,35 @@ buildings, fans and sponsors; whole-squad shortcuts; and "Everything free". All 
 The other kind of career: one footballer, from **Player** on an empty slot (`CreatePlayerScreen`). The club plays on
 as an AI club would; the player only decides about himself.
 
-- **Player**: 21 skills, 13 archetypes with six perk tiers, levels and skill points, a soft potential
-  (points cost double past it), personality (professional / heart / showman), looks and number (`pcCore`, `pcData`)
+- **Player**: 22 skills, 13 archetypes with six perk tiers, levels and skill points, a soft potential
+  (points cost double past it). Each skill opens to what it does on the pitch in seconds, km/h and metres, now and with
+  one more point (`engine/arcadeSkills.js`, the match's own sums). 28 more perks are learned by doing and worn in up to
+  six places (`pcPerks.js`). One look editor for every created player (`face/LookPicker.js`); personality (professional / heart / showman), looks and number (`pcCore`, `pcData`)
 - **Match** (`pcMatch.js`, `HeroLive.js`): the manager's match view and live engine, walk-out to final whistle, with a
-  star over his head (`HeroStar`). The manager picks him or not (`heroDay`), and moments come at a rate set by his
+  star over his head (`HeroStar`), on the bench too, where Pitch / Player changes the view. Commentary and Stats are
+  the manager's own (`match/MatchPanels.js`); the You tab is only about him (`match/YouPanel.js`). The manager picks him or not (`heroDay`), and moments come at a rate set by his
   team, the opponent, role, form and energy (`chanceRate`, `CHANCE_PLAN`). A moment has to be played
 - **Moments on the pitch**: `engine/arcade.js` with `arcadeCore.js` (ball, contact, keepers) and `arcadeMinds.js` (what
   the other 21 do) is a small real-time football game in metres (15 kinds). `ArcadeStage` draws it with the 3D match
-  view. `hands.js` is the control: a ring round him, outside it he runs, back into it loads the kick in slow motion,
-  let go and `BallView` asks where to strike the ball. Keyboard: WASD or arrows, hold space to load, K for a trick
+  view. `hands.js` is the control, all of it turned round like a slingshot: a ring round him that shows the running
+  left in him, outside it he runs away from the finger, back into it aims in slow motion with the line of the kick
+  drawn, a tap changes between shot and chip. Let go and the camera is down behind the ball (`MatchView.ballShot`,
+  `BallView`): where it's touched is where it's struck. A loose ball comes to his feet (`magnetOf`), and an edge of
+  the picture glows on the side a defender comes from (`closing`). Keyboard: WASD or arrows, Shift to sprint, hold
+  space to aim, Q for the kind of kick, E for a trick
 - **Drills** (`engine/arcadeDrills.js`): 16 exercises with their own set-up, rules and marks, on an empty ground
 - **Growth** (`pcGrowth.js`): match sharpness and form (the overall on the day), badges, records, the weekly track
   behind the charts (`ProgressView`, `PcCharts`), six growth shapes (`GROWTHS`)
+- **Life in 3D** (`life3d/`, `lifeTown.js`, `lifeWalk.js`, `LifeWorldScreen`): his part of town from above, walked or
+  driven through, his home with its rooms and furniture, cars and outdoor clothes. The Life tabs reach all of it without 3D
 - **Week** (`pcLife.js`, `pcStories.js`): free afternoons, homes, boots, goods, events with follow-ups, press, season
   goals, achievements
+- **Rivals** (`pcRivals.js`): a new one in the league and one in the dressing room every season, compared all year and
+  kept in a history
+- **Contracts** (`pcContract.js`): what renewal asks for, and talks about wages, clauses (goal, assist, win, man of the
+  match, trophies …), role and length
+- **Press conferences** (`pcPress.js`): before big games and after great ones, with promises that get checked
+- **Award races** (`AwardRaces.js`): his place, the gap and the leader in each
 - **People** (`pcPeople.js`): what the manager, dressing room, supporters and press think; rival challenges; injuries
   and treatment; sponsor targets; the mid-season talk
 - **Career** (`pcAgent.js`, `pcAim.js`): agents, offers with bonuses and promotion clauses, talks, loans, requests,
@@ -295,8 +310,8 @@ as an AI club would; the player only decides about himself.
   reveal show the real player names and club crests, like the Club tab
 - **Modes** (`src/ultimate/utModes.js`, tiles on Home and in the Modes tab):
   - *Ultimate Cup*: a sixteen-club knockout with your own squad
-  - *Draft*: pick a team from five cards per position, then up to four matches
-  - *Penalty Shootout*: aim, stop the power bar, and choose which way to dive; three a day
+  - *Draft*: build a team and bench on a $100M budget (`utDraft.js`), then up to four matches
+  - *Penalty Shootout*: every kick and every save played as in the player career (`utPens.js`); three a day
   - *3v3 Ladder* and *My Player*
   - *Evolutions*: tasks that make a card better for good, two at a time
   - *Season track*: XP from everything you play, thirty rewards a month
@@ -1338,6 +1353,8 @@ foot manager/
 │   ├── ut_core.js           # Card pricing, SBC and pack-odds edge cases
 │   ├── scenes.js            # Walkout, celebrations, trophy, leaving fans, the tunnel
 │   ├── difficulty_dev.js    # Difficulty levels and every developer edit
+│   ├── run.js               # npm test: the whole suite, several side by side
+│   ├── r28_*.js             # Controls, skills and perks, contracts and rivals, match view, life, draft, shootout
 │   ├── player_career.js     # Player career: chances, seasons, contracts, retiring
 │   ├── player_career_ui.js  # …and its screens
 │   ├── ut_new_modes.js      # Cup, draft, shootout, evolutions, season track

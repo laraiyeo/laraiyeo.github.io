@@ -46,13 +46,13 @@ export function useStandsView() {
   return [on, setOn];
 }
 
-/** Small "Pitch | Stands" segmented switch for the match screen. */
-export function PitchStandsToggle({ value, onChange, style }) {
+/** Small "Pitch | Stands" segmented switch for the match screen (other: what the second one is called). */
+export function PitchStandsToggle({ value, onChange, style, other = "Stands" }) {
   return (
     <View style={[styles.toggle, style]} testID="view-toggle">
       {[
         [false, "Pitch"],
-        [true, "Stands"],
+        [true, other],
       ].map(([v, label]) => (
         <TouchableOpacity key={label} testID={`view-${label.toLowerCase()}`} onPress={() => onChange(v)} style={[styles.tBtn, !!value === v && styles.tBtnOn]}>
           <Text style={[styles.tText, !!value === v && styles.tTextOn]}>{label}</Text>

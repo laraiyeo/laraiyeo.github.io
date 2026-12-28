@@ -133,9 +133,8 @@ function bodyMesh(fine) {
  * Hair by style (faceTraits().hairStyle and beyond). Each is a cap over the
  * crown, cut away at the face, thicker or higher where the style is.
  */
-export const HAIR_MESHES = ["none", "buzz", "short", "quiff", "afro", "long", "bun", "mohawk", "curtains", "locs", "fade", "ponytail"];
-function hairMesh(kind) {
-  const g = new Body();
+export const HAIR_MESHES = ["none", "buzz", "short", "quiff", "afro", "long", "bun", "mohawk", "curtains", "locs", "fade", "ponytail", "mullet", "halfUp", "topLocs", "puff", "shortAfro"];
+export function hairMesh(kind, g = new Body()) {
   const cap = (y0, grow, o = {}) => {
     // rows from the nape up; the front is lifted to the hairline
     const rows = [[1.58, 0.0785, 0.097, -0.012], [1.62, 0.0815, 0.100, -0.008], [1.665, 0.0835, 0.102, 0], [1.71, 0.081, 0.099, 0], [1.75, 0.065, 0.081, 0], [1.777, 0.036, 0.045, 0], [1.787, 0.002, 0.002, 0]].filter((r) => r[0] >= y0);
@@ -163,10 +162,33 @@ function hairMesh(kind) {
     case "curtains": cap(1.58, 0.013, { up: 1.3 }); [1, -1].forEach((k) => g.tube(PART.HAIR, [[k * 0.075, 1.615, 0.058, 0.010, 0.022, 2], [k * 0.066, 1.68, 0.078, 0.020, 0.024, 2], [k * 0.03, 1.745, 0.072, 0.034, 0.028, 2], [k * 0.01, 1.765, 0.05, 0.02, 0.02, 2]], 7)); break;
     case "locs": cap(1.6, 0.013, { up: 1.2, rough: 0.09 }); for (let i = 0; i < 11; i++) { const a = Math.PI * (0.32 + (i / 10) * 1.36), x = Math.sin(a) * 0.088, z = Math.cos(a) * 0.1; g.tube(PART.HAIR, [[x * 1.08, 1.48, z * 1.05 - 0.01, 0.010, 0.010, 2, 1, 0.3], [x * 1.1, 1.58, z * 1.05, 0.013, 0.013, 2], [x, 1.69, z, 0.014, 0.014, 2]], 5); } break;
     case "ponytail": cap(1.58, 0.009, { up: 1 }); g.tube(PART.HAIR, [[0, 1.45, -0.155, 0.006, 0.006, 2, 1, 0.3], [0, 1.52, -0.15, 0.022, 0.018, 2], [0, 1.62, -0.135, 0.028, 0.022, 2], [0, 1.68, -0.105, 0.018, 0.018, 2]], 7); break;
+    case "mullet": cap(1.6, 0.012, { up: 1.4, rough: 0.03 }); g.tube(PART.HAIR, [[0, 1.455, -0.085, 0.045, 0.014, 2, 1, 0.4], [0, 1.52, -0.082, 0.062, 0.028, 2], [0, 1.6, -0.065, 0.074, 0.045, 2], [0, 1.67, -0.04, 0.07, 0.06, 2]], 9); break;
+    case "halfUp": cap(1.58, 0.012, { up: 1.1 }); g.tube(PART.HAIR, [[0, 1.44, -0.078, 0.055, 0.022, 2, 1, 0.5], [0, 1.52, -0.072, 0.076, 0.04, 2], [0, 1.62, -0.045, 0.086, 0.066, 2]], 9); g.tube(PART.HAIR, [[0, 1.735, -0.09, 0.004, 0.004, 2], [0, 1.75, -0.094, 0.028, 0.025, 2], [0, 1.782, -0.092, 0.03, 0.027, 2], [0, 1.808, -0.086, 0.002, 0.002, 2]], 7); break;
+    case "topLocs": cap(1.66, 0.008, { line: 0.4, rough: 0.05 }); for (let i = 0; i < 9; i++) { const a = (i / 9) * Math.PI * 2, x = Math.sin(a) * 0.03, z = Math.cos(a) * 0.03 - 0.03; g.tube(PART.HAIR, [[x, 1.765, z, 0.012, 0.012, 2], [x * 1.7, 1.825, z * 1.4, 0.012, 0.012, 2], [x * 2.6, 1.81, z * 2, 0.009, 0.009, 2], [x * 3, 1.785, z * 2.3, 0.002, 0.002, 2]], 5); } break;
+    case "puff": cap(1.58, 0.006, { up: 1 }); g.tube(PART.HAIR, [[0, 1.715, -0.07, 0.004, 0.004, 2], [0, 1.74, -0.078, 0.062, 0.058, 2], [0, 1.79, -0.08, 0.078, 0.072, 2], [0, 1.835, -0.076, 0.05, 0.048, 2], [0, 1.85, -0.072, 0.002, 0.002, 2]], 9); break;
+    case "shortAfro": cap(1.59, 0.024, { up: 1.3, rough: 0.05, line: 0.44 }); break;
     default: cap(1.58, 0.01);
   }
   return g.bytes();
 }
+
+/** Things worn on the head, each in its own colour: a headband (one for big hair, a thin one), sports glasses, an earring each side, a strip across the nose. */
+function wornMesh(kind) {
+  const g = new Body(), ring = (y, h, w, d) => g.tube(PART.PROP, [[0, y, 0, w * 0.97, d * 0.97, 2], [0, y + h * 0.2, 0, w, d, 2], [0, y + h * 0.8, 0, w, d, 2], [0, y + h, 0, w * 0.96, d * 0.96, 2]], 16);
+  const lump = (x, y, z, w, h, d) => g.tube(PART.PROP, [[x, y - h, z, w * 0.4, d * 0.4, 2], [x, y - h * 0.6, z, w, d, 2], [x, y + h * 0.6, z, w, d, 2], [x, y + h, z, w * 0.4, d * 0.4, 2]], 6);
+  if (kind === "band") ring(1.688, 0.034, 0.0975, 0.1155);
+  if (kind === "bandBig") ring(1.688, 0.034, 0.128, 0.145);
+  if (kind === "bandThin") ring(1.698, 0.013, 0.0975, 0.1155);
+  if (kind === "glasses") {
+    ring(1.648, 0.011, 0.0865, 0.1055);
+    [1, -1].forEach((k) => lump(k * 0.032, 1.653, 0.1, 0.027, 0.02, 0.008));
+  }
+  if (kind === "lens") [1, -1].forEach((k) => lump(k * 0.032, 1.653, 0.1025, 0.0215, 0.0145, 0.0085));
+  if (kind === "earL" || kind === "earR") lump(kind === "earL" ? 0.09 : -0.09, 1.594, -0.004, 0.0075, 0.009, 0.0075);
+  if (kind === "strip") lump(0, 1.641, 0.117, 0.019, 0.007, 0.006);
+  return g.bytes();
+}
+export const WORN = ["band", "bandBig", "bandThin", "glasses", "lens", "earL", "earR", "strip"];
 
 /** Things carried: 1 the referee's card, 2 an assistant's flag, 3 a physio's bag. */
 function propMesh(kind) {
@@ -326,7 +348,7 @@ export function jointsOf(P, x, y, z, yaw, size = 1, wide = 1) {
   M.forEach((m, i) => OUT.set(m, i * 12));
   return OUT;
 }
-export { mixP, zero };
+export { Body, mixP, zero };
 /** Where the middle of a hand is in the world: 1 left, −1 right. */
 export function handOf(m, side) {
   const i = (side > 0 ? 4 : 6) * 12, p = [side * 0.211, 0.84, 0.03];
@@ -352,7 +374,8 @@ export function kitPaint(kit, o = {}) {
 }
 export { rgb01 };
 
-/** Draws a list of people. Each: { m: Float32Array joints, paint, skin, hair, hairKind, beard, boot, number, mud, prop, propColor, far } */
+const PLAIN = { socks: 0, sleeves: 0, tape: 0, ink: 0, glove: [0, 0, 0, 0], tapeTone: [1, 1, 1] };
+/** Draws a list of people. Each: { m: Float32Array joints, paint, skin, hair, hairKind, beard, boot, number, mud, prop, propColor, far, beardTone, wear, worn } */
 export class Figures {
   constructor(engine) {
     const e = (this.e = engine);
@@ -363,6 +386,7 @@ export class Figures {
     this.hair = {};
     HAIR_MESHES.forEach((h) => (this.hair[h] = up(hairMesh(h))));
     this.props = [null, 1, 2, 3].map((k) => k && up(propMesh(k)));
+    this.worn = Object.fromEntries(WORN.map((k) => [k, up(wornMesh(k))]));
     this.list = [];
   }
   upload(bytes) {
@@ -399,7 +423,14 @@ export class Figures {
         gl.uniform4i(look, k.pattern, k.long, k.sockStyle, k.gloves);
         this.last = k;
       }
-      p.v3("uSkin", f.skin).v3("uHair", f.hair).v3("uBoot", f.boot);
+      p.v3("uSkin", f.skin).v3("uHair", f.hair).v3("uBeard", f.beardTone || f.hair).v3("uBoot", f.boot);
+      // How he wears it (his chosen look: cast.js bodyLook)
+      const w = f.wear || PLAIN;
+      if (this.lastWear !== w) {
+        gl.uniform4i(p.at("uWear"), w.socks, w.sleeves, w.tape, w.ink);
+        p.v4("uGlove", ...w.glove).v3("uTape", w.tapeTone);
+        this.lastWear = w;
+      }
       const n = f.number;
       p.v4("uDigit", n == null ? -1 : cellIndex(String(n >= 10 ? Math.floor(n / 10) % 10 : n)), n >= 10 ? cellIndex(String(n % 10)) : -1, f.beard || 0, f.mud || 0);
       const near = f.far ? 1 : 0;
@@ -410,15 +441,23 @@ export class Figures {
         gl.bindVertexArray(h.vao);
         gl.drawArrays(gl.TRIANGLES, 0, h.count);
       }
+      // (far away only a headband can be made out)
+      if (f.worn) f.worn.forEach(([kind, color, small]) => {
+        const mesh = this.worn[kind];
+        if (!mesh || (small && f.far)) return;
+        p.v3("uBoot", color);
+        gl.bindVertexArray(mesh.vao);
+        gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
+      });
       if (f.prop && this.props[f.prop]) {
         if (f.propColor) p.v3("uBoot", f.propColor);
         gl.bindVertexArray(this.props[f.prop].vao);
         gl.drawArrays(gl.TRIANGLES, 0, this.props[f.prop].count);
       }
     });
-    this.last = null;
+    this.last = this.lastWear = null;
   }
   destroy() {
-    [...this.body, ...Object.values(this.hair), ...this.props].forEach((b) => b && this.e.free(b));
+    [...this.body, ...Object.values(this.hair), ...Object.values(this.worn), ...this.props].forEach((b) => b && this.e.free(b));
   }
 }

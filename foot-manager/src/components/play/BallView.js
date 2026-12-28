@@ -1,7 +1,12 @@
 /**
  * BallView — the ball close up, once he has let go of the sling: where the
  * finger lands is where he strikes it (components/play/hands.js reads it).
- * Right of the middle bends it right, below lifts it, above keeps it down.
+ * Right of the middle bends it left and the other way round, below lifts it,
+ * above keeps it on the ground.
+ *
+ * The camera is down behind the real ball (MatchView.ballShot) and this only
+ * marks it (`box`: where it is on the screen); a device without 3D gets a ball
+ * drawn here (`drawn`).
  */
 import React, { memo } from "react";
 import { StyleSheet, Text, View } from "react-native";
@@ -47,44 +52,34 @@ export const Football = memo(function Football({ size }) {
   );
 });
 
-/** In words, what striking it there does. */
-export function strikeWords(spot, type) {
-  const { sx = 0, sy = 0 } = spot || {}, out = [];
-  if (Math.abs(sx) > 0.22) out.push(`${Math.abs(sx) > 0.62 ? "Big bend" : "Bends"} ${sx > 0 ? "right" : "left"}`);
-  if (type === "cross") out.push(sy <= -0.35 ? "low and hard" : sy > 0.4 ? "hung up high" : "head height");
-  else if (type === "pass" || type === "space") out.push(sy > 0.35 ? "lifted" : "along the ground");
-  else out.push(sy > 0.6 ? "right up high" : sy > 0.22 ? "rising" : sy < -0.55 ? "along the grass" : sy < -0.2 ? "kept down" : out.length ? "medium height" : "Clean strike");
-  const s = out.join(", ");
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
-
-function BallView({ box, spot, label, words, left }) {
-  const { x, y, r } = box;
+function BallView({ box, spot, label, words, left, drawn, top }) {
+  const { x, y } = box, r = Math.max(26, box.r);
   return (
     <View pointerEvents="none" style={StyleSheet.absoluteFill} testID="ball-view">
-      <View style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(6,9,14,0.45)" }]} />
-      <Text asWritten style={[styles.label, { top: y - r - 62 }]} numberOfLines={1}>{label}</Text>
-      <Text asWritten style={[styles.words, { top: y - r - 34 }]} numberOfLines={1}>{spot ? words : "Tap where to strike it"}</Text>
-      <View style={{ position: "absolute", left: x - r, top: y - r }}>
-        <Football size={r * 2} />
-      </View>
-      {/* (a cross-hair through the middle, so off-centre can be seen for what it is) */}
-      <View style={[styles.hair, { left: x - r * 0.94, top: y - 0.5, width: r * 1.88, height: 1 }]} />
-      <View style={[styles.hair, { left: x - 0.5, top: y - r * 0.94, width: 1, height: r * 1.88 }]} />
-      {spot ? <View style={[styles.spot, { left: x + spot.sx * r - 15, top: y + spot.sy * r - 15 }]}><View style={styles.dot} /></View> : null}
-      <View style={[styles.clock, { left: x - r * 0.7, top: y + r + 14, width: r * 1.4 }]}><View style={{ width: `${Math.round(left * 100)}%`, height: 4, borderRadius: 2, backgroundColor: "#FFC928" }} /></View>
-      <Text asWritten style={[styles.back, { top: y + r + 24 }]}>Tap outside the ball to aim again</Text>
+      {drawn ? <View style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(6,9,14,0.45)" }]} /> : null}
+      <Text asWritten style={[styles.label, { top }]} numberOfLines={1}>{label}</Text>
+      <Text asWritten style={[styles.words, { top: top + 27 }]} numberOfLines={1}>{spot ? words : "Tap the ball where he should strike it"}</Text>
+      {drawn ? <View style={{ position: "absolute", left: x - r, top: y - r }}><Football size={r * 2} /></View> : null}
+      <Clock x={x} y={y} r={r + 9} left={left} />
+      {spot ? <View style={[styles.spot, { left: x + spot.sx * r - 13, top: y + spot.sy * r - 13 }]}><View style={styles.dot} /></View> : null}
     </View>
+  );
+}
+/** Round the ball, running out: how long he can take over it. */
+function Clock({ x, y, r, left }) {
+  const c = 2 * Math.PI * r, n = r + 3;
+  return (
+    <Svg style={{ position: "absolute", left: x - n, top: y - n }} width={n * 2} height={n * 2}>
+      <Circle cx={n} cy={n} r={r} stroke="rgba(255,255,255,0.3)" strokeWidth="2" fill="none" />
+      <Circle cx={n} cy={n} r={r} stroke="#FFC928" strokeWidth="3" fill="none" strokeLinecap="round" strokeDasharray={`${(c * left).toFixed(1)} ${c.toFixed(1)}`} transform={`rotate(-90 ${n} ${n})`} />
+    </Svg>
   );
 }
 
 const styles = trackStyles({
   label: { position: "absolute", left: 16, right: 16, textAlign: "center", color: "#FFC928", fontSize: 20, fontWeight: "900", textShadowColor: "rgba(0,0,0,0.9)", textShadowRadius: 6, textShadowOffset: { width: 0, height: 1 } },
   words: { position: "absolute", left: 16, right: 16, textAlign: "center", color: "#FFFFFF", fontSize: 14, fontWeight: "800", textShadowColor: "rgba(0,0,0,0.9)", textShadowRadius: 5, textShadowOffset: { width: 0, height: 1 } },
-  hair: { position: "absolute", backgroundColor: "rgba(229,57,53,0.55)" },
-  spot: { position: "absolute", width: 30, height: 30, borderRadius: 15, borderWidth: 3, borderColor: "#E53935", backgroundColor: "rgba(255,255,255,0.35)", alignItems: "center", justifyContent: "center" },
-  dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: "#E53935" },
-  clock: { position: "absolute", height: 4, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.25)", overflow: "hidden" },
-  back: { position: "absolute", left: 16, right: 16, textAlign: "center", color: "rgba(255,255,255,0.75)", fontSize: 11.5, fontWeight: "700" },
+  spot: { position: "absolute", width: 26, height: 26, borderRadius: 13, borderWidth: 3, borderColor: "#E53935", backgroundColor: "rgba(255,255,255,0.35)", alignItems: "center", justifyContent: "center" },
+  dot: { width: 7, height: 7, borderRadius: 4, backgroundColor: "#E53935" },
 });
 export default memo(BallView);

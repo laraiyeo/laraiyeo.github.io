@@ -7,8 +7,8 @@
  * line-ups, stats and awards treat him like anybody else. What `pc.attrs`
  * says always wins: applyHero() rewrites that player after every action.
  */
-import { ARCHETYPE, ATTRS, GK_ATTRS, KIND_LINE, ORIGIN, PERK_TIERS, ROLE_KIND, ROLE_WEIGHTS, TRAIT_IDS, GROWTHS, GROWTH_FITS } from "./pcData";
-import { createCustomPlayer, createdPositionRatings, playerValue, playerWage, roleGroup } from "../utils/customSquad";
+import { ARCHETYPE, ATTRS, GK_ATTRS, KIND_LINE, ORIGIN, PERK_TIERS, ROLE_KIND, ROLE_WEIGHTS, TRAIT_IDS, GROWTHS, GROWTH_FITS, BOOTS, SLOT_LEVELS } from "./pcData";
+import { bodyOf, createCustomPlayer, createdPositionRatings, playerValue, playerWage, roleGroup } from "../utils/customSquad";
 import { diff } from "../utils/difficulty";
 
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -32,7 +32,12 @@ export const lineOf = (pc) => KIND_LINE[kindOf(pc)];
 export const isKeeper = (pc) => pc?.role === "GK";
 export const myClub = (state) => (state?.teams || []).find((t) => t.id === state.playerTeam) || null;
 export const myPlayer = (state) => myClub(state)?.players?.find((p) => p.id === state.pc?.heroId) || null;
-export const hasPerk = (pc, id) => !!pc?.perks?.includes(id);
+/** Everything that works for him: his archetype's perk, the ones picked level by level, and the learned ones he wears. */
+export const activePerks = (pc) => [...(pc?.perks || []), ...(pc?.slots || []).filter((id) => id && !pc.perks.includes(id))];
+export const hasPerk = (pc, id) => !!pc && (!!pc.perks?.includes(id) || !!pc.slots?.includes(id));
+/** Attributes that came later: an older save gets them from what he was already good at. */
+export const curlFrom = (a) => Math.round((a.finishing ?? 50) * 0.4 + (a.setPieces ?? 50) * 0.6);
+export const mended = (pc) => (!pc?.attrs || pc.attrs.curl != null ? pc : { ...pc, attrs: { ...pc.attrs, curl: curlFrom(pc.attrs) } });
 
 // ── Overall ──────────────────────────────────────────────────────────────────
 /** His overall in a role from his attributes (one decimal). */
@@ -96,7 +101,7 @@ export function faceStats(a) {
 }
 const detailed = (a, gk) => ({
   attacking_crossing: a.crossing, attacking_finishing: a.finishing, attacking_heading_accuracy: a.heading, attacking_short_passing: a.shortPass, attacking_volleys: avg(a.finishing, a.control),
-  skill_dribbling: a.control, skill_curve: avg(a.setPieces, a.crossing), skill_fk_accuracy: a.setPieces, skill_long_passing: avg(a.vision, a.shortPass), skill_ball_control: a.control,
+  skill_dribbling: a.control, skill_curve: a.curl ?? avg(a.setPieces, a.crossing), skill_fk_accuracy: a.setPieces, skill_long_passing: avg(a.vision, a.shortPass), skill_ball_control: a.control,
   movement_acceleration: a.acceleration, movement_sprint_speed: a.sprint, movement_agility: a.agility, movement_reactions: a.composure, movement_balance: a.agility,
   power_shot_power: a.power, power_jumping: a.heading, power_stamina: a.stamina, power_strength: a.strength, power_long_shots: a.longShots,
   mentality_aggression: avg(a.strength, a.tackling), mentality_interceptions: a.marking, mentality_positioning: avg(a.finishing, a.composure), mentality_vision: a.vision, mentality_penalties: a.setPieces, mentality_composure: a.composure,
@@ -104,7 +109,7 @@ const detailed = (a, gk) => ({
   goalkeeping_diving: gk ? a.diving : 10, goalkeeping_handling: gk ? a.handling : 10, goalkeeping_kicking: gk ? a.shortPass : 10, goalkeeping_positioning: gk ? a.positioning : 10, goalkeeping_reflexes: gk ? a.reflexes : 10,
 });
 
-const sigOf = (pc) => `${ATTRS.map((k) => pc.attrs[k]).join(".")}|${pc.name}|${pc.role}|${pc.contract?.wage || 0}|${pc.contract?.until || 0}|${pc.ceiling}|${pc.number || 0}`;
+const sigOf = (pc) => `${ATTRS.map((k) => pc.attrs[k]).join(".")}|${pc.name}|${pc.role}|${pc.contract?.wage || 0}|${pc.contract?.until || 0}|${pc.ceiling}|${pc.number || 0}|${pc.boots}|${pc.look?.height || ""}${pc.look?.build ?? ""}`;
 
 /** The squad's player with everything pc says about him (the same object when nothing changed). */
 export function applyHero(p, pc, season = 1) {
@@ -119,7 +124,7 @@ export function applyHero(p, pc, season = 1) {
     originalPositions: [pc.role, ...(pc.secondary || [])].join(", "), positionRatings: createdPositionRatings(pc.role, pc.secondary || [], overall), detailedAttrs: detailed(pc.attrs, gk),
     value: playerValue({ overall, age, position, potential, skillMoves: hasPerk(pc, "trickster") ? 5 : 3, weakFoot: 3 }),
     wage: pc.contract?.wage || playerWage({ overall, age }), contract: Math.max(1, (pc.contract?.until || season) - season + 1), skillMoves: hasPerk(pc, "trickster") ? 5 : 3,
-    ...(pc.number ? { jerseyNumber: pc.number } : {}),
+    ...(pc.number ? { jerseyNumber: pc.number } : {}), ...(pc.look?.height ? bodyOf(pc.look) : {}), bootColor: BOOTS.find((b) => b.id === pc.boots)?.color,
   };
 }
 
@@ -174,6 +179,7 @@ export const pointsFor = (level) => (level % 5 === 0 ? 5 : 3);
 export function addXp(state, pc, amount, { training = false } = {}) {
   let k = 0.5 + 0.5 * diff(state, "training");
   if (hasPerk(pc, "student")) k *= 1.1;
+  if (training && hasPerk(pc, "quickstudy")) k *= 1.25;
   if (training) k *= 1 + clamp((pc.traits.pro - 30) / 250, 0, 0.25);
   k *= growthRate(pc, myPlayer(state)?.age || 20, training);
   const gained = Math.max(0, Math.round(amount * k));
@@ -220,7 +226,12 @@ export function pickPerk(pc, tier, id) {
   if (!t || !t.open || t.picked || !t.options.includes(id) || pc.perks.includes(id)) return pc;
   return { ...pc, perks: [...pc.perks, id], tiers: { ...(pc.tiers || {}), [tier]: id } };
 }
-export const perksWaiting = (pc) => perkTiers(pc).filter((t) => t.open && !t.picked && t.options.some((o) => !pc.perks.includes(o))).length;
+export const slotsOpen = (pc) => SLOT_LEVELS.filter((l) => pc.level >= l).length;
+/** Perks to choose, and places standing empty with something learned to put in them. */
+export const perksWaiting = (pc) => {
+  const worn = (pc.slots || []).filter(Boolean).length;
+  return perkTiers(pc).filter((t) => t.open && !t.picked && t.options.some((o) => !pc.perks.includes(o))).length + Math.max(0, Math.min(slotsOpen(pc), (pc.learned || []).length) - worn);
+};
 
 /** Average rating of his last five games (6.8 before he has played). */
 export const form = (pc) => {

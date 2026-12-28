@@ -143,8 +143,19 @@ export class MatchView {
     return { eye, at, fov: fov * clamp(1.5 / (this.e.aspect || 1.5), 1, 1.25) };
   }
 
+  /** Your own player while he isn't on the pitch: from the touchline, close, wherever he sits or warms up. */
+  benchShot() {
+    const p = this.heroId != null && this.cast.whereIs(this.heroId);
+    if (!p) return null;
+    const tall = clamp(1.3 / (this.e.aspect || 1.6), 0.8, 1.5), sit = p.go === "sit", side = (p.x < 0 ? 1 : -1) * (sit ? 1.15 : 2.4) + Math.sin(this.cast.time * 0.16) * 0.7;
+    const back = (sit ? 3.7 : 6.4) * tall;
+    return { eye: [p.x + side, sit ? 1.42 : 1.7, p.z - back], at: [p.x + (sit ? side * 0.12 : 0), sit ? 1.2 : 0.95, p.z], fov: 0.62 };
+  }
+
   /** Where the camera wants to be. */
   shot() {
+    const onHim = this.camera === "bench" ? this.benchShot() : null;
+    if (onHim) return onHim;
     if (this.focus) return this.playShot(this.focus);
     const b = this.cast.ball, f = this.follow, sp = this.spec, wide = clamp((this.e.aspect || 1.6) / 1.6, 0.75, 1.6);
     if (Math.abs(b.x) > 7) this.end = Math.abs(this.end) < 1 || Math.sign(b.x) !== this.end ? (Math.abs(b.x) > (this.camera === "goal" ? 14 : 7) ? Math.sign(b.x) : this.end) : this.end;
@@ -174,6 +185,8 @@ export class MatchView {
    *   yard    from up high behind him: the whole circle of a drill
    */
   playShot(foc0) {
+    if (foc0.ball) return this.ballShot(foc0.ball);
+    this.ballEye = null;
     // Whichever end he attacks, it's filmed as if it were x = +52.5: turned half round before, and back again after
     if (foc0.dir < 0) {
       const turn = (p) => (p ? { ...p, x: 105 - p.x, y: 68 - p.y } : p), f = this.follow, half = (v) => [-v[0], v[1], -v[2]];
@@ -207,6 +220,27 @@ export class MatchView {
     }
     const half = tall > 1 ? 7 : 14, lead = tall > 1 ? 1.5 : 3.5, x = clamp(Math.min(f[0] + lead, 49), hx - half, hx + half), z = Math.max(f[2], hz - 5);
     return { eye: [x - lead - f[0] * 0.1, 11.5 + tall * 3, z * 0.55 + 25 + tall * 3], at: [x, 0.6, z * 0.9 - 1], fov: 0.54 + open };
+  }
+
+  /**
+   * From right behind the ball, low over the grass, the way it's going to go
+   * (q: { x, y the way on the pitch, fly: it has been struck }). Once it's on
+   * its way the camera lifts a little and watches it go.
+   */
+  ballShot(q) {
+    const b = this.cast.ball, tall = (this.e.aspect || 1.6) < 1;
+    if (q.fly && this.ballEye) {
+      const e = this.ballEye, eye = [e[0] - q.x * 1.6, e[1] + 0.75, e[2] - q.y * 1.6], d = Math.hypot(b.x - eye[0], b.z - eye[2]);
+      return { eye, at: [b.x, Math.max(0.5, b.y * 0.7), b.z], fov: clamp(0.72 - d * 0.009, 0.46, 0.7) };
+    }
+    const back = tall ? 1.15 : 0.95, eye = [b.x - q.x * back, b.y + (tall ? 0.42 : 0.26), b.z - q.y * back], dip = tall ? 0.2 : 0.12;
+    this.ballEye = eye;
+    return { eye, at: [eye[0] + q.x * 10, eye[1] - dip * 10, eye[2] + q.y * 10], fov: 0.61 };
+  }
+  /** The ball as it's drawn, on a w × h picture: { x, y, r }, or null. */
+  ballOn(w, h) {
+    const b = this.cast.ball, r = this.e.right || [1, 0, 0], c = this.project(b.x, b.y, b.z, w, h), s = this.project(b.x + r[0] * 0.115, b.y + r[1] * 0.115, b.z + r[2] * 0.115, w, h);
+    return c && s ? { x: c[0], y: c[1], r: Math.hypot(s[0] - c[0], s[1] - c[1]) } : null;
   }
 
   /** Where a point of the world is on a w × h picture ([x, y], or null when it's behind the camera). */
@@ -261,8 +295,12 @@ export class MatchView {
     const foc = (this.focus = PLAY_CAMS.has(this.camera) ? S.focusRef?.current || null : null), ball = this.cast.ball;
     const b = foc?.hero && this.camera !== "dead" ? { x: ball.x * 0.55 + (foc.hero.x - 52.5) * 0.45, z: ball.z * 0.55 + (foc.hero.y - 34) * 0.45 } : ball;
     // Nobody runs through a dead ball's camera, and at a corner the linesman doesn't stand in front of the taker
-    this.cast.room = this.camera === "dead" && foc ? (foc.corner ? 9 : 2.6) : 0;
+    this.cast.room = foc?.ball ? 1.5 : this.camera === "dead" && foc ? (foc.corner ? 9 : 2.6) : 0;
     this.cast.keep = foc?.id ?? null;
+    // On your own player on the bench: whatever is being filmed on the pitch, it stays on him
+    this.cast.still = this.camera === "bench";
+    if (this.cast.still) Object.assign(this.cast, { room: 2.3, keep: this.heroId ?? null });
+    this.cast.unseen = foc?.ball ? foc.id : null; // (he's standing over it, where the camera is)
     if (foc?.hero) {
       const gap = [ball.x - (foc.hero.x - 52.5), ball.z - (foc.hero.y - 34)], q = this.apart ? 1 - Math.exp(-dt * 2.5) : 1;
       this.apart = gap.map((v, i) => (q === 1 ? v : this.apart[i] + (v - this.apart[i]) * q));
@@ -277,7 +315,7 @@ export class MatchView {
       const g = e.gone[i], r = dt * 0.035 * Math.max(1, Math.min(3, pace || 1));
       e.gone[i] = g + clamp(v - g, -r * 4, r);
     });
-    const st = S.stageRef?.current, film = st?.shot ? this.sceneShot(st) : null, s = film || this.shot();
+    const st = S.stageRef?.current, film = st?.shot && !this.cast.still ? this.sceneShot(st) : null, s = film || this.shot();
     const on = film ? `${st.kind}${st.shot.n}` : null;
     if (on !== this.filming) {
       // Into the first shot (and back out of the last) in one move; between two, a cut
@@ -297,7 +335,7 @@ export class MatchView {
       this.cam = { eye: s.eye.slice(), at: s.at.slice(), fov: s.fov };
     } else if (far || this.camera === "free") this.cam = { eye: s.eye, at: s.at, fov: s.fov };
     else {
-      const q = 1 - Math.exp(-dt * 5), c = this.cam;
+      const q = 1 - Math.exp(-dt * (foc?.ball ? 11 : 5)), c = this.cam;
       c.eye = c.eye.map((v, i) => v + (s.eye[i] - v) * q);
       c.at = c.at.map((v, i) => v + (s.at[i] - v) * q);
       c.fov += (s.fov - c.fov) * q;
@@ -313,8 +351,9 @@ export class MatchView {
     const p = carrier && this.cast.people.get(carrier.id);
     e.labels.list = p && !st && carrier.name && !foc && Math.hypot(p.x - b.x, p.z - b.z) < 6 ? [{ p: [p.x, 2.0 * p.look.size, p.z], text: carrier.name, size: 6.5 }] : [];
     // The star over your own player's head (player career), wherever he is
-    const hero = this.heroId != null && this.cast.people.get(this.heroId);
-    if (hero && this.cast.shown?.includes(hero)) e.labels.list.push({ p: [hero.x, (hero.y || 0) + (e.labels.list.length && carrier?.id === this.heroId ? 2.75 : 2.15) * hero.look.size, hero.z], star: true, size: this.starSize || 7 });
+    const hero = this.heroId != null && this.cast.whereIs(this.heroId); // (on the bench too)
+    // (not over the taker of a dead ball, who stands right in front of the camera)
+    if (hero && !foc?.ball && this.camera !== "dead") e.labels.list.push({ p: [hero.x, hero.mate || hero.sits ? this.cast.headOf(hero) + 0.2 : (hero.y || 0) + (e.labels.list.length && carrier?.id === this.heroId ? 2.75 : 2.15) * hero.look.size, hero.z], star: true, size: this.starSize || 7 });
     e.render(w, h, dt, win?.x || 0, win?.y || 0, win?.full || null);
     return this.ready;
   }

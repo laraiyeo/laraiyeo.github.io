@@ -895,7 +895,9 @@ out vec3 vPos;
 out vec3 vNrm;
 out vec2 vUV;
 flat out int vPart;
+out float vSide; // + his left, − his right
 void main() {
+  vSide = aPos.x;
   int a = int(aB.x + 0.5), b = int(aB.y + 0.5);
   float k = aB.z / 255.0;
   vec3 p = mix(bend(a, vec4(aPos, 1.0)), bend(b, vec4(aPos, 1.0)), k);
@@ -915,6 +917,7 @@ in vec3 vPos;
 in vec3 vNrm;
 in vec2 vUV; // round the body (0 front … 0.5 back), up it (0..1)
 flat in int vPart;
+in float vSide;
 uniform vec3 uShirt;
 uniform vec3 uShirt2;
 uniform vec3 uSleeve;
@@ -930,6 +933,10 @@ uniform vec3 uBoot;
 uniform vec3 uNum;
 uniform ivec4 uLook; // pattern, long sleeves, sock style, gloves
 uniform vec4 uDigit; // cells of the shirt number (−1 none), beard, mud
+uniform ivec4 uWear; // his own way of wearing it: socks (1 down, 2 over the knee), sleeves (1 white, 2 black underneath, 3 long, 4 short), wrist tape (1 left, 2 right), ink (1 left arm, 2 right, 4 leg)
+uniform vec4 uGlove; // an outfield player's gloves: colour, 1 when he wears them
+uniform vec3 uTape;
+uniform vec3 uBeard;
 uniform sampler2D uGlyph;
 out vec4 outCol;
 ${LIGHT}
@@ -939,6 +946,11 @@ float glyph(float cell, vec2 q) {
   float d = texture(uGlyph, (o + q * vec2(32.0, 42.0)) / 256.0).r;
   float f = max(fwidth(d), 0.01);
   return smoothstep(0.52 - f, 0.52 + f, d);
+}
+/** Ink on skin: bands and leaves round the arm or the leg. */
+vec3 inked(vec3 c, float a, float y) {
+  float k = sin(a * 12.5664 + sin(y * 34.0) * 2.2) * 0.6 + sin(y * 61.0 + sin(a * 18.85) * 1.4) * 0.6;
+  return mix(c, vec3(0.07, 0.10, 0.13), smoothstep(0.05, 0.35, k) * 0.72);
 }
 bool pattern(int k, float x, float y, float a) {
   // x −1..1 across the chest (or back), y 0..1 up the shirt
@@ -982,15 +994,19 @@ void main() {
     // folds
     c *= 0.93 + 0.07 * sin(vUV.y * 21.0 + x * 5.0) * smoothstep(0.7, 0.1, vUV.y);
   } else if (vPart == 1) { // arm: sleeve, then skin (vUV.y 0 shoulder … 1 wrist)
-    float end = uLook.y == 1 ? 0.97 : 0.44;
-    c = vUV.y < end ? (vUV.y > end - 0.05 ? uCuff : uSleeve) : uSkin;
-  } else if (vPart == 2) c = uLook.w == 1 ? uSock2 * 0.5 + 0.4 : uSkin; // hand or glove
+    float end = uWear.y == 3 || (uLook.y == 1 && uWear.y == 0) ? 0.97 : 0.44;
+    int mine = vSide > 0.0 ? 1 : 2;
+    c = vUV.y < end ? (vUV.y > end - 0.05 ? uCuff : uSleeve) : uWear.y == 1 ? vec3(0.93) : uWear.y == 2 ? vec3(0.08) : uSkin;
+    if ((uWear.w & mine) != 0 && uWear.y != 1 && uWear.y != 2 && vUV.y > max(end, 0.46)) c = inked(c, vUV.x, vUV.y);
+    if ((uWear.z & mine) != 0 && vUV.y > 0.87) c = uTape;
+  } else if (vPart == 2) c = uLook.w == 1 ? uSock2 * 0.5 + 0.4 : uGlove.w > 0.5 ? uGlove.xyz : uSkin; // hand or glove
   else if (vPart == 3) c = vUV.y > 0.93 || abs(abs(x) - 1.0) < 0.10 ? uShorts2 : uShorts; // shorts
   else if (vPart == 4) { // leg: skin to below the knee, then sock
-    if (vUV.y < 0.56) c = uSkin;
+    float top = uWear.x == 1 ? 0.80 : uWear.x == 2 ? 0.40 : 0.56;
+    if (vUV.y < top) c = (uWear.w & 4) != 0 && vSide > 0.0 ? inked(uSkin, vUV.x, vUV.y) : uSkin;
     else {
       c = uSock;
-      if (uLook.z == 1 && vUV.y < 0.64) c = uSock2;
+      if (uLook.z == 1 && vUV.y < top + 0.08) c = uSock2;
       if (uLook.z == 2 && mod(floor(vUV.y * 16.0), 2.0) > 0.5) c = uSock2;
     }
   } else if (vPart == 5) { c = uBoot; spec = 0.3; gloss = 40.0; }
@@ -1002,7 +1018,11 @@ void main() {
       if (vUV.y > 0.60 && vUV.y < 0.635 && ex < 0.20) c = mix(uSkin, uHair, 0.7);
       if (vUV.y > 0.275 && vUV.y < 0.30 && abs(x) < 0.26) c = mix(uSkin, vec3(0.35, 0.10, 0.09), 0.6);
     }
-    if (uDigit.z > 0.5 && (back < 0.5 || abs(x) > 0.8) && vUV.y < 0.36 - 0.10 * (1.0 - abs(x)) * step(abs(x), 0.34) && vUV.y > 0.02) c = mix(uHair, uSkin, uDigit.z > 1.5 ? 0.12 : 0.55);
+    if (uDigit.z > 2.5) { // 3 moustache, 4 round the mouth and the chin, 5 the sides
+      float ax = abs(x);
+      bool lip = vUV.y > 0.305 && vUV.y < 0.37 && ax < 0.36, chin = vUV.y < 0.25 && vUV.y > 0.02 && ax < 0.42;
+      if ((back < 0.5 || ax > 0.8) && (uDigit.z < 3.5 ? lip : uDigit.z < 4.5 ? lip || chin || (ax > 0.28 && ax < 0.42 && vUV.y < 0.36 && vUV.y > 0.02) : ax > 0.55 && vUV.y < 0.52 && vUV.y > 0.10)) c = mix(uBeard, uSkin, 0.12);
+    } else if (uDigit.z > 0.5 && (back < 0.5 || abs(x) > 0.8) && vUV.y < 0.36 - 0.10 * (1.0 - abs(x)) * step(abs(x), 0.34) && vUV.y > 0.02) c = mix(uBeard, uSkin, uDigit.z > 1.5 ? 0.12 : 0.55);
     spec = 0.06; gloss = 16.0;
   } else if (vPart == 7) { c = uHair; spec = 0.10; gloss = 24.0; }
   else if (vPart == 8) c = uSkin;

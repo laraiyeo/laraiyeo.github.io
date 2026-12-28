@@ -20,8 +20,9 @@ import { todayOf } from "../../playercareer/pcGrowth";
 import { Btn, PcHeader, share, pcStyles as P, rateColor, Row } from "../../components/play/bits";
 import { ARCHETYPE, HOMES } from "../../playercareer/pcData";
 import { count, money, myClub, myPlayer, overallOf, perksWaiting, seasonLine, xpNeed } from "../../playercareer/pcCore";
-import { ACTS_A_WEEK, DRILLS_A_WEEK, goalProgress, rivalTable, weekOf } from "../../playercareer/pcLife";
-import { heroDay, isBigMatch, opponentOf } from "../../playercareer/pcMatch";
+import { ACTS_A_WEEK, drillsAWeek, goalProgress, weekOf } from "../../playercareer/pcLife";
+import { rivalTable } from "../../playercareer/pcRivals";
+import { heroDay, isBigMatch, leadersOf, opponentOf } from "../../playercareer/pcMatch";
 import { nationTie } from "../../playercareer/pcNation";
 import { getUserMatchForWeek } from "../../utils/weekFlow";
 import { nationFlag } from "../../utils/customSquad";
@@ -41,6 +42,7 @@ function Hub({ navigation, state, act }) {
   const line = seasonLine(state), week = weekOf(state), waiting = perksWaiting(pc);
   const next = useMemo(() => nextUp(state), [state.matches, state.currentWeek, state.pc, state.teams]); // eslint-disable-line react-hooks/exhaustive-deps
   const rivals = useMemo(() => rivalTable(state), [state.teams, pc.rivals]); // eslint-disable-line react-hooks/exhaustive-deps
+  const lead = useMemo(() => leadersOf(state), [state.teams, pc.role, pc.attrs]), words = pc.promises || []; // eslint-disable-line react-hooks/exhaustive-deps
   const offers = (pc.offers || []).filter((o) => !o.dead).length;
   const todo = [
     pc.points > 0 && { key: "points", icon: "trending-up", title: `${pc.points} skill point${pc.points === 1 ? "" : "s"} to spend`, text: "My player → Skills", go: ["Squad", { tab: "skills" }] },
@@ -49,7 +51,7 @@ function Hub({ navigation, state, act }) {
     (pc.sponsorOffers || []).length > 0 && { key: "sponsors", icon: "megaphone", title: `${pc.sponsorOffers.map((x) => x.name).join(" and ")} want${pc.sponsorOffers.length === 1 ? "s" : ""} an answer`, text: "Life → Sponsors", go: ["Club", { tab: "sponsors" }] },
   ].filter(Boolean);
   const energy = Math.round(me?.fitness ?? 100), today = todayOf(state), aim = useMemo(() => aimState(state), [state.pc, state.teams, state.currentWeek]); // eslint-disable-line react-hooks/exhaustive-deps
-  const arch = ARCHETYPE[pc.archetype], drillsLeft = Math.max(0, DRILLS_A_WEEK - week.drills), actsLeft = Math.max(0, ACTS_A_WEEK - week.acts);
+  const arch = ARCHETYPE[pc.archetype], drillsLeft = Math.max(0, drillsAWeek(pc) - week.drills), actsLeft = Math.max(0, ACTS_A_WEEK - week.acts);
 
   const left = (
     <>
@@ -95,6 +97,16 @@ function Hub({ navigation, state, act }) {
           {relations(state).slice(0, 4).map((r) => <StatTile key={r.id} value={levelWord(r.value)} label={{ manager: "Manager", team: "Team-mates", crowd: "Supporters", media: "Press" }[r.id]} color={share(r.value / 100)} />)}
         </View>
       </Section>
+      {lead ? (
+        <Section icon="ribbon" title="Armband and set pieces" right={lead.cap && lead.takes ? "All yours" : lead.cap ? "Captain" : lead.takes ? "Set pieces" : ""} testID="pc-leaders">
+          <Text style={P.p}>{lead.text}</Text>
+        </Section>
+      ) : null}
+      {words.length ? (
+        <Section icon="mic" title="You said it" testID="pc-promise">
+          {words.slice(0, 3).map((x, i) => <Text key={i} style={P.p}>You told the press you'd {x.text}. They'll check.</Text>)}
+        </Section>
+      ) : null}
       <Section icon="calendar" title="This week">
         <View style={{ flexDirection: "row", gap: 8 }}>
           <Btn testID="hub-train" small label={drillsLeft ? `Train (${drillsLeft} left)` : "Training done"} icon="barbell" kind={drillsLeft ? "main" : "quiet"} style={{ flex: 1 }} onPress={() => navigation.navigate("Squad", { tab: "training" })} />
@@ -134,7 +146,7 @@ function Hub({ navigation, state, act }) {
       {rivals.some((r) => r.player) ? (
         <Section icon="git-compare" title="Rivals" right="Compare" onRight={() => navigation.navigate("Transfers", { tab: "rivals" })}>
           {rivals.filter((r) => r.player).map((r) => (
-            <Row key={r.rival.kind} title={r.player.name} text={r.rival.kind === "club" ? "Wants your place in the team" : `${r.team.name}: the other name in the papers`} right={<Text style={{ fontSize: 12, fontWeight: "900", color: r.lead >= 0 ? theme.colors.success : theme.colors.error }}>{r.lead >= 0 ? "Ahead" : "Behind"}</Text>} />
+            <Row key={r.rival.kind} title={r.player.name} text={r.rival.kind === "club" ? "Wants your place in the team" : `${r.team.name}: your rival this season`} right={<Text style={{ fontSize: 12, fontWeight: "900", color: r.lead >= 0 ? theme.colors.success : theme.colors.error }}>{r.lead >= 0 ? "Ahead" : "Behind"}</Text>} />
           ))}
         </Section>
       ) : null}

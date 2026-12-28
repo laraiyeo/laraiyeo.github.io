@@ -41,6 +41,7 @@ import {
   MAX_RULES,
 } from "../utils/matchPlan";
 import { getMatchLineup } from "../engine/liveMatchEngine";
+import { byOverall, leaderOf } from "../engine/matchEvents";
 import { overallToday } from "../utils/effectiveOverall";
 import { lastName } from "../utils/playerName";
 
@@ -866,34 +867,43 @@ export default function TacticsBoardScreen({ navigation }) {
             </View>
             <Text style={styles.hint}>Far-post deliveries reward a tall team; near-post flicks suit quick attackers.</Text>
             <Text style={styles.section}>Leaders & takers</Text>
+            <Text style={styles.hint}>On auto the highest overall on the pitch has the armband and takes them all (a keeper only the armband).</Text>
             {[
-              ["captain", "Captain", (p) => p.overall + (p.age || 25) * 0.3],
-              ["penaltyTaker", "Penalties", (p) => (p.shooting || 50) + (p.detailedAttrs?.mentality_penalties || 50)],
-              ["freeKickTaker", "Free kicks", (p) => (p.detailedAttrs?.skill_fk_accuracy || p.shooting || 50) + (p.passing || 50) * 0.3],
-              ["cornerTaker", "Corners", (p) => (p.detailedAttrs?.attacking_crossing || p.passing || 50) + (p.passing || 50) * 0.3],
-            ].map(([key, label, score]) => {
+              ["captain", "Captain"],
+              ["penaltyTaker", "Penalties"],
+              ["freeKickTaker", "Free kicks"],
+              ["cornerTaker", "Corners"],
+            ].map(([key, label]) => {
               const current = byId[team[key]];
-              const options = xi.map((id) => byId[id]).filter(Boolean).sort((a, b) => score(b) - score(a));
+              const options = xi.map((id) => byId[id]).filter((p) => p && (key === "captain" || p.position !== "GK")).sort(byOverall);
+              const auto = leaderOf(options);
+              const pick = (id) => {
+                dispatch({ type: gameActions.UPDATE_TACTICS, payload: { teamId: team.id, [key]: id } });
+                setOpenTaker(null);
+              };
               return (
                 <View key={key} style={styles.sliderCard}>
                   <TouchableOpacity testID={`taker-${key}`} style={styles.sliderHead} onPress={() => setOpenTaker(openTaker === key ? null : key)}>
                     <Text style={styles.sliderLabel}>{label}</Text>
-                    <Text style={styles.sliderValue}>{current ? current.name : "Auto"}</Text>
+                    <Text style={styles.sliderValue} numberOfLines={1}>{current ? current.name : auto ? `Auto: ${auto.name}` : "Auto"}</Text>
                     <Ionicons name={openTaker === key ? "chevron-up" : "chevron-down"} size={14} color={theme.colors.textTertiary} />
                   </TouchableOpacity>
+                  {openTaker === key && current ? (
+                    // ("auto" is nobody's id: the highest overall takes it)
+                    <TouchableOpacity testID={`taker-${key}-auto`} style={styles.takerRow} onPress={() => pick("auto")}>
+                      <Text style={styles.takerName}>Auto: the highest overall</Text>
+                    </TouchableOpacity>
+                  ) : null}
                   {openTaker === key &&
                     options.map((p, i) => (
                       <TouchableOpacity
                         key={p.id}
                         style={styles.takerRow}
-                        onPress={() => {
-                          dispatch({ type: gameActions.UPDATE_TACTICS, payload: { teamId: team.id, [key]: p.id } });
-                          setOpenTaker(null);
-                        }}
+                        onPress={() => pick(p.id)}
                       >
                         <PlayerFace name={p.name} faceUrl={p.playerFaceUrl} playerId={p.id} size={22} />
                         <Text style={styles.takerName}>{p.name}</Text>
-                        {i === 0 && <Text style={styles.bestTag}>BEST</Text>}
+                        <Text style={[styles.sliderValue, i > 0 && { color: theme.colors.textSecondary }]}>{p.overall}</Text>
                         {team[key] === p.id && <Ionicons name="checkmark" size={14} color={theme.colors.accent} />}
                       </TouchableOpacity>
                     ))}
@@ -1004,5 +1014,4 @@ const styles = trackStyles({
   complexity: { flexDirection: "row", gap: 8, alignItems: "flex-start", marginTop: 8 },
   takerRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 7 },
   takerName: { flex: 1, fontSize: 12.5, color: theme.colors.textPrimary },
-  bestTag: { fontSize: 8, fontWeight: "900", color: "#04120C", backgroundColor: theme.colors.gold, paddingHorizontal: 4, borderRadius: 3, overflow: "hidden" },
 });

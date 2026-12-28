@@ -14,6 +14,7 @@ import { PlayerFace } from "../../components/UI";
 import { ChipRow, Meter, Section } from "../../components/InsightBits";
 import { Btn, PcHeader, pcStyles as P } from "../../components/play/bits";
 import LookPicker from "../../components/face/LookPicker";
+import PitchPicker from "../../components/play/PitchPicker";
 import { lookDetail, lookSeed } from "../../components/face/traits";
 import CareerSetup from "../../components/CareerSetup";
 import { ARCHETYPES, ARCHETYPE, ATTR_GROUPS, ATTR_LABEL, ORIGIN, ORIGINS, PERKS, PITCH_ROLES, ROLE_KIND, TRAITS, TRAIT_IDS } from "../../playercareer/pcData";
@@ -72,7 +73,7 @@ export default function CreatePlayerScreen({ navigation }) {
               {nations.map((n) => <Pick key={n} testID={`nation-${n}`} on={me.nationality === n} label={`${nationFlag(n)} ${n}`} onPress={() => set({ nationality: n })} />)}
             </View>
           </Section>
-          <Section icon="happy" title="Looks"><LookPicker look={me.look} onChange={(look) => set({ look })} salt={salt} prefix="create-look" /></Section>
+          <Section icon="happy" title="Looks"><LookPicker look={me.look} onChange={(look) => set({ look })} salt={salt} prefix="create-look" keeper={me.role === "GK"} /></Section>
         </>
       ) : null}
       {step === 1 ? (
@@ -86,14 +87,7 @@ export default function CreatePlayerScreen({ navigation }) {
       ) : null}
       {step === 2 ? (
         <>
-          <View style={s.pitch} testID="create-pitch">
-            <View style={s.circle} /><View style={s.half} /><View style={[s.box, { top: 0, borderTopWidth: 0 }]} /><View style={[s.box, { bottom: 0, borderBottomWidth: 0 }]} />
-            {PITCH_ROLES.map((r) => (
-              <TouchableOpacity key={r.id} testID={`role-${r.id}`} accessibilityLabel={r.label} hitSlop={4} onPress={() => set({ role: r.id, archetype: ARCHETYPE[me.archetype]?.kinds.includes(ROLE_KIND[r.id]) ? me.archetype : ARCHETYPES.find((a) => a.kinds.includes(ROLE_KIND[r.id])).id })} style={[s.spot, { left: `${r.x}%`, top: `${100 - r.y}%` }, me.role === r.id && s.spotOn]}>
-                <Text style={[s.spotText, me.role === r.id && { color: "#111111" }]} asWritten>{r.id}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
+          <PitchPicker testID="create-pitch" value={me.role} onPick={(role) => set({ role, archetype: ARCHETYPE[me.archetype]?.kinds.includes(ROLE_KIND[role]) ? me.archetype : ARCHETYPES.find((a) => a.kinds.includes(ROLE_KIND[role])).id })} />
           <Text style={[P.h, { textAlign: "center" }]}>{PITCH_ROLES.find((r) => r.id === me.role)?.label}</Text>
           {archs.map((a) => (
             <Choice key={a.id} testID={`arche-${a.id}`} on={arch.id === a.id} icon={a.icon} color={a.color} title={a.name} text={a.blurb} onPress={() => set({ archetype: a.id })} facts={[a.strong.length ? `strong: ${a.strong.map((k) => ATTR_LABEL[k].toLowerCase()).join(", ")}` : null, a.weak.length ? `weaker: ${a.weak.map((k) => ATTR_LABEL[k].toLowerCase()).join(", ")}` : null, `perk: ${PERKS[a.signature].name}`].filter(Boolean)} />
@@ -176,12 +170,5 @@ const s = trackStyles({
   choice: { flexDirection: "row", alignItems: "center", gap: 12 },
   choiceIcon: { width: 42, height: 42, borderRadius: 13, alignItems: "center", justifyContent: "center" },
   choiceTitle: { fontSize: 14.5, fontWeight: "900", color: theme.colors.textPrimary, marginBottom: 1 },
-  pitch: { alignSelf: "center", width: "100%", maxWidth: 330, aspectRatio: 0.86, borderRadius: 14, overflow: "hidden", backgroundColor: "#1F6B3A", borderWidth: 2, borderColor: "rgba(255,255,255,0.35)" },
-  half: { position: "absolute", left: 0, right: 0, top: "50%", height: 1.5, backgroundColor: "rgba(255,255,255,0.35)" },
-  circle: { position: "absolute", left: "50%", top: "50%", width: 74, height: 74, marginLeft: -37, marginTop: -37, borderRadius: 37, borderWidth: 1.5, borderColor: "rgba(255,255,255,0.35)" },
-  box: { position: "absolute", left: "24%", right: "24%", height: "15%", borderWidth: 1.5, borderColor: "rgba(255,255,255,0.35)" },
-  spot: { position: "absolute", width: 44, height: 34, marginLeft: -22, marginTop: -17, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(8,20,12,0.72)", borderWidth: 1, borderColor: "rgba(255,255,255,0.4)" },
-  spotOn: { backgroundColor: "#FFC94A", borderColor: "#FFFFFF" },
-  spotText: { color: "#FFFFFF", fontSize: 12, fontWeight: "900" },
   foot: { flexDirection: "row", gap: 8, paddingHorizontal: 14, paddingTop: 10, backgroundColor: theme.colors.secondary, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.cardBorder },
 });

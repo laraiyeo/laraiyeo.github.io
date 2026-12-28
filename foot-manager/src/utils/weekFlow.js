@@ -60,7 +60,7 @@ function playerAction(state) {
   const pc = state.pc;
   if (pc.retired) return { type: "pc", label: "Legacy", sub: "Your playing days are over", go: ["Home"] };
   if (pc.event) return { type: "event", label: "Decide", sub: pc.event.title };
-  if (pc.press) return { type: "event", label: "Answer", sub: "The press have a question" };
+  if (pc.press?.qs?.length) return { type: "event", label: "Answer", sub: pc.press.title ? `Press: ${pc.press.title}` : "The press have a question" };
   if (pc.mustRetire) return { type: "pc", label: "Retire", sub: "The body has had enough: time to stop", go: ["Transfers", { tab: "honours" }] };
   if (pc.returnTo) return { type: "pc_return", label: "Go back", sub: `The loan is over: back to ${pc.returnTo.name}` };
   if (pc.mustSign) return { type: "pc", label: "Pick a club", sub: "Your contract has run out", go: ["Transfers", { tab: "contract" }] };

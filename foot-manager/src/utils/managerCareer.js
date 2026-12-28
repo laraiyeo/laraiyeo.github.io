@@ -15,6 +15,7 @@
  *   • state.awardsHistory    the season's awards (the manager's players)
  *
  * careerTimeline(state) → { summary, seasons: [season card], clubs }
+ *   (newest first throughout: seasons, a season's spells, and the clubs)
  *   season card: { season, current, spells: [spell], trophies: [{ name, kind }],
  *                  tournaments: [entry], awards: [line] }
  *   spell: { clubId, name, color, logo, fromWeek, toWeek, ended, sacked, reason,
@@ -223,6 +224,9 @@ function spellSeason(state, sp, season, trophies) {
       partial: !!startsHere,
     });
   }
+  // Took over mid-season: the table row holds the games before him too. The place
+  // and points are the club's, the results only his own.
+  if (startsHere && arch.list.some((r) => r.s === season)) Object.assign(out, lg);
   // Cups, Europe, play-offs
   const byComp = new Map();
   games.forEach((r) => {
@@ -283,7 +287,7 @@ function seasonAwards(state, season, clubIds) {
   return out.sort((a, b) => a.rank - b.rank);
 }
 
-/** The whole career, newest season first. */
+/** The whole career, newest first: seasons, the spells inside one, and the clubs. */
 export function careerTimeline(state) {
   const spells = managerSpells(state);
   const trophies = managerTrophies(state);
@@ -294,7 +298,7 @@ export function careerTimeline(state) {
     const mine = spells.filter((sp) => sp.from.season <= s && (!sp.to || sp.to.season >= s));
     // A spell that ended in week 0 of a season (between seasons) doesn't belong to it
     const here = mine.filter((sp) => !(sp.to && sp.to.season === s && sp.to.week <= 0 && sp.from.season < s));
-    const rows = here.map((sp) => spellSeason(state, sp, s, trophies));
+    const rows = here.map((sp) => spellSeason(state, sp, s, trophies)).reverse();
     const tournaments = (state?.tournamentHistory || [])
       .filter((h) => h?.managed && num(h.season) === s)
       .map((h) => ({ id: h.id, key: h.key, name: h.name, year: h.year, kind: h.kind, team: h.userTeam || null, result: h.userResult || null, winner: h.winner?.name || null, score: h.score || null }));
@@ -311,7 +315,8 @@ export function careerTimeline(state) {
   const arch = archiveOf(state);
   const all = arch.list.filter((r) => r.k !== "F").reduce(tally, zero());
   const clubs = [];
-  spells.forEach((sp) => {
+  // (a club gone back to stands where the latest spell there puts it)
+  [...spells].reverse().forEach((sp) => {
     let c = clubs.find((x) => x.id === sp.clubId);
     if (!c) {
       c = { id: sp.clubId, name: sp.name, ...clubLook(state, sp.clubId), spells: 0, current: false, ...zero(), trophies: 0 };

@@ -6,7 +6,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { trackStyles, theme } from "../../styles/theme";
 import { HeaderBackButton } from "../BackButton";
 import { useHeaderEdge, useScreenSize } from "../../utils/useScreenSize";
-import { Meter } from "../InsightBits";
+import { Meter, PillTabs } from "../InsightBits";
 
 export const rateColor = (r) => (r >= 8 ? theme.colors.success : r >= 7 ? "#84CC16" : r >= 6 ? theme.colors.warning : theme.colors.error);
 export const share = (v) => (v >= 0.66 ? theme.colors.success : v >= 0.4 ? theme.colors.warning : theme.colors.error);
@@ -25,6 +25,9 @@ export function PcHeader({ title, sub, navigation, back = false, right }) {
     </View>
   );
 }
+
+/** The tabs under a header, with as much room below them as above (pages under them start with P.under). */
+export const PcTabs = (props) => <PillTabs {...props} style={s.tabs} />;
 
 /** Icon · label · bar · number. */
 export function Gauge({ icon, label, value, color, text, testID }) {
@@ -86,6 +89,7 @@ export function Effects({ lines = [], center }) {
 export const pcStyles = trackStyles({
   screen: { flex: 1, backgroundColor: theme.colors.primary },
   body: { padding: 14, gap: 12, paddingBottom: 28 },
+  under: { padding: 14, paddingTop: 4, gap: 12, paddingBottom: 28 }, // (body, below PcTabs)
   card: { padding: 12, borderRadius: 14, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   h: { fontSize: 13, fontWeight: "900", color: theme.colors.textPrimary },
   p: { fontSize: 12, lineHeight: 17, color: theme.colors.textSecondary },
@@ -100,6 +104,7 @@ const s = trackStyles({
   header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 14, paddingBottom: 10, backgroundColor: theme.colors.secondary, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder },
   title: { fontSize: 19, fontWeight: "900", color: theme.colors.textPrimary },
   sub: { fontSize: 11.5, fontWeight: "700", color: theme.colors.textSecondary, marginTop: 1 },
+  tabs: { paddingBottom: 10 },
   gauge: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 4 },
   gaugeLabel: { width: 84, fontSize: 11.5, fontWeight: "700", color: theme.colors.textSecondary },
   gaugeValue: { minWidth: 28, textAlign: "right", fontSize: 12, fontWeight: "900", color: theme.colors.textPrimary },

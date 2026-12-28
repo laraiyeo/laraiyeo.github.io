@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import {
   View,
@@ -20,6 +20,7 @@ import LineChart, { calloutLayout, segmentStarts } from "../components/Charts";
 import { weeklyFlow, USUAL_WEEK_SPAN } from "../utils/finance";
 import { formatMoney as money } from "../utils/clubSystems";
 import { fundsStyle, fundsColor, projectedMerit } from "../utils/money";
+import WeekBooks from "../components/WeekBooks";
 import { shadeRamp, layoutSegments, flowScales } from "../utils/flowBar";
 
 const IN_GREEN = "#22C55E";
@@ -120,9 +121,10 @@ export function PickCallout({ side, segs, pickKey, barW, flow, color }) {
  * streams (light → dark green) across the full width, then the costs (light →
  * dark red) — shorter by what is left over, or full width when they outrun the
  * income — with what is left over or short written above it, and the cost
- * breakdown listed under the card. Tap a segment for its figure.
+ * breakdown listed under the card. Tap a segment for its figure, anywhere
+ * else for the week's books in full (components/WeekBooks.js).
  */
-function UsualWeekCard({ state, estWidth }) {
+function UsualWeekCard({ state, estWidth, onOpen }) {
   const flow = useMemo(() => weeklyFlow(state, USUAL_WEEK_SPAN), [state.finances, state.weeklyReport]);
   const [picked, setPicked] = useState(null);
   // The bars' real width (first frame: the screen-width estimate)
@@ -158,13 +160,14 @@ function UsualWeekCard({ state, estWidth }) {
   };
 
   return (
-    <View style={styles.graphCard} testID="finances-usual-week">
+    <Pressable style={({ pressed }) => [styles.graphCard, pressed && { opacity: 0.85 }]} onPress={onOpen} testID="finances-usual-week" accessibilityRole="button" accessibilityLabel="See the week's finances">
       <View style={styles.graphHead}>
         <Ionicons name="swap-vertical" size={14} color={theme.colors.accent} />
         <Text style={styles.graphTitle}>A Usual Week</Text>
         <Text style={styles.graphNote}>
           Avg of last {flow.weeks} week{flow.weeks === 1 ? "" : "s"} · no building
         </Text>
+        <Ionicons name="chevron-forward" size={14} color={theme.colors.textTertiary} />
       </View>
 
       <View onLayout={onLayout}>
@@ -213,7 +216,7 @@ function UsualWeekCard({ state, estWidth }) {
             <View key={s.key} style={styles.flowLegendRow}>
               <View style={[styles.flowSwatch, { backgroundColor: s.shade.bg }]} />
               <Ionicons name={s.icon} size={13} color={OUT_RED} />
-              <Text style={styles.flowLegendText} numberOfLines={1}>
+              <Text style={styles.flowLegendText}>
                 {s.label} <Text style={styles.flowBullet}>•</Text> {money(s.amount)}
               </Text>
               <Text style={styles.flowLegendPct}>{Math.round((s.amount / Math.max(1, flow.outTotal)) * 100)}%</Text>
@@ -221,15 +224,91 @@ function UsualWeekCard({ state, estWidth }) {
           ))}
         </View>
       )}
-    </View>
+      <View style={styles.flowOpen}>
+        <Ionicons name="receipt-outline" size={13} color={theme.colors.accent} />
+        <Text style={styles.flowOpenText}>See the week, line by line</Text>
+      </View>
+    </Pressable>
   );
 }
+
+/** What kind of money a ledger line is, for its opened bubble. */
+const KIND_NAME = {
+  income: "Income", wage: "Wages and running costs", matchday: "Matchday", matchcost: "Matchday costs", sponsor: "Sponsors", events: "Events", event: "Club event",
+  upkeep: "Ground upkeep", budgets: "Department budgets", loan: "Bank loan", loan_income: "Player loan", bonus: "Bonuses", transfer: "Transfers", transfer_in: "Player bought", transfer_out: "Player sold",
+  prize: "Prize money", cup: "Cup money", grant: "Grant", construction: "Building work", facility: "Facilities", staff: "Staff", academy: "Academy", coins: "Coins exchanged", fine: "Fine", objective: "Objective", award: "Award", rebrand: "Club look",
+};
+
+/**
+ * A ledger line. Closed it is one row; tapped, its bubble opens with the whole
+ * text, what the sum is made of and what it left in the account.
+ */
+const LedgerRow = React.memo(function LedgerRow({ item, open, onToggle, onWeek }) {
+  const typeInfo = getTypeIcon(item.type), color = item.amount > 0 ? theme.colors.win : theme.colors.loss;
+  const signed = (v) => `${v > 0 ? "+" : "-"}${ledgerMoney(Math.abs(v))}`;
+  return (
+    <Pressable style={styles.financeItem} onPress={() => onToggle(item.id)} testID={`ledger-${item.id}`} accessibilityRole="button" accessibilityState={{ expanded: open }}>
+      <View style={styles.financeRow}>
+        <View style={[styles.financeIcon, { backgroundColor: typeInfo.color + "22" }]}>
+          <Ionicons name={typeInfo.icon} size={18} color={typeInfo.color} />
+        </View>
+        <View style={styles.financeContent}>
+          <Text style={styles.financeDesc} numberOfLines={open ? undefined : 1} testID={open ? "ledger-open-text" : undefined}>
+            {item.description}
+          </Text>
+          <Text style={styles.financeTime}>
+            S{item.season || "?"}, W{item.week || "?"}
+          </Text>
+        </View>
+        <View style={styles.financeAmount}>
+          <Text style={[styles.financeAmountText, { color }]}>{signed(item.amount)}</Text>
+          <Text style={[styles.financeBalance, fundsStyle(item.balance)]}>Bal: {ledgerMoney(item.balance)}</Text>
+        </View>
+        <Ionicons name={open ? "chevron-up" : "chevron-down"} size={14} color={theme.colors.textTertiary} />
+      </View>
+      {open ? (
+        <View style={styles.ledgerMore}>
+          {(item.breakdown || []).filter((l) => l.amount).map((l, i) => (
+            <View key={i} style={styles.ledgerLine}>
+              <Text style={styles.ledgerLineText}>{l.label}</Text>
+              <Text style={[styles.ledgerLineText, styles.ledgerLineSum]}>{signed(l.amount)}</Text>
+            </View>
+          ))}
+          <View style={styles.ledgerLine}>
+            <Text style={styles.ledgerLineDim}>{KIND_NAME[item.type] || (item.amount > 0 ? "Income" : "Spending")}</Text>
+            {typeof item.balance === "number" ? <Text style={styles.ledgerLineDim}>Before: {ledgerMoney(item.balance - item.amount)}</Text> : null}
+          </View>
+          <TouchableOpacity style={styles.ledgerWeek} onPress={() => onWeek(item)} testID="ledger-see-week">
+            <Text style={styles.flowOpenText}>See all of week {item.week}</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+    </Pressable>
+  );
+});
+
+const getTypeIcon = (type) => {
+  switch (type) {
+    case "transfer_in": return { icon: "arrow-down-circle", color: "#FF3B30" };
+    case "transfer_out": return { icon: "arrow-up-circle", color: "#34C759" };
+    case "wage": return { icon: "cash-outline", color: "#FF9500" };
+    case "prize": return { icon: "trophy-outline", color: "#FFD700" };
+    case "coins": return { icon: "ellipse", color: "#F6C445" };
+    case "loan_income": return { icon: "swap-horizontal-outline", color: "#5E98F7" };
+    default: return { icon: "wallet-outline", color: "#8E8E93" };
+  }
+};
 
 const FinancesScreen = ({ navigation }) => {
   // headerTop: status bar / notch + 12 (6 on a phone on its side)
   const { headerTop, compact, split, width } = useScreenSize();
   const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const { state } = useGame();
+  // The ledger bubble that is open, and the week whose books are ("latest" or { season, week })
+  const [openLine, setOpenLine] = useState(null);
+  const [books, setBooks] = useState(null);
+  const toggleLine = useCallback((id) => setOpenLine((o) => (o === id ? null : id)), []);
+  const openWeek = useCallback((f) => setBooks({ season: f.season ?? 0, week: Number(f.week) }), []);
   const playerTeam = state.teams.find((t) => t.id === state.playerTeam);
   const season = state.currentSeason;
   // Split screen (a phone on its side, a tablet): budget, graph and a usual week | the ledger
@@ -294,50 +373,7 @@ const FinancesScreen = ({ navigation }) => {
 
   const shortMoney = money;
 
-  const getTypeIcon = (type) => {
-    switch (type) {
-      case "transfer_in": return { icon: "arrow-down-circle", color: "#FF3B30" };
-      case "transfer_out": return { icon: "arrow-up-circle", color: "#34C759" };
-      case "wage": return { icon: "cash-outline", color: "#FF9500" };
-      case "prize": return { icon: "trophy-outline", color: "#FFD700" };
-      case "coins": return { icon: "ellipse", color: "#F6C445" };
-      case "loan_income": return { icon: "swap-horizontal-outline", color: "#5E98F7" };
-      default: return { icon: "wallet-outline", color: "#8E8E93" };
-    }
-  };
-
-  const renderFinanceItem = ({ item }) => {
-    const typeInfo = getTypeIcon(item.type);
-    const isPositive = item.amount > 0;
-    return (
-      <View style={styles.financeItem}>
-        <View style={[styles.financeIcon, { backgroundColor: typeInfo.color + "22" }]}>
-          <Ionicons name={typeInfo.icon} size={18} color={typeInfo.color} />
-        </View>
-        <View style={styles.financeContent}>
-          <Text style={styles.financeDesc} numberOfLines={1}>
-            {item.description}
-          </Text>
-          <Text style={styles.financeTime}>
-            S{item.season || "?"}, W{item.week || "?"}
-          </Text>
-        </View>
-        <View style={styles.financeAmount}>
-          <Text
-            style={[
-              styles.financeAmountText,
-              { color: isPositive ? "#34C759" : "#FF3B30" },
-            ]}
-          >
-            {isPositive ? "+" : "-"}{ledgerMoney(Math.abs(item.amount))}
-          </Text>
-          <Text style={[styles.financeBalance, fundsStyle(item.balance)]}>
-            Bal: {ledgerMoney(item.balance)}
-          </Text>
-        </View>
-      </View>
-    );
-  };
+  const renderFinanceItem = ({ item }) => <LedgerRow item={item} open={openLine === item.id} onToggle={toggleLine} onWeek={openWeek} />;
 
   const summaryEl = (
     <View style={[styles.summaryRow, slimCard && styles.summaryRowInline]}>
@@ -434,7 +470,7 @@ const FinancesScreen = ({ navigation }) => {
         </View>
       )}
       {/* Money in and out in a usual week */}
-      {playerTeam && <UsualWeekCard state={state} estWidth={graphW} />}
+      {playerTeam && <UsualWeekCard state={state} estWidth={graphW} onOpen={() => setBooks("latest")} />}
     </>
   );
 
@@ -466,6 +502,7 @@ const FinancesScreen = ({ navigation }) => {
           right={
             <FlatList
               data={finances}
+              extraData={openLine}
               renderItem={renderFinanceItem}
               keyExtractor={(item) => item.id}
               contentContainerStyle={styles.listContent}
@@ -481,6 +518,7 @@ const FinancesScreen = ({ navigation }) => {
           {/* Transaction List */}
           <FlatList
             data={finances}
+            extraData={openLine}
             renderItem={renderFinanceItem}
             keyExtractor={(item) => item.id}
             contentContainerStyle={styles.listContent}
@@ -489,6 +527,7 @@ const FinancesScreen = ({ navigation }) => {
           />
         </>
       )}
+      <WeekBooks state={state} at={books} onClose={() => setBooks(null)} />
     </View>
   );
 };
@@ -596,6 +635,14 @@ const styles = trackStyles({
     borderWidth: 1,
     backgroundColor: theme.colors.surface,
   },
+  flowOpen: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginTop: 12, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.cardBorder },
+  flowOpenText: { fontSize: 12, fontWeight: "800", color: theme.colors.accent },
+  ledgerMore: { marginTop: 10, paddingTop: 8, gap: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.cardBorder },
+  ledgerLine: { flexDirection: "row", justifyContent: "space-between", gap: 10 },
+  ledgerLineText: { flexShrink: 1, fontSize: 12.5, fontWeight: "600", color: theme.colors.textSecondary },
+  ledgerLineSum: { flexShrink: 0, fontWeight: "800", color: theme.colors.textPrimary },
+  ledgerLineDim: { flexShrink: 1, fontSize: 11.5, color: theme.colors.textTertiary },
+  ledgerWeek: { alignSelf: "flex-start", paddingVertical: 6 },
   flowLegend: { marginTop: 10, gap: 4 },
   flowLegendRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 2 },
   flowSwatch: { width: 8, height: 8, borderRadius: 2 },
@@ -645,16 +692,14 @@ const styles = trackStyles({
     paddingTop: 8,
     paddingBottom: 40,
   },
+  financeRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   financeItem: {
-    flexDirection: "row",
-    alignItems: "center",
     backgroundColor: theme.colors.surface,
     borderRadius: 12,
     padding: 14,
     marginTop: 8,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: theme.colors.cardBorder,
-    gap: 12,
   },
   financeIcon: {
     width: 40,

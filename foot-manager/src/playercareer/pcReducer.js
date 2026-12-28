@@ -9,11 +9,16 @@
  */
 import { ARCHETYPE, PATHS, ROLE_KIND } from "./pcData";
 import {
-  addFans, addXp, applyHero, attrCap, autoSpend, careerTotals, clamp, createHero, form, growthOf, hasPerk, isKeeper, kindOf, money, myClub, myPlayer, overallOf, pcMail, pickPerk, post, raiseAttr, roll, seasonLine, shiftTraits,
+  addFans, addXp, applyHero, attrCap, autoSpend, careerTotals, clamp, createHero, form, growthOf, hasPerk, isKeeper, kindOf, mended, money, myClub, myPlayer, overallOf, pcMail, pickPerk, post, raiseAttr, roll, seasonLine, shiftTraits,
 } from "./pcCore";
 import { CLUB_SHAPES, createHeroMatch, finishHero, heroDay, isBigMatch, simHero } from "./pcMatch";
-import { answerEvent, answerPress, askPress, autoDrillScore, boots, buy, checkAchievements, closeGoals, closeRivals, comforts, doActivity, doDrill, ensureRivals, gainXp, matchFans, moveHome, rollEvent, sell, setBigCheck, setGoals, withMe } from "./pcLife";
-import { aimOffer, answerSponsor, changeAgent, clubStrength, contractFrom, freeAgentOffers, haggle, offersWeek, refuse, request, setAim, sponsorsWeek } from "./pcAgent";
+import { answerEvent, autoDrillScore, boots, buy, checkAchievements, closeGoals, comforts, doActivity, doDrill, gainXp, matchFans, moveHome, rollEvent, sell, setBigCheck, setGoals, withMe } from "./pcLife";
+import { lifeAct } from "./lifeActs";
+import { clubStrength, closeContract, contractFrom, payMatch, paySeason, payTrophies, propose, raiseNow } from "./pcContract";
+import { closeRivals, ensureRivals, leaveRivals } from "./pcRivals";
+import { answerPress, askBefore, askPress, promiseLeft, promisesAfter, promisesEnd } from "./pcPress";
+import { aimOffer, answerSponsor, changeAgent, freeAgentOffers, offersWeek, refuse, request, setAim, sponsorsWeek } from "./pcAgent";
+import { countDrill, countMatch, learn, wearPerk } from "./pcPerks";
 import { callUps, nationDone, nationTeams, nationTie, simCup, summerCall } from "./pcNation";
 import { AGENT, MATCH_AIMS } from "./pcData";
 import { crowdOf, mediaOf, noteRecords, sharpWeek, track } from "./pcGrowth";
@@ -22,11 +27,13 @@ import { BADGE_DEFINITIONS } from "../utils/badgeSystem";
 import { diff } from "../utils/difficulty";
 import { getSeasonLength, getUserMatchForWeek } from "../utils/weekFlow";
 import { contractYearsFor } from "../utils/contracts";
+import { AWARD_DEFS, awardStanding } from "../utils/awards";
+import { clubCaptain } from "../engine/matchEvents";
 
 export const PC = {
   DRILL: "PC_DRILL", ACTIVITY: "PC_ACTIVITY", SPEND: "PC_SPEND", AUTO_SPEND: "PC_AUTO_SPEND", PERK: "PC_PERK", BUY: "PC_BUY", SELL: "PC_SELL", HOME: "PC_HOME", BOOTS: "PC_BOOTS", SPONSOR: "PC_SPONSOR", AGENT: "PC_AGENT",
   REFUSE: "PC_REFUSE", HAGGLE: "PC_HAGGLE", SIGN: "PC_SIGN", REQUEST: "PC_REQUEST", AIM: "PC_AIM", EVENT: "PC_EVENT", PRESS: "PC_PRESS", NATION: "PC_NATION_RESULT", NATION_SKIP: "PC_NATION_SKIP", RETURN: "PC_RETURN", RETIRE: "PC_RETIRE", POSITION: "PC_POSITION", NUMBER: "PC_NUMBER",
-  CHALLENGE: "PC_CHALLENGE", TREAT: "PC_TREAT", SEEN: "PC_SEEN", LOOK: "PC_LOOK",
+  CHALLENGE: "PC_CHALLENGE", TREAT: "PC_TREAT", SEEN: "PC_SEEN", LOOK: "PC_LOOK", LIFE: "PC_LIFE", WEAR: "PC_WEAR",
 };
 export const isPcAction = (t) => typeof t === "string" && t.startsWith("PC_");
 
@@ -86,8 +93,10 @@ function keepHouse(prev, state) {
     return p;
   });
   const floor = Math.max(1e6, Math.round((club.reputation || 60) * 40000)), poor = (club.budget || 0) < floor;
-  if (dirty || poor || club.pcShape !== shapeOf(s))
-    s = { ...s, teams: s.teams.map((t) => (t.id === club.id ? { ...t, players, budget: poor ? floor : t.budget, pcShape: shapeOf(s), savedLineup: null } : t.players?.some((p) => p.id === pc.heroId) ? { ...t, players: t.players.filter((p) => p.id !== pc.heroId) } : t)) };
+  // (armband and set pieces: nobody is named, so the highest overall has them, see engine/matchEvents.js)
+  const named = club.captain || club.penaltyTaker || club.freeKickTaker || club.cornerTaker;
+  if (dirty || poor || named || club.pcShape !== shapeOf(s))
+    s = { ...s, teams: s.teams.map((t) => (t.id === club.id ? { ...t, players, budget: poor ? floor : t.budget, pcShape: shapeOf(s), savedLineup: null, captain: null, penaltyTaker: null, freeKickTaker: null, cornerTaker: null } : t.players?.some((p) => p.id === pc.heroId) ? { ...t, players: t.players.filter((p) => p.id !== pc.heroId) } : t)) };
   if ((s.freeAgents || []).some((p) => p.id === pc.heroId)) s = { ...s, freeAgents: s.freeAgents.filter((p) => p.id !== pc.heroId) };
   if ((s.retiredIds || []).some((id) => same(id, pc.heroId))) s = { ...s, retiredIds: s.retiredIds.filter((id) => !same(id, pc.heroId)) };
   return s;
@@ -115,20 +124,22 @@ export function afterMatch(state, h, { comp = "League", nation = false, opponent
     // Watching teaches a little, and waiting quietly is noticed
     const r = gainXp(s, h.why?.startsWith("Injured") ? 4 : 12);
     s = setPc(r.state, { log: [line, ...pc.log].slice(0, 80), manager: clamp(pc.manager + (h.why?.startsWith("Injured") || h.why?.startsWith("Suspended") ? 0 : 0.6), 0, 100), edge: 0 });
-    return setPc(s, { last: { ...h, xp: r.gained, fans: 0, bonus: 0, manager: 0, comp, nation } });
+    return setPc(promisesAfter(s, h).state, { last: { ...h, xp: r.gained, fans: 0, bonus: 0, manager: 0, comp, nation } });
   }
   const aimXp = done.reduce((a, x) => a + x.xp, 0), xp = 24 + h.minutes * 0.4 + Math.max(0, (h.rating - 6) * 24) + st.goals * 24 + st.assists * 18 + st.saves * 5 + st.won * 4 + (h.motm ? 40 : 0) + (h.won ? 8 : 0) + aimXp * 0.7;
   const r = gainXp(s, xp * (h.big ? 1.15 : 1));
   s = r.state;
-  const fans = matchFans(s, h), bonus = nation ? 0 : Math.round((st.goals * (pc.contract?.goalBonus || 0) + st.assists * (pc.contract?.assistBonus || 0) + (h.them === 0 && h.minutes >= 60 ? pc.contract?.cleanBonus || 0 : 0) + (pc.contract?.appBonus || 0) + (h.won ? (pc.contract?.wage || 0) * 0.05 : 0)) * diff(s, "income"));
+  // The clauses in his contract: friendlies and his country pay nothing
+  const fans = matchFans(s, h), paid = nation || comp === "Friendly" ? { state: s, sum: 0, lines: [] } : payMatch(s, { ...h, opponent: line.opp }), bonus = paid.sum;
+  s = paid.state;
   let trust = nation ? 0 : (h.rating - 6.75) * 2.1 + done.length * 0.6 - (h.aims.length - done.length) * 0.25 - (st.red ? 4 : 0);
-  trust = clamp(trust * (trust > 0 ? diff(s, "trustUp") : diff(s, "trustDown")) * (trust > 0 ? clamp(1.25 - (pc.manager - 45) / 60, 0.2, 1.2) : 1), -8, 6);
+  trust = clamp(trust * (trust > 0 ? diff(s, "trustUp") : diff(s, "trustDown")) * (trust < 0 && hasPerk(pc, "thickskin") ? 0.5 : 1) * (trust > 0 ? clamp(1.25 - (pc.manager - 45) / 60, 0.2, 1.2) : 1), -8, 6);
   const hat = st.goals >= 3;
   s = setPc(s, {
-    log: [line, ...s.pc.log].slice(0, 80), followers: Math.max(50, s.pc.followers + fans), cash: s.pc.cash + bonus, manager: clamp(s.pc.manager + trust, 0, 100), team: clamp(s.pc.team + (h.rating - 6.7) * 0.8 + st.assists * 0.5, 0, 100),
+    log: [line, ...s.pc.log].slice(0, 80), followers: Math.max(50, s.pc.followers + fans), manager: clamp(s.pc.manager + trust, 0, 100), team: clamp(s.pc.team + (h.rating - 6.7) * 0.8 + st.assists * 0.5, 0, 100),
     hats: (s.pc.hats || 0) + (hat ? 1 : 0), edge: 0,
   });
-  s = withMe(s, (p) => ({ morale: clamp(Math.round((p.morale ?? 75) + (h.rating - 6.6) * 2.4 + (h.won ? 1 : -0.5)), 10, 100) }));
+  s = withMe(s, (p) => ({ morale: clamp(Math.round((p.morale ?? 75) + (h.rating - 6.6) * 2.4 * (h.rating < 6.6 && hasPerk(pc, "thickskin") ? 0.5 : 1) + (h.won ? 1 : -0.5)), 10, 100) }));
   // The match itself only counts clean sheets for keepers: a defender's is as much his
   if (!nation && comp !== "Friendly" && h.them === 0 && h.minutes >= 60 && ["CB", "FB", "CDM"].includes(kindOf(s.pc)))
     s = withMe(s, (p) => { const l = p.statistics?.[s.currentSeason]; return l ? { statistics: { ...p.statistics, [s.currentSeason]: { ...l, cleanSheets: (l.cleanSheets || 0) + 1 } } } : {}; });
@@ -139,9 +150,12 @@ export function afterMatch(state, h, { comp = "League", nation = false, opponent
   else if (st.red) s = setPc(s, post(s.pc, s, "Sports pages", `Early bath: ${who} sees red against ${opp}.`, "bad"));
   else if (h.rating >= 7.8) s = setPc(s, post(s.pc, s, pickFan(h), [`${who} is playing a different sport.`, `That's my ${s.pc.nationality} king.`, `Give ${who} the ball and get out of the way.`, `Naming the dog ${who.split(" ").pop()}. The cat too.`, `I've watched that back nine times. It's still good.`, `${who} should be charging us extra.`][Math.floor(roll(h.matchId, "f") * 6)], "good"));
   else if (h.rating < 5.8) s = setPc(s, post(s.pc, s, pickFan(h), [`Is ${who} wearing the right boots?`, `Has anyone told ${who} which way we're kicking?`, `I could have played like ${who} today. I'm 54.`, `${who} had a quiet one. So did my phone. I turned it off.`, `Everybody has a bad day. Can ${who} have it on a Tuesday?`, `Still love you, ${who}. But no.`][Math.floor(roll(h.matchId, "f") * 6)], "bad"));
-  s = askPress(s, h);
+  // What he said before the match, and whether they want him at the microphones now
+  const word = promisesAfter(s, h);
+  s = askPress(word.state, { ...h, opponent: line.opp }, { comp, nation, said: word.said });
   s = peopleAfter(s, h, { nation });
   s = noteRecords(s, line);
+  s = countMatch(s, h);
   s = knockAfter(s, h);
   // Badges won today (the result has already put them on him)
   const had = pc.badgesSeen || {}, mine = myPlayer(s)?.badges || {}, won = Object.entries(mine).filter(([id, lv]) => had[id] !== lv).map(([id, lv]) => ({ id, level: String(lv).toLowerCase() }));
@@ -149,7 +163,7 @@ export function afterMatch(state, h, { comp = "League", nation = false, opponent
     s = setPc(s, { badgesSeen: { ...mine } });
     if (pc.badgesSeen || pc.log.length < 2) s = setPc(s, post(s.pc, s, "Badges", `${who}: ${won.map((b) => `${BADGE_DEFINITIONS[b.id]?.name} (${b.level})`).join(", ")}.`, "good"));
   }
-  return setPc(s, { last: { ...h, xp: r.gained, ups: r.ups, fans, bonus, manager: Math.round(trust * 10) / 10, comp, nation, badges: won, aims: h.aims.map((a) => ({ ...a, text: MATCH_AIMS.find((x) => x.id === a.id)?.text })) } });
+  return setPc(s, { last: { ...h, xp: r.gained, ups: r.ups, fans, bonus, clauses: paid.lines, manager: Math.round(trust * 10) / 10, comp, nation, badges: won, aims: h.aims.map((a) => ({ ...a, text: MATCH_AIMS.find((x) => x.id === a.id)?.text })) } });
 }
 const FANS = ["@northstandnoise", "@offsidetrapped", "@pieandaprayer", "@backpostbarry", "@terracetalk", "@threeatthebacks"];
 const pickFan = (h) => FANS[Math.floor(roll(h.matchId, "who") * FANS.length)];
@@ -174,7 +188,7 @@ function clubMatch(state, f, inner) {
 // ── The week ─────────────────────────────────────────────────────────────────
 function weekLife(prev, state) {
   let s = state;
-  const pc0 = s.pc, club = myClub(s), c = comforts(pc0), a = AGENT[pc0.agent] || AGENT.uncle, inc = diff(s, "income");
+  const pc0 = s.pc, c = comforts(pc0), a = AGENT[pc0.agent] || AGENT.uncle, inc = diff(s, "income");
   const mins = (pc0.log || []).filter((l) => l.s === prev.currentSeason && l.w === prev.currentWeek).reduce((t, l) => t + (l.minutes || 0), 0), drills = pc0.week?.key === `${prev.currentSeason}:${prev.currentWeek}` ? pc0.week.drills || 0 : 0;
   const wage = Math.round((pc0.contract?.wage || 0) * inc * (1 - a.cut)), sp = (pc0.sponsors || []).reduce((t, x) => t + x.pay, 0);
   // Followers: a slow drift with the club's size, more when he's in form
@@ -185,7 +199,7 @@ function weekLife(prev, state) {
     week: { key: `${s.currentSeason}:${s.currentWeek}`, drills: 0, acts: 0, done: [] }, income: { wage, sponsors: sp, agent: Math.round((pc0.contract?.wage || 0) * inc * a.cut) },
   });
   s = withMe(s, (p) => ({
-    fitness: clamp(Math.round((p.fitness ?? 90) + c.energy * 0.6 + 2), 20, 100), morale: clamp(Math.round((p.morale ?? 75) + (72 + c.mood - (p.morale ?? 75)) * 0.08), 5, 100),
+    fitness: clamp(Math.round((p.fitness ?? 90) + c.energy * 0.6 + 2 + (hasPerk(pc0, "sleeper") ? 6 : 0)), 20, 100), morale: clamp(Math.round((p.morale ?? 75) + (72 + c.mood - (p.morale ?? 75)) * 0.08), 5, 100),
     ...(p.injured > 2 && (c.heal || hasPerk(pc0, "bounceback")) && s.currentWeek % 2 === 0 ? { injured: p.injured - 1 } : {}),
   }));
   s = knockWeek(s, mins);
@@ -194,28 +208,30 @@ function weekLife(prev, state) {
   s = offersWeek(s);
   s = callUps(s);
   s = ensureRivals(s);
-  s = armband(s, club);
+  s = armband(s);
   s = syncHonours(s);
   s = midSeason(s, Math.round(getSeasonLength(s) / 2));
   s = challengeWeek(s);
+  s = askBefore(s, nextMatch(s));
   s = rollEvent(s);
   return track(s);
 }
-function armband(state, club) {
-  const pc = state.pc, me = myPlayer(state);
-  if (pc.captain || !me || !club || pc.loan || pc.manager < 74 || pc.team < 62 || me.age < 21 || (pc.log || []).filter((l) => l.started).length < 12) return state;
-  const rank = [...club.players].sort((a, b) => b.overall - a.overall).findIndex((p) => p.id === me.id);
-  if (rank > 3) return state;
-  let s = setPc(state, { captain: true, flags: { ...pc.flags, captain: true } });
+/** The highest overall in the squad is the captain: his as soon as he is, and gone when somebody passes him. */
+function armband(state, quiet = false) {
+  const pc = state.pc, me = myPlayer(state), club = myClub(state), top = clubCaptain(club), on = !!me && same(top?.id, me.id), key = `${club?.id}|${state.currentSeason}|${on}`;
+  if (!club || !me || on === !!pc.captain) return state;
+  let s = setPc(state, { captain: on, capSaid: key, ...(on ? { flags: { ...pc.flags, captain: true } } : {}) });
+  if (quiet || pc.capSaid === key) return s; // (said once a season, however often it changes hands)
+  if (!on) return setPc(s, post(s.pc, s, club.name, `${top?.name} (${top?.overall}) wears the armband now.`, "info"));
   s = setPc(s, post(s.pc, s, club.name, `Our new captain: ${pc.short}.`, "good"));
-  return pcMail(s, { id: `pc_cap_${club.id}_${state.currentSeason}`, subject: "The armband is yours", body: `The manager put it on your table at breakfast and walked off without a word. Captain of ${club.name}.\n\nYou take penalties sooner, the manager forgives more, and the team looks at you when it gets difficult.`, type: "award" });
+  return pcMail(s, { id: `pc_cap_${club.id}_${state.currentSeason}`, subject: "The armband is yours", body: `The manager put it on your table at breakfast and walked off without a word. At ${me.overall} overall nobody in the squad is better, so you're the captain of ${club.name}.\n\nWhile you're the highest overall on the pitch you also take the penalties, the free kicks and the corners.`, type: "award" });
 }
 /** Everything he has won, from the records every career keeps. */
 export function honoursOf(state) {
   const id = String(state.pc.heroId), out = [];
   (state.playerTrophies?.[id] || []).forEach((h) => out.push({ kind: "trophy", key: h.key, name: h.name, short: h.short, season: h.season, club: h.teamName, color: h.color }));
   (state.tournamentHonours?.[id] || []).forEach((h) => out.push({ kind: /_winner$/.test(h.award) ? "trophy" : "award", key: `${h.tid}_${h.award}`, name: h.name, short: h.name, season: h.season, club: h.teamName, color: h.color }));
-  (myPlayer(state)?.awards || []).forEach((h, i) => (h.rank ?? 1) === 1 && out.push({ kind: "award", key: `aw_${h.season}_${h.award || h.key || i}`, name: h.name || h.short || h.award, short: h.short || h.name, season: h.season, club: myClub(state)?.name, color: h.color || "#FFC94A" }));
+  (myPlayer(state)?.awards || []).forEach((h, i) => (h.rank ?? 1) === 1 && out.push({ kind: "award", key: `aw_${h.season}_${h.award || h.key || i}`, name: h.name || AWARD_DEFS[h.award]?.name || h.short || h.award, short: h.short || AWARD_DEFS[h.award]?.name || h.name, season: h.season, club: myClub(state)?.name, color: h.color || "#FFC94A" }));
   (state.pc.ownHonours || []).forEach((h) => out.push(h));
   return out;
 }
@@ -225,6 +241,7 @@ export function syncHonours(state) {
   const fresh = list.filter((h) => h.kind === "trophy" && !old.has(h.key));
   let s = setPc(state, { honours: list });
   fresh.forEach((h) => (s = setPc(gainXp(s, 200).state, {})));
+  s = payTrophies(s, fresh);
   if (fresh.length) s = setPc(s, { followers: addFans(s.pc, s.pc.followers * 0.06 + 5000 * fresh.length), trophyNews: fresh.map((h) => h.name), ...{ feed: post(s.pc, s, "Sports pages", `${s.pc.short} has another medal: ${fresh.map((h) => h.name).join(", ")}.`, "good").feed } });
   return s;
 }
@@ -250,14 +267,16 @@ function endSeason(state, inner, action) {
   if (s.pc.challenge) s = challengeEnd(s);
   const level0 = leagueLevel(s);
   const line = seasonLine(s), gold = goldenRank(s), goals = closeGoals(s);
-  s = goals.state;
+  // Where he finished in every award, while the season's numbers are still there
+  const races = racesOf(s);
+  s = promisesEnd(goals.state);
   const duels = closeRivals(s);
   s = duels.state;
   if (gold?.won) {
     s = setPc(s, { golden: (s.pc.golden || 0) + 1, ownHonours: [...(s.pc.ownHonours || []), { kind: "award", key: `gold_${season}`, name: "World Player of the Year", short: "Golden player", season, club: club?.name, color: "#FFC94A" }], followers: addFans(s.pc, s.pc.followers * 0.3 + 400000) });
     s = setPc(s, post(s.pc, s, "Sports pages", `The best player on the planet: ${s.pc.short}. No arguments.`, "good"));
   }
-  const record = { season, teamId: club?.id, club: club?.name, color: club?.teamColor || "", logo: club?.teamLogoUrl || "", league: s.leagueData?.leagueName || "", loan: !!pc0.loan, line, ovr: overallOf(s.pc), level: s.pc.level, age: myPlayer(s)?.age, honours: honoursOf(s).filter((h) => h.season === season).map((h) => h.short || h.name), gold: gold?.rank || null, goals: goals.goals.map((g) => ({ text: g.text ? g.text : "", main: g.main, done: g.done, id: g.id })), duels: duels.lines };
+  const record = { season, teamId: club?.id, club: club?.name, color: club?.teamColor || "", logo: club?.teamLogoUrl || "", league: s.leagueData?.leagueName || "", loan: !!pc0.loan, line, ovr: overallOf(s.pc), level: s.pc.level, age: myPlayer(s)?.age, honours: honoursOf(s).filter((h) => h.season === season).map((h) => h.short || h.name), gold: gold?.rank || null, goals: goals.goals.map((g) => ({ text: g.text ? g.text : "", main: g.main, done: g.done, id: g.id })), duels: duels.lines, races };
   record.goals = (pc0.goals || []).map((g) => ({ text: g.text, main: g.main, done: !!goals.goals.find((x) => x.id === g.id)?.done }));
   s = setPc(s, { seasons: [record, ...(s.pc.seasons || [])].slice(0, 30), review: { ...record, seen: false } });
 
@@ -270,15 +289,25 @@ function endSeason(state, inner, action) {
     const aged = (t.lastAgedYear ?? 0) > (before.lastAgedYear ?? 0);
     t = { ...t, teams: t.teams.map((x) => (x.id === t.playerTeam ? { ...x, players: [...x.players, { ...was, age: was.age + (aged ? 1 : 0), fitness: 100, retiring: undefined }] } : x)) };
   }
-  s = keepHouse(before, t);
+  // (the league title is only a medal now: its bonus belongs to the contract he won it under)
+  s = syncHonours(keepHouse(before, t));
   // Going up or down moves his wages, if his contract says so
   const con = s.pc.contract, step = level0 && leagueLevel(s) ? level0 - leagueLevel(s) : 0, k = step > 0 ? con?.up : step < 0 ? -(con?.down || 0) : 0;
+  s = paySeason(s, season, { step, level: level0 });
   if (k && !s.pc.loan) {
-    s = setPc(s, { contract: { ...con, wage: Math.round((con.wage * (1 + k)) / 50) * 50 } });
+    s = setPc(s, { contract: { ...s.pc.contract, wage: Math.round((con.wage * (1 + k)) / 50) * 50 } });
     s = pcMail(s, { id: `pc_clause_${s.currentSeason}`, subject: step > 0 ? "Promotion: your wages go up" : "Relegation: your wages go down", body: `The clause in your contract: ${step > 0 ? "+" : "-"}${Math.round(Math.abs(k) * 100)}%. From this week it's ${money(s.pc.contract.wage)}.`, type: "general" });
   }
   s = newSeason(s);
   return track(s);
+}
+/** { award: { rank, gap } } for his record of the season. */
+function racesOf(state) {
+  try {
+    return Object.fromEntries(Object.entries(awardStanding(state, state.pc.heroId)).filter(([, r]) => r.rank).map(([k, r]) => [k, { rank: r.rank, of: r.of, gap: r.gap || null }]));
+  } catch {
+    return {};
+  }
 }
 const leagueLevel = (s) => s.world?.meta?.[s.world.userLeague]?.level || 0;
 /** Legs go first: a little pace and stamina each year, from 31 to 36 on (growthOf). */
@@ -300,8 +329,9 @@ function newSeason(state) {
   s = withMe(s, () => ({ fitness: 100 }));
   if (pc.loan) {
     const from = pc.loan.from;
-    s = setPc(s, { loan: null, returnTo: { teamId: from.teamId, name: from.name, color: from.color, logo: from.logo }, contract: pc.loan.contract });
+    s = setPc(s, { loan: null, returnTo: { teamId: from.teamId, name: from.name, color: from.color, logo: from.logo }, contract: { ...pc.loan.contract, paid: pc.contract?.paid, paidKeys: pc.contract?.paidKeys } });
   }
+  s = raiseNow(s);
   if ((s.pc.contract?.until || 0) < s.currentSeason && !s.pc.returnTo) s = freeAgentOffers(s);
   if ((me?.age || 20) >= 40) s = setPc(s, { mustRetire: true });
   s = setPc(s, { goals: [], honours: s.pc.honours });
@@ -333,12 +363,14 @@ function playNation(state) {
 
 // ── A new club ───────────────────────────────────────────────────────────────
 /** o: { teamId, rows, offer, back } — the hero leaves one squad and joins another. */
-export function moveHero(state, o, inner) {
-  const from = myClub(state), me = myPlayer(state), pc = state.pc;
-  if (!from || !me || same(o.teamId, from.id)) return state;
+export function moveHero(prev, o, inner) {
+  const from = myClub(prev), me = myPlayer(prev);
+  if (!from || !me || same(o.teamId, from.id)) return prev;
+  // What he leaves behind: the last medals, the rival for his place, and the old contract with what it paid
+  const last = leaveRivals(syncHonours(prev)), state = o.back || o.offer?.kind === "loan" ? last : closeContract(promiseLeft(last)), pc = state.pc;
   const without = { ...state, teams: state.teams.map((t) => (t.id === from.id ? { ...t, players: t.players.filter((p) => p.id !== me.id), budget: (t.budget || 0) + (o.offer?.fee || 0) } : t)) };
   let s = inner(without, { type: "TAKE_JOB", payload: { teamId: o.teamId, rows: o.rows || [], resign: true } });
-  if (s === without || !same(s.playerTeam, o.teamId)) return state;
+  if (s === without || !same(s.playerTeam, o.teamId)) return prev;
   const to = s.teams.find((t) => t.id === s.playerTeam), season = s.currentSeason, week = s.currentWeek, taken = new Set(to.players.map((p) => Number(p.jerseyNumber)));
   const number = !taken.has(pc.number) ? pc.number : [9, 7, 10, 11, 17, 19, 20, 23, 27, 29, 33, 77, 88, 99].find((n) => !taken.has(n)) || 98;
   const hist = (me.teamHistory || []).map((h, i, a) => (i === a.length - 1 && !h.endSeason ? { ...h, endSeason: season, endWeek: week } : h));
@@ -359,7 +391,7 @@ export function moveHero(state, o, inner) {
   const text = o.back ? `${npc.short} is back at ${to.name} after the loan.` : loan ? `${npc.short} joins ${to.name} on loan until the summer.` : `DONE DEAL: ${npc.short} signs for ${to.name}${offer?.fee ? ` for ${money(offer.fee)}` : " on a free"}.`;
   s = setPc(s, post(s.pc, s, "Transfer desk", text, "good"));
   if (!o.back) s = setPc(s, { signing: { teamId: to.id, name: to.name, color: to.teamColor || "", away: to.teamAwayColor || "", logo: to.teamLogoUrl || "", number, loan, fee: offer?.fee || 0, wage: npc.contract?.wage || 0, years: offer?.years || 0, league: s.leagueData?.leagueName || "" } });
-  return settle(syncHonours(s));
+  return armband(settle(syncHonours(s)));
 }
 
 // ── The reducer ──────────────────────────────────────────────────────────────
@@ -388,9 +420,16 @@ function outer(state, action, inner) {
     s = { ...s, pc, teams: s.teams.map((t) => (t.id === club.id ? { ...t, players: [...t.players, player] } : t)), mailbox: [] };
     s = setPc(s, post(s.pc, s, club.name, `Welcome ${pc.short}! Number ${pc.number}, and a lot of time ahead of him.`, "good"));
     s = pcMail(s, { subject: `Welcome to ${club.name}`, body: `Your first professional contract: ${money(pc.contract.wage)} a week until the end of season ${pc.contract.until}.\n\nTrain (three sessions a week), look after your energy, and make the manager trust you: that's what gets you on the pitch. On the pitch you play your own chances. What they are depends on your position, your team and your form.\n\nYour agent is ${AGENT[pc.agent].name}. You can do better, one day.`, type: "welcome" });
-    return track(settle(keepHouse(null, s)));
+    return track(armband(settle(keepHouse(null, s))));
   }
-  if (type === "LOAD_GAME") return inner(state, action);
+  if (type === "LOAD_GAME") {
+    let s = inner(state, action);
+    if (!s?.pc || s.pc.retired) return s;
+    s = learn({ ...s, pc: mended(s.pc) }); // (curl came later, and so did the perks learned by doing)
+    // (saves from before the press conferences may have an old question waiting)
+    return armband(s.pc.press && !s.pc.press.qs ? setPc(s, { press: null }) : s, true);
+  }
+  if (state?.pc && mended(state.pc) !== state.pc) state = { ...state, pc: mended(state.pc) };
   if (!state?.pc || state.pc.retired) return isPcAction(type) ? (type === PC.RETIRE ? afterlife(state, p) : state) : inner(state, action);
 
   if (!isPcAction(type)) {
@@ -413,15 +452,17 @@ function outer(state, action, inner) {
   }
   const s = own(state, type, p, inner);
   if (s === state) return s;
-  return s.pc && !s.pc.retired ? checkAchievements(keepHouse(state, s)) : s;
+  return s.pc && !s.pc.retired ? checkAchievements(armband(keepHouse(state, s))) : s;
 }
 const lastOne = (s) => s.currentWeek >= getSeasonLength(s) && !nextMatch(s);
 
 function own(state, type, p, inner) {
   const pc = state.pc;
   switch (type) {
-    case PC.DRILL:
-      return doDrill(state, p.id, p.auto ? autoDrillScore(state, p.id) : p.score, { auto: p.auto });
+    case PC.DRILL: {
+      const s = doDrill(state, p.id, p.auto ? autoDrillScore(state, p.id) : p.score, { auto: p.auto });
+      return s === state ? s : countDrill(s);
+    }
     case PC.ACTIVITY:
       return doActivity(state, p.id);
     case PC.SPEND:
@@ -430,6 +471,8 @@ function own(state, type, p, inner) {
       return { ...state, pc: p.keep == null ? autoSpend(pc) : { ...(p.keep ? autoSpend(pc) : pc), autoSpend: !!p.keep } };
     case PC.PERK:
       return { ...state, pc: pickPerk(pc, p.tier, p.id) };
+    case PC.WEAR:
+      return { ...state, pc: wearPerk(pc, p.i, p.id || null) };
     case PC.BUY:
       return buy(state, p.id);
     case PC.SELL:
@@ -445,12 +488,12 @@ function own(state, type, p, inner) {
     case PC.REFUSE:
       return refuse(state, p.id);
     case PC.HAGGLE:
-      return haggle(state, p.id, p.what);
+      return propose(state, p.id, p.terms);
     case PC.SIGN: {
       const o = (pc.offers || []).find((x) => x.id === p.id);
       if (!o || o.dead) return state;
       if (o.kind === "renew") {
-        let s = setPc(state, { contract: contractFrom(state, o), offers: [], cash: pc.cash + (o.signing || 0), manager: clamp(pc.manager + 3, 0, 100), mustSign: false, request: null, signedAt: state.currentSeason });
+        let s = setPc(closeContract(state), { contract: contractFrom(state, o), offers: [], cash: pc.cash + (o.signing || 0), manager: clamp(pc.manager + 3, 0, 100), mustSign: false, request: null, signedAt: state.currentSeason });
         s = setPc(s, post(s.pc, s, o.name, `${pc.short} signs on until season ${s.pc.contract.until}.`, "good"));
         return s.pc.goals?.length ? s : settle(s);
       }
@@ -459,7 +502,7 @@ function own(state, type, p, inner) {
     case PC.RETURN:
       return pc.returnTo ? back(state, p, inner) : state;
     case PC.REQUEST:
-      return request(state, p.kind || null);
+      return p.kind === "transfer" && pc.request !== "transfer" ? promiseLeft(request(state, p.kind)) : request(state, p.kind || null);
     case PC.AIM:
       return setAim(state, p.club || null);
     case PC.CHALLENGE:
@@ -469,7 +512,7 @@ function own(state, type, p, inner) {
     case PC.EVENT:
       return answerEvent(state, p.i);
     case PC.PRESS:
-      return answerPress(state, p.i);
+      return answerPress(state, p);
     case PC.NATION: {
       const tie = nationTie(state);
       if (!tie || p.result?.matchId !== tie.match.id) return state;
@@ -490,6 +533,8 @@ function own(state, type, p, inner) {
       const n = Number(p.n), used = (myClub(state)?.players || []).some((x) => x.id !== pc.heroId && Number(x.jerseyNumber) === n);
       return n >= 1 && n <= 99 && !used ? setPc(state, { number: n }) : state;
     }
+    case PC.LIFE:
+      return lifeAct(state, p);
     case PC.LOOK:
       return withMe(setPc(state, { look: p.look }), () => ({ look: p.look }));
     case PC.SEEN:

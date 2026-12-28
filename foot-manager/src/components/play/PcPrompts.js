@@ -9,7 +9,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { useIsFocused } from "@react-navigation/native";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles, theme } from "../../styles/theme";
-import { MODAL_ORIENTATIONS } from "../../utils/orientation";
+import { MODAL_ORIENTATIONS, isShortLandscape } from "../../utils/orientation";
+import { useScreenSize } from "../../utils/useScreenSize";
 import { useGame } from "../../context/GameContext";
 import ModalSides, { MODAL_DIM } from "../ModalSides";
 import { PlayerFace, TeamBadge } from "../UI";
@@ -25,7 +26,7 @@ export function nextPrompt(pc) {
   if (pc.signing) return "signing";
   if (pc.report) return "report";
   if (pc.event) return "event";
-  if (pc.press) return "press";
+  if (pc.press?.qs?.length) return "press";
   if (pc.levelUp) return "levelUp";
   if (pc.trophyNews?.length) return "trophyNews";
   if (pc.cupResult) return "cupResult";
@@ -36,7 +37,9 @@ export function nextPrompt(pc) {
 }
 
 export default function PcPrompts({ navigation }) {
-  const { state, dispatch } = useGame(), focused = useIsFocused(), pc = state.pc, kind = focused ? nextPrompt(pc) : null;
+  const { state, dispatch } = useGame(), focused = useIsFocused(), pc = state.pc, kind = focused ? nextPrompt(pc) : null, win = useScreenSize();
+  // (a phone held sideways: a question on the left, its answers on the right, all of it in view)
+  const twoUp = isShortLandscape(win) && kind === "press";
   if (!kind) return null;
   const close = () => dispatch({ type: PC.SEEN, payload: { keys: [kind] } });
   const go = (route, params) => {
@@ -48,9 +51,9 @@ export default function PcPrompts({ navigation }) {
     <Modal supportedOrientations={MODAL_ORIENTATIONS} visible transparent animationType="fade" onRequestClose={kind === "event" || kind === "press" ? undefined : close}>
       <ModalSides>
         <View style={s.back}>
-          <View style={s.card} testID={`prompt-${kind}`}>
+          <View style={[s.card, twoUp && { maxWidth: 740 }]} testID={`prompt-${kind}`}>
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.body}>
-              <Card pc={pc} state={state} dispatch={dispatch} close={close} go={go} />
+              <Card pc={pc} state={state} dispatch={dispatch} close={close} go={go} twoUp={twoUp} />
             </ScrollView>
           </View>
         </View>
@@ -67,8 +70,9 @@ const Top = ({ icon, color = theme.colors.accent, kicker, title }) => (
   </>
 );
 const Ok = ({ onPress, label = "Continue" }) => <Btn testID="prompt-ok" label={label} onPress={onPress} style={s.wide} />;
-const Choices = ({ items, onPick }) => items.map((label, i) => (
-  <TouchableOpacity key={i} testID={`prompt-choice-${i}`} style={s.choice} onPress={() => onPick(i)} activeOpacity={0.8}><Text style={s.choiceText}>{label}</Text><Ionicons name="chevron-forward" size={16} color={theme.colors.textTertiary} /></TouchableOpacity>
+// (notes: a line under an answer, e.g. that it's a promise)
+const Choices = ({ items, notes = [], onPick }) => items.map((label, i) => (
+  <TouchableOpacity key={i} testID={`prompt-choice-${i}`} style={s.choice} onPress={() => onPick(i)} activeOpacity={0.8}><View style={{ flex: 1 }}><Text style={s.choiceText}>{label}</Text>{notes[i] ? <Text style={s.note}>{notes[i]}</Text> : null}</View><Ionicons name="chevron-forward" size={16} color={theme.colors.textTertiary} /></TouchableOpacity>
 ));
 
 const CARDS = {
@@ -92,6 +96,7 @@ const CARDS = {
         <Top icon={r.icon || "chatbubble"} color={r.bad ? theme.colors.warning : theme.colors.accent} title={r.title} />
         <Text style={[s.text, r.quote && { fontStyle: "italic", color: theme.colors.textPrimary }]}>{r.quote ? `“${r.text}”` : r.text}</Text>
         <Effects center lines={(r.lines || []).map((l) => (l.attr ? { ...l, label: ATTR_LABEL[l.attr] } : l))} />
+        {r.promise ? <Text style={[s.text, { color: theme.colors.warning, fontWeight: "800" }]}>{r.promise}</Text> : null}
         <Ok onPress={close} />
       </>
     );
@@ -103,13 +108,23 @@ const CARDS = {
       <Choices items={pc.event.choices} onPick={(i) => dispatch({ type: PC.EVENT, payload: { i } })} />
     </>
   ),
-  press: ({ pc, dispatch }) => (
-    <>
-      <Top icon="mic" kicker="PRESS" title="A question from the floor" />
-      <Text style={[s.text, { fontStyle: "italic", color: theme.colors.textPrimary }]}>{pc.press.text}</Text>
-      <Choices items={pc.press.choices} onPick={(i) => dispatch({ type: PC.PRESS, payload: { i } })} />
-    </>
-  ),
+  press: ({ pc, dispatch, twoUp }) => {
+    const c = pc.press, q = c.qs[c.i];
+    const asked = (
+      <>
+        <Top icon="mic" kicker={`PRESS CONFERENCE · ${c.i + 1} OF ${c.qs.length}`} title={c.title} />
+        <Text style={s.small}>{c.sub}</Text>
+        <Text style={[s.text, s.ask]} testID="press-question">“{q.text}”</Text>
+      </>
+    );
+    const answers = (
+      <>
+        <Choices items={q.choices.map((x) => x.label)} notes={q.choices.map((x) => (x.promise ? "A promise: they'll hold you to it" : null))} onPick={(i) => dispatch({ type: PC.PRESS, payload: { i } })} />
+        <Btn testID="press-skip" kind="quiet" small label="No comment, end it here" style={s.wide} onPress={() => dispatch({ type: PC.PRESS, payload: { skip: true } })} />
+      </>
+    );
+    return twoUp ? <View style={s.two}><View style={s.half}>{asked}</View><View style={s.half}>{answers}</View></View> : <>{asked}{answers}</>;
+  },
   levelUp: ({ pc, close, go }) => (
     <>
       <Top icon="trending-up" color={theme.colors.gold} kicker="LEVEL UP" title={`Level ${pc.levelUp.to}`} />
@@ -150,6 +165,13 @@ const CARDS = {
             {pc.lastGoals.map((g) => <View key={g.id} style={P.across}><Ionicons name={g.done ? "checkmark-circle" : "close-circle"} size={15} color={g.done ? theme.colors.success : theme.colors.error} /><Text style={[P.p, { flex: 1 }]}>{g.text}</Text></View>)}
           </View>
         ) : null}
+        {(r.duels || []).length ? (
+          <View style={{ alignSelf: "stretch", gap: 4 }}>
+            <Text style={P.h}>Your rivals</Text>
+            {r.duels.map((d) => <View key={d.name} style={P.across}><Ionicons name={d.win ? "checkmark-circle" : "close-circle"} size={15} color={d.win ? theme.colors.success : theme.colors.error} /><Text style={[P.p, { flex: 1 }]}>{d.win ? `You had the better season than ${d.name}` : `${d.name} had the better season`}</Text></View>)}
+            <Text style={P.dim}>It's all under Career, Rivals. New season, new rivals.</Text>
+          </View>
+        ) : null}
         <Text style={s.text}>You're {overallOf(pc)} overall at level {pc.level}. On to the next one.</Text>
         <Ok onPress={close} label="New season" />
       </>
@@ -188,6 +210,11 @@ const s = trackStyles({
   text: { fontSize: 13, lineHeight: 19, color: theme.colors.textSecondary, textAlign: "center" },
   tiles: { flexDirection: "row", gap: 6, alignSelf: "stretch" },
   wide: { alignSelf: "stretch" },
+  two: { flexDirection: "row", alignItems: "center", alignSelf: "stretch", gap: 18 },
+  half: { flex: 1, alignItems: "center", gap: 10 },
   choice: { alignSelf: "stretch", flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 12, backgroundColor: theme.colors.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
-  choiceText: { flex: 1, fontSize: 13, lineHeight: 18, fontWeight: "700", color: theme.colors.textPrimary },
+  small: { fontSize: 11.5, fontWeight: "700", color: theme.colors.textTertiary, textAlign: "center", marginTop: -6 },
+  ask: { fontSize: 15, lineHeight: 21, fontStyle: "italic", color: theme.colors.textPrimary },
+  note: { fontSize: 11, lineHeight: 15, fontWeight: "700", color: theme.colors.warning, marginTop: 2 },
+  choiceText: { fontSize: 13, lineHeight: 18, fontWeight: "700", color: theme.colors.textPrimary },
 });

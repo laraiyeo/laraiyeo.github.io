@@ -7,7 +7,6 @@ import { LinearGradient } from "expo-linear-gradient";
 import { theme } from "../styles/theme";
 import { useUT } from "./UTContext";
 import UTCard from "./UTCard";
-import { PlayerFace } from "../components/UI";
 import { lookDetail, lookSeed } from "../components/face/traits";
 import FacePicker from "../components/face/LookPicker";
 import { divisionLabel, ordinal, clubRoom, CLUB_LIMIT } from "./utCore";
@@ -40,17 +39,8 @@ const STAT_KEYS = [
 ];
 const DEFAULT_LOOK = lookDetail(lookSeed({ skin: 2, hair: 0, hairStyle: 1, beard: false }, "mp"));
 
-/** The look picker with a live face preview. */
-function LookPicker({ look, onChange, seed }) {
-  return (
-    <View style={[styles.lookWrap, { flexWrap: "wrap" }]}>
-      <PlayerFace name="Preview" playerId={seed} size={76} />
-      <View style={{ flex: 1, minWidth: 230 }}>
-        <FacePicker look={look} onChange={onChange} salt="mp" prefix="mp" />
-      </View>
-    </View>
-  );
-}
+/** The look picker (it shows him itself). */
+const LookPicker = ({ look, onChange }) => <FacePicker look={look} onChange={onChange} salt="mp" prefix="mp" />;
 
 function Chips({ items, value, onPick, testPrefix }) {
   return (
@@ -139,7 +129,7 @@ function CreatePlayer() {
         ))}
       </ScrollView>
       <Text style={styles.section}>Look</Text>
-      <LookPicker look={look} onChange={setLook} seed={faceSeed} />
+      <LookPicker look={look} onChange={setLook} />
       {full && <Text style={[styles.dim, { color: theme.colors.rose }]}>Your club is full ({CLUB_LIMIT}/{CLUB_LIMIT}): make room for him first.</Text>}
       <TouchableOpacity testID="mp-create-btn" style={[styles.bigBtn, (!name.trim() || full) && { opacity: 0.5 }]} onPress={create}>
         <Ionicons name="person-add" size={16} color="#FFFFFF" />
@@ -169,7 +159,7 @@ function EditPlayer({ mp, onDone }) {
           </TouchableOpacity>
         ))}
       </ScrollView>
-      <LookPicker look={look} onChange={setLook} seed={faceSeed} />
+      <LookPicker look={look} onChange={setLook} />
       <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
         <TouchableOpacity
           style={[styles.bigBtn, { flex: 1, marginTop: 0 }]}
@@ -397,7 +387,6 @@ const styles = trackStyles({
   chipOn: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accentSoft },
   chipText: { fontSize: 12, fontWeight: "900", color: theme.colors.textPrimary },
   chipSub: { fontSize: 9, fontWeight: "700", color: theme.colors.textTertiary, marginTop: 1 },
-  lookWrap: { flexDirection: "row", gap: 12, alignItems: "center", marginTop: 6 },
   lookLabel: { fontSize: 9.5, fontWeight: "900", letterSpacing: 1, color: theme.colors.textTertiary, minWidth: 38 },
   bigBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginTop: 14, paddingVertical: 13, borderRadius: 12, backgroundColor: theme.colors.accent },
   bigBtnText: { fontSize: 14, fontWeight: "900", color: "#FFFFFF" },

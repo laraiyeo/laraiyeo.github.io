@@ -335,6 +335,60 @@ export function weeklyFlow(state, n = 10) {
   return { weeks, income, out: outList, in: tIn, outTotal: tOut, net: tIn - tOut };
 }
 
+// ── One week's books (Finances screen: the usual-week card opened) ──────────
+
+/** The weeks the ledger still holds money for, newest first: [{ season, week }]. */
+export function ledgerWeeks(state) {
+  const keys = new Set((state?.finances || []).filter((f) => f && f.week != null && typeof f.amount === "number" && f.amount).map(weekKey));
+  return [...keys]
+    .map((k) => k.split("_").map(Number))
+    .sort((a, b) => b[0] - a[0] || b[1] - a[1])
+    .map(([season, week]) => ({ season, week }));
+}
+
+/** An entry line by line: [{ key, text, amount }] (the weekly lumps come apart into their streams). */
+function partsOf(f, report) {
+  const lump = isWeeklyLump(f) ? [f.breakdown || report?.income?.lines, INCOME_LINE] : isWeeklyCosts(f) ? [f.breakdown || report?.costs?.lines, COST_LINE] : null;
+  if (lump) {
+    const [lines, map] = lump, parts = (lines || []).filter((l) => map[l.label] && l.amount), sum = parts.reduce((s, l) => s + l.amount, 0);
+    if (sum) return parts.map((l) => ({ key: map[l.label], text: l.label, amount: (f.amount * l.amount) / sum }));
+  }
+  return streamsOf(f, report).map(([key, amount]) => ({ key, text: f.description || "", amount }));
+}
+
+/**
+ * Everything that came in and went out in one week, stream by stream, next to
+ * the usual week (`flow`: weeklyFlow), with the one-offs on their own.
+ * @returns {{ income, out: [{ key, label, icon, amount, usual, parts: [{ text, amount }] }],
+ *             oneOffs: [ledger entry], in, outTotal, oneOff, net, usualNet }}
+ *          stream amounts are positive; one-offs and nets are signed.
+ */
+export function weekBook(state, season, week, flow = weeklyFlow(state, USUAL_WEEK_SPAN)) {
+  const entries = (state?.finances || []).filter((f) => f && typeof f.amount === "number" && f.amount && (f.season ?? 0) === season && Number(f.week) === week);
+  const inn = {}, out = {}, oneOffs = [];
+  entries.forEach((f) => {
+    if (!isRecurringEntry(f)) return oneOffs.push(f);
+    partsOf(f, state.weeklyReport).forEach((p) => {
+      const side = p.amount > 0 ? inn : out;
+      (side[p.key] = side[p.key] || []).push({ text: p.text, amount: Math.abs(p.amount) });
+    });
+  });
+  const rows = (acc, meta, usual) =>
+    [...new Set([...Object.keys(acc), ...usual.map((u) => u.key)])]
+      .map((key) => ({
+        key,
+        label: meta[key]?.label || meta.other.label,
+        icon: meta[key]?.icon || meta.other.icon,
+        amount: Math.round((acc[key] || []).reduce((s, p) => s + p.amount, 0)),
+        usual: usual.find((u) => u.key === key)?.amount || 0,
+        parts: (acc[key] || []).sort((a, b) => b.amount - a.amount),
+      }))
+      .sort((a, b) => b.amount - a.amount || b.usual - a.usual);
+  const income = rows(inn, FLOW_IN, flow.income), outs = rows(out, FLOW_OUT, flow.out);
+  const tIn = income.reduce((s, x) => s + x.amount, 0), tOut = outs.reduce((s, x) => s + x.amount, 0), oneOff = oneOffs.reduce((s, f) => s + f.amount, 0);
+  return { season, week, income, out: outs, oneOffs, in: tIn, outTotal: tOut, oneOff, net: tIn - tOut + oneOff, usualIn: flow.in, usualOut: flow.outTotal, usualNet: flow.net };
+}
+
 /** Treasurer's one-liner. */
 export function treasurerSentence(state) {
   const u = usualWeek(state);

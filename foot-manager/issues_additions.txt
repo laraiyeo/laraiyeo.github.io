@@ -1,14 +1,9 @@
-- For main game, change academy promotion age to 16 and allow for created players to start from 16 years old
-- For create a player, for match sims, I should actually be able to play the matches not just sim my events
-- For match sim, it should follow practically the same logic as the regular game with the walk out, stretch animation, goal celebrations, everything. At all times, there will be a star above my players head
-- For game play, in portrait mode, it should cover the entire screen. Also, you can get rid of the dream league like controls. The way I want the controls is like how football legacy does so with a giant circle around your player and the ball. Drag out of the circle and you're controlling your player, drag back into the circle and you're controlling the power at which you hit the ball the closer you get to the circle (work this around for goalies, defenders, etc for tackling or saving the ball) (time then moves slowly around you). Release and you will be shown a view of the ball. Tap to decide where you will strike the ball (hitting to the right will add right spin, etc.). Look at videos of Football Legacy, info boards, etc. to understand the full gameplay
-- While waiting between chances, it should show the regular pitch view of how main game shows so you can actually see all the players moving around. When a moment for your player happens, you won't be able to skip
-- For Player tab, team view should look exactly like main game (except with the budget, wage, etc. It should have list/field view though)
-- In career tab, for the club you dream of, make it more like fc where you can only see clubs that might be interested in you. Selecting one will show you what you need to do in order to sign for in the upcoming transfer window (summer and winter)
-- Add views to see player overall progression through charts
-- Show me my players remaining energy as well and also, add player badges
-- Have the cpu controlling the other team, goalie and my teammates as well be more logical. There are times when the ball will phase through the goalkeeper, opponent taking ball away from me even though they're not close, etc.
-- Add a whole lot more detail, logic, game building, etc. into the player career. Fully study FC 27 career mode and football legacy game
-- I shouldn't be allowed to change difficulty after I create a save
-- A lot of the training drills aren't actually what they're meant to be
-- For goalie career, the diving and moving mechanics are very janky, same for field players. A lot of the movement does not feel fluid
+- For player view, I meant you will be watching the game through your players eyes
+- For the circle for movement and shoot mechanics, it should be skewed to follow the pitch ground (circle should be under ball but smaller when in dead ball positions like penalty, free kick, goal kick, corner, etc.), not a drawn on circle on the screen
+- For next moment, it should skip to my own players next moment (not the next key moment. Also, get rid of the full/key aspect for career mode)
+- For my moments, I should always start with the ball
+- For goalkeepers, make their diving movements more fluid. Same for slide tackling. For goalie dives, depending on shot speed/difficulty, they should be able to catch the ball. 
+- Add rigidity to the net, when I shoot, shots sometimes go through the net
+- For dribbling gates exercise, gates should be cones physically on the field. As well, as I'm navigating through the gates, and reaching the end, the app starts to lag and then crashes
+- The app also crashes at different times randomly when playing career
+- My player should always be center of the screen for drills, matches, etc.

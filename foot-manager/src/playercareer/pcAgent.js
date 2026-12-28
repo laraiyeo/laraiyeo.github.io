@@ -4,45 +4,35 @@
  * signs: only where he plays himself, and for how much.
  */
 import { AGENT, SPONSOR, SPONSORS } from "./pcData";
-import { clamp, form, hasPerk, money, myClub, myPlayer, overallOf, pcMail, post, roll } from "./pcCore";
+import { careerTotals, clamp, form, hasPerk, kindOf, money, myClub, myPlayer, overallOf, pcMail, post, roll } from "./pcCore";
+import { clubStrength, renewReady, renewState, ROLES, termsFor, wageAt } from "./pcContract";
 import { clubDirectory, filterClubs } from "../utils/changeClub";
-import { squadRating } from "../utils/world";
 import { aiTransferWindow } from "../utils/aiTransfers";
 import { getSeasonLength } from "../utils/weekFlow";
-import { playerWage } from "../utils/customSquad";
 import { aimState } from "./pcAim";
 import { crowdOf, mediaRate } from "./pcGrowth";
 import { sponsorWant } from "./pcPeople";
-import { careerTotals, kindOf } from "./pcCore";
 import { diff } from "../utils/difficulty";
 
 const setPc = (state, patch) => ({ ...state, pc: { ...state.pc, ...patch } });
 const same = (a, b) => String(a) === String(b);
-export const ROLES = { star: { name: "Star player", text: "The team is built around you" }, key: { name: "Key player", text: "Starts when fit" }, squad: { name: "Squad player", text: "Rotation: some starts, some benches" }, prospect: { name: "Prospect", text: "Minutes have to be earned" } };
-
-export const clubStrength = (state, teamId = state.playerTeam) => {
-  const t = (state.teams || []).find((x) => same(x.id, teamId) && !x.guest);
-  return Math.round(t ? squadRating(t) : state.world?.teams?.[String(teamId)]?.rating || 65);
-};
 export const windowOpen = (state) => aiTransferWindow(state.currentWeek, state.currentSeason);
 
-/** What a club of that strength pays a week. */
-export function wageAt(state, strength, role = "squad") {
-  const me = myPlayer(state), base = playerWage({ overall: overallOf(state.pc), age: Math.max(21, me?.age || 21) });
-  return Math.max(500, Math.round((base * Math.pow(strength / 74, 2.4) * { star: 1.3, key: 1.1, squad: 0.9, prospect: 0.65 }[role] * (1 + Math.min(0.3, Math.log10(Math.max(1, state.pc.followers / 100000)) * 0.08))) / 50) * 50);
-}
 const roleAt = (ovr, strength, age) => (ovr >= strength + 4 ? "star" : ovr >= strength + 0.5 ? "key" : age <= 20 && ovr < strength - 3 ? "prospect" : "squad");
 const stamp = (state) => state.currentSeason * 100 + state.currentWeek;
 
+export { clubStrength, ROLES };
 const DEFENDS = new Set(["GK", "CB", "FB", "CDM"]);
-/** A club's offer: { id, kind, teamId, …, wage, years, role, fee, signing, goalBonus, release, tries, until } */
+/** A club's offer: { id, kind, teamId, …, wage, years, role, fee, signing, the clauses (pcContract.js TERMS), tries, until } */
 export function offerFrom(state, c, kind) {
   const me = myPlayer(state), ovr = overallOf(state.pc), role = kind === "loan" ? (ovr >= c.strength ? "key" : "squad") : roleAt(ovr, c.strength, me?.age || 20), wage = wageAt(state, c.strength, role), key = `${stamp(state)}|${c.teamId}`;
   const now = state.pc.contract?.wage || 0, w = kind === "loan" ? now : Math.max(wage, kind === "transfer" ? Math.round((now * 1.05) / 50) * 50 : 0);
   return {
     id: `of_${key}_${kind}`, kind, teamId: c.teamId, name: c.name, color: c.color, logo: c.logo, league: c.league, country: c.country, flag: c.flag, foreign: !!c.foreign, strength: c.strength, position: c.position, of: c.of, role, wage: w,
     years: kind === "loan" ? 0 : clamp(Math.round(2 + roll(key, "y") * 3 - ((me?.age || 20) > 31 ? 2 : 0)), 1, 5), fee: kind === "transfer" ? Math.round(((me?.value || 1e6) * (0.9 + roll(key, "f") * 0.5)) / 50000) * 50000 : 0, signing: kind === "loan" ? 0 : Math.round((w * (3 + roll(key, "s") * 5)) / 100) * 100,
-    goalBonus: Math.round((w * 0.25) / 50) * 50, assistBonus: Math.round((w * 0.15) / 50) * 50, cleanBonus: DEFENDS.has(kindOf(state.pc)) ? Math.round((w * 0.2) / 50) * 50 : 0, appBonus: 0, up: kind === "loan" ? 0 : 0.2, down: kind === "loan" ? 0 : 0.2, release: 0, tries: 0, until: stamp(state) + (kind === "free" ? 99 : 2),
+    goalBonus: Math.round((w * 0.25) / 50) * 50, assistBonus: Math.round((w * 0.15) / 50) * 50, cleanBonus: DEFENDS.has(kindOf(state.pc)) ? Math.round((w * 0.2) / 50) * 50 : 0, appBonus: 0,
+    // Most clubs write a win bonus in, and some already a word about titles or good games
+    winBonus: Math.round((w * 0.05) / 10) * 10, titleBonus: kind !== "loan" && roll(key, "ti") < 0.45 ? Math.round((w * 2) / 500) * 500 : 0, motmBonus: kind !== "loan" && roll(key, "mo") < 0.4 ? Math.round((w * 0.2) / 50) * 50 : 0, cupBonus: 0, euroBonus: 0, levelBonus: 0, loyalty: 0, raise: 0, up: kind === "loan" ? 0 : 0.2, down: kind === "loan" ? 0 : 0.2, release: 0, tries: 0, until: stamp(state) + (kind === "free" ? 99 : 2),
   };
 }
 
@@ -71,7 +61,8 @@ export function offersWeek(state) {
   };
   const left = (pc.contract?.until || 0) - state.currentSeason, len = getSeasonLength(state);
   if (windowOpen(state) && !pc.loan) {
-    const heat = (0.2 + a.skill * 0.06 + clamp((form(pc) - 6.8) * 0.18, -0.1, 0.25) + (left <= 1 ? 0.15 : 0)) * (pc.request === "transfer" ? 2.4 : 1) * (pc.signedAt === state.currentSeason ? 0.25 : 1);
+    // (a release clause they can afford is an open door)
+    const door = pc.contract?.release && pc.contract.release <= (me.value || 0) * 2 ? 1.3 : 1, heat = door * (0.2 + a.skill * 0.06 + clamp((form(pc) - 6.8) * 0.18, -0.1, 0.25) + (left <= 1 ? 0.15 : 0)) * (pc.request === "transfer" ? 2.4 : 1) * (pc.signedAt === state.currentSeason ? 0.25 : 1);
     const list = interested(state);
     if (roll(key, "offer") < heat && list.length) {
       // (usually one of the better ones)
@@ -85,15 +76,27 @@ export function offersWeek(state) {
       if (c && roll(key, "lo") < 0.7) add(offerFrom(s, c, "loan"), `Loan: ${c.name} want you for the season`, `${a.name}: "${c.name} would play you every week until the summer. Your wages stay as they are. It could be what you need."`);
     }
   }
-  // His own club: a new deal before the old one runs out
-  if (!pc.loan && ((left <= 1 && state.currentWeek > len * 0.3) || pc.request === "renew") && !offers.some((o) => o.kind === "renew") && !(pc.refused || []).some((r) => r.renew === state.currentSeason && pc.request !== "renew") && roll(key, "renew") < (pc.manager - 30) / 45) {
-    const club = myClub(state), o = offerFrom(s, { teamId: club.id, name: club.name, color: club.teamColor, logo: club.teamLogoUrl, league: state.leagueData?.leagueName, country: state.leagueData?.country, strength: clubStrength(state) }, "renew");
-    o.wage = Math.max(o.wage, Math.round((pc.contract.wage * 1.08) / 50) * 50);
-    o.until = now + 8;
-    add(o, "A new contract", `${a.name}: "The club want to extend: ${money(o.wage)} a week for ${o.years} year${o.years === 1 ? "" : "s"}. We can ask for more, but they won't play that game for ever."`);
-    s = setPc(s, { request: pc.request === "renew" ? null : pc.request });
+  // His own club: a new deal once he has shown what it asks for (pcContract.renewState)
+  if (!pc.loan && !offers.some((o) => o.kind === "renew") && !(pc.refused || []).some((r) => r.renew === state.currentSeason && pc.request !== "renew")) {
+    if (renewReady(state)) {
+      const o = renewOffer(s);
+      o.until = now + 8;
+      add(o, "A new contract", `${a.name}: "You've done what they asked, and they want to extend: ${money(o.wage)} a week for ${o.years} year${o.years === 1 ? "" : "s"}. We can put our own numbers to them, but they won't play that game for ever."`);
+      s = setPc(s, { request: pc.request === "renew" ? null : pc.request });
+    } else if (pc.request === "renew") {
+      const v = renewState(state), miss = v.needs.filter((n) => !n.met);
+      s = pcMail(s, { id: `pc_notyet_${state.currentSeason}`, subject: "A new contract: not yet", body: `${a.name}: "I asked. ${v.early ? `They say the ink on this one isn't dry: ask again in ${v.wait} week${v.wait === 1 ? "" : "s"}.` : "They want to see more first."}"${miss.length ? `\n\nStill missing: ${miss.map((n) => `${n.label} (${n.text})`).join("; ")}.` : ""}\n\nThe list is under Career, Contract. The offer comes by itself once it's done.`, type: "general" });
+    }
   }
   return aimOffer(setPc(s, { offers: offers.slice(0, 8) }));
+}
+/** His own club's next contract: what he has now, and a little more. */
+function renewOffer(state) {
+  const club = myClub(state), c = state.pc.contract || {}, o = offerFrom(state, { teamId: club.id, name: club.name, color: club.teamColor, logo: club.teamLogoUrl, league: state.leagueData?.leagueName, country: state.leagueData?.country, strength: clubStrength(state) }, "renew");
+  // (never past what he's worth to them, unless he's on it already)
+  const wage = Math.round(Math.max(o.wage, c.wage || 0, Math.min((c.wage || 0) * 1.08, o.wage * 1.15)) / 50) * 50;
+  const kept = Object.fromEntries(termsFor(state, o).filter((t) => t.clause || t.pct).map((t) => [t.id, Math.max(o[t.id] || 0, c[t.id] || 0)]));
+  return { ...o, ...kept, wage };
 }
 /** The club he dreams of: everything it asked for is there and the window is open, so the offer comes. */
 export function aimOffer(state) {
@@ -114,45 +117,21 @@ export function aimOffer(state) {
 
 /** Out of contract: he has to sign somewhere before the season can go on. */
 export function freeAgentOffers(state) {
-  const list = interested(state, { free: true }), a = AGENT[state.pc.agent] || AGENT.uncle, n = 2 + a.skill, out = [], club = myClub(state), key = `${state.currentSeason}|free`;
+  const list = interested(state, { free: true }), a = AGENT[state.pc.agent] || AGENT.uncle, n = 2 + a.skill, out = [], key = `${state.currentSeason}|free`;
   const step = Math.max(1, Math.floor(Math.min(list.length, 30) / n));
   for (let i = 0; i < n && list[i * step]; i++) out.push({ ...offerFrom(state, list[i * step], "free"), id: `of_${key}_${i}` });
-  const o = offerFrom(state, { teamId: club.id, name: club.name, color: club.teamColor, logo: club.teamLogoUrl, league: state.leagueData?.leagueName, country: state.leagueData?.country, strength: clubStrength(state) }, "renew");
-  out.push({ ...o, id: `of_${key}_own`, years: 1, until: stamp(state) + 99, signing: 0, ...(state.pc.manager < 35 ? { role: "squad", wage: Math.round((o.wage * 0.8) / 50) * 50 } : {}) });
+  // His own club looks at the same list as ever: done, a proper contract; half done, one year for less; or that was it
+  const v = renewState(state), o = renewOffer(state);
+  if (v.ok) out.push({ ...o, id: `of_${key}_own`, until: stamp(state) + 99 });
+  else if (v.score >= 3 || !out.length) out.push({ ...o, id: `of_${key}_own`, years: 1, until: stamp(state) + 99, signing: 0, role: state.pc.manager < 35 ? "squad" : o.role, wage: Math.max(500, Math.round(Math.min(o.wage * 0.8, (state.pc.contract?.wage || o.wage) * 0.9) / 50) * 50) });
   return setPc(state, { offers: out, mustSign: true });
 }
 
-export const ASKS = [{ id: "wage", label: "Higher wage", icon: "cash" }, { id: "signing", label: "Signing bonus", icon: "gift" }, { id: "bonus", label: "Performance bonuses", icon: "football" }, { id: "apps", label: "Pay per match", icon: "shirt" }, { id: "role", label: "Bigger role", icon: "star" }, { id: "release", label: "Release clause", icon: "exit" }];
-const UP = { prospect: "squad", squad: "key", key: "star" };
-export const askOdds = (state, o) => clamp(0.52 + (AGENT[state.pc.agent]?.skill || 0) * 0.09 + clamp((form(state.pc) - 6.8) * 0.15, -0.1, 0.15) + (state.pc.request === "transfer" ? -0.08 : 0) - o.tries * 0.17, 0.05, 0.92);
-/** The agent asks for more. Push too often and they walk away. */
-export function haggle(state, offerId, what) {
-  const o = (state.pc.offers || []).find((x) => x.id === offerId);
-  if (!o || o.dead || o.kind === "loan") return state;
-  if (what === "role" && !UP[o.role]) return state;
-  const ok = roll(o.id, what, o.tries, state.pc.heroId) < askOdds(state, o), n = { ...o, tries: o.tries + 1 };
-  if (ok) {
-    if (what === "wage") n.wage = Math.round((o.wage * 1.12) / 50) * 50;
-    if (what === "signing") n.signing = Math.round((o.signing * 1.5 + o.wage * 2) / 100) * 100;
-    if (what === "bonus") Object.assign(n, { goalBonus: Math.round((o.goalBonus * 1.5) / 50) * 50, assistBonus: Math.round(((o.assistBonus || 0) * 1.5) / 50) * 50, cleanBonus: Math.round(((o.cleanBonus || 0) * 1.5) / 50) * 50 });
-    if (what === "apps") n.appBonus = Math.max(100, Math.round((o.wage * 0.12 + (o.appBonus || 0)) / 50) * 50);
-    if (what === "role") n.role = UP[o.role];
-    if (what === "release") n.release = Math.round(((myPlayer(state)?.value || 1e6) * 1.6) / 100000) * 100000;
-    n.said = "They agreed.";
-  } else {
-    n.said = n.tries >= 3 ? "That's their final word." : "They said no to that one.";
-    if (n.tries >= 4 && o.kind !== "free" && !(state.pc.mustSign && o.kind === "renew")) n.dead = true, (n.said = "They've walked away.");
-  }
-  n.last = { what, ok };
-  return setPc(state, { offers: state.pc.offers.map((x) => (x.id === offerId ? n : x)) });
-}
 export function refuse(state, offerId) {
   const o = (state.pc.offers || []).find((x) => x.id === offerId);
   if (!o || state.pc.mustSign) return state;
   return setPc(state, { offers: state.pc.offers.filter((x) => x.id !== offerId), refused: [...(state.pc.refused || []).slice(-20), o.kind === "renew" ? { renew: state.currentSeason, season: state.currentSeason } : { teamId: o.teamId, season: state.currentSeason }] });
 }
-export const contractFrom = (state, o, season = state.currentSeason) => ({ teamId: o.teamId, wage: o.wage, until: season + o.years - (o.kind === "renew" && !state.pc.mustSign ? 0 : 1), role: o.role, goalBonus: o.goalBonus, assistBonus: o.assistBonus || 0, cleanBonus: o.cleanBonus || 0, appBonus: o.appBonus || 0, up: o.up || 0, down: o.down || 0, release: o.release || 0, signed: season });
-
 /** "transfer" | "loan" | "renew" | null */
 export function request(state, kind) {
   let s = setPc(state, { request: kind });
@@ -168,7 +147,7 @@ export function changeAgent(state, id) {
 
 // ── Sponsors ─────────────────────────────────────────────────────────────────
 export const MAX_SPONSORS = 4;
-export const sponsorPay = (state, sp) => Math.round((sp.pay * (AGENT[state.pc.agent]?.sponsor || 1) * (hasPerk(state.pc, "fanfav") ? 1.25 : 1) * mediaRate(state.pc) * clamp(Math.sqrt(state.pc.followers / Math.max(3000, sp.need)), 0.8, 2.2) * diff(state, "income")) / 10) * 10;
+export const sponsorPay = (state, sp) => Math.round((sp.pay * (AGENT[state.pc.agent]?.sponsor || 1) * (hasPerk(state.pc, "fanfav") ? 1.25 : 1) * (hasPerk(state.pc, "bargainer") ? 1.2 : 1) * mediaRate(state.pc) * clamp(Math.sqrt(state.pc.followers / Math.max(3000, sp.need)), 0.8, 2.2) * diff(state, "income")) / 10) * 10;
 export function sponsorsWeek(state) {
   let pc = state.pc, s = state;
   const key = `${stamp(state)}|sp`;

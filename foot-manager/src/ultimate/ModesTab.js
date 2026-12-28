@@ -13,6 +13,7 @@ import PenaltiesView from "./PenaltiesView";
 import EvolutionsView from "./EvolutionsView";
 import TrackView from "./TrackView";
 import { CUP_ROUNDS, cupEntry, cupNext, draftEntry, draftNext, evoDone, pensStatus, trackStatus } from "./utModes";
+import { draftMoney, fmtPrice } from "./utDraft";
 import { ladderStatus } from "./utLadder";
 import { todayKey } from "./utCore";
 
@@ -29,7 +30,7 @@ export function modesNow(ut) {
   const evos = (ut.evo?.active || []).filter((a) => ut.cards[a.uid]), evoReady = evos.filter(evoDone).length;
   return [
     { id: "cup", label: "Ultimate Cup", icon: "trophy", meta: tie ? CUP_ROUNDS[tie.round].name : cupEntry(ut, day).free ? "Free entry" : "Knockout" },
-    { id: "draft", label: "Draft", icon: "shuffle", meta: drafting ? (drafting.step < 11 ? `Pick ${drafting.step + 1} of 11` : draftNext(drafting)?.name || "") : draftEntry(ut, day).free ? "Free today" : "Pick a team" },
+    { id: "draft", label: "Draft", icon: "shuffle", meta: drafting ? (drafting.step < 11 ? (drafting.budget ? `${fmtPrice(draftMoney(drafting).left)} left` : `Pick ${drafting.step + 1} of 11`) : draftNext(drafting)?.name || "") : draftEntry(ut, day).free ? "Free today" : "Pick a team" },
     { id: "pens", label: "Shootout", icon: "football", meta: `${pens.left} left today` },
     { id: "ladder", label: "3v3 Ladder", icon: "podium", meta: st.run.active ? `Streak ${st.run.streak}` : `${st.left}/5 left today` },
     { id: "player", label: "My Player", icon: "person", meta: ut.myPlayer ? `${ut.cards[ut.myPlayer.uid]?.ovr || ut.myPlayer.ovr} OVR · ${ut.myPlayer.stars || 0}★` : "Create", dot: !!ut.myPlayer?.notice },

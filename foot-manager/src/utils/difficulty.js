@@ -8,7 +8,7 @@
  *
  * What it moves, and where it is read:
  *   rivals / squad  strength on match day     matchEdge → liveMatchEngine boosts, quick sims
- *   aiSkill         how well rivals set up    liveMatchEngine (tactics picked to hurt you, reactions)
+ *   aiSkill         how well opponents set up    liveMatchEngine (tactics picked to hurt you, reactions)
  *   legs / knocks   tiredness and injuries    MatchDayScreen boosts
  *   income          money coming in           difficultyIncome (after every action)
  *   training        weekly development        training.applyWeeklyTraining
@@ -25,7 +25,7 @@ export const DIFFICULTY_ORDER = ["easy", "normal", "hard", "extreme"];
 export const DIFFICULTIES = {
   easy: {
     id: "easy", label: "Easy", icon: "leaf", color: "#22C55E",
-    blurb: "A kinder game: rivals a touch weaker, more money and a patient board.",
+    blurb: "A kinder game: opponents a touch weaker, more money and a patient board.",
     rivals: -1.5, squad: 1.5, aiSkill: 0, legs: 0.9, knocks: 0.75,
     income: 1.25, budget: 1.3, training: 1.35, academy: 1.3, academyPot: 2,
     trustUp: 1.25, trustDown: 0.7, patience: -6, ask: 0.92, bid: 1.08,
@@ -41,7 +41,7 @@ export const DIFFICULTIES = {
   },
   hard: {
     id: "hard", label: "Hard", icon: "flame", color: "#FFA53D",
-    blurb: "Rivals raise their game and plan for you; money is tight and the board want more.",
+    blurb: "Opponents raise their game and plan for you; money is tight and the board want more.",
     rivals: 1.5, squad: -0.5, aiSkill: 2, legs: 1.08, knocks: 1.2,
     income: 0.86, budget: 0.8, training: 0.8, academy: 0.82, academyPot: -1,
     trustUp: 0.85, trustDown: 1.2, patience: 4, ask: 1.08, bid: 0.94,
@@ -49,7 +49,7 @@ export const DIFFICULTIES = {
   },
   extreme: {
     id: "extreme", label: "Extreme", icon: "skull", color: "#F0526B",
-    blurb: "Every rival at its best against you, little money, slow progress and a board that forgives nothing.",
+    blurb: "Every opponent at its best against you, little money, slow progress and a board that forgives nothing.",
     rivals: 3, squad: -1, aiSkill: 3, legs: 1.15, knocks: 1.4,
     income: 0.72, budget: 0.6, training: 0.62, academy: 0.65, academyPot: -2,
     trustUp: 0.7, trustDown: 1.45, patience: 8, ask: 1.16, bid: 0.88,
@@ -62,7 +62,7 @@ export const difficultyOf = (state) => DIFFICULTIES[difficultyId(state)];
 /** The value of one setting for this career. */
 export const diff = (state, key) => difficultyOf(state)[key];
 
-/** Strength the manager's side gains on a rival on match day (quality points: minus = rivals stronger). */
+/** Strength the manager's side gains on an opponent on match day (quality points: minus = opponents stronger). */
 export const matchEdge = (state) => {
   const d = difficultyOf(state);
   return d.squad - d.rivals;
@@ -87,16 +87,16 @@ const signed = (n) => `${n > 0 ? "+" : ""}${n}`;
 /** The plain list of what a level changes, for the pickers. */
 export function difficultyFacts(id, { player = false } = {}) {
   const d = DIFFICULTIES[id] || DIFFICULTIES.normal;
-  if (d.id === "normal") return player ? ["Balanced chances, growth and pay"] : ["Balanced rivals, money, training and board", "1 main objective, 2 extra ones"];
+  if (d.id === "normal") return player ? ["Balanced chances, growth and pay"] : ["Balanced opponents, money, training and board", "1 main objective, 2 extra ones"];
   if (player)
     return [
-      `Rivals ${signed(d.rivals)} strength, your side ${signed(d.squad)}`,
+      `Opponents ${signed(d.rivals)} strength, your side ${signed(d.squad)}`,
       `Chances per match ${signed(pct(d.chance))}%, keepers and defenders ${d.aim > 1 ? "slower" : "quicker"} to react`,
       `Growth ${signed(pct(d.training))}%, pay and bonuses ${signed(pct(d.income))}%`,
       d.trustDown > 1 ? "A bad game costs more of the manager's trust" : "The manager forgives a bad game sooner",
     ];
   return [
-    `Rivals ${signed(d.rivals)} strength on match day, your players ${signed(d.squad)}`,
+    `Opponents ${signed(d.rivals)} strength on match day, your players ${signed(d.squad)}`,
     `Money in ${signed(pct(d.income))}%, starting budget ${signed(pct(d.budget))}%`,
     `Training ${signed(pct(d.training))}%, academy ${signed(pct(d.academy))}%`,
     `Board confidence: gains ${signed(pct(d.trustUp))}%, losses ${signed(pct(d.trustDown))}%`,

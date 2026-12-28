@@ -3,7 +3,7 @@
  * portraits use (head about x 30..70, y 19..65). Pure, so it can be checked
  * without drawing anything.
  */
-import { mixHex } from "./traits";
+import { BANDS, mixHex } from "./traits";
 
 const n1 = (v) => Math.round(v * 10) / 10;
 /** A smooth closed shape through points (Catmull–Rom → Béziers). */
@@ -23,6 +23,7 @@ export function headSize(t) {
   const S = {
     oval: [19.6, 20, 15.6, 6.5, 65], round: [20.2, 21.2, 17.6, 8, 63.5], square: [20, 20.2, 18.4, 10, 64.5], long: [18.6, 18.8, 15, 6.8, 67.5],
     heart: [20.8, 20, 13.6, 5.2, 65.5], diamond: [18.4, 21, 14.6, 5.6, 65.5], wide: [21, 21.6, 18, 9, 64],
+    narrow: [17.6, 17.8, 13.8, 5.8, 66], strong: [19.8, 20.2, 18.8, 11.4, 67], soft: [19.4, 20.8, 16.4, 9, 63], hollow: [19.4, 20.8, 13.6, 7.4, 66.5],
   }[t.shape] || [19.6, 20, 15.6, 6.5, 65];
   return { T: S[0], C: S[1] + (t.cheek - 0.5) * 0.8, J: S[2] + (t.jaw - 0.5) * 2, H: S[3] + (t.jaw - 0.5) * 1.6, B: S[4] };
 }
@@ -96,18 +97,43 @@ export function hairLayers(t) {
     case "cornrows": f(cap(t, { up: 0.9, out: 0.3, y0: 41, at: 26.5 }), c, 0.62); s("M36.5 28Q35 22 36.5 19.5M42 26.6Q40.6 19 42.6 16.6M47.4 26Q47 18 47.6 15.8M52.6 26Q53 18 52.4 15.8M58 26.6Q59.4 19 57.4 16.6M63.5 28Q65 22 63.5 19.5", dk, 2.3, 0.95); break;
     case "highTop": fade(42); f(blob([[33.6, 28], [32.4, 16], [34, 5.4], [50, 3.6], [66, 5.4], [67.6, 16], [66.4, 28], [50, 26.4]], 0.7)); break;
     case "curlyFade": fade(42); f(dots([[36, 23], [41, 17.5], [47.5, 14.8], [54, 14.8], [60, 17.5], [64.5, 23], [44, 23], [50.5, 21], [57, 23]], 5)); s("M38 21q2.4-3.4 5 0M47 17q2.4-3.4 5 0M56 21q2.4-3.4 5 0", lt, 0.9, 0.5); break;
+    // Ones only chosen, never rolled
+    case "waves": f(cap(t, { up: 1.2, out: 0.4, y0: 41, at: 27.5, line: "straight", side: 2.4 }), c, 0.9); s("M37 25q4-3 8 0t8 0 8 0M39 21.4q3.6-2.6 7.2 0t7.2 0 7 0M42 18.4q2.6-1.8 5.4 0t5.4 0 5 0", lt, 0.9, 0.45); break;
+    case "burst": fade(41); f(dots([[45, 26], [55, 26], [44.6, 19], [55.4, 19], [50, 14], [44.8, 12.6], [55.2, 12.6], [50, 21], [50, 9]], 4.8)); s("M43.6 18q2.4-3.4 5 0M51 14q2.4-3.4 5 0M46 24q2.4-3 5 0", lt, 0.9, 0.5); break;
+    case "bowl": f(cap(t, { up: 5, out: 2.8, y0: 45, at: 32.4, line: "straight", side: 1.4 })); s("M38 20Q36 26 36.6 32M46 17.4Q44.6 25 45 32M54 17.4Q55.4 25 55 32M62 20Q64 26 63.4 32", dk, 0.9, 0.4); break;
+    case "fringe": f(cap(t, { up: 5.6, out: 2, y0: 43, at: 28, line: "fringe", side: 2.2 })); [[36, 34], [43, 36.4], [50, 35.8], [57, 34.6], [63, 32.6]].forEach(([x, y], i) => f(`M${X(x - 4)} 27L${X(x + (i % 2) * 1.6)} ${y}L${X(x + 4)} 26Z`)); s(`M${X(42)} 16Q${X(38)} 23 ${X(40)} 31M${X(54)} 15Q${X(51)} 23 ${X(53)} 31`, dk, 0.9, 0.45); break;
+    case "mullet": b(blob([[32, 30], [28.4, 46], [27.6, 62], [31, 72], [40, 70], [50, 67], [60, 70], [69, 72], [72.4, 62], [71.6, 46], [68, 30]])); f(cap(t, { up: 4.6, out: 0.8, y0: 42, at: 28.6, line: "fringe", side: 2.6 })); s("M41 17Q39 23 40.6 29M50 15.4Q49 23 50.4 30M59 17Q61 23 59.6 28", dk, 0.9, 0.45); s("M31 56Q30 64 32.6 69M69 56Q70 64 67.4 69", dk, 0.9, 0.5); break;
+    case "shoulder":
+      b(blob([[50, 13], [29, 19], [25.4, 36], [27.6, 48], [24, 58], [28, 69], [38, 71], [50, 65], [62, 71], [72, 69], [76, 58], [72.4, 48], [74.6, 36], [71, 19]]));
+      f(cap(t, { up: 5.4, out: 2.6, y0: 52, at: 24.6, line: "receding", side: 3.2 })); s("M50 14Q44 19 37 26M50 14Q56 19 63 26M29 40q2.4 5-.6 10t.6 11M71 40q-2.4 5 .6 10t-.6 11", dk, 1, 0.5); break;
+    case "tucked": b(blob([[50, 14], [31, 20], [28, 40], [29, 58], [34, 69], [42, 67], [50, 63], [58, 67], [66, 69], [71, 58], [72, 40], [69, 20]])); f(cap(t, { up: 4.2, out: 1.2, y0: 40, at: 24.4, line: "peak", side: 3 })); s("M39 25Q40 17 45 14.6M46 24.6Q46.6 18 48.6 14M54 24.6Q53.4 18 51.4 14M61 25Q60 17 55 14.6", lt, 0.9, 0.55); break;
+    case "combOver": fade(42); f(cap(t, { up: 5, out: -0.2, y0: 30, at: 26, line: "side", lift: 5, side: 2.8 })); s(`M${X(39)} 16.4Q${X(39.6)} 21 ${X(38.4)} 26`, mixHex(t.tone, "#FFFFFF", 0.1), 1, 0.9); s(`M${X(43)} 17.6Q${X(55)} 13 ${X(65)} 23M${X(43)} 21.4Q${X(54)} 17 ${X(63)} 26`); break;
+    case "halfUp":
+      b(blob([[50, 15], [31, 22], [27.6, 42], [28.6, 60], [34, 71], [42, 68], [50, 64], [58, 68], [66, 71], [71.4, 60], [72.4, 42], [69, 22]])); b(dots([[50, 9.6]], 6.6));
+      f(cap(t, { up: 3, out: 1, y0: 46, at: 25, line: "peak" })); s("M41 25Q45 17.6 49 15M59 25Q55 17.6 51 15M45 14.8Q50 17 55 14.8", dk, 1, 0.6); break;
+    case "braidBack": b("M44 18Q50 14 56 18L55 26H45Z"); f(cap(t, { up: 1.4, out: 0.4, y0: 41, at: 26.5 }), c, 0.7); s("M37 28Q37 20 44 15.4M42 26.6Q42.6 18.6 47.4 14.8M47.4 26Q47.6 18 49.4 14.6M52.6 26Q52.4 18 50.6 14.6M58 26.6Q57.4 18.6 52.6 14.8M63 28Q63 20 56 15.4", dk, 2.4, 0.95); for (let i = 0; i < 5; i++) back.push({ d: `M${X(68 + i * 0.5)} ${40 + i * 7}q3 3.4 0 6.6`, stroke: i % 2 ? c : dk, w: 5, op: 1 }); break;
+    case "boxBraids":
+      for (let i = 0; i < 13; i++) { const x = 26 + i * 4; back.push({ d: `M${n1(50 + (x - 50) * 0.86)} 26Q${n1(x)} 48 ${n1(x)} ${n1(72 - Math.abs(i - 6) * 0.4)}`, stroke: i % 2 ? c : dk, w: 3.4, op: 1 }); }
+      f(cap(t, { up: 3.4, out: 1.6, y0: 44, at: 26, line: "receding" })); s("M50 14.6V25M43 16L40.6 25M57 16L59.4 25M36.6 19.6L34 28M63.4 19.6L66 28M36 23.4H64", dk, 0.9, 0.6); break;
+    case "tiedLocs": [[42, 9], [46, 5.6], [50, 4.6], [54, 5.6], [58, 9]].forEach(([x, y], i) => back.push({ d: `M50 17Q${x} 14 ${n1(50 + (x - 50) * 1.9)} ${y + 3}`, stroke: i % 2 ? c : dk, w: 4.6, op: 1 })); f(cap(t, { up: 3, out: 0.8, y0: 41, at: 26 })); s("M38 27Q40 20 46 15.6M43.6 26Q45 19.6 48.4 15.4M50 25.6V15.4M56.4 26Q55 19.6 51.6 15.4M62 27Q60 20 54 15.6", dk, 1.5, 0.75); break;
+    case "puff": b(dots([[50, 8], [44, 10.6], [56, 10.6], [46, 5.6], [54, 5.6]], 6.6)); f(cap(t, { up: 1.8, out: 0.5, y0: 41, at: 26 })); s("M43.6 15.4Q50 18.4 56.4 15.4", t.shirt, 1.8, 0.95); s("M40 25Q43 18.6 47 16.4M60 25Q57 18.6 53 16.4", dk, 0.9, 0.5); break;
+    case "shortAfro": b(dots([[50, 31]], 22.6)); f(cap(t, { up: 5, out: 2.4, y0: 41, at: 27.6, line: "straight", side: 2.4 })); break;
     case "stubbleHead": f(cap(t, { up: 0, out: -0.3, y0: 39, at: 26, line: "receding" }), c, 0.22); break;
     case "horseshoe": f(blob([[50 - T - 0.8, 44], [50 - T - 1.6, 34], [50 - T + 0.4, 27], [50 - T + 3, 31], [50 - T + 2.2, 38]])); f(blob([[50 + T + 0.8, 44], [50 + T + 1.6, 34], [50 + T - 0.4, 27], [50 + T - 3, 31], [50 + T - 2.2, 38]])); s("M42 21Q50 18 58 21M44 23.5Q50 21 56 23.5", c, 0.8, 0.5); break;
     default: break; // bald
   }
   if (t.cut === "bald" || t.cut === "stubbleHead" || t.cut === "horseshoe") s("M41 24Q47 20.6 53 21.6", "#FFFFFF", 2, 0.22);
-  if (t.headband) f(blob([[50 - T - 1, 30.4], [50, 25.4], [50 + T + 1, 30.4], [50 + T + 0.8, 34], [50, 29.2], [50 - T - 0.8, 34]]), t.shirt);
+  if (t.headband && t.band > 1 && BANDS[t.band]) {
+    const [, tone, thin] = BANDS[t.band];
+    if (thin) s(`M${n1(50 - T - 0.6)} 31Q50 25 ${n1(50 + T + 0.6)} 31`, tone, 1.5, 1);
+    else f(blob([[50 - T - 1, 30.4], [50, 25.4], [50 + T + 1, 30.4], [50 + T + 0.8, 34], [50, 29.2], [50 - T - 0.8, 34]]), tone);
+  } else if (t.headband) f(blob([[50 - T - 1, 30.4], [50, 25.4], [50 + T + 1, 30.4], [50 + T + 0.8, 34], [50, 29.2], [50 - T - 0.8, 34]]), t.shirt);
   return { back, front };
 }
 
 /** Beard and moustache. */
 export function beardLayers(t) {
-  const c = t.hairTone, dk = mixHex(c, "#000000", 0.25), { C, J, H, B } = headSize(t);
+  const c = t.beardTone || t.hairTone, dk = mixHex(c, "#000000", 0.25), { C, J, H, B } = headSize(t);
   const out = [], f = (d, op = 0.92, fill = c) => out.push({ d, fill, op });
   const full = (hi, drop = 0, inner = 0) => blob([
     [50 - C + 0.2, hi], [50 - J - 0.6, 56], [50 - H - 1, B - 1 + drop * 0.7], [50, B + 0.8 + drop], [50 + H + 1, B - 1 + drop * 0.7], [50 + J + 0.6, 56], [50 + C - 0.2, hi],
@@ -124,6 +150,15 @@ export function beardLayers(t) {
     case "vandyke": f(goat); f(tache, 0.95, dk); break;
     case "moustache": f(tache, 1); break;
     case "chinstrap": f(blob([[50 - C + 0.2, 43], [50 - J - 0.6, 56], [50 - H - 1, B - 1], [50, B + 1], [50 + H + 1, B - 1], [50 + J + 0.6, 56], [50 + C - 0.2, 43], [50 + C - 2.2, 48], [50 + J - 2.6, 56.4], [50 + H - 0.6, B - 4], [50, B - 2.6], [50 - H + 0.6, B - 4], [50 - J + 2.6, 56.4], [50 - C + 2.2, 48]], 0.9)); break;
+    case "heavyStubble": f(full(43.4), 0.58); f(tache, 0.62); break;
+    case "mutton": [-1, 1].forEach((k) => f(blob([[50 + k * (C - 0.2), 42], [50 + k * (J + 0.8), 55.4], [50 + k * (H + 3.4), B - 5.6], [50 + k * (H + 2), 57.4], [50 + k * (J - 4.4), 53.6], [50 + k * (C - 4), 47]], 0.9))); break;
+    case "handlebar": f(tache, 1); out.push({ d: "M41.8 55.4Q38.6 56.8 37.4 54.4Q36.8 52.6 38.6 52.6M58.2 55.4Q61.4 56.8 62.6 54.4Q63.2 52.6 61.4 52.6", stroke: c, w: 1.5, op: 1 }); break;
+    case "pencil": out.push({ d: "M43 55.2Q46.6 53.4 49.4 54.2M50.6 54.2Q53.4 53.4 57 55.2", stroke: c, w: 0.9, op: 0.95 }); break;
+    case "horseshoe": f(tache, 1); out.push({ d: `M41.8 55.4Q40.2 59 41 ${n1(B - 2)}M58.2 55.4Q59.8 59 59 ${n1(B - 2)}`, stroke: c, w: 2.4, op: 1 }); break;
+    case "soulpatch": f("M48.4 60.4H51.6L50.8 63.6H49.2Z", 0.95); break;
+    case "balbo": f(goat); f(tache, 0.95, dk); out.push({ d: `M44.4 ${n1(B - 1.4)}Q${n1(50 - H - 2)} ${n1(B - 2)} ${n1(50 - J + 1.4)} 58.4M55.6 ${n1(B - 1.4)}Q${n1(50 + H + 2)} ${n1(B - 2)} ${n1(50 + J - 1.4)} 58.4`, stroke: c, w: 2.2, op: 0.9 }); break;
+    case "braided": f(full(43, 4)); f(tache, 1, dk); f(blob([[45.6, B + 1], [46.4, B + 8], [50, B + 12.6], [53.6, B + 8], [54.4, B + 1]])); out.push({ d: `M46 ${B + 3}L54 ${B + 5.4}M54 ${B + 3}L46 ${B + 5.4}M46.6 ${B + 7}L53 ${B + 9}`, stroke: dk, w: 1, op: 0.75 }); break;
+    case "ducktail": f(full(44, 2)); f(tache, 1, dk); f(blob([[43, B - 1], [46, B + 4.4], [50, B + 8], [54, B + 4.4], [57, B - 1]])); break;
     default: if (t.shadow) { f(full(46), 0.13); f(tache, 0.13); }
   }
   return out;
@@ -132,9 +167,9 @@ export function beardLayers(t) {
 /** Eyes, brows, nose, mouth: measurements and paths for the face's features. */
 export function features(t) {
   const e = t.expression, gap = 8.4 + (t.eyeGap - 0.5) * 1.6, y = 42.4;
-  const open = { round: 1, almond: 0.84, narrow: 0.6, hooded: 0.7, wide: 1.12, droopy: 0.8 }[t.eyes] * (e === "tired" ? 0.78 : e === "cheerful" || e === "grin" ? 0.8 : e === "focused" || e === "stern" ? 0.84 : 1);
+  const open = { round: 1, almond: 0.84, narrow: 0.6, hooded: 0.7, wide: 1.12, droopy: 0.8, cat: 0.78, deep: 0.82, big: 1.3, sleepy: 0.52 }[t.eyes] * (e === "tired" ? 0.78 : e === "laughing" ? 0.6 : e === "cheerful" || e === "grin" ? 0.8 : e === "focused" || e === "stern" ? 0.84 : 1);
   const w = 3.7 + (t.eyeSize - 0.5) * 0.7, h = 2.3 * open;
-  const tilt = { almond: -0.7, droopy: 0.8, narrow: -0.4 }[t.eyes] || 0;
+  const tilt = { almond: -0.7, droopy: 0.8, narrow: -0.4, cat: -1.5, sleepy: 0.5 }[t.eyes] || 0;
   const eye = (k) => {
     const x = 50 + k * gap;
     return {
@@ -144,14 +179,14 @@ export function features(t) {
       r: Math.min(1.95, h * 0.92 + 0.25),
     };
   };
-  const lift = (t.browLift - 0.5) * 1.6 - (e === "cheerful" ? 1 : 0) + (e === "stern" || e === "focused" ? 1.1 : 0);
-  const by = 36.4 + lift - (open > 1 ? 0.6 : 0), inner = (e === "stern" ? 1.5 : e === "focused" ? 1 : e === "tired" ? -0.9 : 0) + (t.brows === "angled" ? 0.9 : 0);
-  const arch = { arched: 2.2, soft: 1.3, flat: 0.5, thick: 1.1, thin: 1.6, angled: 1.3, joined: 0.9 }[t.brows];
+  const lift = (t.browLift - 0.5) * 1.6 + (t.eyes === "deep" ? 1.3 : 0) - (e === "cheerful" || e === "laughing" ? 1 : 0) + (e === "stern" || e === "focused" ? 1.1 : 0);
+  const by = 36.4 + lift - (open > 1 ? 0.6 : 0), inner = (e === "stern" ? 1.5 : e === "focused" ? 1 : e === "tired" ? -0.9 : 0) + (t.brows === "angled" ? 0.9 : t.brows === "sloping" ? -1.4 : 0);
+  const arch = { arched: 2.2, soft: 1.3, flat: 0.5, thick: 1.1, thin: 1.6, angled: 1.3, joined: 0.9, bushy: 1, short: 0.9, straight: 0, sloping: 1.1 }[t.brows];
   const brow = (k) => {
-    const a = 50 + k * (t.brows === "joined" ? 2 : 4.2), b = 50 + k * (gap + w + 1.4), raise = e === "smirk" && k > 0 ? -1.5 : 0;
+    const a = 50 + k * (t.brows === "joined" ? 2 : 4.2), b = 50 + k * (gap + w + (t.brows === "short" ? -1 : 1.4)), raise = (e === "smirk" || e === "doubtful") && k > 0 ? (e === "smirk" ? -1.5 : -2.6) : 0;
     return `M${n1(a)} ${n1(by + inner + raise)}Q${n1((a + b) / 2 + k)} ${n1(by - arch + raise)} ${n1(b)} ${n1(by + 0.9 + raise)}`;
   };
-  const bw = { thick: 2.9, joined: 2.5, thin: 1.3, soft: 1.8, flat: 2.1, arched: 1.8, angled: 2.2 }[t.brows];
+  const bw = { thick: 2.9, joined: 2.5, thin: 1.3, soft: 1.8, flat: 2.1, arched: 1.8, angled: 2.2, bushy: 3.7, short: 2.4, straight: 2.2, sloping: 2 }[t.brows];
   const z = 0.85 + t.noseSize * 0.35;
   const nose = {
     straight: `M48.6 42.5Q48 48 46.8 ${n1(50 + z)}Q50 ${n1(53.2 + z)} 53.2 ${n1(50 + z)}`,
@@ -161,6 +196,10 @@ export function features(t) {
     hooked: `M48.2 41Q50.8 44.6 48.6 48Q47 ${n1(50.4 + z)} 49.2 ${n1(52.8 + z)}Q52 ${n1(53 + z)} 53 ${n1(50.8 + z)}`,
     flat: `M45.6 ${n1(50.8 + z)}Q50 ${n1(51.6 + z)} 54.4 ${n1(50.8 + z)}`,
     snub: `M47 ${n1(50.2 + z)}Q48.2 ${n1(48.4 + z)} 50 ${n1(50.8 + z)}Q51.8 ${n1(48.4 + z)} 53 ${n1(50.2 + z)}`,
+    pointed: `M48.8 42Q48.6 47 47.4 ${n1(50.4 + z)}L50.2 ${n1(53.6 + z)}L52.8 ${n1(50.4 + z)}`,
+    broken: `M49 41Q47 43.6 49.4 45.8Q51.6 48 48.4 ${n1(50.4 + z)}Q50 ${n1(53.4 + z)} 53.2 ${n1(50.2 + z)}`,
+    bulb: `M46.6 ${n1(51 + z)}Q46 ${n1(48.6 + z)} 48.2 ${n1(48.4 + z)}M51.8 ${n1(48.4 + z)}Q54 ${n1(48.6 + z)} 53.4 ${n1(51 + z)}Q50 ${n1(54.6 + z)} 46.6 ${n1(51 + z)}`,
+    wideFlat: `M43.8 ${n1(50.6 + z)}Q45 ${n1(52.8 + z)} 47.6 ${n1(51.6 + z)}Q50 ${n1(52.8 + z)} 52.4 ${n1(51.6 + z)}Q55 ${n1(52.8 + z)} 56.2 ${n1(50.6 + z)}`,
   }[t.nose];
   const mw = 6.2 + (t.mouth - 0.5) * 2.2, my = 57.6 + (t.shape === "long" ? 1.2 : 0), L = 50 - mw, R = 50 + mw, th = 0.9 + t.lips * 1.5;
   const M = {
@@ -171,7 +210,11 @@ export function features(t) {
     stern: { line: `M${n1(L)} ${n1(my + 0.9)}Q50 ${n1(my - 0.7)} ${n1(R)} ${n1(my + 0.9)}` },
     focused: { line: `M${n1(L + 0.8)} ${my}H${n1(R - 0.8)}` },
     cheerful: { teeth: `M${n1(L)} ${n1(my - 0.8)}Q50 ${n1(my - 0.2)} ${n1(R)} ${n1(my - 0.8)}Q50 ${n1(my + 4.8)} ${n1(L)} ${n1(my - 0.8)}Z` },
+    proud: { line: `M${n1(L)} ${n1(my + 0.6)}Q50 ${n1(my - 0.4)} ${n1(R)} ${n1(my - 0.6)}` },
+    wink: { line: `M${n1(L - 0.4)} ${n1(my - 0.4)}Q50 ${n1(my + 3)} ${n1(R + 0.8)} ${n1(my - 1.4)}` },
+    doubtful: { line: `M${n1(L + 0.6)} ${n1(my + 0.8)}Q50 ${n1(my - 0.6)} ${n1(R)} ${n1(my + 0.2)}` },
+    laughing: { teeth: `M${n1(L - 1)} ${n1(my - 1.4)}Q50 ${n1(my - 0.4)} ${n1(R + 1)} ${n1(my - 1.4)}Q${n1(R)} ${n1(my + 5.6)} 50 ${n1(my + 5.8)}Q${n1(L)} ${n1(my + 5.6)} ${n1(L - 1)} ${n1(my - 1.4)}Z` },
     tired: { line: `M${n1(L)} ${n1(my + 0.3)}Q50 ${n1(my + 0.2)} ${n1(R)} ${n1(my + 0.6)}` },
   }[e];
-  return { eyes: [eye(-1), eye(1)], brows: [brow(-1), brow(1)], bw, nose, mouth: { ...M, lower: `M${n1(L + 1.4)} ${n1(my + 1)}Q50 ${n1(my + 1 + th * 1.9)} ${n1(R - 1.4)} ${n1(my + 1)}Q50 ${n1(my + 1.7)} ${n1(L + 1.4)} ${n1(my + 1)}Z`, y: my, w: mw }, smiling: e === "smile" || e === "grin" || e === "cheerful" };
+  return { eyes: [eye(-1), eye(1)], brows: [brow(-1), brow(1)], bw, nose, mouth: { ...M, lower: `M${n1(L + 1.4)} ${n1(my + 1)}Q50 ${n1(my + 1 + th * 1.9)} ${n1(R - 1.4)} ${n1(my + 1)}Q50 ${n1(my + 1.7)} ${n1(L + 1.4)} ${n1(my + 1)}Z`, y: my, w: mw }, smiling: e === "smile" || e === "grin" || e === "cheerful" || e === "laughing" || e === "wink", wink: e === "wink" || undefined };
 }

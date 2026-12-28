@@ -63,6 +63,7 @@ import {
 import { moraleLabel } from "../utils/dynamics";
 import { teamById } from "../utils/teamLookup";
 import { abroadLoanee, careerMoves } from "../utils/loans";
+import { formerPlayer } from "../utils/formerPlayer";
 import { loanGamesIn } from "../utils/loanGameLog";
 import { ratingRange, valuationRange, scoutedValue, moneyBandLabel } from "../utils/scouting";
 import { overallToday } from "../utils/effectiveOverall";
@@ -1065,10 +1066,14 @@ function SectionBubble({ title, children, style: extraStyle }) {
 }
 
 // ─── Current Season Card (Top5 style: league + stats grid + team footer) ────
-function CurrentSeasonCard({ player, team, seasonStats, currentSeason }) {
+function CurrentSeasonCard({ player, team: now, seasonStats, currentSeason, former }) {
   // (hook before the early return: hooks must run on every render)
   const { state } = useGame();
   if (!seasonStats) return null;
+
+  // A man who has left: these games were for the club he played them for, not the one he is at
+  const shirt = former ? (player.compStats?.[currentSeason] || []).filter((l) => l && !l.est && l.t != null).pop()?.t : null;
+  const team = former ? (shirt != null ? teamById(state, shirt) : null) : now;
 
   // A player of another league: his own league (worldSim.worldSimPlayer)
   const wl = seasonStats.worldLeague;
@@ -1130,7 +1135,7 @@ function CurrentSeasonCard({ player, team, seasonStats, currentSeason }) {
     <View style={csStyles.card}>
       {/* Title row */}
       <View style={csStyles.titleRow}>
-        <Text style={csStyles.titleLabel}>CURRENT SEASON</Text>
+        <Text style={csStyles.titleLabel}>{former ? "BEFORE HE LEFT" : "CURRENT SEASON"}</Text>
         <View style={csStyles.leagueRow}>
           <CompetitionLogo name={leagueName} size={22} icon="list" />
           <Text style={csStyles.leagueName} numberOfLines={1}>
@@ -1157,7 +1162,7 @@ function CurrentSeasonCard({ player, team, seasonStats, currentSeason }) {
       </View>
 
       {/* Team footer */}
-      <View
+      {former && !team ? null : <View
         style={[
           csStyles.teamFooter,
           { borderTopColor: team?.teamColor || theme.colors.accent },
@@ -1172,7 +1177,7 @@ function CurrentSeasonCard({ player, team, seasonStats, currentSeason }) {
         <Text style={csStyles.teamFooterName} numberOfLines={1}>
           {team?.displayName || team?.name || ""}
         </Text>
-      </View>
+      </View>}
     </View>
   );
 }
@@ -1216,7 +1221,14 @@ const PlayerScreenBody = ({ route, navigation }) => {
   // downstream memos (careerStats, badges, teamMatches) from recomputing
   // unnecessarily when state.teams changes for unrelated reasons.
   const playerCacheRef = useRef(null);
+  // Someone who left the career's squads (a graduate sold abroad, released,
+  // retired): put together from what the save kept of him, with where he is now
+  const former = useMemo(
+    () => (route.params.former ? formerPlayer(state, routePlayer?.id) : null),
+    [route.params.former, routePlayer?.id, state.teams, state.loansAbroad, state.freeAgents, state.academyGradRecords, state.knownPlayers, state.leagueAlumni, state.lastAgedYear], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   const freshPlayer = useMemo(() => {
+    if (former) return former.player;
     // First try the passed team
     const rid = routePlayer?.id != null ? String(routePlayer.id) : null;
     const passedTeam = state.teams.find((t) => t.id === routeTeam?.id);
@@ -1245,7 +1257,7 @@ const PlayerScreenBody = ({ route, navigation }) => {
       if (found) return found;
     }
     return routePlayer;
-  }, [routePlayer, routeTeam?.id, state.teams, state.loansAbroad]);
+  }, [routePlayer, routeTeam?.id, state.teams, state.loansAbroad, former]);
   // A player of another league (not in the career's squads): his season so
   // far and his past seasons come from the world's simulated matches
   // (utils/worldSim.js, once the light player pool has loaded)
@@ -1260,6 +1272,8 @@ const PlayerScreenBody = ({ route, navigation }) => {
     if ((simState.teams || []).some((t) => !t.guest && t.players?.some((p) => String(p.id) === pid))) return false;
     // One of the manager's players on loan abroad keeps his own (simulated) record
     if (abroadLoanee(simState, pid)) return false;
+    // Without a club, or retired: nothing more is played out for him
+    if (former && !freshPlayer.teamId) return false;
     return !!simState.world?.teams?.[String(freshPlayer.teamId)] || !!worldPool()?.byId.has(pid);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [freshPlayer, simState.teams, simState.world, worldPoolV]);
@@ -1337,8 +1351,8 @@ const PlayerScreenBody = ({ route, navigation }) => {
   // Derive team from the player's actual current teamId
   // Use player?.teamId (stable string) as dependency, not the full player object
   const team = useMemo(
-    () => state.teams.find((t) => t.id === player?.teamId) || routeTeam || null,
-    [state.teams, player?.teamId, routeTeam?.id],
+    () => state.teams.find((t) => t.id === player?.teamId) || (former ? former.team : routeTeam) || null,
+    [state.teams, player?.teamId, routeTeam?.id, former],
   );
   // OVR as the scouts see it: exact for your own players, a band for everyone
   // else (tighter for players a scouting trip reported on: utils/scouting.js)
@@ -1622,7 +1636,7 @@ const PlayerScreenBody = ({ route, navigation }) => {
               marginTop: 4,
             }}
           >
-            {team?.name || ""}
+            {former?.status.kind === "retired" ? "Retired" : former?.status.kind === "free" ? "Free agent" : former?.status.kind === "released" ? "Released" : team?.name || ""}
             {player.retiring ? " · Retiring at the end of the season" : ""}
             {player.formerOf ? ` · Back from retirement (peak ${player.formerOf.peak})` : ""}
           </Text>
@@ -1650,7 +1664,7 @@ const PlayerScreenBody = ({ route, navigation }) => {
             c: theme.colors.success,
           },
           {
-            v: `$${(player.wage / 1000).toFixed(0)}K/w`,
+            v: player.wage ? `$${(player.wage / 1000).toFixed(0)}K/w` : "—",
             l: "Wage",
             c: theme.colors.textSecondary,
           },
@@ -1664,7 +1678,11 @@ const PlayerScreenBody = ({ route, navigation }) => {
             l: "Morale",
             c: moraleLabel(player.morale ?? 75).color,
           },
-        ].map((s, i) => (
+        ]
+          // No contract or morale to know of a man who has left; what he did instead
+          .filter((x) => !former || !["Contract", "Morale", ...(former.status.kind === "retired" || !player.value ? ["Value"] : []), ...(former.status.kind === "retired" || !player.wage ? ["Wage"] : [])].includes(x.l))
+          .concat(former ? [{ v: String(former.status.apps), l: "Games", c: theme.colors.textPrimary }, { v: String(former.status.goals), l: "Goals", c: theme.colors.textPrimary }] : [])
+          .map((s, i) => (
           <View key={i} style={{ alignItems: "center", flexShrink: 1 }}>
             <Text
               numberOfLines={1}
@@ -1692,6 +1710,15 @@ const PlayerScreenBody = ({ route, navigation }) => {
           </View>
         ))}
       </View>
+      {former ? (
+        <View style={styles.formerRow} testID="player-former">
+          <Ionicons name={former.status.icon} size={18} color={former.status.kind === "retired" ? theme.colors.gold : theme.colors.textSecondary} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.formerTitle} testID="player-former-title">{former.status.title}</Text>
+            <Text style={styles.formerText}>{former.status.text} {former.status.record} on record.</Text>
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 
@@ -1734,6 +1761,7 @@ const PlayerScreenBody = ({ route, navigation }) => {
         team={team}
         seasonStats={seasonStats}
         currentSeason={state.currentSeason}
+        former={!!former}
       />
 
       {/* Ratings Tracker */}
@@ -1747,8 +1775,8 @@ const PlayerScreenBody = ({ route, navigation }) => {
         </View>
       )}
 
-      {/* Player Attributes — hexagon left, list right */}
-      <SectionBubble title={isKeeper ? "Goalkeeper Attributes" : "Player Attributes"}>
+      {/* Player Attributes — hexagon left, list right (an old record may not have kept them) */}
+      {former && !isKeeper && player.pace == null ? null : <SectionBubble title={isKeeper ? "Goalkeeper Attributes" : "Player Attributes"}>
         <View
           style={{
             flexDirection: "row",
@@ -1824,7 +1852,7 @@ const PlayerScreenBody = ({ route, navigation }) => {
             ))}
           </View>
         </View>
-      </SectionBubble>
+      </SectionBubble>}
 
       {/* Positions & Foot */}
       <SectionBubble title="Positions & Foot">
@@ -2124,7 +2152,7 @@ const PlayerScreenBody = ({ route, navigation }) => {
                 color: theme.colors.textTertiary,
               }}
             >
-              No matches played yet this season.
+              {former ? "No matches on record this season. His earlier seasons are under Career." : "No matches played yet this season."}
             </Text>
           </View>
         </View>
@@ -3276,6 +3304,9 @@ const PlayerScreenBody = ({ route, navigation }) => {
 
 const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
+  formerRow: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 14, padding: 12, borderRadius: 12, backgroundColor: theme.colors.surfaceSecondary },
+  formerTitle: { fontSize: 14, fontWeight: "800", color: theme.colors.textPrimary },
+  formerText: { fontSize: 12, lineHeight: 17, color: theme.colors.textSecondary, marginTop: 2 },
   stickyMiniContent: {
     flexDirection: "row",
     alignItems: "center",

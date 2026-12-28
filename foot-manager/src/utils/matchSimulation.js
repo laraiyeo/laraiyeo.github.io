@@ -1,6 +1,6 @@
 import { resolveShootout, simulateDetachedMatch } from "./cup";
 import { fatiguePenalty, selectionPenalty } from "./fitness";
-import { penaltyTaker } from "../engine/matchEvents";
+import { leaderOf, penaltyTaker } from "../engine/matchEvents";
 import { isNeutral } from "./venues";
 // Match simulation engine for football manager game
 
@@ -602,7 +602,7 @@ export const generateMatchEvents = (
 
   // Generate goals with stat-weighted scorers and assisters (~70% have assists).
   // About one goal in twelve comes from the spot: the designated taker (or the
-  // best penalty man in the XI) scores it, with no assist. A few penalties are
+  // highest overall in the XI) scores it, with no assist. A few penalties are
   // missed too, so the award rate (~0.3 a match) matches the live engine.
   const PEN_GOAL_SHARE = 0.085;
   const PEN_MISS_RATE = 0.035; // per side per match
@@ -840,12 +840,8 @@ export const generateMatchEvents = (
     const teamId = isHome ? homeTeam : awayTeam;
     const minute = getLooseMinute();
     const outfield = outfieldAt(teamId, minute);
-    // Free kick takers: midfielders with good passing
-    const taker = weightedPick(
-      outfield,
-      (p) =>
-        (p.passing || 50) * 0.6 + (p.shooting || 50) * 0.3 + p.overall * 0.1,
-    );
+    // The man named for them, else the highest overall
+    const taker = leaderOf(outfield, (isHome ? home : away)?.freeKickTaker);
     if (taker) {
       events.push({
         type: "free_kick",
@@ -1420,11 +1416,10 @@ export const processAIMatchStats = (aiMatches, teams, season, opts = {}) => {
         .filter((ap) => ap.team.id === team.id)
         .map((ap) => ap.player);
 
-      // Captain
-      if (team.captain) {
-        const cap = teamParticipants.find((p) => p.id === team.captain);
-        if (cap) push(cap.id, "captain_game", 0);
-      }
+      // Captain: the man named (a club on auto: its highest overall who started)
+      const startedIds = match.lineups?.[team.id]?.starters;
+      const cap = leaderOf(startedIds?.length ? teamParticipants.filter((p) => startedIds.includes(p.id)) : teamParticipants, team.captain);
+      if (cap) push(cap.id, "captain_game", 0);
 
       // GK clean sheet / goals conceded
       const gk = teamParticipants.find((p) => p.position === "GK");

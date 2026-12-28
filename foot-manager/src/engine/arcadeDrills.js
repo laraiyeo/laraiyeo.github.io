@@ -54,7 +54,7 @@ const feed = (by, at) => (A) => {
 export const DRILL_PLAY = {
   finish: {
     kind: "box", goes: 6, limit: 7, title: "Finishing", view: "play",
-    tip: "It's laid off to you at the edge of the box. Pull back while it's coming and hit it first time, or take a touch",
+    tip: "It's laid off to you at the edge of the box. Bring your finger into the ring while it's coming to hit it first time, or take a touch",
     how: "Six balls are laid off to you round the edge of the box. Get your shot away before the defender closes you down. A goal is a point, on target is half.",
     set(A, n) {
       const s = n % 2 ? 1 : -1, by = men(A, "us")[0], d = men(A, "them", ["DEF", "MID", "FWD"])[0], gk = keeper(A, "them");
@@ -112,7 +112,7 @@ export const DRILL_PLAY = {
   },
   freekicks: {
     kind: "freekick", goes: 5, title: "Free kicks",
-    tip: "Over or round the wall. Low on the ball lifts it, the side of it bends it",
+    tip: "Over or round the wall. Hit the right of the ball to bend it left, the bottom to lift it",
     how: "Five free kicks from different places, over a wall and past a keeper. A goal is a point, making the keeper save it is half.",
     loc: (n) => [{ u: 84, v: 34 + 5 }, { u: 82, v: 34 - 9 }, { u: 79, v: 34 }, { u: 85, v: 34 + 14 }, { u: 77, v: 34 - 5 }][n % 5],
     set(A) {
@@ -133,7 +133,7 @@ export const DRILL_PLAY = {
   },
   wing: {
     kind: "wing", goes: 5, limit: 12, title: "Take him on and cross", view: "play",
-    tip: "Get past the full back (a quick tap is a trick), then find a man in the middle",
+    tip: "Get past the full back (double tap for a trick), then find a man in the middle",
     how: "Beat the full back and put the ball on a team-mate's head or foot. Beating him is a third of the point, the cross reaching a man is the rest, however he finishes.",
     set(A, n) {
       const s = n % 2 ? 1 : -1, [a, b] = men(A, "us"), [d, c, e] = men(A, "them", ["DEF", "MID", "FWD"]), gk = keeper(A, "them");
@@ -160,7 +160,7 @@ export const DRILL_PLAY = {
   },
   headers: {
     kind: "cross", goes: 5, limit: 6, title: "Attacking crosses", view: "play",
-    tip: "Get to where it's coming down, and pull back to set your header before it does",
+    tip: "Get to where it's coming down, and bring your finger into the ring to set your header",
     how: "Five crosses from the wings, and a defender to get in front of. Meet the ball first and put it away. A goal is a point, on target is half.",
     set(A, n) {
       const s = n % 2 ? 1 : -1, by = men(A, "us", ["MID", "FWD", "DEF"])[0], d = men(A, "them", ["DEF", "MID", "FWD"])[0], gk = keeper(A, "them");
@@ -295,8 +295,8 @@ export const DRILL_PLAY = {
   },
   break: {
     kind: "counter", goes: 2, limit: 24, title: "Through the gates", view: "behind",
-    tip: "Drag outside the ring to run. Take the ball through every gate, as fast as you can",
-    how: "Take the ball through eight gates against the clock, twice. Hold your finger outside the ring to run, further out to sprint. Missed gates and slow runs cost you.",
+    tip: "Drag outside the ring and he runs the other way. Take the ball through every gate, as fast as you can",
+    how: "Take the ball through eight gates against the clock, twice. Hold your finger outside the ring and he runs away from it, further out to sprint. The ring shows how much sprint he has left. Missed gates and slow runs cost you.",
     set(A, n) {
       const s = n % 2 ? 1 : -1, gates = Array.from({ length: 8 }, (_, i) => ({ type: "gate", u: 32 + i * 7.2, v: GOAL_V + s * (i % 2 ? -1 : 1) * [3, 5, 4, 6.5, 5, 7, 5.5, 3][i], w: 3.4, state: i ? null : "next" }));
       put(A.heroP, 24, GOAL_V);
@@ -347,7 +347,7 @@ export const DRILL_PLAY = {
   },
   pressing: {
     kind: "press", goes: 1, limit: 42, title: "Four against one", view: "yard", of: 5,
-    tip: "They keep it, you hunt it. Cut off the pass, then drag in and let go to tackle",
+    tip: "They keep it, you hunt it. Cut off the pass, then finger into the ring and let go to tackle",
     how: "Four of them pass it round a square and you're in the middle. Win the ball five times before the time is up: read the pass, or get a foot in.",
     set(A) {
       const C = { u: 52, v: GOAL_V }, f = men(A, "them", ["MID", "DEF", "FWD"]).slice(0, 4), R = 8.5, seat = [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([a, b]) => ({ u: C.u + a * R, v: C.v + b * R * 0.92 }));

@@ -3,8 +3,8 @@
  * is in utLadder.js, My Player in utCareer.js):
  *
  *   Knockout Cup   sixteen clubs, four rounds, your squad. Win it: a trophy.
- *   Draft          pick an XI one position at a time from five cards each,
- *                  then see how far it goes: four matches, lose and it's over.
+ *   Draft          buy a team on a budget (the market: utDraft.js), then see
+ *                  how far it goes: four matches, lose and it's over.
  *   Shootout       penalties you take and save yourself, three a day.
  *   Evolutions     a card earns its own upgrade by playing matches.
  *   Season track   XP from everything above, thirty rewards a month.
@@ -16,6 +16,7 @@ import { rng, cardRating, makeCard, divisionInfo, CLUB_NAMES, UT_FORMATIONS, tie
 import { ladderDivisionMult } from "./utLadder";
 import { getFormationSlots, isNaturalIn } from "../utils/formations";
 import { isLockedCard, myPlayerAfterRivals } from "./utCareer";
+import { DRAFT_BUDGET, draftMoney, draftProblem, draftShapes, withPlace } from "./utDraft";
 
 const round50 = (v) => Math.round(v / 50) * 50;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -119,6 +120,9 @@ export const DRAFT_OPTIONS = 5;
 export const DRAFT_NAME = "Draft Champions";
 /** Rating of each opponent, and what the run is worth after so many wins. */
 export const DRAFT_ROUNDS = [77, 81, 84, 87];
+// (a team bought on a budget can't be as good as the old free choice: so are its opponents)
+export const BUDGET_ROUNDS = [72, 76, 79, 82];
+export const draftRounds = (run) => (run && !run.budget ? DRAFT_ROUNDS : BUDGET_ROUNDS);
 export const DRAFT_REWARDS = [
   { coins: 1500, pack: null },
   { coins: 3000, pack: "silver" },
@@ -128,7 +132,8 @@ export const DRAFT_REWARDS = [
 ];
 export const draftEntry = (state, day) => ({ free: state?.draft?.day !== day, cost: state?.draft?.day !== day ? 0 : DRAFT_COST });
 
-/** The formations on offer in a run. */
+// ── A run from before the budget (no `run.budget`): five cards for each position ──
+/** The formations on offer in such a run. */
 export const draftFormations = (seed) => shuffle(UT_FORMATIONS, rng((seed ^ 0x51ed) >>> 0)).slice(0, 4);
 
 /** The order the eleven slots are picked in: two star picks first. */
@@ -160,8 +165,9 @@ export function draftOptions(pool, run) {
 /** The drafted XI in slot order: [{ slot, role, card }]. */
 export const draftXi = (run) => (run?.formation ? getFormationSlots(run.formation).map((slot, i) => ({ slot, role: slot.role, card: run.picks?.[i] || null })) : []);
 
-/** Five for the bench, the same every match of the run (they come with the draft). */
+/** The bench: the five bought, or in an older run five that come with the draft. */
 export function draftBench(pool, run) {
+  if (run.budget) return Object.values(run.bench || {});
   const r = rng((run.seed ^ 0xbe11c4) >>> 0), used = new Set(Object.values(run.picks || {}).map((c) => String(c.pid)));
   return ["GK", "DEF", "MID", "MID", "FWD"].map((pos, i) => {
     const list = pool.rows.filter((x) => x.position === pos && x.overall >= 76 && x.overall <= 80 && !used.has(String(x.player_id)));
@@ -176,7 +182,7 @@ export function draftBench(pool, run) {
 export function draftNext(run) {
   if (!run || run.step < 11 || run.over) return null;
   const r = rng((run.seed + (run.wins + 1) * 31337) >>> 0);
-  return { round: run.wins, name: `Match ${run.wins + 1} of ${DRAFT_ROUNDS.length}`, team: { id: `draft${run.wins}`, name: CLUB_NAMES[Math.floor(r() * CLUB_NAMES.length)], color: COLORS[Math.floor(r() * COLORS.length)], rating: DRAFT_ROUNDS[run.wins], seed: Math.floor(r() * 4294967295) >>> 0 } };
+  return { round: run.wins, name: `Match ${run.wins + 1} of ${DRAFT_ROUNDS.length}`, team: { id: `draft${run.wins}`, name: CLUB_NAMES[Math.floor(r() * CLUB_NAMES.length)], color: COLORS[Math.floor(r() * COLORS.length)], rating: draftRounds(run)[run.wins], seed: Math.floor(r() * 4294967295) >>> 0 } };
 }
 
 // ── Penalty shootout ─────────────────────────────────────────────────────────
@@ -191,53 +197,6 @@ export const pensStatus = (state, day) => {
 export function pensReward(streak, division = 10) {
   const n = Math.max(1, streak);
   return { coins: round50((PENS_BASE + 150 * Math.min(5, n - 1)) * ladderDivisionMult(division)), pack: n % 5 === 0 ? "gold" : null };
-}
-
-/** Where the power bar should be stopped: [from, to] of 0..1, wider for a better striker. */
-export const sweetSpot = (sho = 60) => {
-  const w = 0.12 + clamp((sho - 45) / 50, 0, 1) * 0.16;
-  return [0.72 - w / 2, 0.72 + w / 2];
-};
-
-/**
- * Your kick. aim: x −1 (left post) .. 1, y 0 (ground) .. 1 (bar); power 0..1
- * where the bar was stopped; sho: his shooting; keeper: rating; r: rng.
- * → { result: "goal" | "saved" | "over" | "wide" | "post", x, y, dive }
- */
-export function takePenalty({ aim, power, sho = 60, keeper = 70 }, r) {
-  const [lo, hi] = sweetSpot(sho), off = power < lo ? lo - power : power > hi ? power - hi : 0;
-  // Off the sweet spot it goes astray: too hard climbs, too soft drifts back to the middle
-  const wild = 0.05 + off * 0.9 + (90 - Math.min(90, sho)) * 0.0016;
-  let x = aim.x + (r() - 0.5) * 2 * wild, y = aim.y + (r() - 0.5) * wild + (power > hi ? off * 1.5 : 0);
-  if (power < lo) x *= 1 - off * 0.5;
-  // The keeper makes his mind up early; a soft one he can wait for
-  const reads = 0.22 + (keeper - 60) * 0.004 + (power < lo ? off * 1.1 : 0);
-  const zone = x < -0.33 ? -1 : x > 0.33 ? 1 : 0;
-  const dive = r() < reads ? zone : [-1, 1, -1, 1, 0][Math.floor(r() * 5)];
-  if (y > 1.06) return { result: "over", x, y, dive };
-  if (Math.abs(x) > 1.05) return { result: "wide", x, y, dive };
-  if (Math.abs(x) > 0.98 || y > 0.99) return { result: r() < 0.5 ? "goal" : "post", x, y, dive };
-  if (dive === zone) {
-    // Right way: the corners still beat him
-    const far = clamp((Math.abs(x) - 0.55) / 0.43, 0, 1), high = clamp((y - 0.55) / 0.42, 0, 1), pace = clamp((power - 0.35) / 0.5, 0, 1);
-    const stop = clamp(0.72 - far * 0.42 - high * 0.34 - pace * 0.12 + (keeper - 75) * 0.006, 0.05, 0.97);
-    if (r() < stop) return { result: "saved", x, y: clamp(y, 0, 1), dive };
-  }
-  return { result: "goal", x, y: clamp(y, 0, 1), dive };
-}
-
-/** Their kick, before you choose: where it goes, and what the run-up gives away (right two times in three). */
-export function theirPenalty({ sho = 70 }, r) {
-  const zone = [-1, -1, 1, 1, 0][Math.floor(r() * 5)], hint = r() < 0.66 ? zone : [-1, 0, 1].filter((z) => z !== zone)[Math.floor(r() * 2)];
-  const miss = r() < 0.09 - (sho - 60) * 0.001;
-  return { zone, hint, x: zone * (0.45 + r() * 0.5) + (zone ? 0 : (r() - 0.5) * 0.4), y: 0.08 + r() * 0.85, miss: miss ? (r() < 0.5 ? "over" : "wide") : null };
-}
-/** You dive (−1, 0, 1): → { result }. */
-export function savePenalty(kick, dive, { keeper = 70 }, r) {
-  if (kick.miss) return { result: kick.miss };
-  if (dive !== kick.zone) return { result: "goal" };
-  const stop = clamp(0.86 - clamp((Math.abs(kick.x) - 0.55) / 0.43, 0, 1) * 0.3 - clamp((kick.y - 0.6) / 0.4, 0, 1) * 0.25 + (keeper - 75) * 0.006, 0.2, 0.95);
-  return { result: r() < stop ? "saved" : "goal" };
 }
 
 /** Best of five, then sudden death. mine / theirs: [true | false]; → "me" | "opp" | null. */
@@ -377,18 +336,35 @@ export function modesReducer(state, action) {
       if (old && !old.over) return state;
       const { cost } = draftEntry(state, action.day);
       if (state.coins < cost) return state;
-      return { ...state, coins: state.coins - cost, draft: { ...state.draft, day: action.day, played: (state.draft?.played || 0) + 1, run: { seed: action.seed >>> 0, formation: null, step: 0, picks: {}, wins: 0, over: false } } };
+      return { ...state, coins: state.coins - cost, draft: { ...state.draft, day: action.day, played: (state.draft?.played || 0) + 1, run: { seed: action.seed >>> 0, budget: DRAFT_BUDGET, formation: null, step: 0, picks: {}, bench: {}, wins: 0, over: false } } };
     }
     case "DRAFT_FORMATION": {
       const run = state.draft?.run;
-      if (!run || run.over || run.formation || !draftFormations(run.seed).includes(action.formation)) return state;
+      if (!run || run.over || run.formation || !(run.budget ? draftShapes(run.seed) : draftFormations(run.seed)).includes(action.formation)) return state;
       return { ...state, draft: { ...state.draft, run: { ...run, formation: action.formation } } };
     }
     case "DRAFT_PICK": {
       const run = state.draft?.run;
-      if (!run?.formation || run.over || run.step >= 11 || !action.card) return state;
+      if (!run?.formation || run.budget || run.over || run.step >= 11 || !action.card) return state;
       const slot = draftOrder(run.formation, run.seed)[run.step];
       return { ...state, draft: { ...state.draft, run: { ...run, picks: { ...run.picks, [slot]: action.card }, step: run.step + 1 } } };
+    }
+    // Buying: one ({ place, card }) or several (`list`, the auto-fill); whoever was there goes back
+    case "DRAFT_BUY": {
+      const run = state.draft?.run;
+      const next = (action.list || [action]).reduce((r, x) => (draftProblem(r, x.place, x.card) ? r : withPlace(r, x.place, x.card)), run);
+      return next === run ? state : { ...state, draft: { ...state.draft, run: next } };
+    }
+    case "DRAFT_SELL": {
+      const run = state.draft?.run;
+      if (!run?.budget || run.over || run.step >= 11) return state;
+      // (no place named: everyone goes back, and the formation can be chosen again)
+      return { ...state, draft: { ...state.draft, run: action.place == null ? { ...run, formation: null, picks: {}, bench: {} } : withPlace(run, action.place, null) } };
+    }
+    case "DRAFT_CONFIRM": {
+      const run = state.draft?.run, money = run?.budget && run.formation ? draftMoney(run) : null;
+      if (!money || run.over || run.step >= 11 || money.open || money.left < 0) return state;
+      return { ...state, draft: { ...state.draft, run: { ...run, step: 11 } } };
     }
     case "DRAFT_RESULT": {
       const run = state.draft?.run;

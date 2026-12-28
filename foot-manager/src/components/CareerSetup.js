@@ -83,7 +83,7 @@ export default function CareerSetup({ value, onChange, player = false, startOpen
 }
 
 const styles = trackStyles({
-  box: { marginHorizontal: 16, marginBottom: 8, borderRadius: 14, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
+  box: { marginHorizontal: 16, marginTop: 8, marginBottom: -6, borderRadius: 14, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   head: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 12, paddingVertical: 10 },
   body: { paddingHorizontal: 12, paddingBottom: 12 },
   title: { fontSize: 13.5, fontWeight: "800", color: theme.colors.textPrimary },

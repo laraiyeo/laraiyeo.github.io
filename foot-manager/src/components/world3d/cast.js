@@ -10,7 +10,7 @@
  */
 import * as SH from "./shaders";
 import { Program } from "./program";
-import { faceTraits } from "../face/traits";
+import { BANDS, EARRINGS, faceTraits, GLASSES, GLOVES, TAPES } from "../face/traits";
 import { ACTS, Figures, handOf, jointsOf, kitPaint, mixP, POSES, rgb01, zero } from "./figure";
 import { SceneProps } from "./props";
 
@@ -25,15 +25,45 @@ const turn = (a, b) => {
 const wx = (x) => x - 52.5, wz = (y) => y - 34;
 const BOOTS = ["#F2F4F5", "#15181C", "#E8432E", "#F5D320", "#29B6D8", "#9BE22D", "#E83E8C", "#2C4BD8"].map((c) => rgb01(c));
 const ORANGE = [1, 0.36, 0.06], WHITE = [0.94, 0.94, 0.93];
+/** A substitute's round along the touchline: metres out from his own dugout, how fast, what he does and for how long. */
+const WARM = [
+  { x: 7, v: 3, act: null }, { x: 19, v: 3.3, act: "highknees", on: true }, { x: 8, v: 3.3, act: "heels", on: true }, { x: 8, v: 2, act: "quad", s: 3.4 }, { x: 8, v: 2, act: "twist", s: 3.2 },
+  { x: 20, v: 5.8, act: null }, { x: 20, v: 2, act: "toes", s: 3 }, { x: 20, v: 2, act: "lunge", s: 3.2 }, { x: 9, v: 3.6, act: null }, { x: 9, v: 2, act: "circles", s: 3 },
+];
+const LINE_Z = 36.1; // between the touchline and the technical area
 const DUR = { kick: 0.55, header: 0.7, throwin: 0.75, catch: 0.6, dive: 1.0 };
 
+// Beards as the shader knows them (shaders.js BODY_FS)
+const BEARD_CODE = { stubble: 1, heavyStubble: 1, moustache: 3, handlebar: 3, pencil: 3, horseshoe: 4, goatee: 4, vandyke: 4, balbo: 4, soulpatch: 4, mutton: 5 };
+/** What somebody chose to wear and how (face/traits.js): { wear, worn, beardTone } for figure.js. */
+function chosenLook(t) {
+  const band = t.headband ? BANDS[t.band || 1] : null, ear = t.earring ? rgb01(EARRINGS[t.ring || 1][1]) : null, tape = TAPES[t.tape || 0], big = ["afro", "shortAfro"].includes(t.mesh);
+  const worn = [
+    band && [big ? "bandBig" : band[2] ? "bandThin" : "band", rgb01(band[1] || t.shirt)],
+    t.glasses && ["glasses", rgb01(GLASSES[t.glasses][1]), 1], t.glasses && ["lens", [0.5, 0.63, 0.7], 1], t.strip && ["strip", [0.94, 0.9, 0.84], 1],
+    ear && t.ringSide !== 0 && ["earL", ear, 1], ear && (t.ringSide === 0 || t.ringSide === 2) && ["earR", ear, 1],
+  ].filter(Boolean);
+  const ink = [0, 1, 2, 3, 4, 7][t.ink || 0], glove = t.gloves ? rgb01(GLOVES[t.gloves][1]) : null;
+  return {
+    worn: worn.length ? worn : undefined, beardTone: t.beardTone ? rgb01(t.beardTone) : undefined,
+    wear: { socks: t.socks || 0, sleeves: [0, 4, 3, 1, 2][t.sleeves || 0], tape: tape[2] ? (tape[2].includes("l") ? 1 : 0) + (tape[2].includes("r") ? 2 : 0) : 0, ink, glove: glove ? [...glove, 1] : [0, 0, 0, 0], tapeTone: rgb01(tape[1]) },
+  };
+}
 /** What a player's body looks like: the same face as the portrait (face/traits.js). */
 export function bodyLook(id, player) {
   const t = faceTraits(id);
   const cm = Number(player?.height || player?.heightCm) || 0;
+  if (t.chosen) {
+    const tall = t.height || cm, boot = t.boots || player?.bootColor;
+    return {
+      skin: rgb01(t.tone), hair: rgb01(t.hairTone), hairKind: t.mesh, beard: t.beardStyle ? BEARD_CODE[t.beardStyle] || 2 : t.shadow ? 1 : 0, boot: boot ? rgb01(boot) : BOOTS[(t.hash >>> 9) % BOOTS.length],
+      size: tall ? tall / 181 : 1, wide: 0.95 + t.build * 0.13, seed: t.hash % 97, ...chosenLook(t),
+    };
+  }
+  const own = player?.bootColor ? { boot: rgb01(player.bootColor) } : null; // (a player career's boots: his own pair)
   return {
     skin: rgb01(t.tone), hair: rgb01(t.hairTone), hairKind: t.mesh, beard: t.beardStyle ? (t.beardStyle === "stubble" ? 1 : 2) : t.shadow ? 1 : 0,
-    boot: BOOTS[(t.hash >>> 9) % BOOTS.length], size: cm > 140 && cm < 220 ? cm / 181 : 0.965 + ((t.hash >>> 13) % 100) / 1100, wide: 0.95 + t.build * 0.13, seed: t.hash % 97,
+    boot: BOOTS[(t.hash >>> 9) % BOOTS.length], size: cm > 140 && cm < 220 ? cm / 181 : 0.965 + ((t.hash >>> 13) % 100) / 1100, wide: 0.95 + t.build * 0.13, seed: t.hash % 97, ...own,
   };
 }
 
@@ -46,7 +76,7 @@ const MEDIC = paintOf("#2FA56B", "#FFFFFF", "#1D2A24", "#1D2A24", { long: 1 });
 class Person {
   constructor(id, look, paint, number) {
     Object.assign(this, { id, look, number, x: 0, z: 0, yaw: 0, v: 0, ph: (look.seed || 0) / 97, act: null, mud: 0, fresh: true, p: zero(), falls: 0 });
-    this.f = { m: new Float32Array(168), paint, skin: look.skin, hair: look.hair, hairKind: look.hairKind, beard: look.beard, boot: look.boot, number, mud: 0 };
+    this.f = { m: new Float32Array(168), paint, skin: look.skin, hair: look.hair, hairKind: look.hairKind, beard: look.beard, boot: look.boot, number, mud: 0, wear: look.wear, worn: look.worn, beardTone: look.beardTone };
   }
   /** Joints from the current pose. */
   place() {
@@ -88,7 +118,8 @@ export class Cast {
   // ── The people round the edge ───────────────────────────────────────────────
   /** Substitutes, managers, assistants and stewards: they hardly move, so most are posed once. */
   sideline(ctx) {
-    const sig = `${Object.values(ctx?.onPitch || {}).flat().map((p) => p.id).sort().join()}`;
+    const mate = this.mate; // your own player (player career) while he isn't on the pitch: { id, side, player, up }
+    const sig = `${Object.values(ctx?.onPitch || {}).flat().map((p) => p.id).sort().join()}|${mate?.id ?? ""}`, before = this.bench?.find((q) => q.mate);
     if (this.bench && this.benchSig === sig) return;
     this.benchSig = sig;
     const on = new Set(Object.values(ctx?.onPitch || {}).flat().map((p) => p.id));
@@ -97,13 +128,21 @@ export class Cast {
     const n = this.e.low ? 4 : 7;
     ["home", "away"].forEach((side) => {
       const x0 = side === "home" ? -13.5 : 13.5;
-      const subs = (ctx?.bench?.[side] || []).filter((p) => !used.has(p.id)).slice(0, n);
+      const mine = mate?.side === side && !used.has(mate.id) ? mate : null;
+      const subs = (ctx?.bench?.[side] || []).filter((p) => !used.has(p.id) && p.id !== mine?.id).slice(0, n);
+      // (he always has a seat in the front row, taken off or not)
+      if (mine) subs.splice(1, 0, mine.player || { id: mine.id }), (subs.length = Math.min(subs.length, n));
       while (subs.length < n) subs.push({ id: `${side}-sub-${subs.length}` });
       const bib = paintOf(this.colors[side], "#FFFFFF", "#1B2028", "#1B2028", { long: 1 });
       subs.forEach((p, i) => {
         const q = new Person(p.id, bodyLook(p.id, p), bib, null);
-        const r = i >= 5 ? 1 : 0, u = -4.05 + (r ? i - 4 : i * 1.6 + 0.4) * 1.02;
-        Object.assign(q, { x: x0 - u, z: 39.2 + 0.4 + r * 0.85, y: 0.09 + r * 0.22, yaw: Math.PI, sits: true });
+        const r = i >= 5 ? 1 : 0, u = -4.05 + [0, 2, 4, 5, 7, 1, 3][i] * 1.02; // (which of the dugout's nine seats: pitch.js)
+        Object.assign(q, { x: x0 - u, z: 39.02 + r * 0.85, y: 0.12 + r * 0.22, yaw: Math.PI, sits: true });
+        if (mine && p.id === mine.id) {
+          Object.assign(q, { mate: true, side, fresh: false, out: Math.sign(x0), seat: { x: q.x, y: q.y, z: q.z }, go: "sit", n: 0, since: 0 });
+          // (somebody else came on: he's where he was)
+          if (before && before.id === q.id) ["x", "y", "z", "yaw", "go", "n", "since", "sits", "p", "v", "ph"].forEach((k) => (q[k] = before[k]));
+        }
         this.bench.push(q);
       });
       const boss = new Person(`${side}-boss`, { ...bodyLook(`${side}-boss-${this.colors[side]}`), size: 1 }, COACH, null);
@@ -117,10 +156,76 @@ export class Cast {
       this.bench.push(q);
     }
     this.bench.forEach((q) => {
-      q.p = q.sits ? POSES.sit(0, q.look.seed) : POSES.idle(0, q.look.seed);
+      if (!q.mate || q.go === "sit") q.p = q.sits ? POSES.sit(0, q.look.seed) : POSES.idle(0, q.look.seed);
       q.f.far = true;
       q.place();
     });
+  }
+
+  /** Your own player off the pitch: he sits and watches, feels the goals, and gets up to run and stretch along the line when it's time. */
+  waits(q, party, t, dt, bx, bz, ball) {
+    const { seat } = q, up = !!this.mate?.up;
+    const walk = (x, z, v) => {
+      const dx = x - q.x, dz = z - q.z, d = Math.hypot(dx, dz), k = d > 0 ? Math.min(1, (v * t) / d) : 0;
+      return { x: q.x + dx * k, z: q.z + dz * k, there: d < 0.05 };
+    };
+    q.since += t;
+    const next = (go, n = 0) => Object.assign(q, { go, n, since: 0 });
+    if (q.go === "sit") {
+      if (up && !party) return next("out");
+      const T = this.time, s = q.look.seed, own = party === q.side;
+      let pose = POSES.sit(T, s);
+      // His head follows the ball; when it's near a goal he sits forward, now and then he claps
+      const to = clamp(turn(q.yaw, Math.atan2(bx - q.x, bz - q.z)), -1.05, 1.05), tense = Math.abs(bx) > 33 ? 1 : 0;
+      q.look2 = (q.look2 || 0) + (to - (q.look2 || 0)) * Math.min(1, dt * 3);
+      q.tense = (q.tense || 0) + (tense - (q.tense || 0)) * Math.min(1, dt * 1.6);
+      pose = { ...pose, headY: q.look2, spine: pose.spine + q.tense * 0.42, head: -q.tense * 0.3, la: [0.45 + q.tense * 0.25, 0.1], ra: [0.45 + q.tense * 0.25, 0.1] };
+      if (!q.tense && (T * 0.09 + s * 0.13) % 1 < 0.16) pose = { ...pose, la: POSES.clap(T).la, ra: POSES.clap(T).ra, lf: POSES.clap(T).lf, rf: POSES.clap(T).rf };
+      if (party && !own) pose = { ...pose, headY: 0, spine: 0.72, head: 0.5, la: [1.5, -0.1], ra: [1.5, -0.1], lf: 2.15, rf: 2.15 };
+      if (own) pose = POSES.celebrate(T, s % 3);
+      // (on his feet he's a step in front of his seat)
+      const z = seat.z - (own ? 0.75 : 0);
+      q.z += (z - q.z) * Math.min(1, dt * 5);
+      q.y = own ? Math.max(0.02, q.y - dt * 0.3) : Math.min(seat.y, q.y + dt * 0.3);
+      if (t > 0) q.p = mixP(q.p, pose, 1 - Math.exp(-dt * (party ? 7 : 5)));
+      q.place();
+      return undefined;
+    }
+    q.sits = false;
+    let w = { x: q.x, z: q.z }, does = null;
+    if (q.go === "out") {
+      w = walk(seat.x, LINE_Z, 1.9);
+      if (w.there) next("warm");
+    } else if (q.go === "warm") {
+      const k = WARM[q.n % WARM.length], x = q.out * (13.5 + k.x);
+      w = walk(x, LINE_Z, k.v);
+      does = k.act ? { act: k.act, on: !!k.on, face: k.on ? null : { x: x + 52.5, y: 34 }, n: q.n, since: q.since } : null;
+      if (w.there && (!k.s || q.since > k.s)) up || k.s ? next("warm", q.n + 1) : next("in");
+      if (!up && !k.s) next("in");
+    } else if (q.go === "in") {
+      if (up) return next("warm");
+      w = walk(seat.x, LINE_Z, 2.6);
+      if (w.there) next("down");
+    } else {
+      w = walk(seat.x, seat.z, 1.5);
+      if (w.there) {
+        q.sits = true;
+        q.yaw = Math.PI;
+        next("sit");
+      }
+    }
+    this.move(q, w.x, w.z, false, t, dt, bx, bz, ball, { does: does || undefined, party: party && q.go === "warm" ? party : null });
+    return undefined;
+  }
+  /** Somebody by id, on the pitch or on the bench, if he's to be seen just now. */
+  whereIs(id) {
+    const p = this.people.get(id), l = this.shown || [];
+    return p && l.includes(p) ? p : l.find((q) => q.id === id) || null;
+  }
+  /** How high the top of somebody's head is, however he's sitting or standing. */
+  headOf(p) {
+    const m = p.f.m;
+    return m[29] * 1.82 + m[31];
   }
 
   person(id, player, side) {
@@ -218,19 +323,26 @@ export class Cast {
 
     // The benches: only the managers and, now and then, a sub get up
     this.bench.forEach((q, i) => {
-      if (q.boss) {
+      if (q.mate) {
+        if (seen.has(q.id)) return; // (coming on)
+        this.waits(q, party, pace ? dt * clamp(pace, 1, 1.6) : 0, dt, bx, bz, b);
+      } else if (q.boss) {
         const won = party === q.boss, x = q.home + 1.5 + Math.sin(this.time * 0.13 + q.look.seed) * 3.2;
         if (won && !q.act) q.act = { type: "celebrate", t: 0, dur: 2.5 };
         if (!q.act && ((this.time * 0.1 + q.look.seed) % 1) < dt * 0.1) q.act = { type: q.look.seed % 2 ? "signal" : "clap", t: 0, dur: 1.4 };
         this.move(q, x, 37.1, false, dt, dt, bx, bz, b, {});
       } else if (party && q.sits && party === (q.x < 0 ? "home" : "away")) {
         q.p = mixP(q.p, POSES.celebrate(this.time, q.look.seed), 0.2);
+        // (up in front of his seat, then back down on it)
+        q.seat = q.seat || { y: q.y, z: q.z };
         q.y = 0.12;
+        q.z = q.seat.z - 0.5;
         q.up = true;
         q.place();
       } else if (q.up || (i + ((this.time * 20) | 0)) % 9 === 0) {
         q.p = mixP(q.p, q.sits ? POSES.sit(this.time, q.look.seed) : POSES.idle(this.time, q.look.seed), q.up ? 0.2 : 1);
         if (q.up && !party) q.up = Math.abs(q.p.y + 0.45) > 0.02;
+        if (q.seat && !party) (q.y = q.seat.y), (q.z += (q.seat.z - q.z) * (q.up ? 0.2 : 1));
         q.place();
       }
       list.push(q);
@@ -495,11 +607,11 @@ export class Cast {
   draw() {
     const e = this.e, eye = e.eye, far = e.low ? 26 : 48, z = Math.tan(e.fovY / 2) * 2.4;
     // Close-ups: nobody walks through the camera or stands right in front of it
-    const shot = this.stage?.shot, room = !shot ? this.room || 0 : shot.type === "star" ? 4.4 : 3.3, star = shot ? shot.who : this.keep;
+    const shot = this.still ? null : this.stage?.shot, room = !shot ? this.room || 0 : shot.type === "star" ? 4.4 : 3.3, star = shot ? shot.who : this.keep;
     (this.shown || []).forEach((p) => {
       const d = Math.hypot(p.x - eye[0], p.z - eye[2]);
       p.f.far = Math.hypot(d, eye[1]) * z > far;
-      p.f.hide = d < room && String(p.id) !== String(star);
+      p.f.hide = (d < room && String(p.id) !== String(star)) || (this.unseen != null && String(p.id) === String(this.unseen));
     });
     this.fig.draw();
     const gl = e.gl, q = e.common(this.pBall.use());

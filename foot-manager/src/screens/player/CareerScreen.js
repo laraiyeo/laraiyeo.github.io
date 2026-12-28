@@ -1,28 +1,30 @@
 /**
- * CareerScreen — contract and offers, the agent, the numbers, the rivals, what
- * he has won, and his country.
+ * CareerScreen — contract and offers, the agent, the numbers, the rivals, the
+ * award races, what he has won, and his country.
  * params: { tab }
  */
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles, theme } from "../../styles/theme";
 import { useGame } from "../../context/GameContext";
 import { useScreenSize } from "../../utils/useScreenSize";
-import { PlayerFace, TeamBadge } from "../../components/UI";
-import { ChipRow, Meter, PillTabs, Section, StatTile, ordinal } from "../../components/InsightBits";
-import { Btn, PcHeader, pcStyles as P, rateColor, Row } from "../../components/play/bits";
+import { TeamBadge } from "../../components/UI";
+import { ChipRow, Meter, Section, StatTile, ordinal } from "../../components/InsightBits";
+import { Btn, PcHeader, pcStyles as P, PcTabs, rateColor, Row } from "../../components/play/bits";
 import { ACHIEVEMENTS, AGENT, AGENTS, PATHS, TIER_STYLE } from "../../playercareer/pcData";
-import { careerTotals, form, kindOf, money, myClub, overallOf, seasonLine } from "../../playercareer/pcCore";
-import { rivalTable } from "../../playercareer/pcLife";
-import { askOdds, ASKS, ROLES, windowOpen } from "../../playercareer/pcAgent";
+import { careerTotals, form, money, myClub, overallOf, seasonLine } from "../../playercareer/pcCore";
+import { ROLES, windowOpen } from "../../playercareer/pcAgent";
 import { cupGroup, nationStanding, nationTie } from "../../playercareer/pcNation";
 import { canRetire, legacyOf, PC } from "../../playercareer/pcReducer";
 import { nationFlag } from "../../utils/customSquad";
-import { ChallengeCard, EnergyPill } from "../../components/play/PcCards";
+import { EnergyPill } from "../../components/play/PcCards";
+import AwardRaces from "./AwardRaces";
+import { clauseLine, Clauses, Renewal, Talks } from "./ContractView";
 import DreamClub from "./DreamClub";
 import ProgressView, { Records } from "./ProgressView";
+import RivalsView from "./RivalsView";
 import { LogRow } from "./HubScreen";
 import { useMove } from "./useMove";
 
@@ -38,12 +40,12 @@ export default function CareerScreen({ navigation, route }) {
   return (
     <View style={P.screen} testID="pc-career">
       <PcHeader title="Career" sub={`${myClub(state)?.name}${pc.loan ? ` · on loan from ${pc.loan.from.name}` : ""}`} navigation={navigation} right={<EnergyPill state={state} />} />
-      <PillTabs active={tab} onChange={setTab} tabs={[{ key: "contract", label: "Contract", badge: n || null }, { key: "stats", label: "Stats" }, { key: "rivals", label: "Rivals" }, { key: "honours", label: "Honours" }, { key: "country", label: "Country" }]} />
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={P.body} keyboardShouldPersistTaps="handled">
+      <PcTabs active={tab} onChange={setTab} tabs={[{ key: "contract", label: "Contract", badge: n || null }, { key: "stats", label: "Stats" }, { key: "rivals", label: "Rivals" }, { key: "honours", label: "Awards" }, { key: "country", label: "Country" }]} />
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={P.under} keyboardShouldPersistTaps="handled">
         {tab === "contract" ? <Contract state={state} dispatch={dispatch} act={act} /> : null}
         {tab === "stats" ? <Stats state={state} start={route?.params?.view} /> : null}
-        {tab === "rivals" ? <Rivals state={state} act={act} /> : null}
-        {tab === "honours" ? <Honours state={state} /> : null}
+        {tab === "rivals" ? <RivalsView state={state} act={act} /> : null}
+        {tab === "honours" ? <Awards state={state} navigation={navigation} start={route?.params?.tab === "honours" ? "cabinet" : "races"} /> : null}
         {tab === "country" ? <Country state={state} act={act} navigation={navigation} /> : null}
       </ScrollView>
     </View>
@@ -63,7 +65,6 @@ function Contract({ state, dispatch, act }) {
         <StatTile value={money(c?.goalBonus)} label="a goal" />
         {c?.release ? <StatTile value={money(c.release)} label="release" /> : null}
       </View>
-      <Extras c={c} />
       <Text style={[P.dim, { marginTop: 6 }]}>{ROLES[c?.role]?.text}.</Text>
       {pc.loan ? <Text style={[P.p, { marginTop: 6 }]}>On loan at {club?.name} until the summer.</Text> : pc.mustSign ? null : (
         <View style={[P.wrap, { marginTop: 10 }]}>
@@ -81,17 +82,14 @@ function Contract({ state, dispatch, act }) {
     </Section>
   );
   const agent = <Agent state={state} act={act} />;
-  const aim = <DreamClub state={state} act={act} />;
-  return split ? <View style={{ flexDirection: "row", gap: 12 }}><View style={{ flex: 1, gap: 12 }}>{deal}{offers}</View><View style={{ flex: 1, gap: 12 }}>{agent}{aim}</View></View> : <>{deal}{offers}{agent}{aim}</>;
-}
-/** The small print: what else is paid, and what a promotion or relegation does. */
-function Extras({ c }) {
-  const list = [c?.appBonus && `${money(c.appBonus)} a match`, c?.assistBonus && `${money(c.assistBonus)} an assist`, c?.cleanBonus && `${money(c.cleanBonus)} a clean sheet`, c?.up && `+${Math.round(c.up * 100)}% if promoted`, c?.down && `−${Math.round(c.down * 100)}% if relegated`].filter(Boolean);
-  return list.length ? <Text style={[P.dim, { marginTop: 6 }]}>Also: {list.join(", ")}.</Text> : null;
+  const aim = <DreamClub state={state} act={act} />, renew = <Renewal state={state} />, clauses = <Clauses state={state} />;
+  // (an offer waiting for an answer comes before the small print)
+  const first = (pc.offers || []).length > 0;
+  return split ? <View style={{ flexDirection: "row", gap: 12 }}><View style={{ flex: 1, gap: 12 }}>{deal}{offers}{clauses}</View><View style={{ flex: 1, gap: 12 }}>{renew}{agent}{aim}</View></View> : first ? <>{deal}{offers}{renew}{clauses}{agent}{aim}</> : <>{deal}{renew}{clauses}{offers}{agent}{aim}</>;
 }
 const KIND = { transfer: "Transfer", loan: "Loan", renew: "New deal", free: "Free transfer" };
 export function Offer({ o, state, act, move }) {
-  const [talk, setTalk] = useState(false), pc = state.pc, odds = askOdds(state, o);
+  const [talk, setTalk] = useState(false), pc = state.pc, small = clauseLine(o);
   const sign = () => {
     const go = () => move.sign(o);
     if (o.kind === "renew") return go();
@@ -112,9 +110,8 @@ export function Offer({ o, state, act, move }) {
         {o.years ? <StatTile value={`${o.years} yr`} label="contract" /> : null}
         <StatTile value={ROLES[o.role].name.replace(" player", "")} label="role" />
         {o.signing ? <StatTile value={money(o.signing)} label="signing" /> : null}
-        <StatTile value={money(o.goalBonus)} label="a goal" />
       </View>
-      <Extras c={o} />
+      {small ? <Text style={[P.dim, { marginTop: 6 }]}>{small}</Text> : null}
       {o.release ? <Text style={[P.dim, { marginTop: 4 }]}>Release clause: {money(o.release)}</Text> : null}
       {o.said ? <Text style={[P.p, { marginTop: 6, fontWeight: "800", color: o.last?.ok ? theme.colors.success : theme.colors.warning }]}>{o.said}</Text> : null}
       {o.dead ? null : (
@@ -124,14 +121,7 @@ export function Offer({ o, state, act, move }) {
             {o.kind === "loan" ? null : <Btn testID={`talk-${o.teamId}`} small kind="quiet" label={talk ? "Close" : "Negotiate"} icon="chatbubbles" style={{ flex: 1 }} onPress={() => setTalk(!talk)} />}
             <Btn testID={`sign-${o.teamId}`} small label={move.busy === o.id ? "Signing…" : "Sign"} icon="create" style={{ flex: 1 }} disabled={!!move.busy} onPress={sign} />
           </View>
-          {talk ? (
-            <View style={{ marginTop: 8 }}>
-              <Text style={P.dim}>Your agent puts the chance of a yes at {Math.round(odds * 100)}%. {o.tries >= 2 ? "Push once more and they may walk away." : "Every ask makes the next one harder."}</Text>
-              <View style={[P.wrap, { marginTop: 6 }]}>
-                {ASKS.filter((a) => (a.id !== "role" || o.role !== "star") && (a.id !== "release" || !o.release) && (a.id !== "signing" || o.signing)).map((a) => <Btn key={a.id} testID={`ask-${a.id}`} small kind="quiet" icon={a.icon} label={a.label} onPress={() => act(PC.HAGGLE, { id: o.id, what: a.id })} />)}
-              </View>
-            </View>
-          ) : null}
+          {talk && o.kind !== "loan" ? <Talks state={state} o={o} act={(id, terms) => act(PC.HAGGLE, { id, terms })} /> : null}
         </>
       )}
     </View>
@@ -208,47 +198,17 @@ function Figures({ state }) {
   );
 }
 
-// ── Rivals ───────────────────────────────────────────────────────────────────
-function Rivals({ state, act }) {
-  const pc = state.pc, list = useMemo(() => rivalTable(state).filter((r) => r.player), [state]), def = ["GK", "CB", "FB", "CDM"].includes(kindOf(pc));
-  const cols = [["Matches", "apps"], ...(kindOf(pc) === "GK" ? [] : [["Goals", "goals"], ["Assists", "assists"]]), ...(def ? [["Clean sheets", "cleanSheets"]] : []), ["Man of the match", "motm"], ["Rating", "rating"]];
+// ── Honours, achievements, the end ───────────────────────────────────────────
+/** The races of this season, and what's in the cabinet already. */
+function Awards({ state, navigation, start }) {
+  const [view, setView] = useState(start);
   return (
     <>
-      <ChallengeCard state={state} act={act} />
-      {list.map((r) => (
-        <Section key={r.rival.kind} icon={r.rival.kind === "club" ? "shirt" : "newspaper"} title={r.rival.kind === "club" ? "Your place in the team" : "Your name in the papers"} right={`${r.rival.wins || 0}-${r.rival.losses || 0} in seasons`} testID={`rival-${r.rival.kind}`}>
-          <View style={[P.across, { justifyContent: "space-between", marginBottom: 6 }]}>
-            <Side id={pc.heroId} name={pc.short} sub={`${overallOf(pc)}`} />
-            <Text style={{ fontSize: 13, fontWeight: "900", color: r.lead >= 0 ? theme.colors.success : theme.colors.error }}>{r.lead >= 0 ? "You lead" : "He leads"}</Text>
-            <Side id={r.player.id} name={r.player.name} sub={`${r.player.overall} · ${r.team.name}`} />
-          </View>
-          {cols.map(([label, k]) => {
-            const a = r.mine[k] || 0, b = r.theirs[k] || 0, f = (v) => (k === "rating" ? (v ? v.toFixed(2) : "–") : v);
-            return (
-              <View key={k} style={[P.across, { paddingVertical: 3 }]}>
-                <Text style={[s.duel, a > b && { color: theme.colors.success }]}>{f(a)}</Text>
-                <Text style={[P.dim, { flex: 1, textAlign: "center" }]}>{label}</Text>
-                <Text style={[s.duel, b > a && { color: theme.colors.error }]}>{f(b)}</Text>
-              </View>
-            );
-          })}
-        </Section>
-      ))}
-      {!list.length ? <Text style={P.p}>Nobody is measured against you yet. That changes once the season gets going.</Text> : null}
-      <Text style={P.dim}>Finish three seasons ahead of a rival and the argument is over: followers, XP and a new name to chase.</Text>
-      {(pc.pastRivals || []).length ? <Section icon="time" title="Old rivalries">{pc.pastRivals.slice().reverse().map((r, i) => <Row key={i} title={r.name} text={`${r.teamName} · ${r.wins || 0} won, ${r.losses || 0} lost`} right={r.beaten ? "Seen off" : ""} />)}</Section> : null}
+      <View><ChipRow items={[{ key: "races", label: "Award races" }, { key: "cabinet", label: "Honours and legacy" }]} active={view} onChange={setView} /></View>
+      {view === "races" ? <AwardRaces state={state} navigation={navigation} /> : <Honours state={state} />}
     </>
   );
 }
-const Side = ({ id, name, sub }) => (
-  <View style={{ alignItems: "center", width: "34%" }}>
-    <PlayerFace playerId={id} name={name} size={46} />
-    <Text style={[P.h, { marginTop: 3 }]} numberOfLines={1}>{name}</Text>
-    <Text style={P.dim} numberOfLines={1}>{sub}</Text>
-  </View>
-);
-
-// ── Honours, achievements, the end ───────────────────────────────────────────
 function Honours({ state }) {
   const { dispatch } = useGame(), pc = state.pc, leg = legacyOf(state), have = pc.achieved || {}, [show, setShow] = useState("open");
   const list = ACHIEVEMENTS.filter((a) => (show === "done" ? have[a.id] : show === "open" ? !have[a.id] : true));
@@ -324,5 +284,4 @@ function Country({ state, act, navigation }) {
 
 const s = trackStyles({
   offer: { paddingVertical: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.cardBorder },
-  duel: { width: 56, textAlign: "center", fontSize: 14, fontWeight: "900", color: theme.colors.textPrimary },
 });

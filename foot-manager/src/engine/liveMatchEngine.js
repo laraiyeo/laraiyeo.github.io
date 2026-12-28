@@ -41,7 +41,7 @@ import {
   injuryRiskMult,
 } from "../utils/fitness";
 import { runMatchPlan, sanitizeRules } from "../utils/matchPlan";
-import { penaltyTaker, penaltyConversion } from "./matchEvents";
+import { leaderOf, penaltyTaker, penaltyConversion } from "./matchEvents";
 import { minutePressure } from "./momentum";
 import { playShootout, shootoutOrder, kickLine } from "./shootout";
 import { effectsOf, WEATHERS } from "../utils/matchConditions";
@@ -175,12 +175,6 @@ const defW = (p) =>
   ((p.defending || 50) * 0.5 + (p.physical || 50) * 0.3) *
   posMul(p, { DEF: 3, MID: 1.5, FWD: 0.4, GK: 0.02 });
 
-// Corners: crossers and curlers — wide men and midfielders, rarely a centre-back
-const cornerW = (p) =>
-  ((p.detailedAttrs?.attacking_crossing || p.passing || 50) * 0.6 +
-    (p.detailedAttrs?.skill_curve || p.passing || 50) * 0.4) *
-  posMul(p, { MID: 1, FWD: 0.96, DEF: 0.86, GK: 0 });
-
 const pickLine = (rng, lines) => lines[Math.floor(rng() * lines.length)];
 
 // ── Engine state ─────────────────────────────────────────────────────────────
@@ -230,7 +224,8 @@ export function createLiveMatch({
       fitness,
       fatigueLoad,
       injured: [],
-      captain: team.captain,
+      // (named by the manager and playing, else the highest overall)
+      captain: leaderOf(starters, team.captain)?.id ?? null,
       penaltyTaker: team.penaltyTaker,
       cornerTaker: team.cornerTaker,
       freeKickTaker: team.freeKickTaker,
@@ -508,13 +503,8 @@ export function sideInjuryRisk(m, side) {
   return t / pool.length;
 }
 
-function preferredTaker(m, side, key, fallbackFn) {
-  const s = m[side];
-  const id = s[key];
-  const p = id && s.onPitch.find((x) => x.id === id);
-  if (p) return p;
-  return [...outfield(m, side)].sort((a, b) => fallbackFn(b) - fallbackFn(a))[0];
-}
+/** Who takes it: the man named for it if he's on the pitch, else the highest overall. */
+const preferredTaker = (m, side, key) => (m[side][key] && m[side].onPitch.find((x) => x.id === m[side][key])) || leaderOf(outfield(m, side));
 
 // ── Manager actions ──────────────────────────────────────────────────────────
 export function makeSubstitution(m, side, outId, inId, reason = "tactical") {
@@ -1087,7 +1077,7 @@ function resolveGoalChance(m, side, route) {
   const idx = idxOf(side);
   const cornerSide = rng() < 0.5 ? "top" : "bottom";
   if (route === "corner") {
-    const taker = preferredTaker(m, side, "cornerTaker", cornerW);
+    const taker = preferredTaker(m, side, "cornerTaker");
     const scorer = weighted(
       rng,
       outfield(m, side).filter((p) => p.id !== taker?.id),
@@ -1251,7 +1241,7 @@ function resolveCorner(m, side, fromSave) {
   const idx = idxOf(side);
   m.stats.corners[idx]++;
   pushEvent(m, side, "corner", {});
-  const taker = preferredTaker(m, side, "cornerTaker", cornerW);
+  const taker = preferredTaker(m, side, "cornerTaker");
   const target = weighted(
     rng,
     outfield(m, side).filter((p) => p.id !== taker?.id),
@@ -1358,12 +1348,7 @@ function resolveFreeKick(m, side, loc, foul = {}) {
   const rng = m.rng;
   const opp = other(side);
   const idx = idxOf(side);
-  const taker = preferredTaker(
-    m,
-    side,
-    "freeKickTaker",
-    (p) => (p.shooting || 50) + (p.passing || 50),
-  );
+  const taker = preferredTaker(m, side, "freeKickTaker");
   const gk = gkOf(m, opp);
   pushEvent(m, side, "free_kick", { player: taker?.name, playerId: taker?.id });
   const r = rng();
@@ -1411,7 +1396,7 @@ export function resolvePenalty(m, side) {
   if (!outfield(m, opp).length || !outfield(m, side).length) return;
   const fouler = weighted(rng, outfield(m, opp), defW);
   const victim = weighted(rng, outfield(m, side), scorerW);
-  // The designated taker if he is on the pitch, else the best from the spot
+  // The designated taker if he is on the pitch, else the highest overall
   const taker = penaltyTaker(outfield(m, side), m[side].penaltyTaker);
   const gk = gkOf(m, opp);
   m.stats.fouls[idxOf(opp)]++;

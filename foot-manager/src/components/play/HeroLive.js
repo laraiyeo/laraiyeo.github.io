@@ -1,7 +1,7 @@
 /**
  * HeroLive — a player career's match while it's on: the ground as a manager
  * sees it (MatchPitch: the walk-out, the stretches, every move, the goals and
- * how they're celebrated), with a star over your own player; and when a moment
+ * how they're celebrated), with a star over your own player (on the bench too); and when a moment
  * falls to him, the same picture fills the screen and it's yours to play
  * (ArcadeStage). Used by screens/player/PlayerMatchScreen.js, which has the
  * team news before it and the report after.
@@ -15,38 +15,53 @@ import { Alert, Animated, BackHandler, Easing, ScrollView, StyleSheet, Text, Tou
 import { Ionicons } from "@expo/vector-icons";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles, theme } from "../../styles/theme";
-import { PlayerFace, TeamBadge } from "../UI";
+import { TeamBadge } from "../UI";
 import MatchPitch, { CAMERA_LABEL, nextCamera } from "../match/MatchPitch";
 import FastForwardView from "../match/FastForwardView";
 import ShootoutHud, { shootoutTally, teamCode } from "../match/ShootoutHud";
-import { PitchStandsToggle, useStandsView } from "../stands/StandsView";
-import { attackDir, ballZoneFor, buildGoalScript, buildTrophyScript, fastForwardMs, HIGHLIGHT_LABEL, keyModeAction, PITCH_L, scriptForMoment } from "../../engine/choreographer";
+import { MatchCommentary, MatchStats, MatchTabs, possessionOf, useWarmUp } from "../match/MatchPanels";
+import YouPanel from "../match/YouPanel";
+import { heatAt, newHeat, warmingUp } from "../match/heroNow";
+import { PitchStandsToggle } from "../stands/StandsView";
+import { attackDir, ballZoneFor, buildGoalScript, buildSlotTable, buildTrophyScript, fastForwardMs, HIGHLIGHT_LABEL, keyModeAction, PITCH_L, PITCH_W, scriptForMoment, shapeTarget } from "../../engine/choreographer";
 import { PERIOD_CAP } from "../../engine/liveMatchEngine";
 import { landscapeMatchLayout } from "../../utils/orientation";
 import { crowdGone, leavingLine } from "../../utils/crowdMood";
 import { trophyWon } from "../../utils/trophyDay";
-import { arcadeFor, heroRating, kickIsHis, minutesOf, settleChance, settleKick, shootoutArcade, simHero, stepHero } from "../../playercareer/pcMatch";
-import { MATCH_AIMS } from "../../playercareer/pcData";
+import { arcadeFor, heroRating, kickIsHis, settleChance, settleKick, shootoutArcade, simHero, stepHero } from "../../playercareer/pcMatch";
 import ArcadeStage from "./ArcadeStage";
-import { Btn, Gauge, pcStyles as P, rateColor, Row } from "./bits";
+import { Btn, Gauge, pcStyles as P, Row } from "./bits";
 
 const PLANS = [
   { id: "push", label: "Go for it", icon: "flame", text: "More of the ball, heavier legs", rate: 1.2, energy: -5 },
   { id: "same", label: "Keep it steady", icon: "remove", text: "As in the first half", rate: 1, energy: 0 },
   { id: "save", label: "Save the legs", icon: "battery-charging", text: "Fewer chances, more left in the tank", rate: 0.8, energy: 7 },
 ];
-const FEED = { goal: "#22C55E", penalty: "#FFC94A", card: "#FFC94A", red: "#F0526B", injury: "#F0526B", sub: "#4DA3FF", substitution: "#4DA3FF" };
 const LIVE = ["1H", "2H", "ET1", "ET2"];
+// Under the pitch: his own tab, and the two every match has (match/MatchPanels.js)
+const TABS = [{ id: "you", label: "You", testID: "pm-tab-you" }, { id: "feed", label: "Commentary", testID: "pm-tab-feed" }, { id: "stats", label: "Stats", testID: "pm-tab-stats" }];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const other = (s) => (s === "home" ? "away" : "home");
 const kept = { speed: 1, mode: "full", camera: "wide" }; // (remembered from match to match)
+
+/** The two sides as they were before the changes still to be shown (the match is played a minute at a time, and seen after). */
+function sidesBefore(eng, later) {
+  const sides = { home: eng.home.onPitch, away: eng.away.onPitch };
+  [...later].reverse().filter((x) => x.kind === "substitution" && x.players?.out).forEach(({ side, players }) => {
+    const back = (eng[side].used || []).find((p) => p.id === players.out);
+    if (back) sides[side] = sides[side].map((p) => (p.id === players.in ? back : p));
+  });
+  return sides;
+}
 
 export default function HeroLive({ engine: eng, state, game, setting, size, insets, headerEdge, nation, pc, finish, onPost }) {
   const W = size.windowWidth - size.side.left - size.side.right, H = size.height, top = insets.top || 0;
   const [speed, setSpeed] = useState(kept.speed);
   const [mode, setMode] = useState(kept.mode); // "full": every minute on the pitch · "key"
   const [camera, setCamera] = useState(kept.camera);
-  const [stands, setStands] = useStandsView();
+  const [onHim, setOnHim] = useState(false); // while he isn't on the pitch: the camera is on him instead
+  const { warming, onStage, end: endWarmUp } = useWarmUp(true); // the walk-out and the warm-up: always the pitch
+  const [due, setDue] = useState(false); // his own substitution is played but not seen yet
   const [paused, setPaused] = useState(false);
   const [rush, setRush] = useState(false); // on to the next moment
   const [ff, setFf] = useState(null); // { zone, comment } while minutes fly by
@@ -59,7 +74,7 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
   const [ending, setEnding] = useState(null), [trophy, setTrophy] = useState(null);
   const [tab, setTab] = useState("you");
   const [display, setDisplay] = useState({ minute: 0, period: "1H", home: 0, away: 0, lines: 0, v: 0 });
-  const pitch = useRef(null), stage = useRef(null), L = useRef({ mounted: true }).current;
+  const pitch = useRef(null), stage = useRef(null), L = useRef({ mounted: true, heat: newHeat(), spots: [] }).current;
   Object.assign(L, { speed, mode, rush, paused, half });
   const bump = () => setDisplay((d) => ({ ...d, v: d.v + 1 }));
 
@@ -91,6 +106,24 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
     });
   }, []);
   const onGoal = useCallback((side) => setDisplay((d) => ({ ...d, [side]: Math.min(d[side] + 1, eng.score[side]) })), [eng]);
+
+  // ── Where he's been ──
+  const heroAt = useCallback(() => pitch.current?.getPositions()?.[eng.hero.id] || null, [eng]);
+  useEffect(() => {
+    // Twice a second, from the pitch itself
+    const id = setInterval(() => {
+      const p = !L.paused && !L.half && !L.ff && !L.over && !L.warming && eng.hero.on && LIVE.includes(L.period) ? heroAt() : null;
+      if (p) heatAt(L.heat, p.x, p.y, attackDir(eng.hero.side, L.period), Math.min(3, L.speed));
+    }, 500);
+    return () => clearInterval(id);
+  }, [eng, heroAt, L]);
+  /** The minutes that fly by: where his place in the side was, with the ball where it was. */
+  const heatOf = useCallback((mo, z) => {
+    const h = eng.hero, s = eng[h.side], slot = h.on && z ? buildSlotTable(s.onPitch, s.formation)?.[h.id] : null;
+    if (!slot) return;
+    const d = attackDir(h.side, mo.period), bd = attackDir(z.side, mo.period), p = shapeTarget(slot, d, { x: bd > 0 ? z.ax : PITCH_L - z.ax, y: PITCH_W * (0.3 + ((mo.minute * 37) % 41) / 100) }, z.side === h.side, "play");
+    heatAt(L.heat, p.x, p.y, d, 5);
+  }, [eng, L]);
 
   // ── His moment ──
   /** The whole screen, his hands on it, and back to the match. play(onResult) → Promise(A) */
@@ -139,6 +172,8 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
     const note = await takeOver(A, "YOUR MOMENT", (done) => settleChance(eng, done));
     if (!L.mounted) return;
     setFlash(note);
+    const spot = heroAt(), way = attackDir(eng.hero.side, period);
+    if (spot) L.spots.push({ x: (way > 0 ? spot.x : PITCH_L - spot.x) / PITCH_L, y: (way > 0 ? spot.y : PITCH_W - spot.y) / PITCH_W, tone: note?.tone });
     const r = A.result || {}, goal = r.type === "goal" || r.type === "conceded";
     // (a penalty somebody else takes is still to be seen: its line waits)
     if (eng.moments.length === before) setDisplay((d) => ({ ...d, lines: eng.commentary.length }));
@@ -154,7 +189,7 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
       await backToMatch({ side: holder, ax: Math.max(12, Math.min(70, d2 > 0 ? c?.x ?? 50 : PITCH_L - (c?.x ?? 50))) });
     }
     setDisplay((d) => ({ ...d, home: eng.moments.length === before ? eng.score.home : d.home, away: eng.moments.length === before ? eng.score.away : d.away }));
-  }, [eng, takeOver, backToMatch, makeCtx, L]);
+  }, [eng, takeOver, backToMatch, makeCtx, heroAt, L]);
 
   const playKick = useCallback(async (mo) => {
     onCue({ pens: "up", n: mo.n, side: mo.side, name: mo.takerName });
@@ -219,9 +254,11 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
         continue;
       }
       const mo = queue.shift(), next = queue[0] || null;
+      setDue(queue.some((x) => x.kind === "substitution" && [x.players?.in, x.players?.out].includes(eng.hero.id)));
       if (LIVE.includes(mo.period) && mo.kind !== "kickoff" && ((L.rush && !mo.outcome?.includes?.("goal")) || (key && keyModeAction(mo, next) === "ff"))) {
         const z = ballZoneFor(mo), dir = z ? attackDir(z.side, mo.period) : 1, said = eng.commentary[(mo.commentaryEnd || eng.commentary.length) - 1];
         L.ff = true;
+        heatOf(mo, z);
         setFf({ zone: z ? { side: z.side, x: (dir > 0 ? z.ax : PITCH_L - z.ax) / PITCH_L } : null, comment: said && said.kind !== "whistle" ? said.text : null });
         setDisplay((d) => ({ ...d, minute: mo.minute, period: mo.period, lines: Math.max(d.lines, mo.commentaryEnd || 0), momentum: mo.momentum }));
         await sleep(fastForwardMs(mo) * (L.rush ? 0.4 : 1));
@@ -230,7 +267,7 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
       if (L.ff) {
         L.ff = false;
         const z = ballZoneFor(mo);
-        pitch.current?.resume(makeCtx(mo.period), z ? { side: z.side, ax: Math.min(z.ax, 60) } : {});
+        pitch.current?.resume({ ...makeCtx(mo.period), onPitch: sidesBefore(eng, [mo, ...queue]) }, z ? { side: z.side, ax: Math.min(z.ax, 60) } : {});
         setFf(null);
       }
       setDisplay((d) => ({ ...d, minute: mo.minute, period: mo.period }));
@@ -243,17 +280,18 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
         idx = eng.moments.findIndex((x) => x.kind === "shootout_kick" && x.n === mo.n) + 1;
         continue;
       }
-      const ctx = { ...makeCtx(mo.period), next }, script = scriptForMoment(mo, key ? "key" : "full", ctx);
+      const ctx = { ...makeCtx(mo.period), onPitch: sidesBefore(eng, queue), next }, script = scriptForMoment(mo, key ? "key" : "full", ctx);
       if (pitch.current) await pitch.current.play(script, ctx);
       else await sleep(110 / L.speed);
       if (!L.mounted) break;
+      if (mo.kind === "kickoff") endWarmUp();
       if (mo.kind === "shootout_start") onCue({ pens: "up", n: 0, side: eng.shootout?.first, name: eng.shootout?.kicks?.[0]?.name });
       if (mo.kind === "shootout_kick") onCue({ pens: "kick", n: mo.n, side: mo.side, name: mo.takerName });
       if (mo.kind === "shootout_end") onCue({ pens: "end", side: mo.side });
       setDisplay((d) => ({ ...d, lines: Math.max(d.lines, mo.commentaryEnd || eng.commentary.length), momentum: mo.momentum ?? eng.momentum }));
     }
     L.running = false;
-  }, [eng, makeCtx, onCue, playChance, playKick, L]);
+  }, [eng, makeCtx, onCue, playChance, playKick, endWarmUp, heatOf, L]);
 
   // ── The end ──
   const stateNow = useRef(state);
@@ -335,15 +373,25 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
   }, [gone]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── What's on the screen ──
-  const h = eng.hero, rating = heroRating(eng), energy = eng[h.side].fitness[h.id] ?? 100, mins = minutesOf(eng), cap = PERIOD_CAP[display.period] || 90;
+  const h = eng.hero, rating = heroRating(eng), energy = eng[h.side].fitness[h.id] ?? 100, cap = PERIOD_CAP[display.period] || 90;
+  L.warming = warming;
+  L.period = display.period;
   const clock = ["HT", "FT", "PENS"].includes(display.period) ? display.period : `${Math.min(display.minute, cap)}'${display.minute > cap ? `+${display.minute - cap}` : ""}`;
   const boardMin = Math.floor((display.minute || 0) / 5) * 5;
   const screens = useMemo(() => ({ home: teamCode(game.home), away: teamCode(game.away), h: display.home, a: display.away, awayColor: kits.away, clock: display.period === "HT" ? "HALF TIME" : display.period === "FT" ? "FULL TIME" : `${boardMin}'` }), [display.home, display.away, display.period, boardMin, kits, game]);
-  const poss = Math.round((eng.possession.home / Math.max(1, eng.possession.home + eng.possession.away)) * 100);
+  const poss = possessionOf(eng);
   const tally = pens && eng.shootout ? shootoutTally(eng.shootout, pens.shown) : null;
   const goals = (side) => eng.events.filter((e) => e.type === "goal" && e.teamId === eng[side].teamId).slice(0, display[side]).map((e) => `${e.player} ${e.minute}'`).join(", ");
   const goalsH = goals("home"), goalsA = goals("away"), momentum = display.momentum || 0;
-  const status = h.on ? null : h.offAt != null ? (h.hurt ? "Off injured" : h.stats.red ? "Sent off" : `Taken off after ${h.offAt} minutes`) : h.day.slot === "bench" ? "On the bench, warming up" : "Watching from the stands";
+  // Not on the pitch: on the bench (before he comes on, or taken off), or in the stands when he isn't in the squad; sent off, he's gone in
+  const on = due ? !h.on : h.on, coming = due && h.on, seen = useMemo(() => (coming ? { ...eng, hero: { ...h, on: false, onAt: null, planned: h.onAt } } : eng), [coming, eng, h, display.v]);
+  const up = coming || warmingUp(eng, display.minute || 0, display.period), place = on || trophy || h.stats.red ? null : h.day.slot === "bench" || h.offAt != null ? "bench" : "stands";
+  const mate = useMemo(() => (place === "bench" ? { id: h.id, side: h.side, player: roster[h.id], up } : null), [place, up, roster]); // eslint-disable-line react-hooks/exhaustive-deps
+  const choice = !!place && !warming && !ending, him = onHim && choice;
+  useEffect(() => {
+    if (on) setOnHim(false); // (he's on: back to the pitch)
+  }, [on]);
+  const status = on ? null : h.offAt != null ? (h.hurt ? "Off injured" : h.stats.red ? "Sent off" : `Taken off after ${h.offAt} minutes`) : h.day.slot === "bench" ? (up ? "Warming up" : "On the bench") : "Watching from the stands";
   const teamName = (t) => t?.shortName || t?.displayName || t?.name;
 
   const board = (
@@ -371,52 +419,8 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
       <TouchableOpacity testID="pm-mode" style={[st.ctrl, st.wide]} onPress={() => { kept.mode = mode === "key" ? "full" : "key"; setMode(kept.mode); }} accessibilityLabel={mode === "key" ? "Key moments only: tap to watch it all" : "The whole match: tap for key moments only"}>
         <Ionicons name={mode === "key" ? "flash" : "film"} size={12} color={mode === "key" ? theme.colors.accent : theme.colors.textSecondary} /><Text style={st.ctrlText}>{HIGHLIGHT_LABEL[mode]}</Text>
       </TouchableOpacity>
-      <TouchableOpacity testID="pm-camera" style={[st.ctrl, st.wide]} onPress={() => setCamera((c) => (kept.camera = nextCamera(c)))} accessibilityLabel="Change the camera"><Ionicons name="videocam" size={12} color={theme.colors.textSecondary} /><Text style={st.ctrlText}>{CAMERA_LABEL[camera]}</Text></TouchableOpacity>
+      {warming || him ? null : <TouchableOpacity testID="pm-camera" style={[st.ctrl, st.wide]} onPress={() => setCamera((c) => (kept.camera = nextCamera(c)))} accessibilityLabel="Change the camera"><Ionicons name="videocam" size={12} color={theme.colors.textSecondary} /><Text style={st.ctrlText}>{CAMERA_LABEL[camera]}</Text></TouchableOpacity>}
       <TouchableOpacity testID="pm-leave" style={st.ctrl} onPress={leave} accessibilityLabel="Leave the match"><Ionicons name="exit-outline" size={16} color={theme.colors.textSecondary} /></TouchableOpacity>
-    </View>
-  );
-  const mine = (
-    <View style={P.card} testID="pm-mine">
-      <View style={P.across}>
-        <PlayerFace name={pc.name} playerId={pc.heroId} size={42} />
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={P.h} numberOfLines={1}>★ {pc.short}</Text>
-          <Text style={P.dim} numberOfLines={1}>{status || `${pc.role} · ${mins} min`}</Text>
-        </View>
-        {rating && h.onAt != null ? <View style={[st.rating, { backgroundColor: rateColor(rating) }]}><Text style={st.ratingText}>{rating.toFixed(1)}</Text></View> : null}
-      </View>
-      <Gauge icon="flash" label="Energy left" value={energy} text={`${Math.round(energy)}%`} testID="pm-energy" />
-      {h.onAt != null ? (
-        <>
-          <View style={[P.wrap, { marginTop: 4 }]}>
-            {(pc.role === "GK" ? [["Saves", h.stats.saves], ["Conceded", h.stats.conceded], ["Passes", h.stats.passesOk]] : [["Goals", h.stats.goals], ["Assists", h.stats.assists], ["Shots", h.stats.shots], ["Beaten", h.stats.dribbles], ["Won", h.stats.won]]).map(([l, v]) => (
-              <View key={l} style={st.stat}><Text style={st.statValue}>{v}</Text><Text style={st.statLabel}>{l}</Text></View>
-            ))}
-          </View>
-          {h.aims.length ? <View style={{ marginTop: 6 }}>{h.aims.map((id) => MATCH_AIMS.find((a) => a.id === id)).filter(Boolean).map((a) => {
-            const done = !!a.done(h.stats, { against: eng.score[other(h.side)], rating: rating || 0, won: eng.score[h.side] > eng.score[other(h.side)] });
-            return <View key={a.id} style={[P.across, { paddingVertical: 2 }]}><Ionicons name={done ? "checkmark-circle" : "ellipse-outline"} size={14} color={done ? theme.colors.success : theme.colors.textTertiary} /><Text style={[P.p, done && { color: theme.colors.textPrimary }]}>{a.text}</Text></View>;
-          })}</View> : null}
-        </>
-      ) : null}
-    </View>
-  );
-  const shown = eng.commentary.slice(0, display.lines).slice(-40).reverse();
-  const feed = (
-    <View style={P.card}>
-      {shown.length ? shown.map((c, i) => (
-        <View key={`${display.lines - i}`} style={st.line}>
-          <Text style={st.lineMin}>{c.minute != null ? `${c.minute}'` : ""}</Text>
-          <Text style={[P.p, { flex: 1 }, i === 0 && { color: theme.colors.textPrimary }, FEED[c.kind] && { color: theme.legible(FEED[c.kind]), fontWeight: "800" }]}>{c.text}</Text>
-        </View>
-      )) : <Text style={P.dim}>The teams are coming out…</Text>}
-    </View>
-  );
-  const s2 = eng.stats, stats = (
-    <View style={P.card}>
-      {[["Possession %", poss, 100 - poss], ["Shots", ...s2.shots], ["On target", ...s2.shotsOnTarget], ["xG", ...s2.xg.map((v) => Number(v).toFixed(2))], ["Corners", ...s2.corners], ["Fouls", ...s2.fouls], ["Yellow cards", ...s2.yellowCards]].map(([l, a, b]) => (
-        <View key={l} style={st.compare}><Text style={st.statValue}>{a}</Text><Text style={P.dim}>{l}</Text><Text style={st.statValue}>{b}</Text></View>
-      ))}
     </View>
   );
   const watching = !half && !ending;
@@ -425,19 +429,11 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
       <View style={st.momentum}><View style={[st.momentumFill, { backgroundColor: theme.legible(momentum >= 0 ? kits.home : kits.away), left: momentum >= 0 ? "50%" : `${50 + momentum / 2}%`, width: `${Math.abs(momentum) / 2}%` }]} /><View style={st.momentumMid} /></View>
       {goalsH || goalsA ? <View style={st.goals}><Text style={st.scorers} numberOfLines={2} asWritten>{goalsH}</Text><Text style={[st.scorers, { textAlign: "right" }]} numberOfLines={2} asWritten>{goalsA}</Text></View> : null}
       {controls}
-      <View style={st.tabs}>
-        {[["you", "You"], ["feed", "Commentary"], ["stats", "Stats"]].map(([id, label]) => (
-          <TouchableOpacity key={id} testID={`pm-tab-${id}`} style={[st.tab, tab === id && st.tabOn]} onPress={() => setTab(id)}><Text style={[st.tabText, tab === id && { color: theme.colors.textPrimary }]}>{label}</Text></TouchableOpacity>
-        ))}
-      </View>
-      <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ padding: 12, gap: 10, paddingBottom: 14 }}>
-        {flash ? (
-          <View style={[st.flash, { borderColor: { goal: "#22C55E", win: "#22C55E", bad: "#F0526B" }[flash.tone] || theme.colors.cardBorder }]} testID="pm-flash">
-            <Text style={P.h}>{flash.title}</Text>
-            {flash.text ? <Text style={P.p}>{flash.text}</Text> : null}
-          </View>
-        ) : null}
-        {tab === "you" ? <>{mine}{feed}</> : tab === "feed" ? feed : stats}
+      <MatchTabs tabs={TABS} value={tab} onChange={setTab} />
+      <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ padding: 12, paddingBottom: 30 }}>
+        {tab === "you" ? (
+          <YouPanel eng={seen} pc={pc} state={state} minute={display.minute || 0} nation={nation} status={status} up={up} flash={flash} heat={L.heat} spots={L.spots} plan={PLANS.find((p) => p.id === h.plan)?.label} color={kits[h.side]} />
+        ) : tab === "feed" ? <MatchCommentary lines={eng.commentary} shown={display.lines} /> : <MatchStats eng={eng} homeColor={kits.home} awayColor={kits.away} />}
       </ScrollView>
       <View style={[st.foot, { paddingBottom: Math.max(insets.bottom || 0, 8) }, land ? headerEdge : null]}>
         <Btn testID="pm-rush" label={rush ? "On the way…" : h.on || h.planned != null ? "Next moment" : "Speed it up"} icon="play-skip-forward" style={{ flex: 1 }} disabled={!watching || rush || !LIVE.includes(eng.period)} onPress={() => setRush(true)} />
@@ -448,10 +444,10 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
   return (
     <View style={{ flex: 1, backgroundColor: "#0A0A0A" }} testID="player-match">
       <MatchPitch
-        ref={pitch} width={W} height={H} win={win} star={h.on ? pc.heroId : null}
+        ref={pitch} width={W} height={H} win={win} star={pc.heroId} mate={mate}
         look={setting.look} homeColor={kits.home} awayColor={kits.away} homeKit={kits.homeKit} awayKit={kits.awayKit} clubName={game.home?.name}
-        paused={paused || half} speed={moment ? 1 : speed} camera={moment ? moment.camera : stands ? "stands" : camera} conditions={game.conditions} minute={display.minute || 0} score={screens} gone={gone}
-        onGoalShown={onGoal} onCue={onCue} active={!ff}
+        paused={paused || half} speed={moment ? 1 : speed} camera={moment ? moment.camera : warming ? "wide" : him ? (place === "bench" ? "bench" : "stands") : camera} conditions={game.conditions} minute={display.minute || 0} score={screens} gone={gone}
+        onGoalShown={onGoal} onCue={onCue} onStage={onStage} active={!ff || him}
       />
       {moment ? null : (
         <>
@@ -460,13 +456,13 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
             {land ? board : null}
             {panel}
           </View>
-          {!ff ? <PitchStandsToggle value={stands} onChange={setStands} style={{ position: "absolute", left: win.x + 8, top: win.y + win.height - 38 }} /> : null}
-          {ff ? (
+          {choice && (!ff || him) ? <PitchStandsToggle value={onHim} onChange={setOnHim} other="Player" style={[{ position: "absolute", right: W - win.x - win.width + 8 }, pens ? { top: win.y + win.height - 38 } : { top: win.y + 8 }]} /> : null}
+          {ff && !him ? (
             <View style={{ position: "absolute", left: win.x, top: win.y }} testID="pm-ff">
               <FastForwardView width={win.width} height={win.height} clock={clock} homeName={teamName(game.home)} awayName={teamName(game.away)} homeColor={kits.home} awayColor={kits.away} homeScore={display.home} awayScore={display.away} zone={ff.zone} possHome={poss} comment={ff.comment} paused={paused} />
             </View>
           ) : null}
-          {pens && eng.shootout && !ff ? <ShootoutHud so={eng.shootout} pens={pens} homeName={teamCode(game.home)} awayName={teamCode(game.away)} homeColor={kits.home} awayColor={kits.away} fullName={{ home: game.home?.name, away: game.away?.name }} style={{ position: "absolute", top: win.y + 6, left: win.x + 8, width: win.width - 16 }} /> : null}
+          {pens && eng.shootout && (!ff || him) ? <ShootoutHud so={eng.shootout} pens={pens} homeName={teamCode(game.home)} awayName={teamCode(game.away)} homeColor={kits.home} awayColor={kits.away} fullName={{ home: game.home?.name, away: game.away?.name }} style={{ position: "absolute", top: win.y + 6, left: win.x + 8, width: win.width - 16 }} /> : null}
         </>
       )}
       <ArcadeStage
@@ -494,6 +490,7 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
               {(h.on ? PLANS : []).map((p) => (
                 <Row key={p.id} testID={`half-${p.id}`} icon={p.icon} title={p.label} text={p.text} chevron onPress={() => {
                   h.rate *= p.rate;
+                  h.plan = p.id;
                   eng[h.side].fitness[h.id] = Math.max(20, Math.min(100, (eng[h.side].fitness[h.id] ?? 80) + p.energy));
                   setHalf(false);
                 }} />
@@ -555,19 +552,6 @@ const st = trackStyles({
   ctrlOn: { backgroundColor: theme.colors.accent },
   ctrlText: { fontSize: 12, fontWeight: "900", color: theme.colors.textSecondary },
   wide: { flexGrow: 1 },
-  tabs: { flexDirection: "row", marginTop: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder },
-  tab: { flex: 1, alignItems: "center", paddingVertical: 8, borderBottomWidth: 2, borderBottomColor: "transparent" },
-  tabOn: { borderBottomColor: theme.colors.accent },
-  tabText: { fontSize: 12.5, fontWeight: "800", color: theme.colors.textTertiary },
-  rating: { minWidth: 44, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 10, alignItems: "center" },
-  ratingText: { color: "#FFFFFF", fontSize: 16, fontWeight: "900" },
-  stat: { flexGrow: 1, minWidth: 50, alignItems: "center", paddingVertical: 6, paddingHorizontal: 4, borderRadius: 9, backgroundColor: theme.colors.surfaceSecondary },
-  statValue: { fontSize: 15, fontWeight: "900", color: theme.colors.textPrimary },
-  statLabel: { fontSize: 9.5, fontWeight: "700", color: theme.colors.textTertiary, marginTop: 1 },
-  compare: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 5 },
-  line: { flexDirection: "row", gap: 8, paddingVertical: 4 },
-  lineMin: { width: 30, fontSize: 11, fontWeight: "900", color: theme.colors.textTertiary, textAlign: "right", lineHeight: 17 },
-  flash: { padding: 10, borderRadius: 10, borderWidth: 1.5, backgroundColor: theme.colors.surfaceSecondary },
   foot: { flexDirection: "row", gap: 8, paddingHorizontal: 12, paddingTop: 8, backgroundColor: theme.colors.secondary, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.cardBorder },
   strip: { position: "absolute", alignSelf: "center", flexDirection: "row", alignItems: "center", gap: 7, paddingHorizontal: 12, height: 28, borderRadius: 8, backgroundColor: "rgba(10,14,20,0.8)" },
   stripText: { color: "#FFFFFF", fontSize: 13, fontWeight: "900" },

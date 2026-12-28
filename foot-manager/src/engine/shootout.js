@@ -2,8 +2,7 @@
  * shootout.js — a penalty shootout, kick by kick.
  *
  * playShootout() decides one from real takers and keepers: the order (the
- * designated penalty taker first, then the best from the spot, the keeper
- * last), five each with the early finish when one side can no longer catch
+ * designated penalty taker first, then by overall, the keeper last), five each with the early finish when one side can no longer catch
  * up, then sudden death a round at a time. Each kick's chance comes from the
  * taker against the keeper (matchEvents.penaltyConversion), a little lower in
  * sudden death. The live engine (liveMatchEngine) stores the result on the
@@ -11,7 +10,7 @@
  * (choreographer shootout_* moments) plays those very kicks, and the
  * finalizers keep it (cup.resolveShootout never rolls a second one).
  */
-import { penaltySkill, penaltyConversion } from "./matchEvents";
+import { byOverall, penaltyConversion } from "./matchEvents";
 
 export const SHOOTOUT_ROUNDS = 5;
 const MAX_ROUNDS = 40;
@@ -19,8 +18,8 @@ const MAX_ROUNDS = 40;
 const otherSide = (s) => (s === "home" ? "away" : "home");
 
 /**
- * The order a side's players step up: the designated taker, then by penalty
- * skill; the keeper last. Injured men go to the back (they still take one if
+ * The order a side's players step up: the designated taker, then by overall
+ * (as everywhere set pieces are handed out); the keeper last. Injured men go to the back (they still take one if
  * it comes round to them).
  */
 export function shootoutOrder(players, { designatedId = null, gkId = null, injured = [] } = {}) {
@@ -37,7 +36,7 @@ export function shootoutOrder(players, { designatedId = null, gkId = null, injur
       if (String(a.id) === String(want)) return -1;
       if (String(b.id) === String(want)) return 1;
     }
-    return penaltySkill(b) - penaltySkill(a);
+    return byOverall(a, b);
   });
   return gk ? [...outfield, gk] : outfield;
 }
