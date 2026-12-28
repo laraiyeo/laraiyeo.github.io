@@ -46,16 +46,24 @@ export function eventSign(ev, homeId, awayId) {
 
 /**
  * Minute slots for the chart: 1…45, the first half's stoppage time, 46…90
- * and the second half's stoppage time.
+ * and the second half's stoppage time (then 91…120 the same way when the
+ * match went to extra time).
  */
 export function momentumSlots(events, possession = []) {
   let first = 0;
   let second = 0;
+  let third = 0;
+  let fourth = 0;
+  let extra = false;
   const seen = [...(events || []), ...(possession || [])];
   for (const e of seen) {
     const m = e.minute || 0;
     const a = e.added || e.extra_minute || 0;
-    if (a > 0 && m <= 45) first = Math.max(first, a);
+    if (e.type === "penalty_shootout") continue;
+    if (m > 90) extra = true;
+    if (a > 0 && m > 105) fourth = Math.min(10, Math.max(fourth, a));
+    else if (a > 0 && m > 90) third = Math.min(10, Math.max(third, a));
+    else if (a > 0 && m <= 45) first = Math.max(first, a);
     else if (a > 0 && m >= 90) second = Math.max(second, a);
   }
   first = Math.min(first, 10);
@@ -65,7 +73,14 @@ export function momentumSlots(events, possession = []) {
   for (let a = 1; a <= first; a++) slots.push({ minute: 45, added: a });
   for (let m = 46; m <= 90; m++) slots.push({ minute: m, added: 0 });
   for (let a = 1; a <= second; a++) slots.push({ minute: 90, added: a });
-  return { slots, first, second, halfIndex: 45 + first };
+  const extraIndex = extra ? slots.length : null;
+  if (extra) {
+    for (let m = 91; m <= 105; m++) slots.push({ minute: m, added: 0 });
+    for (let a = 1; a <= third; a++) slots.push({ minute: 105, added: a });
+    for (let m = 106; m <= 120; m++) slots.push({ minute: m, added: 0 });
+    for (let a = 1; a <= fourth; a++) slots.push({ minute: 120, added: a });
+  }
+  return { slots, first, second, third, fourth, extraIndex, halfIndex: 45 + first };
 }
 
 function slotIndex(meta, ev) {
@@ -77,6 +92,10 @@ function slotIndex(meta, ev) {
     return Math.max(0, m - 1);
   }
   const base2 = 45 + first;
+  if (meta.extraIndex != null && m > 90) {
+    if (m <= 105) return meta.extraIndex + (m - 91) + (m === 105 ? Math.min(a, meta.third) : 0);
+    return meta.extraIndex + 15 + meta.third + (Math.min(m, 120) - 106) + (m >= 120 ? Math.min(a, meta.fourth) : 0);
+  }
   if (m >= 90 && a > 0) return base2 + 44 + Math.min(a, second);
   if (m > 90) return Math.min(base2 + 44 + second, base2 + 44 + (m - 90));
   return base2 + (m - 46);
@@ -135,7 +154,7 @@ export function buildMomentum(events, { homeId, awayId, possession = null, sigma
   // Scale to the match's own peaks, without inflating a quiet game
   const peak = Math.max(0.9, ...raw.map((v) => Math.abs(v)));
   const values = raw.map((v) => Math.max(-1, Math.min(1, v / peak)));
-  return { values, slots: meta.slots, halfIndex: meta.halfIndex, goals, impulse };
+  return { values, slots: meta.slots, halfIndex: meta.halfIndex, extraIndex: meta.extraIndex, goals, impulse };
 }
 
 /** Signed pressure of a batch of events (one live minute), for the live bar. */

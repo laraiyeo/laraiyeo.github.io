@@ -294,12 +294,17 @@ const normalizeTeamName = (teamName) =>
   StreamService.normalizeTeamName(teamName);
 
 // Returns { sources, match }. `sources` is a label -> { url, ... } map.
-const findMatchStreams = async (homeTeamName, awayTeamName) => {
+const findMatchStreams = async (
+  homeTeamName,
+  awayTeamName,
+  gameInfo = {},
+) => {
   try {
     return await StreamService.findMatchStreams({
       homeTeamName,
       awayTeamName,
       sport: STREAM_SPORT,
+      ...gameInfo,
     });
   } catch (error) {
     console.error("Error in findMatchStreams:", error);
@@ -11197,7 +11202,11 @@ const NHLGameDetailsScreen = ({ route }) => {
       const awayTeamName = String(
         liveGame?.away?.name || liveGame?.away?.abbreviation || "",
       ).trim();
-      const { sources } = await findMatchStreams(homeTeamName, awayTeamName);
+      const { sources } = await findMatchStreams(homeTeamName, awayTeamName, {
+        gameDate: liveGame?.startTimeUtc,
+        homeAbbr: liveGame?.home?.abbreviation,
+        awayAbbr: liveGame?.away?.abbreviation,
+      });
       const converted = {};
       Object.keys(sources || {}).forEach((s) => {
         const entry = sources[s];
@@ -11969,7 +11978,6 @@ const NHLGameDetailsScreen = ({ route }) => {
                 contentContainerStyle={styles.streamButtonsContent}
               >
                 {Object.keys(availableStreams)
-                  .slice(0, 5)
                   .map((source) => (
                     <TouchableOpacity
                       key={source}

@@ -11,11 +11,12 @@ import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
 import { theme } from "../styles/theme";
 import { PlayerFace } from "../components/UI";
-import { STATUS, TALKS, squadStatuses, hierarchy, moraleLabel, teamMood, canTalk, personality } from "../utils/dynamics";
+import { STATUS, TALKS, squadStatuses, hierarchy, moraleLabel, teamMood, canTalk, personality, REQUEST_SETTLED } from "../utils/dynamics";
+import { saleListing } from "../utils/sales";
 import ModalSides from "../components/ModalSides";
 
 /** Dressing room: squad mood, hierarchy, promises and one-to-one talks. */
-export default function DynamicsScreen({ navigation }) {
+export default function DynamicsScreen({ navigation, route }) {
   const { state, dispatch } = useGame();
   const insets = useSafeAreaInsets();
   // compact: a phone on its side (slim header); split: the talk docks beside the squad
@@ -23,7 +24,7 @@ export default function DynamicsScreen({ navigation }) {
   const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const team = state.teams.find((t) => t.id === state.playerTeam);
   const [tab, setTab] = useState("happiness");
-  const [talkTo, setTalkTo] = useState(null);
+  const [talkTo, setTalkTo] = useState(route?.params?.playerId ?? null); // (from a transfer-request mail)
   const d = state.dynamics || {};
 
   const data = useMemo(() => {
@@ -52,6 +53,8 @@ export default function DynamicsScreen({ navigation }) {
   const activePromises = (d.promises || []).filter((x) => x.status === "active");
   const closedPromises = (d.promises || []).filter((x) => x.status === "kept" || x.status === "broken").slice(-6).reverse();
   const talkPlayer = talkTo && team.players.find((p) => p.id === talkTo);
+  const talkListing = talkPlayer ? saleListing(state, talkPlayer.id) : null;
+  const talkWeeks = talkListing ? Math.max(0, (talkListing.weeks || 1) - (talkListing.ticks || 0)) : 0;
   const lastTalk = d.lastTalk && d.lastTalk.playerId === talkTo ? d.lastTalk : null;
   const trend = (d.history || []).slice(-8);
 
@@ -92,7 +95,7 @@ export default function DynamicsScreen({ navigation }) {
           data.players.map(({ p, st, reasons, inf }) => {
             const ml = moraleLabel(p.morale ?? 75);
             return (
-              <TouchableOpacity key={p.id} testID="dyn-player" style={[styles.row, split && talkTo === p.id && styles.rowOn]}onPress={() => setTalkTo(p.id)}>
+              <TouchableOpacity key={p.id} testID="dyn-player" style={[styles.row, split && talkTo === p.id && styles.rowOn]} onPress={() => setTalkTo(p.id)}>
                 <PlayerFace name={p.name} faceUrl={p.playerFaceUrl} playerId={p.id} size={30} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.name} numberOfLines={1}>
@@ -191,6 +194,14 @@ export default function DynamicsScreen({ navigation }) {
                     <Ionicons name="close" size={22} color={theme.colors.textSecondary} />
                   </TouchableOpacity>
                 </View>
+                {talkListing?.kind === "request" ? (
+                  <View style={styles.leaving} testID="talk-leaving">
+                    <Ionicons name="exit-outline" size={16} color="#F0526B" />
+                    <Text style={styles.leavingText}>
+                      He has asked to leave. Morale {Math.round(talkPlayer.morale ?? 75)}, and {REQUEST_SETTLED} keeps him here. {talkWeeks > 0 ? `${talkWeeks} week${talkWeeks === 1 ? "" : "s"} left` : "This is the last week"} before he is sold to the best offer.
+                    </Text>
+                  </View>
+                ) : null}
                 {lastTalk ? (
                   <View style={styles.reaction} testID="talk-reaction">
                     <Text style={styles.reactionText}>{lastTalk.reaction}</Text>
@@ -320,6 +331,8 @@ const styles = trackStyles({
   talkBtn: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 12, paddingHorizontal: 12, marginTop: 6, borderRadius: 12, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   talkText: { flex: 1, fontSize: 13, fontWeight: "800", color: theme.colors.textPrimary },
   promiseTag: { fontSize: 9, fontWeight: "900", color: theme.colors.gold, letterSpacing: 0.8 },
+  leaving: { flexDirection: "row", gap: 8, alignItems: "center", padding: 12, borderRadius: 12, backgroundColor: theme.colors.cardBackground, marginBottom: 6 },
+  leavingText: { flex: 1, color: theme.colors.textPrimary, fontSize: 12, lineHeight: 17 },
   reaction: { padding: 14, borderRadius: 12, backgroundColor: theme.colors.cardBackground, marginVertical: 6 },
   reactionText: { fontSize: 14, color: theme.colors.textPrimary, lineHeight: 20 },
   profileBtn: { alignItems: "center", paddingVertical: 10 },

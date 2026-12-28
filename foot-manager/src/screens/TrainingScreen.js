@@ -13,6 +13,7 @@ import { PlayerFace } from "../components/UI";
 import { TRAINING_FOCUS, TRAINING_INTENSITY, defaultTraining, focusGrowthShare } from "../utils/training";
 import { playShareOf } from "../utils/aging";
 import { getFacilityLevel } from "../utils/clubSystems";
+import { recoveryRooms } from "../utils/groundBuilder";
 import { recoveryOptions, recoverPlayer, conditionLabel, fitnessColor, fitnessCeiling, JADED_AT, weeklyRestDays, daysToRecover, typicalRecoveryProjection, focusSetsIntensity } from "../utils/fitness";
 
 export default function TrainingScreen({ navigation }) {
@@ -44,9 +45,10 @@ export default function TrainingScreen({ navigation }) {
 
   // Condition: what this week's training does to the legs (utils/fitness.js)
   const medical = getFacilityLevel(state.facilities, "medicalCentre");
+  const rooms = recoveryRooms(state.ground);
   const ro = useMemo(
-    () => recoveryOptions({ intensity: training.intensity, focus: training.focus, fitnessCoachRating: fitCoach?.rating || 0, medicalLevel: medical }),
-    [training.intensity, training.focus, fitCoach?.rating, medical],
+    () => recoveryOptions({ intensity: training.intensity, focus: training.focus, fitnessCoachRating: fitCoach?.rating || 0, medicalLevel: medical, rooms }),
+    [training.intensity, training.focus, fitCoach?.rating, medical, rooms],
   );
   // Recovery speed vs a normal week with no fitness staff (100%)
   const recoverySpeed = Math.round(ro.recovery * 100);
@@ -62,12 +64,12 @@ export default function TrainingScreen({ navigation }) {
   );
   // A typical starter after a balanced 90 minutes, under each intensity
   const outlook = useMemo(() => {
-    const opts = (intensity) => recoveryOptions({ intensity, focus: training.focus, fitnessCoachRating: fitCoach?.rating || 0, medicalLevel: medical });
+    const opts = (intensity) => recoveryOptions({ intensity, focus: training.focus, fitnessCoachRating: fitCoach?.rating || 0, medicalLevel: medical, rooms });
     return {
       current: typicalRecoveryProjection(ro, restDays),
       byIntensity: Object.fromEntries(Object.keys(TRAINING_INTENSITY).map((id) => [id, typicalRecoveryProjection(opts(id), 7)])),
     };
-  }, [ro, restDays, training.focus, fitCoach?.rating, medical]);
+  }, [ro, restDays, training.focus, fitCoach?.rating, medical, rooms]);
   const condition = useMemo(() => {
     const list = (team?.players || [])
       .filter((p) => !p.loanedOut)
@@ -88,10 +90,10 @@ export default function TrainingScreen({ navigation }) {
     <>
         <View style={styles.summary}>
           {[
-            ["Growth", `×${growthMult}`, theme.colors.accent],
+            ["Growth", `×${growthMult}`, theme.colors.success],
             ["Recovery", `${recoverySpeed}%`, theme.colors.sky],
             ["Fatigue load", ro.load > 0 ? `+${ro.load.toFixed(1)}/wk` : "None", ro.load >= 4 ? theme.colors.rose : theme.colors.amber],
-            ["Injury risk", `×${intensity.injury}`, theme.colors.rose],
+            ["Injury risk", `×${intensity.injury}`, intensity.injury > 1 ? theme.colors.rose : intensity.injury < 1 ? theme.colors.success : theme.colors.textPrimary],
           ].map(([l, v, c]) => (
             <View key={l} style={styles.summaryItem}>
               <Text style={[styles.summaryVal, { color: c }]}>{v}</Text>
@@ -191,7 +193,7 @@ export default function TrainingScreen({ navigation }) {
                 <View style={styles.potTrack}>
                   <View style={[styles.potFill, { width: `${f}%`, backgroundColor: fitnessColor(f) }]} />
                 </View>
-                <Text style={[styles.potText, { width: 76, color: fitnessColor(f) }]}>
+                <Text style={[styles.potText, { width: 92, color: fitnessColor(f) }]} numberOfLines={1} adjustsFontSizeToFit>
                   {f}%<Text style={{ color: theme.colors.textTertiary, fontWeight: "700" }}> → {next.fitness ?? 100}%</Text>
                 </Text>
               </TouchableOpacity>
@@ -215,7 +217,7 @@ export default function TrainingScreen({ navigation }) {
                       <Text style={styles.name} numberOfLines={1}>{p.name}</Text>
                       {ovrUp && (
                         <Text style={styles.dim}>
-                          OVR {d.overallFrom} → <Text style={{ color: theme.colors.accent, fontWeight: "800" }}>{d.overallTo}</Text>
+                          OVR {d.overallFrom} → <Text style={{ color: theme.colors.success, fontWeight: "800" }}>{d.overallTo}</Text>
                         </Text>
                       )}
                     </View>
@@ -251,7 +253,7 @@ export default function TrainingScreen({ navigation }) {
               <View style={styles.potTrack}>
                 <View style={[styles.potFill, { width: `${(p.overall / (p.potential || p.overall)) * 100}%` }]} />
               </View>
-              <Text style={styles.potText}>{p.overall}<Text style={{ color: theme.colors.accent }}>→{p.potential}</Text></Text>
+              <Text style={styles.potText}>{p.overall}<Text style={{ color: theme.colors.success }}>→{p.potential}</Text></Text>
             </TouchableOpacity>
           ))}
         </View>
@@ -316,7 +318,7 @@ const styles = trackStyles({
   name: { flex: 1, fontSize: 13, fontWeight: "700", color: theme.colors.textPrimary },
   up: { fontSize: 11, fontWeight: "800", color: theme.colors.success, textTransform: "capitalize" },
   potTrack: { width: 60, height: 5, borderRadius: 3, backgroundColor: theme.colors.surfaceTertiary, overflow: "hidden" },
-  potFill: { height: "100%", backgroundColor: theme.colors.accent },
+  potFill: { height: "100%", backgroundColor: theme.colors.success },
   potText: { width: 54, textAlign: "right", fontSize: 12, fontWeight: "900", color: theme.colors.textPrimary },
   condHead: { flexDirection: "row", alignItems: "center", gap: 12, paddingBottom: 6, marginBottom: 2, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder },
   condStat: { fontSize: 12, fontWeight: "800", color: theme.colors.textSecondary },

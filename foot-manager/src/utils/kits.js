@@ -24,6 +24,7 @@ import {
   generatedCrestSpec, crestBaseColor, crestColours, normalizeCrest, PATTERNS,
 } from "./crest";
 import { moneyScale, niceMoney } from "./clubScale";
+import { clubPattern } from "../data/clubPatterns";
 
 export const SLEEVE_LENGTHS = ["short", "long"];
 export const COLLAR_STYLES = [
@@ -180,7 +181,7 @@ const contrastOf = (c) => (brightness(c) < 140 ? "#F4F4F4" : "#14213D");
  * A full home / away / keeper set from a club's colours. Deterministic in
  * (name, colours). `opts.crest` (a crest spec) lends its pattern & colours.
  */
-export function deriveKits({ name = "", primary, secondary, crest = null, generated = false } = {}) {
+export function deriveKits({ name = "", primary, secondary, crest = null, generated = false, id = null } = {}) {
   const h = hashStr(`${name}|kit`);
   const c1 = normHex(primary) || crestBaseColor(name, null);
   let c2 = normHex(secondary);
@@ -202,9 +203,13 @@ export function deriveKits({ name = "", primary, secondary, crest = null, genera
   const SHIRT_PATTERNS = ["stripes", "hoops", "sash", "halves", "thinStripes", "centreStripe", "chevron", "quarters"];
   let pattern = "plain";
   const crestMap = { stripes: "stripes", thinStripes: "thinStripes", halves: "halves", hoops: "hoops", thinHoops: "thinHoops", diagonal: "sash", sash: "sash", quarters: "quarters", chevron: "chevron", centreStripe: "centreStripe" };
-  if (crestPattern && crestMap[crestPattern] && (designed || (h >> 13) % 2 === 0)) pattern = crestMap[crestPattern];
+  const known = generated || designed ? null : clubPattern(id);
+  if (known) pattern = known === "sleeves" ? "plain" : known;
+  // A real club whose shirt isn't in the table: plain, rather than a made-up pattern
+  else if (!generated && !designed) pattern = "plain";
+  else if (crestPattern && crestMap[crestPattern] && (designed || (h >> 13) % 2 === 0)) pattern = crestMap[crestPattern];
   else if (!designed && h % 3 === 0) pattern = pick(SHIRT_PATTERNS, h >> 6);
-  const contrastSleeves = pattern === "plain" && (h >> 9) % 7 === 0;
+  const contrastSleeves = known ? known === "sleeves" : pattern === "plain" && (generated || !!designed) && (h >> 9) % 7 === 0;
   const shortsPick = (h >> 11) % 5; // 0,1 trim · 2,3 primary · 4 dark
   const shorts = shortsPick < 2 ? trim : shortsPick < 4 ? c1 : brightness(c1) < 60 ? trim : "#111111";
   const home = normalizeKit({
@@ -262,6 +267,7 @@ export function teamKits(team) {
     secondary: team.teamAwayColor ?? team.team_away_color,
     crest: team.crest || null,
     generated,
+    id: team.id ?? team.team_id,
   });
   const out = team.kits ? normalizeKits(team.kits, derived) : derived;
   kitCache.set(team, out);
@@ -350,7 +356,9 @@ export function quoteClubLook(state, draft = {}) {
   const curKits = teamKits(t);
   const nextKits = draft.kits ? normalizeKits(draft.kits, curKits) : curKits;
   const name = draft.name != null ? String(draft.name).trim().slice(0, 30) : t.name;
-  const short = draft.shortName != null ? String(draft.shortName).trim().toUpperCase().slice(0, 4) : t.shortName || "";
+  const cur = t.shortName || "";
+  // Untouched is unchanged: real clubs have longer short names ("Chelsea") than the four letters typed here
+  const short = draft.shortName != null && String(draft.shortName) !== cur ? String(draft.shortName).trim().toUpperCase().slice(0, 4) : cur;
   const nameChanged = !!name && (name !== t.name || short !== (t.shortName || ""));
   const coloursChanged = !sameColour(nextKits.home.primary, curKits.home.primary) || !sameColour(nextKits.away.primary, curKits.away.primary);
   const crestChanged = draft.useOriginalLogo ? !!t.crest : draft.crest !== undefined && !sameJSON(normalizeCrest(draft.crest), normalizeCrest(t.crest));

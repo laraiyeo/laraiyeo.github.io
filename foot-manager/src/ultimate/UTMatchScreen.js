@@ -1,18 +1,28 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { noteGameFinished, showAdIfDue } from "../services/ads";
 import { landscapeMatchLayout } from "../utils/orientation";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from "react-native";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles } from "../styles/theme";
+import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
+import Coin from "./Coin";
+import GeneratedCrest from "../components/GeneratedCrest";
+import CrestBadge from "../components/crest/CrestBadge";
+import { changeKit, utColor, utCrest } from "./utIdentity";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { theme } from "../styles/theme";
 import { useUT } from "./UTContext";
 import UTCard from "./UTCard";
-import MatchPitch from "../components/match/MatchPitch";
+import MatchPitch, { CAMERA_LABEL, nextCamera } from "../components/match/MatchPitch";
 import { createLiveMatch, stepMinute, simulateToEnd, buildMatchResult } from "../engine/liveMatchEngine";
-import { buildScript, attackDir, shouldShowMoment } from "../engine/choreographer";
+import { buildScript, buildTrophyScript, attackDir, shouldShowMoment } from "../engine/choreographer";
+import { trophyLook } from "../engine/scenes";
+import ShootoutHud, { teamCode } from "../components/match/ShootoutHud";
+import { cupNext, cupReward, CUP_NAME, CUP_ROUNDS, draftNext, draftBench, DRAFT_NAME, DRAFT_ROUNDS, DRAFT_REWARDS } from "./utModes";
+import { crowdGone } from "../utils/crowdMood";
 import {
   makeOpponent,
   toEngineTeam,
@@ -40,36 +50,64 @@ const ratingColor = (r) => (r >= 8 ? "#22C55E" : r >= 7 ? "#9BE15D" : r >= 6 ? "
 const minuteLabel = (g) => `${g.minute}${g.added ? `+${g.added}` : ""}'`;
 
 /** Two-sided stat bar: user's share on the left in accent, the opponent's on the right. */
-function StatBar({ label, home, away, color, fmtVal = (v) => v }) {
+function StatBar({ label, home, away, mine, color, fmtVal = (v) => v }) {
   const total = (Number(home) || 0) + (Number(away) || 0);
   const share = total > 0 ? (Number(home) || 0) / total : 0.5;
   return (
     <View style={styles.statRow}>
       <View style={styles.statHead}>
-        <Text style={[styles.statVal, home > away && { color: theme.colors.accent }]}>{fmtVal(home)}</Text>
+        <Text style={[styles.statVal, home > away && { color: theme.legible(mine || theme.colors.accent) }]}>{fmtVal(home)}</Text>
         <Text style={styles.statLabel}>{label}</Text>
         <Text style={[styles.statVal, away > home && { color: theme.legible(color) }]}>{fmtVal(away)}</Text>
       </View>
       <View style={styles.statTrack}>
-        <View style={{ flex: Math.max(0.001, share), backgroundColor: theme.colors.accent, borderTopLeftRadius: 3, borderBottomLeftRadius: 3 }} />
+        <View style={{ flex: Math.max(0.001, share), backgroundColor: theme.legible(mine || theme.colors.accent), borderTopLeftRadius: 3, borderBottomLeftRadius: 3 }} />
         <View style={{ width: 2 }} />
-        <View style={{ flex: Math.max(0.001, 1 - share), backgroundColor: color, borderTopRightRadius: 3, borderBottomRightRadius: 3 }} />
+        <View style={{ flex: Math.max(0.001, 1 - share), backgroundColor: theme.legible(color), borderTopRightRadius: 3, borderBottomRightRadius: 3 }} />
       </View>
     </View>
   );
 }
 
-export default function UTMatchScreen({ navigation }) {
+// Gold on a panel that is dark in both modes
+const PANEL_GOLD = "#FFC94A";
+
+/**
+ * The game to play: the next Rivals round, or a tie of the Ultimate Cup / a
+ * Draft run (route param `event`: "cup" | "draft"). Null when there is none.
+ */
+function fixtureOf(ut, event) {
+  if (!ut) return null;
+  if (event === "cup") {
+    const n = cupNext(ut.cup?.run);
+    return n && { event, division: ut.cup.run.division, index: n.round, label: `${CUP_NAME} · ${n.name}`, team: n.team, final: n.round === CUP_ROUNDS.length - 1, trophy: CUP_NAME };
+  }
+  if (event === "draft") {
+    const run = ut.draft?.run, n = draftNext(run);
+    return n && { event, division: ut.division, index: n.round, label: `Draft · ${n.name}`, team: n.team, final: n.round === DRAFT_ROUNDS.length - 1, trophy: DRAFT_NAME, run };
+  }
+  return { division: ut.division, ...(nextFixture(ut.league) || {}) };
+}
+
+/** A drafted team in the shape of a club, for the squad helpers. */
+function draftClub(run, pool) {
+  const bench = draftBench(pool, run), cards = {};
+  [...Object.values(run.picks), ...bench].forEach((c) => (cards[c.uid] = c));
+  return { cards, squad: { formation: run.formation, xi: Array.from({ length: 11 }, (_, i) => run.picks[i]?.uid || null), bench: bench.map((c) => c.uid) } };
+}
+
+export default function UTMatchScreen({ navigation, route }) {
+  const event = route?.params?.event || null;
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH, compact, edge } = useScreenSize();
   const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const { ut, dispatch, pool } = useUT();
   const [seed] = useState(() => (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0);
   // Frozen at mount: the league moves on to the next round once the result is recorded
-  const [fixture, setFixture] = useState(() => (ut ? { division: ut.division, ...(nextFixture(ut.league) || {}) } : null));
+  const [fixture, setFixture] = useState(() => fixtureOf(ut, event));
   useEffect(() => {
-    if (!fixture && ut) setFixture({ division: ut.division, ...(nextFixture(ut.league) || {}) });
-  }, [fixture, ut]);
+    if (!fixture && ut) setFixture(fixtureOf(ut, event));
+  }, [fixture, ut, event]);
   const opp = useMemo(() => {
     if (!pool || !fixture) return null;
     const club = fixture.team;
@@ -82,6 +120,7 @@ export default function UTMatchScreen({ navigation }) {
   const [camera, setCamera] = useState("wide");
   const [display, setDisplay] = useState({ minute: 0, home: 0, away: 0, period: "1H", feed: [] });
   const [final, setFinal] = useState(null);
+  const [pens, setPens] = useState(null); // what the pitch has shown of a shootout
   const engineRef = useRef(null);
   const pitchRef = useRef(null);
   const mounted = useRef(true);
@@ -90,29 +129,31 @@ export default function UTMatchScreen({ navigation }) {
 
   useEffect(() => () => (mounted.current = false), []);
 
-  const strength = ut ? teamStrength(ut) : null;
+  // Your club, or the team you drafted
+  const club = useMemo(() => (fixture?.run && pool ? draftClub(fixture.run, pool) : ut), [fixture?.run, pool, ut]);
+  const strength = club ? teamStrength(club) : null;
   // A phone on its side: the pitch on the left, scoreboard, controls and feed beside it
   const side = compact ? landscapeMatchLayout(winW, winH - (insets.top || 0) - (insets.bottom || 0), { reserve: 64 }) : null; // the header (~56) sits above the row
   const width = side ? side.pitchW : Math.min(winW, 820);
   const pitchH = side ? side.pitchH : Math.round(width * 0.6);
 
   const buildEngine = useCallback(() => {
-    const xi = xiFromSquad(ut);
+    const xi = xiFromSquad(club);
     const home = toEngineTeam({
       id: USER_ID,
       name: ut.clubName,
-      formation: ut.squad.formation,
+      formation: club.squad.formation,
       xiCards: xi.map((e) => e.card),
-      benchCards: ut.squad.bench.map((u) => ut.cards[u]),
-      color: "#00E08A",
+      benchCards: club.squad.bench.map((u) => club.cards[u]),
+      color: utColor(ut),
     });
-    const away = toEngineTeam({ id: OPP_ID, name: opp.name, formation: opp.formation, xiCards: opp.cards, color: opp.color });
+    const away = toEngineTeam({ id: OPP_ID, name: opp.name, formation: opp.formation, xiCards: opp.cards, color: changeKit(utColor(ut), opp.color) });
     const roster = {};
     [...home.players, ...away.players].forEach((p) => (roster[p.id] = p));
     rosterRef.current = roster;
     const chemBoost = (strength.chem / 33) * 4 - 1.5;
     return createLiveMatch({
-      match: { id: `ut_${seed}`, week: 1 },
+      match: { id: `ut_${seed}`, week: 1, ...(event ? { isCup: true } : {}) }, // level in a knockout: penalties
       homeTeam: home,
       awayTeam: away,
       playerTeamId: USER_ID,
@@ -120,19 +161,28 @@ export default function UTMatchScreen({ navigation }) {
       homeEdge: -1,
       seed,
     });
-  }, [ut, opp, strength, seed]);
+  }, [ut, club, opp, strength, seed, event]);
+
+  // Leaving after full time (either button, or a swipe back): the ad, if one is due
+  useEffect(() => () => void (done.current && setTimeout(showAdIfDue, 400)), []);
 
   const utRef = useRef(ut);
   utRef.current = ut;
 
   const finish = useCallback(
-    (eng) => {
+    (eng, hold = false) => {
       if (done.current) return;
       done.current = true;
+      noteGameFinished();
       const cur = utRef.current;
       const gf = eng.score.home;
       const ga = eng.score.away;
-      const breakdown = matchRewardBreakdown(division, gf, ga);
+      const pk = eng.shootout ? { me: eng.shootout.home, opp: eng.shootout.away } : null;
+      const through = pk ? pk.me > pk.opp : gf > ga;
+      // A cup round pays when it's won, a draft when the run ends
+      const wins = event === "draft" ? fixture.index + (through ? 1 : 0) : 0;
+      const prize = event === "cup" ? (through ? cupReward(fixture.index, division) : { coins: 0, pack: null }) : event === "draft" ? (!through || fixture.final ? DRAFT_REWARDS[wins] : { coins: 0, pack: null }) : null;
+      const breakdown = prize ? { event, base: 0, result: prize.coins, goals: 0, cleanSheet: 0, total: prize.coins, pack: prize.pack } : matchRewardBreakdown(division, gf, ga);
       const reward = breakdown.total;
       const result = buildMatchResult(eng);
       const goals = eng.events
@@ -169,11 +219,13 @@ export default function UTMatchScreen({ navigation }) {
         pts: cur?.season?.pts || 0,
         daily: (cur?.daily?.list || []).map((o) => ({ type: o.type, label: o.label, progress: o.progress, target: o.target, reward: o.reward, claimed: o.claimed })),
       };
-      setFinal({ gf, ga, reward, breakdown, goals, stats, myRatings, motm, before });
-      dispatch({ type: "MATCH_RESULT", gf, ga, reward, opponent: opp.name, opponentColor: opp.color, breakdown, goals, motm, stats, appeared: myRatings.map((r) => ({ id: r.id, rating: r.rating })) });
-      setStage("post");
+      setFinal({ gf, ga, pens: pk, through, reward, breakdown, goals, stats, myRatings, motm, before });
+      const played = myRatings.map((r) => ({ id: r.id, rating: r.rating }));
+      if (event) dispatch({ type: event === "cup" ? "CUP_RESULT" : "DRAFT_RESULT", gf, ga, pens: pk, goals, motm, appeared: played, at: Date.now() });
+      else dispatch({ type: "MATCH_RESULT", gf, ga, reward, opponent: opp.name, opponentColor: opp.color, breakdown, goals, motm, stats, appeared: played });
+      if (!hold) setStage("post");
     },
-    [division, opp, dispatch],
+    [division, opp, dispatch, event, fixture],
   );
 
   const ctxFor = (eng, period) => ({
@@ -181,8 +233,12 @@ export default function UTMatchScreen({ navigation }) {
     onPitch: { home: eng.home.onPitch, away: eng.away.onPitch },
     formations: { home: eng.home.formation, away: eng.away.formation },
     roster: rosterRef.current,
+    bench: { home: eng.home.bench, away: eng.away.bench },
     ball: pitchRef.current?.getBall() || { x: 52.5, y: 34, z: 0 },
     positions: pitchRef.current?.getPositions() || {},
+    names: { home: eng.home.name, away: eng.away.name },
+    places: pitchRef.current?.getPlaces?.(),
+    walkout: true,
   });
 
   const watch = async () => {
@@ -196,14 +252,34 @@ export default function UTMatchScreen({ navigation }) {
       stepMinute(eng);
       while (idx < eng.moments.length && mounted.current && !done.current) {
         const mo = eng.moments[idx++];
-        setDisplay((d) => ({ ...d, minute: mo.minute, period: mo.period, feed: eng.commentary.slice(-6).reverse() }));
+        // (they walk out and warm up first)
+        const out = mo.kind === "kickoff" && mo.period === "1H";
+        setDisplay((d) => ({ ...d, minute: mo.minute, period: mo.period, feed: out ? [{ minute: 0, text: "Here come the teams." }] : eng.commentary.slice(-6).reverse() }));
         if (!shouldShowMoment(mo, "key")) continue;
         if (pitchRef.current) await pitchRef.current.play(buildScript(mo, ctxFor(eng, mo.period)), ctxFor(eng, mo.period));
       }
       await sleep(25 / speedRef.current);
     }
-    if (mounted.current) finish(eng);
+    if (!mounted.current || done.current) return;
+    // The last one won: banked first, then the trophy goes up
+    const won = eng.shootout ? eng.shootout.home > eng.shootout.away : eng.score.home > eng.score.away;
+    const lift = !!(fixture.final && won && pitchRef.current);
+    finish(eng, lift);
+    if (!lift) return;
+    const ctx = ctxFor(eng, "2H"), extras = (eng.home.bench || []).map((id) => rosterRef.current[id]).filter(Boolean);
+    await pitchRef.current.play(buildTrophyScript({ side: "home", captain: eng.home.captain, name: fixture.trophy, look: trophyLook(fixture.trophy, "cup"), colors: [utColor(ut)], extras }, ctx), ctx);
+    if (mounted.current) setStage("post");
   };
+  const onCue = (cue) => {
+    if (!cue?.pens) return;
+    setPens((p) => {
+      const cur = p || { shown: 0, current: null, done: null };
+      if (cue.pens === "up") return { ...cur, current: { n: cue.n, side: cue.side, name: cue.name } };
+      if (cue.pens === "kick") return { ...cur, shown: Math.max(cur.shown, (cue.n ?? 0) + 1), current: { n: cue.n, side: cue.side, name: cue.name } };
+      return cue.pens === "end" ? { ...cur, current: null, done: cue.side || null } : { shown: 0, current: null, done: null };
+    });
+  };
+  const gone = useMemo(() => crowdGone(display, display.minute), [display.home, display.away, display.minute]);
   const speedRef = useRef(speed);
   speedRef.current = speed;
 
@@ -217,34 +293,40 @@ export default function UTMatchScreen({ navigation }) {
 
   const header = (
     <View style={[styles.header, { paddingTop: insets.top + 8 }, headerEdge]}>
+      <StatusBar style="light" />
       <TouchableOpacity style={styles.iconBtn} onPress={() => navigation.goBack()} testID="utm-back">
         <Ionicons name="chevron-back" size={22} color="#FFFFFF" />
       </TouchableOpacity>
       <View style={{ flex: 1, alignItems: "center" }}>
-        <Text style={styles.title} numberOfLines={1}>Division Rivals · {divisionLabel(division)}</Text>
-        {fixture?.round ? <Text style={styles.round} testID="utm-round">Round {fixture.round} of {SEASON_GAMES}</Text> : null}
+        <Text style={styles.title} numberOfLines={1}>{fixture?.label || `Division Rivals · ${divisionLabel(division)}`}</Text>
+        {event ? <Text style={styles.round} testID="utm-event">Win or go out · level at 90: penalties</Text> : null}
+        {!event && fixture?.round ? <Text style={styles.round} testID="utm-round">Round {fixture.round} of {SEASON_GAMES}</Text> : null}
       </View>
       <View style={{ width: 38 }} />
     </View>
   );
 
   if (stage === "pre") {
-    const oppPos = opp.clubId ? standings(ut.league).find((r) => r.id === opp.clubId)?.pos : null;
+    const oppPos = !event && opp.clubId ? standings(ut.league).find((r) => r.id === opp.clubId)?.pos : null;
     return (
       <View style={styles.container}>
         {header}
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
           <LinearGradient colors={["#1B2A4A", "#121212"]} style={styles.matchup}>
             <View style={styles.side}>
-              <Text style={styles.sideName} numberOfLines={1}>{ut.clubName}</Text>
-              <Text style={styles.sideRating}>{strength.rating}</Text>
-              <Text style={styles.dim}>Chem {strength.chem}/33</Text>
+              <CrestBadge spec={utCrest(ut)} size={46} style={{ marginBottom: 6 }} />
+              <Text asWritten style={styles.sideName} numberOfLines={1}>{ut.clubName}</Text>
+              <Text asWritten style={[styles.sideRating, { color: PANEL_GOLD }]}>{strength.rating}</Text>
+              <Text asWritten style={styles.dim}>Chem {strength.chem}/33</Text>
             </View>
-            <Text style={styles.vs}>VS</Text>
+            <Text asWritten style={styles.vs}>VS</Text>
             <View style={styles.side}>
-              <Text style={styles.sideName} numberOfLines={1}>{opp.name}</Text>
-              <Text style={styles.sideRating}>{opp.rating}</Text>
-              <Text style={styles.dim}>
+              <View style={{ marginBottom: 6 }}>
+                <GeneratedCrest name={opp.name} color={opp.color} size={46} />
+              </View>
+              <Text asWritten style={styles.sideName} numberOfLines={1}>{opp.name}</Text>
+              <Text asWritten style={[styles.sideRating, { color: PANEL_GOLD }]}>{opp.rating}</Text>
+              <Text asWritten style={styles.dim}>
                 {opp.formation}
                 {oppPos ? ` · ${ordinal(oppPos)}` : ""}
               </Text>
@@ -258,7 +340,7 @@ export default function UTMatchScreen({ navigation }) {
           </ScrollView>
           <View style={{ flexDirection: "row", gap: 10, marginTop: 20 }}>
             <TouchableOpacity testID="utm-quick" style={styles.secondary} onPress={quickSim}>
-              <Ionicons name="flash" size={16} color="#FFFFFF" />
+              <Ionicons name="flash" size={16} color={theme.colors.textPrimary} />
               <Text style={styles.secondaryText}>Quick sim</Text>
             </TouchableOpacity>
             <TouchableOpacity testID="utm-watch" style={styles.primary} onPress={watch}>
@@ -266,7 +348,13 @@ export default function UTMatchScreen({ navigation }) {
               <Text style={styles.primaryText}>Watch highlights</Text>
             </TouchableOpacity>
           </View>
-          <Text style={styles.dim}>Win: up to {matchReward(division, 2, 0).toLocaleString()} coins · chemistry boosts your team on the pitch.</Text>
+          <Text style={styles.dim}>
+            {event === "cup"
+              ? `Win: ${cupReward(fixture.index, division).coins.toLocaleString()} coins${fixture.final ? `, a ${PACK_BY_ID[cupReward(fixture.index, division).pack]?.name} and the trophy` : " and a place in the next round"}.`
+              : event === "draft"
+              ? `${fixture.index} ${fixture.index === 1 ? "win" : "wins"} so far. Win this and the run is worth ${DRAFT_REWARDS[fixture.index + 1].coins.toLocaleString()} coins + ${PACK_BY_ID[DRAFT_REWARDS[fixture.index + 1].pack]?.name}.`
+              : `Win: up to ${matchReward(division, 2, 0).toLocaleString()} coins · chemistry boosts your team on the pitch.`}
+          </Text>
         </ScrollView>
       </View>
     );
@@ -294,14 +382,16 @@ export default function UTMatchScreen({ navigation }) {
               <Text style={[styles.ctrlText, speed === s && { color: theme.colors.accent }]}>{s}×</Text>
             </TouchableOpacity>
           ))}
-          <TouchableOpacity testID="utm-camera" style={[styles.ctrl, camera !== "wide" && styles.ctrlOn]} onPress={() => setCamera((c) => (c === "wide" ? "broadcast" : c === "broadcast" ? "top" : "wide"))}>
-            <Text style={[styles.ctrlText, camera !== "wide" && { color: theme.colors.accent }]}>{camera === "wide" ? "Wide" : camera === "broadcast" ? "TV" : "2D"}</Text>
+          <TouchableOpacity testID="utm-camera" style={[styles.ctrl, camera !== "wide" && styles.ctrlOn]} onPress={() => setCamera(nextCamera)}>
+            <Text style={[styles.ctrlText, camera !== "wide" && { color: theme.colors.accent }]}>{CAMERA_LABEL[camera]}</Text>
           </TouchableOpacity>
           <TouchableOpacity
             testID="utm-skip"
             style={[styles.ctrl, { marginLeft: "auto" }]}
             onPress={() => {
               if (!eng) return;
+              // (already over: the trophy is out)
+              if (done.current) return void (pitchRef.current?.skipScene?.() || setStage("post"));
               simulateToEnd(eng);
               finish(eng);
             }}
@@ -330,14 +420,20 @@ export default function UTMatchScreen({ navigation }) {
             ref={pitchRef}
             width={width}
             height={pitchH}
-            look={{ seatColor: "#3A2A66", standHeight: 6, tiers: 2, roof: true, floodlights: 4, pitchQuality: 3 }}
-            homeColor="#00E08A"
-            awayColor={opp.color}
+            look={{ seatColor: "#3A2A66", standHeight: 6, tiers: 2, roof: true, floodlights: 4, pitchQuality: 3, arena: true }}
+            homeColor={utColor(ut)}
+            awayColor={changeKit(utColor(ut), opp.color)}
             paused={false}
             speed={speed}
             camera={camera}
+            clubName={ut.clubName}
+            gone={gone}
+            onCue={onCue}
             onGoalShown={(side) => setDisplay((d) => ({ ...d, [side]: d[side] + 1 }))}
           />
+          {pens && eng?.shootout ? (
+            <ShootoutHud so={eng.shootout} pens={pens} homeName={teamCode({ name: ut.clubName })} awayName={teamCode(opp)} homeColor={utColor(ut)} awayColor={changeKit(utColor(ut), opp.color)} fullName={{ home: ut.clubName, away: opp.name }} style={{ position: "absolute", top: 6, left: 8, right: 8 }} />
+          ) : null}
         </View>
           </View>
           <View style={[{ flex: 1 }, side && edge.right ? { borderRightWidth: edge.right, borderRightColor: "transparent" } : null]}>
@@ -350,16 +446,18 @@ export default function UTMatchScreen({ navigation }) {
   }
 
   // post
-  const seasonDone = !!ut.seasonEnd && fixture?.round === SEASON_GAMES;
+  const seasonDone = !event && !!ut.seasonEnd && fixture?.round === SEASON_GAMES;
   const myPos = seasonDone ? ut.seasonEnd.position : standings(ut.league).find((r) => r.user)?.pos;
   const postLine = seasonDone
     ? `Season complete — finished ${ordinal(myPos)} in ${divisionLabel(division)} · ${ut.seasonEnd.outcome}`
     : `${divisionLabel(division)} · ${myPos ? ordinal(myPos) : "–"} after round ${fixture?.round || ut.season.games} · ${ut.season.pts} pts`;
-  const won = final.gf > final.ga;
-  const drew = final.gf === final.ga;
+  const won = event ? final.through : final.gf > final.ga;
+  const drew = !event && final.gf === final.ga;
+  const again = event ? !!fixtureOf(ut, event) : true; // still in it
   const st = final.stats;
-  const oppColor = opp.color || "#8899AA";
-  const lr = ut.lastResult || {};
+  const myColor = utColor(ut);
+  const oppColor = changeKit(myColor, opp.color); // what they wore
+  const lr = (!event && ut.lastResult) || {};
   const sales = lr.sales;
   const salesCoins = (sales?.sold || []).reduce((s, x) => s + (x.net || 0), 0);
   const posBefore = final.before.position;
@@ -384,43 +482,44 @@ export default function UTMatchScreen({ navigation }) {
       {header}
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
         <LinearGradient colors={[won ? "#0E4D2C" : drew ? "#4D400E" : "#4D0E1C", "#121212"]} style={styles.result}>
-          <Text style={styles.resultLabel} testID="utm-result">{won ? "VICTORY" : drew ? "DRAW" : "DEFEAT"}</Text>
+          <Text asWritten style={styles.resultLabel} testID="utm-result">{event ? (won ? (fixture.final ? "WINNERS!" : "THROUGH") : "KNOCKED OUT") : won ? "VICTORY" : drew ? "DRAW" : "DEFEAT"}</Text>
           <View style={styles.scoreLine}>
             <View style={styles.scoreSide}>
-              <View style={[styles.teamDot, { backgroundColor: theme.colors.accent }]} />
-              <Text style={styles.scoreTeam} numberOfLines={2}>{ut.clubName}</Text>
+              <CrestBadge spec={utCrest(ut)} size={30} />
+              <Text asWritten style={styles.scoreTeam} numberOfLines={2}>{ut.clubName}</Text>
             </View>
-            <Text style={styles.resultScore}>{final.gf} – {final.ga}</Text>
+            <Text asWritten style={styles.resultScore}>{final.gf} – {final.ga}</Text>
             <View style={styles.scoreSide}>
               <View style={[styles.teamDot, { backgroundColor: oppColor }]} />
-              <Text style={styles.scoreTeam} numberOfLines={2}>{opp.name}</Text>
+              <Text asWritten style={styles.scoreTeam} numberOfLines={2}>{opp.name}</Text>
             </View>
           </View>
+          {final.pens ? <Text asWritten style={styles.dimLight} testID="utm-pens">{final.pens.me}–{final.pens.opp} on penalties</Text> : null}
           {final.goals.length > 0 && (
             <View style={styles.scorers} testID="utm-scorers">
               <View style={{ flex: 1 }}>
                 {myGoals.map((g, i) => (
-                  <Text key={i} style={styles.scorer} numberOfLines={2}>
+                  <Text asWritten key={i} style={styles.scorer} numberOfLines={2}>
                     ⚽ {g.player} {minuteLabel(g)}
                     {g.how === "penalty" ? " (P.)" : ""}
-                    {g.assist ? <Text style={styles.assist}>{`\n   assist ${g.assist}`}</Text> : null}
+                    {g.assist ? <Text asWritten style={styles.assist}>{`\n   assist ${g.assist}`}</Text> : null}
                   </Text>
                 ))}
               </View>
               <View style={{ flex: 1, alignItems: "flex-end" }}>
                 {theirGoals.map((g, i) => (
-                  <Text key={i} style={[styles.scorer, { textAlign: "right" }]} numberOfLines={2}>
+                  <Text asWritten key={i} style={[styles.scorer, { textAlign: "right" }]} numberOfLines={2}>
                     {minuteLabel(g)} {g.player}
                     {g.how === "penalty" ? " (P.)" : ""} ⚽
-                    {g.assist ? <Text style={styles.assist}>{`\n${g.assist} assist   `}</Text> : null}
+                    {g.assist ? <Text asWritten style={styles.assist}>{`\n${g.assist} assist   `}</Text> : null}
                   </Text>
                 ))}
               </View>
             </View>
           )}
           <View style={styles.reward}>
-            <Ionicons name="logo-bitcoin" size={14} color={theme.colors.gold} />
-            <Text style={styles.rewardText}>+{totalCoins.toLocaleString()} coins</Text>
+            <Coin size={14} />
+            <Text asWritten style={[styles.rewardText, { color: PANEL_GOLD }]}>+{totalCoins.toLocaleString()} coins</Text>
           </View>
         </LinearGradient>
 
@@ -444,16 +543,16 @@ export default function UTMatchScreen({ navigation }) {
 
         <Text style={styles.section}>Match stats</Text>
         <View style={styles.panel} testID="utm-stats">
-          <StatBar label="Possession %" home={st.possession[0]} away={st.possession[1]} color={oppColor} />
-          <StatBar label="Expected goals (xG)" home={st.xg[0]} away={st.xg[1]} color={oppColor} fmtVal={(v) => Number(v || 0).toFixed(2)} />
-          <StatBar label="Shots" home={st.shots[0]} away={st.shots[1]} color={oppColor} />
-          <StatBar label="On target" home={st.shotsOnTarget[0]} away={st.shotsOnTarget[1]} color={oppColor} />
-          <StatBar label="Corners" home={st.corners[0]} away={st.corners[1]} color={oppColor} />
-          <StatBar label="Saves" home={st.saves[0]} away={st.saves[1]} color={oppColor} />
-          <StatBar label="Fouls" home={st.fouls[0]} away={st.fouls[1]} color={oppColor} />
-          <StatBar label="Offsides" home={st.offsides[0]} away={st.offsides[1]} color={oppColor} />
+          <StatBar label="Possession %" home={st.possession[0]} away={st.possession[1]} mine={myColor} color={oppColor} />
+          <StatBar label="Expected goals (xG)" home={st.xg[0]} away={st.xg[1]} mine={myColor} color={oppColor} fmtVal={(v) => Number(v || 0).toFixed(2)} />
+          <StatBar label="Shots" home={st.shots[0]} away={st.shots[1]} mine={myColor} color={oppColor} />
+          <StatBar label="On target" home={st.shotsOnTarget[0]} away={st.shotsOnTarget[1]} mine={myColor} color={oppColor} />
+          <StatBar label="Corners" home={st.corners[0]} away={st.corners[1]} mine={myColor} color={oppColor} />
+          <StatBar label="Saves" home={st.saves[0]} away={st.saves[1]} mine={myColor} color={oppColor} />
+          <StatBar label="Fouls" home={st.fouls[0]} away={st.fouls[1]} mine={myColor} color={oppColor} />
+          <StatBar label="Offsides" home={st.offsides[0]} away={st.offsides[1]} mine={myColor} color={oppColor} />
           {st.yellowCards[0] + st.yellowCards[1] + st.redCards[0] + st.redCards[1] > 0 && (
-            <StatBar label="Cards (yellow + red)" home={st.yellowCards[0] + st.redCards[0]} away={st.yellowCards[1] + st.redCards[1]} color={oppColor} />
+            <StatBar label="Cards (yellow + red)" home={st.yellowCards[0] + st.redCards[0]} away={st.yellowCards[1] + st.redCards[1]} mine={myColor} color={oppColor} />
           )}
         </View>
 
@@ -477,6 +576,19 @@ export default function UTMatchScreen({ navigation }) {
         </View>
 
         <Text style={styles.section}>Rewards</Text>
+        {event ? (
+          <View style={styles.panel} testID="utm-rewards">
+            <View style={styles.rewardRow}>
+              <Text style={styles.rewardLabel}>
+                {event === "cup"
+                  ? won ? `${CUP_ROUNDS[fixture.index].name} won` : `Out in the ${CUP_ROUNDS[fixture.index].name.toLowerCase()}`
+                  : again ? `${fixture.index + 1} ${fixture.index ? "wins" : "win"}: paid when the run ends` : `Draft over · ${fixture.index + (won ? 1 : 0)} of ${DRAFT_ROUNDS.length} won`}
+                {final.breakdown.pack ? ` + ${PACK_BY_ID[final.breakdown.pack]?.name}` : ""}
+              </Text>
+              <Text style={styles.rewardVal}>+{final.reward.toLocaleString()}</Text>
+            </View>
+          </View>
+        ) : (
         <View style={styles.panel} testID="utm-rewards">
           <View style={styles.rewardRow}>
             <Text style={styles.rewardLabel}>{won ? "Win" : drew ? "Draw" : "Loss"} · {won ? "100" : drew ? "50" : "25"}% of the {divisionLabel(division)} match fee ({final.breakdown.base.toLocaleString()})</Text>
@@ -513,7 +625,10 @@ export default function UTMatchScreen({ navigation }) {
             <Text style={[styles.rewardVal, { fontSize: 15 }]}>+{totalCoins.toLocaleString()}</Text>
           </View>
         </View>
+        )}
 
+        {event ? null : (
+        <>
         <Text style={styles.section}>Division progress</Text>
         <View style={styles.panel} testID="utm-progress">
           <View style={styles.progressRow}>
@@ -551,6 +666,8 @@ export default function UTMatchScreen({ navigation }) {
             </View>
           )}
         </View>
+        </>
+        )}
 
         {progressed.length > 0 && (
           <>
@@ -578,10 +695,12 @@ export default function UTMatchScreen({ navigation }) {
           <TouchableOpacity testID="utm-done" style={styles.secondary} onPress={() => navigation.goBack()}>
             <Text style={styles.secondaryText}>Back to hub</Text>
           </TouchableOpacity>
-          <TouchableOpacity testID="utm-again" style={styles.primary} onPress={() => navigation.replace("UTMatch")}>
-            <Ionicons name="refresh" size={16} color="#FFFFFF" />
-            <Text style={styles.primaryText}>Next match</Text>
-          </TouchableOpacity>
+          {again ? (
+            <TouchableOpacity testID="utm-again" style={styles.primary} onPress={() => navigation.replace("UTMatch", event ? { event } : undefined)}>
+              <Ionicons name="refresh" size={16} color="#FFFFFF" />
+              <Text style={styles.primaryText}>{event === "cup" ? "Next round" : "Next match"}</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
       </ScrollView>
     </View>

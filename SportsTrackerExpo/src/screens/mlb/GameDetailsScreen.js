@@ -11391,12 +11391,17 @@ const GameDetailsScreen = ({ navigation, route }) => {
     StreamService.normalizeTeamName(teamName);
 
   // Returns { sources, match }. `sources` is a label -> { url, ... } map.
-  const findMatchStreams = async (homeTeamName, awayTeamName) => {
+  const findMatchStreams = async (
+    homeTeamName,
+    awayTeamName,
+    gameInfo = {},
+  ) => {
     try {
       return await StreamService.findMatchStreams({
         homeTeamName,
         awayTeamName,
         sport: STREAM_SPORT,
+        ...gameInfo,
       });
     } catch (error) {
       console.error("Error in findMatchStreams:", error);
@@ -11428,7 +11433,11 @@ const GameDetailsScreen = ({ navigation, route }) => {
     setStreamModalVisible(true);
     setIsStreamLoading(true);
 
-    const { sources } = await findMatchStreams(homeTeam.name, awayTeam.name);
+    const { sources } = await findMatchStreams(homeTeam.name, awayTeam.name, {
+      gameDate: gameData?.datetime?.officialDate || gameDateTime,
+      homeAbbr: homeTeam.abbreviation,
+      awayAbbr: awayTeam.abbreviation,
+    });
     setAvailableStreams(sources || {});
 
     const streamKeys = Object.keys(sources || {});

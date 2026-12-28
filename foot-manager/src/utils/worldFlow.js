@@ -2,7 +2,8 @@
  * worldFlow.js — async glue between the database and the world reducer.
  */
 import { gameActions } from "./gameState";
-import { planRollover } from "./world";
+import { planRollover, missingTiers } from "./world";
+import { editionOf } from "./edition";
 import { goldenBallLeagues, starsPerClub, awardStarsStale, AWARD_STARS_VERSION } from "./awards";
 import { fictionalizePlayerRow } from "./fictional";
 import { euroSquadsNeeded } from "./europeFlow";
@@ -93,12 +94,16 @@ export async function ensureEuroSquads(state, dispatch) {
   dispatch({ type: gameActions.SET_EURO_SQUADS, payload: { ids, rows } });
 }
 
-/** Older saves have no world – build it around their league. */
+/** True when a save's world has to be built, or lacks leagues its edition has now. */
+export const worldIncomplete = (state) => !!state?.playerTeam && (!state.world || missingTiers(state.world, editionOf(state)).length > 0);
+
+/** Older saves have no world, or not every league – build what is missing around their league. */
 export async function ensureWorld(state, dispatch) {
-  if (!state?.playerTeam || state.world) return;
+  if (!worldIncomplete(state)) return;
   try {
+    setWorldContext(state);
     const dbTeams = await getAllTeams();
-    if (dbTeams?.length) dispatch({ type: gameActions.INIT_WORLD, payload: { dbTeams } });
+    if (dbTeams?.length) dispatch({ type: state.world ? gameActions.EXTEND_WORLD : gameActions.INIT_WORLD, payload: { dbTeams } });
   } catch (e) {
     console.warn("World init failed:", e);
   }

@@ -24,7 +24,7 @@ const ICONS = {
 };
 
 /**
- * Bottom navigation with Football Manager's signature "Continue" dock.
+ * Bottom navigation with a "Continue" dock.
  * The dock always shows what happens next (match day, next week, season end)
  * and drives the career forward from any tab.
  */
@@ -147,7 +147,7 @@ export default function FMTabBar({ state: navState, descriptors, navigation }) {
         }}
         activeOpacity={0.7}
       >
-        <View style={[styles.iconPill, compact && styles.iconPillCompact, focused && styles.iconPillActive]}>
+        <View key={focused ? "on" : "off"} style={[styles.iconPill, compact && styles.iconPillCompact, focused && styles.iconPillActive]}>
           <Ionicons name={focused ? on : off} size={compact ? 18 : 20} color={focused ? theme.colors.accent : theme.colors.textTertiary} />
         </View>
         <Text style={[styles.tabLabel, focused && { color: theme.colors.accent }]} numberOfLines={1}>{label}</Text>
@@ -234,7 +234,8 @@ const styles = trackStyles({
   tabCompact: { flex: 0, width: 66 },
   iconPillCompact: { width: 40, height: 24, borderRadius: 12 },
   tab: { flex: 1, alignItems: "center", gap: 2, paddingVertical: 2 },
-  iconPill: { width: 48, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center" },
+  // (a background from the start + clipping: Android drew one added later with square corners)
+  iconPill: { width: 48, height: 28, borderRadius: 14, overflow: "hidden", backgroundColor: "transparent", alignItems: "center", justifyContent: "center" },
   iconPillActive: { backgroundColor: theme.colors.accentSoft },
   tabLabel: { fontSize: 10, fontWeight: "700", color: theme.colors.textTertiary },
 });

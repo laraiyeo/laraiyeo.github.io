@@ -10,6 +10,7 @@ import React, { useMemo, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles } from "../styles/theme";
+import CompetitionLogo from "../components/CompetitionLogo";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
@@ -97,7 +98,7 @@ function SpellBlock({ sp, onPlayer }) {
         const k = KIND[c.kind] || KIND.C;
         return (
           <View key={`${c.kind}|${c.name}`} style={styles.line} testID={`career-comp-${c.kind}`}>
-            <Ionicons name={c.status === "won" ? "trophy" : k.icon} size={14} color={c.status === "won" ? theme.colors.gold : k.color} />
+            <CompetitionLogo name={c.name} size={20} icon={c.status === "won" ? "trophy" : k.icon} color={c.status === "won" ? theme.colors.gold : k.color} />
             <Text style={styles.lineName} numberOfLines={1}>{c.name}</Text>
             <View style={{ flex: 1, alignItems: "flex-end" }}>
               <Text style={[styles.lineValue, { color: STATUS_COLOR[c.status] || theme.colors.textSecondary, fontWeight: c.status === "won" ? "900" : "700" }]} numberOfLines={1}>
@@ -173,7 +174,7 @@ function SeasonCard({ x, open, onToggle, onPlayer, onTournament }) {
             <View style={styles.trophies}>
               {x.trophies.map((t) => (
                 <View key={`${t.season}|${t.name}`} style={[styles.trophy, { borderColor: TROPHY_COLOR[t.kind] || theme.colors.gold }]}>
-                  <Ionicons name="trophy" size={12} color={TROPHY_COLOR[t.kind] || theme.colors.gold} />
+                  <CompetitionLogo name={t.name} size={18} color={TROPHY_COLOR[t.kind] || theme.colors.gold} />
                   <Text style={styles.trophyText} numberOfLines={1}>{t.name}</Text>
                 </View>
               ))}
@@ -256,7 +257,7 @@ export default function ManagerCareerScreen({ navigation }) {
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: 14, paddingBottom: insets.bottom + 40 }}>
         <View style={[styles.hero]}>
           <View style={styles.statsRow}>
-            <Stat value={s.seasons} label="Seasons" />
+            <Stat value={s.seasons} label={s.seasons === 1 ? "Season" : "Seasons"} />
             <Stat value={s.clubs} label={s.clubs === 1 ? "Club" : "Clubs"} />
             <Stat value={s.p} label="Games" />
             <Stat value={`${s.winPct}%`} label="Won" color={theme.colors.accent} />

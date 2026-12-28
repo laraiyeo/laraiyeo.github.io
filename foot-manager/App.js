@@ -45,6 +45,7 @@ import UTMatchScreen from "./src/ultimate/UTMatchScreen";
 import { UTProvider } from "./src/ultimate/UTContext";
 import FMTabBar from "./src/components/FMTabBar";
 import { installWebAlert } from "./src/utils/webAlert";
+import AlertHost, { installThemedAlert, useSystemAlertMode } from "./src/components/ThemedAlert";
 import MailboxScreen from "./src/screens/MailboxScreen";
 import FinancesScreen from "./src/screens/FinancesScreen";
 import CustomTeamScreen from "./src/screens/CustomTeamScreen";
@@ -63,12 +64,16 @@ import TournamentHistoryScreen from "./src/screens/tournament/TournamentHistoryS
 import TournamentStatsScreen from "./src/screens/tournament/TournamentStatsScreen";
 import { tournamentScreens } from "./src/components/tournament/TournamentScope";
 import ToastManager from "./src/components/ToastManager";
+import AppServices from "./src/components/AppServices";
+import CoinsScreen from "./src/screens/CoinsScreen";
+import GuideScreen from "./src/screens/GuideScreen";
 import RandomEventModal from "./src/components/RandomEventModal";
 import SackedModal from "./src/components/SackedModal";
 import InsolvencyModal from "./src/components/InsolvencyModal";
 import { AppErrorBoundary, withScreenBoundary } from "./src/components/ErrorBoundary";
 
 installWebAlert();
+installThemedAlert();
 
 // PlayerScreen and SettingsScreen put their back button in their own header
 // (HeaderBackButton) — no floating overlay over the top-left corner.
@@ -374,6 +379,16 @@ function RootStack() {
             options={{ presentation: "card", gestureEnabled: false }}
           />
           <Stack.Screen
+            name="Coins"
+            component={guard(CoinsScreen)}
+            options={{ presentation: "card" }}
+          />
+          <Stack.Screen
+            name="Guide"
+            component={guard(GuideScreen)}
+            options={{ presentation: "card" }}
+          />
+          <Stack.Screen
             name="TournamentHistory"
             component={guard(TournamentHistoryScreen)}
             options={{ presentation: "card" }}
@@ -404,6 +419,7 @@ function ThemedApp() {
   // Dark / light (Settings → Appearance, ThemeContext): the screens re-mount in the new colours
   const { mode } = useTheme();
   const navTheme = useMemo(() => navThemeFor(mode), [mode]);
+  useSystemAlertMode(mode);
   return (
     <View style={{ flex: 1 }} onStartShouldSetResponderCapture={noteTouchCapture} onMoveShouldSetResponderCapture={noteTouchCapture}>
     <SafeAreaProvider>
@@ -425,11 +441,13 @@ function ThemedApp() {
         <SackedModal navigationRef={navigationRef} />
         <InsolvencyModal />
         <ToastManager navigationRef={navigationRef} />
+        <AppServices />
       </NavigationContainer>
       </UTProvider>
       </AppErrorBoundary>
     </GameProvider>
     </AppErrorBoundary>
+    <AlertHost />
     </AppBackground>
     </SafeAreaProvider>
     </View>

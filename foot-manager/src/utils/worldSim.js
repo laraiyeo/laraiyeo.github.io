@@ -24,11 +24,13 @@
  *   • Transfers between world clubs (world.moves, worldMarket.js) move a
  *     player's appearances to his new club from the week he joined.
  */
-import { leaguePairs, worldMatchSeed, totalRounds, fixedResult } from "./world";
+import { onCareerSwitch } from "./careerSwitch";
+import { leaguePairs, worldMatchSeed, totalRounds, leagueRounds, fixedResult } from "./world";
 import { seeded, simulateScore } from "./sim";
 import { hashStr } from "./fictional";
 import { ageDbRow, clubOfAt, setDbTeamNames } from "./worldPlayers";
 import { withAlumni } from "./leagueAlumni";
+import { activeEdition, onEdition } from "./edition";
 
 const str = (v) => (v == null ? "" : String(v));
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -82,13 +84,28 @@ export function agedPoolRow(raw, years) {
 export const worldPool = () => POOL;
 export const worldPoolVersion = () => poolVersion;
 
+// A career on the other database: its own pool (loaded again when asked for)
+onEdition(() => {
+  if (!POOL && !poolPromise) return;
+  POOL = null;
+  poolPromise = null;
+  poolVersion++;
+  CACHE.clear();
+  SQUADS.clear();
+  LEADERS.clear();
+  // (this can happen while a screen renders: tell the others after it)
+  setTimeout(() => listeners.forEach((fn) => fn(poolVersion)), 0);
+});
+
 /** Load the pool once (async: the database). Safe to call often. */
 export function ensureWorldPool(loadRows) {
   if (POOL) return Promise.resolve(POOL);
   if (!poolPromise && typeof loadRows === "function") {
+    const edition = activeEdition();
     poolPromise = Promise.resolve()
       .then(loadRows)
-      .then((rows) => setWorldPool(rows || []))
+      // (the career changed while it was loading: not this one's players)
+      .then((rows) => (edition === activeEdition() ? setWorldPool(rows || []) : null))
       .catch((e) => {
         poolPromise = null;
         console.warn("World pool failed:", e);
@@ -113,11 +130,12 @@ export const seasonLengthOf = (state) => {
   if (!Array.isArray(ms)) return 38;
   let n = SEASON_LENGTH.get(ms);
   if (n == null) SEASON_LENGTH.set(ms, (n = ms.reduce((mx, m) => (m.isCup ? mx : Math.max(mx, m.week || 0)), 0) || 38));
-  return n;
+  const fmt = state.leagueFormat;
+  return fmt?.splitAt && fmt.season === state.currentSeason ? Math.max(n, fmt.rounds) : n;
 };
 
-/** The week round r of a league of n clubs is played in (inverse of world.advanceWorld). */
-export const roundWeek = (r, n, seasonLength) => Math.max(1, Math.ceil(((r + 1) * seasonLength) / Math.max(1, totalRounds(n))));
+/** The week round r of a season of `rounds` rounds is played in (inverse of world.advanceWorld). */
+export const roundWeek = (r, rounds, seasonLength) => Math.max(1, Math.ceil(((r + 1) * seasonLength) / Math.max(1, rounds)));
 
 /**
  * The league a club played in during `season` and how to replay it:
@@ -131,7 +149,7 @@ export function leagueAt(state, clubId, season) {
     for (const [key, lg] of Object.entries(world.leagues || {})) {
       if (key === world.userLeague) continue;
       if (!(lg.teams || []).some((x) => str(x) === cid)) continue;
-      return { key, teams: lg.teams, rr: lg.rr || 1, fx: lg.fx, res: lg.res, ws: world.season, played: lg.played || 0, rating: (id) => world.teams?.[id]?.rating ?? 65 };
+      return { key, teams: lg.teams, rr: lg.rr || 1, fx: lg.fx, rounds: leagueRounds(lg), res: lg.res, ws: world.season, played: lg.played || 0, rating: (id) => world.teams?.[id]?.rating ?? 65 };
     }
     return null;
   }
@@ -140,7 +158,7 @@ export function leagueAt(state, clubId, season) {
   if (!Array.isArray(row)) return null;
   const lg = arch._lg?.[row[0]];
   if (!lg?.t?.length) return null;
-  return { key: row[0], teams: lg.t, rr: lg.rr || 1, fx: lg.fx, res: lg.res, ws: lg.ws ?? season, played: totalRounds(lg.t.length), rating: (id) => (Array.isArray(arch[str(id)]) ? arch[str(id)][4] : null) ?? world.teams?.[id]?.rating ?? 65 };
+  return { key: row[0], teams: lg.t, rr: lg.rr || 1, fx: lg.fx, res: lg.res, ws: lg.ws ?? season, rounds: lg.fx?.length || totalRounds(lg.t.length), played: lg.fx?.length || totalRounds(lg.t.length), rating: (id) => (Array.isArray(arch[str(id)]) ? arch[str(id)][4] : null) ?? world.teams?.[id]?.rating ?? 65 };
 }
 
 /** A club's league matches of a season, replayed: [{ round, home, opp, gf, ga }] (rounds `from` on). */
@@ -411,7 +429,7 @@ export function playMatch(squad, m, seedStr, teamAvg, fixed = null) {
   }
   for (const e of entries.values()) {
     if (r() < BOOK[e.p.position] * ((e.off - e.on) / 90)) e.yc = 1;
-    if (r() < 0.006) e.rc = 1;
+    if (r() < 0.0045) e.rc = 1;
   }
   const res = m.gf > m.ga ? 0.35 : m.gf === m.ga ? 0 : -0.35;
   let best = null;
@@ -458,9 +476,8 @@ export function clubSeason(state, clubId, season) {
   const log = prev ? { ...prev.out.log } : {};
   const fresh = new Set();
   if (squad.length >= 11) {
-    const n = lg.teams.length;
     for (const m of matches) {
-      const week = roundWeek(m.round, n, sl);
+      const week = roundWeek(m.round, lg.rounds, sl);
       const here = squad.filter((x) => x.from <= week && x.to >= week).map((x) => ({ id: str(x.row.player_id), position: x.row.position || "MID", overall: x.row.overall || 60, shooting: x.row.shooting, passing: x.row.passing }));
       if (here.length < 11) continue;
       const avg = here.reduce((s, p) => s + p.overall, 0) / here.length;
@@ -577,6 +594,12 @@ export function worldPlayerLog(state, player) {
  * [{ id, club, position, ap, g, a, avg, cs, motm }] sorted by `by`.
  */
 const LEADERS = new Map();
+// Another save is another world: its clubs, seasons and weeks can carry the same keys
+onCareerSwitch(() => {
+  CACHE.clear();
+  SQUADS.clear();
+  LEADERS.clear();
+});
 export function leagueLeaders(state, key, { by = "g", limit = 20 } = {}) {
   const world = state?.world;
   const lg = world?.leagues?.[key];

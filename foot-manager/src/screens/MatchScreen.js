@@ -18,6 +18,7 @@ import {
 } from "react-native";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles } from "../styles/theme";
+import CompetitionLogo from "../components/CompetitionLogo";
 import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import Svg, { Defs, LinearGradient, Stop, Rect } from "react-native-svg";
@@ -48,6 +49,7 @@ const compTag = (m) => {
 };
 
 const WEEK_ITEM_W = 72;
+const WEEK_PAD = 10; // clear of the screen edge at both ends
 const WEEK_FADE_W = 40;
 const WEEK_BAR_H = 48;
 const GRID_GAP = 8;
@@ -117,8 +119,8 @@ function WeekPickerBar({ weeks, selectedWeek, onSelect, currentWeek, theme, onOp
   const scrollToIdx = useCallback(
     (idx, animated = true) => {
       if (!scrollRef.current || scrollW === 0) return;
-      const maxOffset = Math.max(0, weeks.length * WEEK_ITEM_W - scrollW);
-      const raw = idx * WEEK_ITEM_W - (scrollW / 2 - WEEK_ITEM_W / 2);
+      const maxOffset = Math.max(0, weeks.length * WEEK_ITEM_W + WEEK_PAD * 2 - scrollW);
+      const raw = WEEK_PAD + idx * WEEK_ITEM_W - (scrollW / 2 - WEEK_ITEM_W / 2);
       scrollRef.current.scrollTo({
         x: Math.max(0, Math.min(raw, maxOffset)),
         animated,
@@ -150,6 +152,7 @@ function WeekPickerBar({ weeks, selectedWeek, onSelect, currentWeek, theme, onOp
             horizontal
             showsHorizontalScrollIndicator={false}
             scrollEventThrottle={16}
+            contentContainerStyle={{ paddingHorizontal: WEEK_PAD }}
           >
             {weeks.map((wk, idx) => {
               const isSelected = wk === selectedWeek;
@@ -399,7 +402,7 @@ function MatchGridCard({
   let statusLine1 = "";
   let statusLine2 = "";
   if (isPlayed) {
-    statusLine1 = "FT";
+    statusLine1 = match.shootout ? "FT" : match.aet ? "AET" : "FT";
   } else {
     statusLine1 = kickoff.time;
     statusLine2 = kickoff.ampm;
@@ -455,7 +458,11 @@ function MatchGridCard({
 
       {match.isCup && (
         <View testID="fixture-cup-tag" style={{ position: "absolute", top: 6, right: 6, zIndex: 2, flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 5, paddingVertical: 2, borderRadius: 6, backgroundColor: "rgba(255,176,32,0.18)" }}>
-          <Ionicons name={match.isFriendly ? "football-outline" : "trophy"} size={9} color="#FFB020" />
+          <CompetitionLogo
+            name={match.isFriendly ? null : match.competition}
+            size={13}
+            fallback={<Ionicons name={match.isFriendly ? "football-outline" : "trophy"} size={9} color="#FFB020" />}
+          />
           <Text style={{ fontSize: 8, fontWeight: "900", color: "#FFB020" }}>{match.shootout ? `PENS ${match.shootout.home}-${match.shootout.away}` : compTag(match)}</Text>
         </View>
       )}
@@ -507,12 +514,12 @@ function MatchGridCard({
         {/* Home */}
         <View style={gridStyles.teamSide}>
           {isPlayed ? (
-            <View style={gridStyles.scoreCell}>
+            <View style={[gridStyles.scoreCell, { flexDirection: "row-reverse" }]}>
               <Text
                 style={[
                   gridStyles.scoreText,
                   {
-                    color: homeWins ? theme.colors.accent : theme.colors.text,
+                    color: theme.colors.text,
                     fontWeight: homeWins ? "800" : "400",
                     opacity: !homeWins && !awayWins ? 1 : !homeWins ? 0.55 : 1,
                   },
@@ -520,14 +527,13 @@ function MatchGridCard({
               >
                 {match.homeScore ?? "\u2014"}
               </Text>
-              {/* Real logo or the generated crest (TeamBadge falls back to it) */}
+              {/* Real logo or the generated crest (TeamBadge falls back to it), outside the score */}
               {homeTeam && (
                 <TeamBadge
                   teamName={homeTeam?.displayName || homeTeam?.name}
                   teamColor={homeColor}
                   logoUrl={homeTeam?.teamLogoUrl}
-                  size={30}
-                  style={gridStyles.scoreLogoOverlay}
+                  size={34}
                 />
               )}
             </View>
@@ -569,7 +575,7 @@ function MatchGridCard({
                 style={[
                   gridStyles.scoreText,
                   {
-                    color: awayWins ? theme.colors.accent : theme.colors.text,
+                    color: theme.colors.text,
                     fontWeight: awayWins ? "800" : "400",
                     opacity: !homeWins && !awayWins ? 1 : !awayWins ? 0.55 : 1,
                   },
@@ -582,8 +588,7 @@ function MatchGridCard({
                   teamName={awayTeam?.displayName || awayTeam?.name}
                   teamColor={awayColor}
                   logoUrl={awayTeam?.teamLogoUrl}
-                  size={30}
-                  style={gridStyles.scoreLogoOverlay}
+                  size={34}
                 />
               )}
             </View>
@@ -614,7 +619,8 @@ function MatchGridCard({
         </View>
       </View>
 
-      {/* Footer */}
+      {/* Footer: only the manager's own games have something in it */}
+      {(isPlayerMatch && playerResult) || showPlayButton ? (
       <View
         style={[gridStyles.cardFooter, { borderTopColor: theme.colors.border }]}
       >
@@ -665,17 +671,18 @@ function MatchGridCard({
           </View>
         )}
       </View>
+      ) : null}
     </TouchableOpacity>
   );
 }
 
 // ─── Main Match Screen ───
 const MatchScreen = ({ navigation, route }) => {
-  const { headerTop, compact } = useScreenSize(); // status bar / notch + 12 (6 on a phone on its side)
+  const { headerTop, compact, width, landscape } = useScreenSize(); // status bar / notch + 12 (6 on a phone on its side)
   const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const { state, dispatch } = useGame();
   const [selectedWeek, setSelectedWeek] = useState(route?.params?.week || state.currentWeek);
-  // Date sections the manager opened (key → true); collapsed ones show their first two games
+  // Date sections the manager opened (key → true); collapsed ones show their first row of games
   const [openDates, setOpenDates] = useState({});
   const [refreshing, setRefreshing] = useState(false);
   const [simulating, setSimulating] = useState(false);
@@ -737,9 +744,10 @@ const MatchScreen = ({ navigation, route }) => {
     }
   }, [playerMatch?.played]);
 
+  const perRow = gridColumns(width, landscape); // a collapsed date fills one row
   const sections = useMemo(
-    () => fixtureSections(weekMatches, { playerTeam: state.playerTeam, season: state.currentSeason, expanded: openDates }),
-    [weekMatches, state.playerTeam, state.currentSeason, openDates],
+    () => fixtureSections(weekMatches, { playerTeam: state.playerTeam, season: state.currentSeason, expanded: openDates, collapsed: perRow }),
+    [weekMatches, state.playerTeam, state.currentSeason, openDates, perRow],
   );
   const toggleDate = useCallback((key) => setOpenDates((o) => ({ ...o, [key]: !o[key] })), []);
 
@@ -975,12 +983,12 @@ const MatchScreen = ({ navigation, route }) => {
           </TouchableOpacity>
         )}
 
-        {/* The week's games by date: collapsed sections show their first two (kick-off order) */}
+        {/* The week's games by date: collapsed sections show their first row (kick-off order) */}
         {weekMatches.length > 0 ? (
           (() => {
             let gIdx = 0;
             return sections.map((sec) => {
-              const more = sec.matches.length > 2;
+              const more = sec.matches.length > perRow;
               return (
                 <View key={sec.key} style={styles.dateSection} testID={`fixture-date-${sec.key}`}>
                   <TouchableOpacity
@@ -1124,7 +1132,7 @@ const weekBarStyles = trackStyles({
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
-    marginRight: 4,
+    marginRight: GRID_PAD,
   },
 });
 
@@ -1177,20 +1185,9 @@ const gridStyles = trackStyles({
   },
   teamBadgeText: { fontSize: 11, fontWeight: "800" },
   teamAbbr: { fontSize: 11, fontWeight: "600", textAlign: "center" },
-  scoreCell: {
-    width: 52,
-    height: 52,
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: 4,
-    position: "relative",
-  },
-  scoreText: { fontSize: 34, lineHeight: 42, textAlign: "center" },
-  scoreLogoOverlay: {
-    position: "absolute",
-    bottom: 0,
-    right: 0,
-  },
+  // (reversed on the home side: badge, score | score, badge)
+  scoreCell: { height: 50, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7 },
+  scoreText: { fontSize: 30, lineHeight: 38, minWidth: 20, textAlign: "center" },
   divider: {
     width: 1,
     alignSelf: "stretch",

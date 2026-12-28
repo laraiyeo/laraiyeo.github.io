@@ -52,6 +52,17 @@ function buildFaceCandidates(faceUrl) {
 // downloadAsync reports a non-200 status even when the copy succeeds.
 export const isLocalUri = (u) => /^(file|content|data|blob|ph|assets-library):/i.test(String(u || ""));
 
+/**
+ * File name for a club's logo. Letters and digits only (a "/" in a name, as in
+ * Bodø/Glimt, would point into a folder that isn't there), and the address is
+ * part of it: clubs in two countries can share a name, and a badge can change.
+ */
+export function logoKey(name, url) {
+  let n = 5381;
+  for (const c of String(url || "")) n = ((n * 33) ^ c.charCodeAt(0)) >>> 0;
+  return `team_${String(name || "").replace(/[^A-Za-z0-9]+/g, "_")}_${n.toString(36)}`;
+}
+
 // In-memory map: playerId → localUri  (avoids repeated filesystem checks)
 const memCache = new Map();
 

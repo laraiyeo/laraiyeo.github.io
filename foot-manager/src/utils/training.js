@@ -67,7 +67,7 @@ export function getTrainingMatchBoost(training) {
  * Apply one week of training.
  * @returns { teams, report }  report summarises growth for the inbox.
  */
-export function applyWeeklyTraining(teams, { playerTeamId, training, facilityLevel = 1, coachRating = 0, fitnessCoachRating = 0, medicalLevel = 1, restDays = null, rng = Math.random }) {
+export function applyWeeklyTraining(teams, { playerTeamId, training, facilityLevel = 1, coachRating = 0, fitnessCoachRating = 0, medicalLevel = 1, rooms = 0, restDays = null, rng = Math.random }) {
   const t = training || defaultTraining();
   const focus = TRAINING_FOCUS[t.focus] || TRAINING_FOCUS.balanced;
   // A recovery week sets its own (gentle) pace: the intensity setting doesn't apply
@@ -77,7 +77,7 @@ export function applyWeeklyTraining(teams, { playerTeamId, training, facilityLev
   const report = { improved: [], injured: [] };
   // Recovery is time-based (fitness.js): the days left in this week after the
   // club's fixtures — 7 after one game, 4 after a midweek tie, 3 after three.
-  const userRecovery = recoveryOptions({ intensity: t.intensity, focus: t.focus, fitnessCoachRating, medicalLevel });
+  const userRecovery = recoveryOptions({ intensity: t.intensity, focus: t.focus, fitnessCoachRating, medicalLevel, rooms });
   const aiRecovery = recoveryOptions();
 
   const nextTeams = teams.map((team) => {

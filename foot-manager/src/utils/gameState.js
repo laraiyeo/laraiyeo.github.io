@@ -31,6 +31,7 @@ import { rollClubEvent, resolveClubEvent } from "./randomEvents";
 import { finalizeMatchday, simulateRestOfWeek } from "../engine/matchdayFinalizer";
 import { applyWeeklyTraining, defaultTraining } from "./training";
 import { weeklyRestDays } from "./fitness";
+import { recoveryRooms } from "./groundBuilder";
 import { generateSeasonObjectives } from "./objectives";
 import { closeSeason, seasonEndPlayers, fairWeeklyWage } from "./seasonClose";
 import { applyNewYear } from "./aging";
@@ -43,7 +44,10 @@ import { checkJobSecurity, appealBoard, takeJob, ensureSackedOffers, departureLi
 import { weeklyDynamics, playerTalk, applyPressConference, fanSentiment } from "./dynamics";
 import { clubActions, isClubAction, clubReducer, clubHooks, pay, relativityHooks } from "./clubReducer";
 import { insolvencyHooks } from "./insolvency";
-import { buildWorld, advanceWorld, planRollover, applyRollover, generatedSquadRows, squadRating, tierDestinations, findTierForTeams } from "./world";
+import { buildWorld, extendWorld, advanceWorld, planRollover, applyRollover, generatedSquadRows, squadRating, tierDestinations, findTierForTeams, leagueRules } from "./world";
+import { LEAGUE_RULES } from "../data/leagueRules";
+import { seasonFormat } from "./leagueFormat";
+import { activeEdition, setActiveEdition, editionOf } from "./edition";
 import { switchLeague } from "./foreignJob";
 import { withWorldMarket, worldRatingUpdates, compactWorldMoves } from "./worldMarket";
 import { fictionalizeTeamRow, fictionalizeTeamRows, fictionalizePlayerRow, hashStr, isRealDataCode } from "./fictional";
@@ -53,7 +57,7 @@ import { scheduleFriendly, cancelFriendly, finalizeFriendly, isFriendlyResult, s
 import { ensureSchedule } from "./schedule";
 import { syncCareerResults, snapshotSeason, ensureCareerResults } from "./headToHead";
 import { isLoanAction, loanReducer, endLoans, loansOutWeek } from "./loans";
-import { isSaleAction, saleReducer, salesWeek, noteJoiners } from "./sales";
+import { isSaleAction, saleReducer, salesWeek, noteJoiners, requestListings } from "./sales";
 import { isScoutAction, scoutReducer, scoutWeek } from "./scoutMissions";
 import { withMailSettings } from "./mailSettings";
 import { withDraws } from "./draws";
@@ -68,6 +72,7 @@ import { isBuiltSquadPlayer, prepareSquadForTeam, applySquadToWorld, newClubRepu
 import { applyClubLook, setKitAutoNew } from "./kits";
 import { tournamentReducer, tournamentHooks } from "./tournaments";
 import { isTournamentAction } from "./tournamentMode";
+import { isNeutral } from "./venues";
 
 // Only these stat types are read back from a player's per-match game log.
 // High-volume types (every pass, dribble, sprint…) are still counted in the
@@ -732,9 +737,12 @@ export const gameActions = {
   APPEAL_BOARD: "APPEAL_BOARD",
   REFRESH_JOB_OFFERS: "REFRESH_JOB_OFFERS",
   INIT_WORLD: "INIT_WORLD",
+  EXTEND_WORLD: "EXTEND_WORLD",
   SET_WORLD_STARS: "SET_WORLD_STARS",
   SET_EURO_SQUADS: "SET_EURO_SQUADS",
   UT_CAREER_REWARD: "UT_CAREER_REWARD",
+  COIN_EXCHANGE: "COIN_EXCHANGE",
+  COINS_PAID: "COINS_PAID",
   // Friendlies the manager books (friendlies.js)
   SCHEDULE_FRIENDLY: "SCHEDULE_FRIENDLY",
   CANCEL_FRIENDLY: "CANCEL_FRIENDLY",
@@ -753,7 +761,8 @@ const coreReducer = (state, action) => {
     case gameActions.PLAYER_TALK: {
       const { playerId, talkId } = action.payload || {};
       const r = playerTalk(state, playerId, talkId);
-      return { ...r.state, dynamics: { ...r.state.dynamics, lastTalk: { playerId, talkId, reaction: r.reaction, delta: r.delta, at: Date.now() } } };
+      const talked = requestListings(r.state);
+      return { ...talked, dynamics: { ...talked.dynamics, lastTalk: { playerId, talkId, reaction: r.reaction, delta: r.delta, at: Date.now() } } };
     }
     case gameActions.APPEAL_BOARD:
       return appealBoard(state);
@@ -969,7 +978,8 @@ const coreReducer = (state, action) => {
         t.id === selectedTeamId ? { ...t, academyPlayers } : t,
       );
 
-      const realMatches = generateSeasonFixtures(teamsWithAcademy, `1|${selectedLeague?.league_id ?? ""}`);
+      const firstRules = LEAGUE_RULES[String(selectedLeague?.league_id ?? "")] || null;
+      const realMatches = generateSeasonFixtures(teamsWithAcademy, `1|${selectedLeague?.league_id ?? ""}`, firstRules);
 
       // Welcome mail about academy players
       const academyNames = academyPlayers
@@ -1034,6 +1044,9 @@ const coreReducer = (state, action) => {
           destinations: selectedLeague.destinations || [],
         },
         realNames,
+        // The database this career is played on (edition.js), and its league's own format
+        edition: activeEdition(),
+        leagueFormat: seasonFormatOf(firstRules, teamsWithAcademy, 1),
       };
       if (worldTeams?.length) {
         try {
@@ -1074,7 +1087,7 @@ const coreReducer = (state, action) => {
         !action._roundSettled &&
         (state.matches || []).some((m) => m.week === state.currentWeek && !m.played)
       ) {
-        const settled = simulateRestOfWeek(state, { gameReducer, gameActions });
+        const settled = simulateRestOfWeek(state, { gameReducer, gameActions, calculateTrustChange });
         return gameReducer(settled, { ...action, _roundSettled: true });
       }
       // Process AI transfers
@@ -1293,6 +1306,7 @@ const coreReducer = (state, action) => {
           coachRating: staffRating(state, "headCoach"),
           fitnessCoachRating: staffRating(state, "fitnessCoach"),
           medicalLevel: getFacilityLevel(state.facilities, "medicalCentre"),
+          rooms: recoveryRooms(state.ground),
           // Days of rest left this week after each club's fixtures (fitness.js)
           restDays: weeklyRestDays(state.matches, state.currentWeek, teamsWithBudget.map((t) => t.id)),
         });
@@ -1455,7 +1469,8 @@ const coreReducer = (state, action) => {
         console.warn("AI pre-season transfers failed:", e);
       }
       const finishedLevel = state.world?.meta?.[state.world.userLeague]?.level || state.leagueData?.level || 1;
-      const newSeasonMatches = generateSeasonFixtures(leagueTeams, `${state.currentSeason + 1}|${rollover?.plan.newUserLeague || state.leagueData?.leagueId || ""}`);
+      const nextRules = rollover ? leagueRules({ world: rollover.world }, rollover.plan.newUserLeague) : null;
+      const newSeasonMatches = generateSeasonFixtures(leagueTeams, `${state.currentSeason + 1}|${rollover?.plan.newUserLeague || state.leagueData?.leagueId || ""}`, nextRules);
       const resetLeague = leagueTeams.map((team) => ({
         teamId: team.id,
         name: team.name,
@@ -1517,6 +1532,8 @@ const coreReducer = (state, action) => {
         league: state.leagueData?.leagueName || null,
         level: finishedLevel,
         move: userMove,
+        // A league decided by play-offs: first place is only the regular season
+        ...(state.world && leagueRules(state, state.world.userLeague).title ? { title: leagueRules(state, state.world.userLeague).title.name, champion: rollover ? String(rollover.plan.champions[state.world.userLeague]) === String(state.playerTeam) : false } : {}),
       };
 
       // Generate academy players for the user's team
@@ -1691,6 +1708,7 @@ const coreReducer = (state, action) => {
         retiredIds: preseason?.retiredIds || youthRun?.retiredIds || rolledPlayers.retiredIds || [],
         ...(preseason?.history?.length ? { transferHistory: [...(state.transferHistory || []), ...preseason.history] } : {}),
         pendingRegens: rolledPlayers.pendingRegens || [],
+        leagueFormat: seasonFormatOf(nextRules, leagueTeams, state.currentSeason + 1),
         ...(rollover
           ? {
               world: rollover.world,
@@ -1704,7 +1722,7 @@ const coreReducer = (state, action) => {
                       leagueShortName: rollover.meta.short || "",
                       level: rollover.meta.level || 1,
                       leagueLogoUrl: "",
-                      destinations: tierDestinations(rollover.plan.newUserLeague, [], leagueTeams.length),
+                      destinations: tierDestinations(rollover.plan.newUserLeague, [], leagueTeams.length, rollover.world),
                     },
             }
           : {}),
@@ -2602,6 +2620,13 @@ const coreReducer = (state, action) => {
       };
     }
 
+    // A career from before the rest of FC 27's leagues were in the game
+    case gameActions.EXTEND_WORLD: {
+      if (!state.world || !action.payload?.dbTeams?.length) return state;
+      const world = extendWorld(state.world, action.payload.dbTeams, Math.max(0, state.currentWeek - 1), getSeasonLength(state), (state.teams || []).filter((t) => !t.guest).map((t) => t.id));
+      return world === state.world ? state : { ...state, world };
+    }
+
     case gameActions.SWAP_OBJECTIVE: {
       const set = state.seasonObjectives;
       const { index, altIndex } = action.payload || {};
@@ -2709,6 +2734,10 @@ const coreReducer = (state, action) => {
       };
 
     // Ultimate Team season bonus paid into the club (ledgered; idempotent per reward id)
+    // Coins from the shared wallet, exchanged for budget (coinRewards.js, Coins screen)
+    case gameActions.COIN_EXCHANGE:
+      return require("./coinRewards").applyExchange(state, action.payload, pay);
+
     case gameActions.UT_CAREER_REWARD: {
       const { id, amount, description, subject, body } = action.payload || {};
       if (!state.playerTeam || !(amount > 0) || (state.finances || []).some((f) => f.utRewardId === id)) return state;
@@ -3199,17 +3228,24 @@ const coreReducer = (state, action) => {
 
 // Generate season fixtures: double round robin with balanced home/away (no club
 // plays more than two home or two away games in a row; see sim.doubleRoundRobin)
-export const generateSeasonFixtures = (teams, seedKey = null) => {
+// — or the league's own format (rules: leagueRules.js, leagueFormat.js)
+export const generateSeasonFixtures = (teams, seedKey = null, rules = null) => {
   const fixtures = [];
   let matchId = 1;
   // A new calendar every season: the draw order is seeded by season + league
   const teamIds = seedKey != null ? seededShuffle(teams.map((team) => team.id), seeded(hashStr(`fixtures|${seedKey}`))) : teams.map((team) => team.id);
-  doubleRoundRobin(teamIds.length).forEach((round, r) => {
+  (seasonFormat(rules, teamIds)?.fx || doubleRoundRobin(teamIds.length)).forEach((round, r) => {
     round.forEach(([h, a]) => {
       fixtures.push(createMatch({ id: matchId++, homeTeam: teamIds[h], awayTeam: teamIds[a], week: r + 1, season: 1 }));
     });
   });
   return fixtures;
+};
+
+/** What a season on these rules looks like when its fixtures alone don't say (a split to come), or null. */
+const seasonFormatOf = (rules, teams, season) => {
+  const f = seasonFormat(rules, (teams || []).map((t) => t.id));
+  return f ? { season, rounds: f.rounds, splitAt: f.splitAt, splitDone: false } : null;
 };
 
 /** Last five league results for the user's club as -1 (all lost) … 1 (all won). */
@@ -3310,7 +3346,7 @@ export const calculateTrustChange = (playerTeamId, match, teams, state = null) =
   // points shared per game; goal difference ≈ 0.1 + 0.18·gap
   const x = availableStrength(mine) - availableStrength(opp);
   // …less a little benefit of the doubt: a run of par results edges confidence up
-  const expected = Math.max(0.1, (isHome ? 1.5 + 1.15 * Math.tanh((x + 0.5) / 9) : 1.25 + 1.15 * Math.tanh((x - 0.5) / 9)) - 0.15);
+  const expected = Math.max(0.1, (isNeutral(match) ? 1.375 + 1.15 * Math.tanh(x / 9) : isHome ? 1.5 + 1.15 * Math.tanh((x + 0.5) / 9) : 1.25 + 1.15 * Math.tanh((x - 0.5) / 9)) - 0.15);
   const expGD = (isHome ? 0.1 : -0.1) + 0.18 * x;
   // A shoot-out: a draw over 90/120 minutes, a little extra for winning it
   let points = gf > ga ? 3 : gf === ga ? 1 : 0;
@@ -3688,7 +3724,24 @@ const HOOKED_ACTIONS = new Set([
 // Draw ceremonies (draws.js): attending / skipping a draw mail, the draw setting
 const drawsReducerCore = (state, action) => withDraws(state, action, scheduledReducerCore);
 // In the red at the season's end (insolvency.js): the choice to sell or move on
-export const gameReducer = (state, action) => insolvencyHooks(worldRecordHooks(state, relativityHooks(withMailSettings(state, action, drawsReducerCore)), action), action);
+export const gameReducer = (state, action) => {
+  // Everything below reads the calendar and the database of the career's own edition (edition.js)
+  if (action.type === gameActions.LOAD_GAME) setActiveEdition(editionOf(action.payload));
+  else if (action.type === gameActions.INITIALIZE_GAME_WITH_DATA) {
+    if (action.payload?.edition) setActiveEdition(action.payload.edition);
+  } else if (state?.playerTeam) setActiveEdition(editionOf(state));
+  return editionReducer(state, action);
+};
+const editionReducer = (state, action) => withCoins(state, insolvencyHooks(worldRecordHooks(state, relativityHooks(withMailSettings(state, action, drawsReducerCore)), action), action), action);
+// Coins for the manager's achievements (coinRewards.js)
+function withCoins(prev, next, action) {
+  try {
+    return require("./coinRewards").coinHooks(prev, next, action);
+  } catch (e) {
+    console.warn("Coin rewards failed:", e);
+    return next;
+  }
+}
 // Records that outlive the career's squads (after every action):
 //  • a player leaving the career's squads keeps his record here (leagueAlumni.js);
 //  • the world's trophies on the records of the players who won them
@@ -3804,7 +3857,10 @@ const gameReducerCore = (state, action) => {
   }
   if (!HOOKED_ACTIONS.has(action.type) || next === state || !next?.playerTeam) return next;
   let s = next;
-  if (action.type !== gameActions.FINALIZE_MATCHDAY) {
+  // (after a match: only his own cup ties move the cup on, at full time; the
+  // rest of the week's results come in when the week advances)
+  const cupTie = action.type === gameActions.FINALIZE_MATCHDAY && !!s.matches?.some((m) => m.id === action.payload?.matchId && m.isCup && !m.isPlayoff && !m.isFriendly);
+  if (action.type !== gameActions.FINALIZE_MATCHDAY || cupTie) {
     try {
       s = progressCup(s);
     } catch (e) {
@@ -3867,7 +3923,7 @@ const gameReducerCore = (state, action) => {
       console.warn("Contracts update failed:", e);
     }
     try {
-      s = weeklyDynamics(s);
+      s = requestListings(weeklyDynamics(s)); // (transfer requests go on the market: sales.js)
     } catch (e) {
       console.warn("Dynamics update failed:", e);
     }

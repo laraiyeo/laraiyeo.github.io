@@ -11,6 +11,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles } from "../styles/theme";
+import CompetitionLogo from "../components/CompetitionLogo";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
@@ -18,6 +19,7 @@ import { useGame } from "../context/GameContext";
 import { theme, themed } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
 import { teamById } from "../utils/teamLookup";
+import { isNeutral, neutralVenue } from "../utils/venues";
 import { competitionTag } from "../utils/matchContext";
 import { getNextFixture } from "../utils/weekFlow";
 import { teamSchedule, matchDateOf, kickoffLabel, dateLabel, MONTHS, fixtureKind } from "../utils/schedule";
@@ -61,15 +63,15 @@ export function jumpTarget({ rowY, rowH = 0, scrollY = 0, viewH = 0, pad = 8 }) 
 }
 
 /** Cup rounds not drawn yet while the club is still in the cup (placeholders). */
-function pendingCupRounds(state) {
-  const cup = state.cup;
+const pendingCupRounds = (state) => [state.cup, state.leagueCup].flatMap((cup) => pendingRounds(state, cup));
+function pendingRounds(state, cup) {
   const me = String(state.playerTeam);
   if (!cup || cup.season !== state.currentSeason || cup.winner) return [];
   if (!(cup.alive || []).map(String).includes(me) || me in (cup.exitedIn || {})) return [];
   return (cup.rounds || [])
-    .filter((r) => !r.drawn && r.week)
+    .filter((r) => !r.drawn && r.week && !(cup.late && r.index < cup.late.at && (cup.late.ids || []).map(String).includes(me)))
     .map((r) => {
-      const m = { id: `tbd_${cup.season}_${r.index}`, week: r.week, day: r.name === "Final" ? 0 : 4, kickoff: r.name === "Final" ? 1050 : 1185, isCup: true, competition: cup.name, round: r.name, season: cup.season };
+      const m = { id: `tbd_${cup.slot || "cup"}_${cup.season}_${r.index}`, week: r.week, day: r.name === "Final" ? 0 : 4, kickoff: r.name === "Final" ? 1050 : 1185, isCup: true, competition: cup.name, round: r.name, season: cup.season };
       return { tbd: true, match: m, date: matchDateOf(m, state.currentSeason), kickoff: m.kickoff, home: null, oppId: null };
     });
 }
@@ -96,7 +98,7 @@ export default function ScheduleScreen({ navigation }) {
   const all = useMemo(() => {
     const list = [...teamSchedule(state), ...pendingCupRounds(state)];
     return list.sort((a, b) => a.date - b.date || a.kickoff - b.kickoff);
-  }, [state.matches, state.playerTeam, state.currentSeason, state.cup]);
+  }, [state.matches, state.playerTeam, state.currentSeason, state.cup, state.leagueCup]);
   const next = useMemo(() => getNextFixture(state), [state.matches, state.playerTeam]);
   const present = useMemo(() => new Set(all.map((e) => filterOf(e.match))), [all]);
   const rows = useMemo(() => (filter === "all" ? all : all.filter((e) => filterOf(e.match) === filter)), [all, filter]);
@@ -273,7 +275,7 @@ export default function ScheduleScreen({ navigation }) {
                       onLayout={isNext ? (ev) => onNextRowLayout(g.key, ev.nativeEvent.layout.y, ev.nativeEvent.layout.height) : undefined}
                       activeOpacity={0.75}
                       onPress={() => open(e)}
-                      accessibilityLabel={`${dateLabel(e.date)} ${kickoffLabel(e.kickoff)}, ${e.tbd ? "opponent to be drawn" : `${e.home ? "home to" : "away at"} ${opp?.name || "opponent"}`}, ${tag}`}
+                      accessibilityLabel={`${dateLabel(e.date)} ${kickoffLabel(e.kickoff)}, ${e.tbd ? "opponent to be drawn" : `${isNeutral(m) ? "against" : e.home ? "home to" : "away at"} ${opp?.name || "opponent"}`}, ${tag}`}
                     >
                       <View style={styles.dateBox}>
                         <Text style={styles.dow}>{JS_DOW[e.date.getDay()]}</Text>
@@ -289,13 +291,14 @@ export default function ScheduleScreen({ navigation }) {
                       )}
                       <View style={{ flex: 1 }}>
                         <Text style={styles.opp} numberOfLines={1}>
-                          {e.tbd ? "Opponent to be drawn" : `${e.home ? "vs" : "@"} ${opp?.name || "Opponent"}`}
+                          {e.tbd ? "Opponent to be drawn" : `${e.home || isNeutral(m) ? "vs" : "@"} ${opp?.name || "Opponent"}`}
                         </Text>
                         <View style={styles.tagRow}>
                           {kind !== "league" ? (
-                            <Ionicons
-                              name={kind === "friendly" ? "football-outline" : "trophy"}
-                              size={10}
+                            <CompetitionLogo
+                              name={kind === "friendly" ? null : m.competition}
+                              size={16}
+                              icon={kind === "friendly" ? "football-outline" : "trophy"}
                               color={kind === "friendly" ? theme.colors.sky : theme.colors.amber}
                             />
                           ) : null}

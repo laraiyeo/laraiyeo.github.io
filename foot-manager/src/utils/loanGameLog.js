@@ -12,7 +12,6 @@
  * world game log the player screen already draws.
  */
 import { leagueAt, clubMatches, roundWeek, seasonLengthOf } from "./worldSim";
-import { totalRounds } from "./world";
 
 const str = (v) => (v == null ? "" : String(v));
 export const LOAN_LOG_CAP = 80;
@@ -32,13 +31,12 @@ export function abroadFixture(state, club, season, week) {
     lg = null;
   }
   if (!lg?.teams?.length) return null;
-  const n = lg.teams.length;
   const sl = seasonLengthOf(state);
   // Rounds land in weeks as the world plays them (world.advanceWorld)
   let round = -1;
-  const total = totalRounds(n);
+  const total = lg.rounds;
   for (let r = 0; r < total; r++) {
-    const wk = roundWeek(r, n, sl);
+    const wk = roundWeek(r, total, sl);
     if (wk === week) {
       round = r;
       break;

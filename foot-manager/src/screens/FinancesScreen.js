@@ -300,6 +300,7 @@ const FinancesScreen = ({ navigation }) => {
       case "transfer_out": return { icon: "arrow-up-circle", color: "#34C759" };
       case "wage": return { icon: "cash-outline", color: "#FF9500" };
       case "prize": return { icon: "trophy-outline", color: "#FFD700" };
+      case "coins": return { icon: "ellipse", color: "#F6C445" };
       case "loan_income": return { icon: "swap-horizontal-outline", color: "#5E98F7" };
       default: return { icon: "wallet-outline", color: "#8E8E93" };
     }

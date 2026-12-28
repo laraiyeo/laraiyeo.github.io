@@ -103,13 +103,21 @@ export function tableWage(ovr) {
 }
 
 /**
- * The weekly wage he wants to move: the going rate for his OVR, or a rise
- * on what he earns now when that is more (to the nearest $1K).
+ * The weekly wage he wants to move, around what he earns now: a 10% rise, and
+ * more for a player paid well under the going rate for his OVR (a third of the
+ * way up to it, on a ratio scale: $3K a week with a $45K rate asks for ~$8K).
  */
 export function expectedWage(player) {
   const now = Number(player?.wage) || 0;
-  return Math.max(tableWage(player?.overall || 0), Math.round((now * 1.1) / 1000) * 1000);
+  const rate = tableWage(player?.overall || 0);
+  if (!(now > 0)) return rate;
+  const want = Math.max(now * 1.1, now < rate ? Math.pow(now, 0.65) * Math.pow(rate, 0.35) : 0);
+  const step = want >= 10000 ? 1000 : 100;
+  return Math.ceil(want / step - 1e-6) * step; // (100000 × 1.1 is a hair over 110000)
 }
+
+/** The deal when the asking price is paid outright: the wage he asks for, three years. */
+export const askingTerms = (player) => ({ wage: expectedWage(player), contract: 3 });
 
 /** Below the floor: he won't sign on this wage, whatever the fee. */
 export const wageTooLow = (player, wage) => !(Number(wage) >= expectedWage(player) * WAGE_FLOOR);

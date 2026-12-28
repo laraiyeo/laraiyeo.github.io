@@ -18,7 +18,7 @@
  */
 import { PITCH_L, PITCH_W } from "../../engine/choreographer";
 import { STAND_DEFS } from "../../utils/groundBuilder";
-import { standProfile, standRoof, standDeckZ, STAND_GAP as F, crestCentres, mix } from "../match/stadiumModel";
+import { standProfile, standRoof, standDeckZ, STAND_GAP as F, crestCentres, mix, cornerCrowd } from "../match/stadiumModel";
 
 const SIDES = ["north", "east", "south", "west"];
 const CORNER_STANDS = { nw: ["north", "west"], ne: ["north", "east"], se: ["south", "east"], sw: ["south", "west"] };
@@ -520,7 +520,7 @@ export function buildBackdrop(model, cam, { homeColor = "#00B36E", awayColor = "
     const [a, b] = CORNER_STANDS[ck];
     const st0 = cornerStand(model, ck);
     const pr = standProfile(st0, 1);
-    const st = { ...st0, away: null, bigScreen: false, scoreboard: false, banners: 0, press: false, gantry: false, family: false, pattern: st0.pattern === "crest" ? "solid" : st0.pattern, roofLights: !!(stands[a].roofLights || stands[b].roofLights) };
+    const st = { ...st0, ...cornerCrowd(stands, ck), bigScreen: false, scoreboard: false, banners: 0, press: false, gantry: false, family: false, pattern: st0.pattern === "crest" ? "solid" : st0.pattern, roofLights: !!(stands[a].roofLights || stands[b].roofLights) };
     items.push({ id: ck, st, pr, surf: cornerSurf(ck, null), isCorner: true, own: ck === seat });
   });
   const dist = (it) => {
@@ -603,7 +603,7 @@ function drawStand(out, it, Wr, cam, R, { homeColor, awayColor, model, faces }) 
     else if (pat === "hoops") for (let r = 1; r < vr; r += 2) band(r / vr, (r + 1) / vr, 0, 1, seat2);
     else if (pat === "gradient") for (let r = 0; r < vr; r++) band(r / vr, (r + 1) / vr, 0, 1, mix(seat, seat2, r / Math.max(1, vr - 1)));
     if (ti === 0 && st.family && !isCorner) band(0, 1, 0, 0.22, "#F4C430");
-    if (ti === 0 && st.away && !isCorner) band(0, 1, st.away[0], st.away[1], mix(seat, "#D7263D", 0.5));
+    if (ti === 0 && st.away && !st.split && !isCorner) band(0, 1, st.away[0], st.away[1], mix(seat, "#D7263D", 0.5));
     // The crest in the seats — either side of a press box, mirrored about it
     if (ti === 0 && pat === "crest" && !isCorner) {
       const shield = [[-1, 0], [1, 0], [1, 0.55], [0.7, 0.84], [0, 1], [-0.7, 0.84], [-1, 0.55]];
@@ -627,7 +627,7 @@ function drawStand(out, it, Wr, cam, R, { homeColor, awayColor, model, faces }) 
       const b = proj(surf(0.5, d + (t.d1 - t.d0) / vr / 2, z + (t.z1 - t.z0) / vr / 2));
       const sw = a && b ? clamp(Math.hypot(a.x - b.x, a.y - b.y) * 0.8, 0.6, 7) : 1;
       const unit = Math.max(0.8, (a ? a.s : 3) * 0.45);
-      const secs = ti === 0 && st.away && !isCorner ? [[0, st.away[0], false], [st.away[0], st.away[1], true], [st.away[1], 1, false]] : [[0, 1, false]];
+      const secs = st.away && (st.split || (ti === 0 && !isCorner)) ? [[0, st.away[0], false], [st.away[0], st.away[1], true], [st.away[1], 1, false]] : [[0, 1, false]];
       secs.forEach(([u0, u1, isAway]) => {
         if (u1 - u0 < 0.01) return;
         const pts = along(d, z, u0, u1);

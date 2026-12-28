@@ -18,7 +18,8 @@ export function followerRate(state, mediaIdx = budgetIndex(state, "media")) {
   const m = staffMember(state, "mediaOfficer");
   const stars = m ? staffStars(m.rating) : 0;
   const reach = m?.sub?.reach ?? stars;
-  const centre = groundEffects(state.ground).mediaCentre || 0;
+  const ge = groundEffects(state.ground);
+  const centre = (ge.mediaCentre || 0) + (ge.followerGrowth || 0) * 10; // the games arena in media-centre levels (10% each)
   const posting = stars > 0 || mediaIdx > 0;
   return (posting ? 0.0006 : -0.0012) + reach * 0.0006 + mediaIdx * 0.001 + centre * 0.0004;
 }

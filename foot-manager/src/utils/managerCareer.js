@@ -77,7 +77,8 @@ function compOutcome(state, season, clubId, name, kind, games, trophies, ended =
   if (won) return { status: "won", label: "Winners" };
   const current = season === state.currentSeason && clubId === str(state.playerTeam);
   if (current) {
-    if (kind === "C" && state.cup?.season === season && (state.cup.alive || []).some((x) => str(x) === clubId) && state.cup.winner == null) return { status: "alive", label: "Still in" };
+    const cup = [state.cup, state.leagueCup].find((c) => c?.season === season && str(c.name) === str(name)) || (state.cup?.season === season ? state.cup : null);
+    if (kind === "C" && cup && (cup.alive || []).some((x) => str(x) === clubId) && cup.winner == null) return { status: "alive", label: "Still in" };
     if (kind === "E" && !/super cup/i.test(name) && state.euro?.season === season && !state.euro.done && !state.euro.out) return { status: "alive", label: "Still in" };
     if (kind === "P" && state.playoff?.season === season && state.playoff.winner == null && !state.playoff.done) return { status: "alive", label: "Still in" };
   }
@@ -115,7 +116,7 @@ export function managerTrophies(state) {
   const inSpell = (sp, season) => season >= sp.from.season && (!sp.to || season <= sp.to.season);
   // League titles: the club the season ended with
   (state?.seasonHistory || []).forEach((h) => {
-    if (h?.position === 1) add({ season: h.season, name: `${h.league || "League"} title`, kind: "league", clubId: str(h.teamId ?? clubAtEnd(state, h.season)) });
+    if (h?.position === 1) add({ season: h.season, name: `${h.league || "League"} ${h.title ? "regular season" : "title"}`, kind: "league", clubId: str(h.teamId ?? clubAtEnd(state, h.season)) });
   });
   // Spells that ended: what was won before leaving
   spells.forEach((sp) => (sp.entry?.left?.trophies || []).forEach((t) => add({ season: t.season, name: t.name, kind: EURO_RE.test(t.name) ? "europe" : "cup", clubId: sp.clubId })));

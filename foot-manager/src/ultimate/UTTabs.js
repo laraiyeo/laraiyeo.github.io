@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { MODAL_ORIENTATIONS } from "../utils/orientation";
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert, Modal } from "react-native";
 // Follows dark / light mode (Settings → Appearance)
@@ -7,6 +7,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { theme } from "../styles/theme";
 import UTCard from "./UTCard";
+import Coin from "./Coin";
 import { useUT } from "./UTContext";
 import { getFormationSlots } from "../utils/formations";
 import {
@@ -772,6 +773,11 @@ export function MarketTab({ onGoClub } = {}) {
   const grid = useCardGrid(72);
   const listings = ut.market?.listings || [];
   const info = marketRefreshInfo(ut);
+  // The first visit fills the market by itself, without using the free refresh
+  const neverStocked = !ut.market;
+  useEffect(() => {
+    if (neverStocked) refreshMarket({ first: true });
+  }, [neverStocked, refreshMarket]);
   const sel = selIdx != null ? listings[selIdx] : null;
   const selCard = sel?.card || null;
   const buy = (i) => {
@@ -830,7 +836,7 @@ export function MarketTab({ onGoClub } = {}) {
           {onGoClub ? <Text style={[styles.actionText, { color: theme.colors.accent }]}>Go to Club ›</Text> : null}
         </TouchableOpacity>
       )}
-      {!listings.length && <Text style={styles.dim}>No listings yet — tap Refresh.</Text>}
+      {!listings.length && <Text style={styles.dim}>{neverStocked ? "Finding players…" : "You bought every listing — tap Refresh for more."}</Text>}
       <View style={[styles.grid, { gap: grid.gap }]} onLayout={grid.onLayout} testID="market-grid">
         {grid.ready &&
           listings.map((l, i) => (
@@ -839,7 +845,7 @@ export function MarketTab({ onGoClub } = {}) {
                 <UTCard card={l.card} size="sm" width={grid.cardW} />
               </TouchableOpacity>
               <TouchableOpacity testID="market-buy" style={[styles.buyBtn, (ut.coins < l.price || blocked) && { opacity: 0.4 }]} onPress={() => buy(i)}>
-                <Ionicons name="logo-bitcoin" size={10} color="#111111" />
+                <Coin size={10} />
                 <Text style={styles.buyText}>{fmt(l.price)}</Text>
               </TouchableOpacity>
             </View>
@@ -860,7 +866,7 @@ export function MarketTab({ onGoClub } = {}) {
                     {sel.card.rare ? "Rare · " : ""}Quick sell {fmt(quickSellValue(sel.card))}
                   </Text>
                   <TouchableOpacity testID="market-detail-buy" style={[styles.buyBig, (ut.coins < sel.price || blocked) && { opacity: 0.45 }]} onPress={() => buy(selIdx)}>
-                    <Ionicons name="logo-bitcoin" size={14} color="#111111" />
+                    <Coin size={14} />
                     <Text style={styles.buyBigText}>Buy · {sel.price.toLocaleString()}</Text>
                   </TouchableOpacity>
                 </View>

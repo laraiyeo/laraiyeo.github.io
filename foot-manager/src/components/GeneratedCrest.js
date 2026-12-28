@@ -46,10 +46,10 @@ function AutoCrest({ name, color, size }) {
   const base = color && /^#?[0-9a-f]{3,6}$/i.test(String(color).replace("#", "")) ? (String(color).startsWith("#") ? color : `#${color}`) : ["#C8102E", "#1D4F9C", "#0B6E4F", "#F5A800", "#6A1B9A", "#111111"][h % 6];
   const light = shade(base, 1.45);
   const dark = shade(base, 0.55);
-  const second = (h >> 3) % 3 === 0 ? "#FFFFFF" : (h >> 3) % 3 === 1 ? light : "#F4D03F";
-  const shape = SHIELDS[(h >> 5) % SHIELDS.length];
-  const pattern = (h >> 7) % 5;
-  const emblem = (h >> 10) % 4;
+  const second = (h >>> 3) % 3 === 0 ? "#FFFFFF" : (h >>> 3) % 3 === 1 ? light : "#F4D03F";
+  const shape = SHIELDS[(h >>> 5) % SHIELDS.length];
+  const pattern = (h >>> 7) % 5;
+  const emblem = (h >>> 10) % 4;
   const id = `cr${h % 100000}`;
   const ini = initialsOf(name);
   const R = 28;

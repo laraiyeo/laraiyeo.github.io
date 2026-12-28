@@ -14,11 +14,12 @@ import { STAFF_ROLES, FACILITY_DEFS, formatMoney, staffStars } from "./clubSyste
 import {
   BUILDINGS, buildCost, upgradeCost, buildWeeksFor, canBuild, createGround, migrateGround, facilitiesFromGround, syncGroundFromFacilities,
   tickConstruction, groundEffects, migrateStadium, recomputeStadium, priceStandChange, cornerCost, STAND_DEFS, STAND_KEYS,
-  CORNER_KEYS, stadiumUpkeep, MAX_ROWS, quoteStand, withCosmetics, normalizeStand, buildingName, getStandType,
+  tunnelStand, withTunnel, CORNER_KEYS, stadiumUpkeep, weeklyTrade, MAX_ROWS, quoteStand, withCosmetics, cornerBlock, normalizeStand, buildingName, getStandType,
 } from "./groundBuilder";
 import { refreshOffers, migrateSponsor, weeklySponsorPayments, homeSponsorPayments, getSlot, getSlotFor, sponsorSlots, dealEveryWeeks, sponsorTrait, generateSlotOffer, sponsorBreakCost } from "./sponsors";
 import { applyStaffDeparture, staffDepartureImpact } from "./dynamics";
 import { createFans, migrateFans, computeAttendance, weeklyFans, matchdayMoodEffects, seasonFans, fansSentiment, nextHomeMatch, ordinal, weatherFor } from "./fans";
+import { isNeutral, neutralVenue, neutralCrowd } from "./venues";
 import { generateMarket, hireFee, severance, courseCost, canTakeCourse, renewTerms, applyStaffWeek, boostIntake, candidateFor, enrichCandidate, staffWage, acceptChance, CHARACTERS, ROLE_BUDGET, WANTS, effStars, renewAnswer, raiseLabel, expiredStaffDecision, poachSuitor } from "./staffSystem";
 import { staffSnap, sponsorSnap } from "./mailReport";
 import { startContract, tickContracts, jobOn, PAYMENT_PLAN, owedOn, crewWeeksLeft, resumeContract, CREW_PATIENCE_WEEKS } from "./construction";
@@ -35,7 +36,10 @@ import { choiceBlocks } from "./money";
 import { moneyScale, niceMoney, leagueLevel, hash01, leagueWealth, startGradeLevel } from "./clubScale";
 import { autoTicketPrice } from "./ticketing";
 import { applyRenewChoice } from "./contracts";
+import { clubTint } from "./clubTint";
 import { syncStaffRelativity, staffMember, staffRating } from "./staffRelativity";
+import { housePrice } from "./housePrices";
+import { setBuildTarget } from "./groundPlan";
 import { renewSeasonKits, newKitsMail, KIT_AUTO_NEW_CAREER } from "./kits";
 
 export const clubActions = {
@@ -52,6 +56,7 @@ export const clubActions = {
   ANSWER_MAIL: "ANSWER_MAIL",
   START_STAND_JOB: "START_STAND_JOB",
   APPLY_STAND_DRAFT: "APPLY_STAND_DRAFT",
+  START_GROUND_JOB: "START_GROUND_JOB",
   CANCEL_CONTRACT: "CANCEL_CONTRACT",
   RESUME_CONTRACT: "RESUME_CONTRACT",
   SET_BUDGET: "SET_BUDGET",
@@ -68,6 +73,7 @@ export const clubActions = {
   SET_STADIUM_NAME: "SET_STADIUM_NAME",
   SAVE_SANDBOX_DESIGN: "SAVE_SANDBOX_DESIGN",
   DELETE_SANDBOX_DESIGN: "DELETE_SANDBOX_DESIGN",
+  SET_BUILD_TARGET: "SET_BUILD_TARGET", // the saved design the club is building towards (groundPlan.js)
   // In the red at the season's end (insolvency.js): sell a player at once, or move on
   QUICK_SELL: "QUICK_SELL",
   LEAVE_INSOLVENT: "LEAVE_INSOLVENT",
@@ -89,7 +95,7 @@ export function saveSandboxDesign(s, p = {}) {
   const design = { id: p.id || `sbx_${Date.now().toString(36)}_${list.length}`, name, stadium: p.stadium, ground: p.ground, season: s.currentSeason || 1, week: s.currentWeek || 1, savedAt: Date.now() };
   return { ...s, sandboxDesigns: i >= 0 ? list.map((d, j) => (j === i ? design : d)) : [design, ...list] };
 }
-export const deleteSandboxDesign = (s, id) => ({ ...s, sandboxDesigns: sandboxDesigns(s).filter((d) => d.id !== id) });
+export const deleteSandboxDesign = (s, id) => ({ ...s, buildTarget: s.buildTarget?.id === id ? null : s.buildTarget, sandboxDesigns: sandboxDesigns(s).filter((d) => d.id !== id) });
 
 // Legacy action types this module now owns
 const LEGACY = new Set(["UPGRADE_FACILITY", "UPGRADE_STAND", "HIRE_STAFF", "FIRE_STAFF", "REFRESH_STAFF_MARKET", "SIGN_SPONSOR", "REFRESH_SPONSOR_OFFERS"]);
@@ -231,8 +237,18 @@ export function ensureClub(state, { fresh = false, established = false } = {}) {
   // its own division's and the one above's (it could go up); a club the
   // manager created starts at its own level only (clubScale.js)
   const gl = fresh ? startGradeLevel(s) : level;
+  // A tunnel in the grounds (and sandbox designs) from before it was something you build
+  if (s.stadium?.v === 2 && !s.stadium.tunnelSet) {
+    s = { ...s, stadium: withTunnel(s.stadium) };
+    const k = tunnelStand(s.stadium);
+    if (k && (s.contracts || []).some((c) => c.target?.standKey === k && c.target.draft))
+      s = { ...s, contracts: s.contracts.map((c) => (c.target?.standKey === k && c.target.draft && (c.target.draft.type || "seats") !== "rail" ? { ...c, target: { ...c.target, draft: { ...c.target.draft, extras: { ...(c.target.draft.extras || {}), tunnel: true } } } } : c)) };
+  }
+  if ((s.sandboxDesigns || []).some((d) => d?.stadium?.v === 2 && !d.stadium.tunnelSet)) s = { ...s, sandboxDesigns: s.sandboxDesigns.map((d) => (d?.stadium ? { ...d, stadium: withTunnel(d.stadium) } : d)) };
   if (!s.stadium || s.stadium.v !== 2) {
-    s = { ...s, stadium: migrateStadium(s.stadium, rep, s.facilities, fresh, level, fresh ? GRADING[Math.min(3, gl)]?.capacity || 0 : 0) };
+    // A new ground's seats are in the club's colours
+    const own = fresh && !s.stadium?.seatColor ? { ...(s.stadium || {}), seatColor: clubTint(team.teamColor, team.teamAwayColor), seatColor2: team.teamAwayColor } : s.stadium;
+    s = { ...s, stadium: migrateStadium(own, rep, s.facilities, fresh, level, fresh ? GRADING[Math.min(3, gl)]?.capacity || 0 : 0) };
     // An established club already has the lights its league (and the one above) needs
     if (fresh) s = { ...s, stadium: { ...s.stadium, floodlights: gl <= 1 ? "broadcast" : gl === 2 ? "enhanced" : "standard" } };
     if (fresh && gl <= 1) {
@@ -350,9 +366,10 @@ function demolish(s, plotId) {
 
 function buyPlot(s, plotId) {
   const p = s.ground.plots.find((q) => q.id === plotId);
-  if (!p || p.owned || budgetOf(s) < p.price) return s;
+  const price = housePrice(s, p); // what the owners ask today (housePrices.js)
+  if (!p || p.owned || budgetOf(s) < price) return s;
   const ground = setPlot(s.ground, plotId, (q) => ({ ...q, owned: true }));
-  return pay({ ...s, ground }, -p.price, "facility", `Bought the houses on plot ${p.x + 1}-${p.y + 1}`);
+  return pay({ ...s, ground }, -price, "facility", `Bought the houses on plot ${p.x + 1}-${p.y + 1}`);
 }
 
 function customizeStand(s, standKey, change) {
@@ -370,6 +387,7 @@ function customizeStand(s, standKey, change) {
 function toggleCorner(s, ck) {
   if (!CORNER_KEYS.includes(ck)) return s;
   const on = !s.stadium.corners?.[ck];
+  if (on && cornerBlock(s.stadium, ck)) return s;
   const cost = on ? cornerCost(s.stadium, ck) : 200_000;
   if (budgetOf(s) < cost) return s;
   const stadium = recomputeStadium({ ...s.stadium, corners: { ...(s.stadium.corners || {}), [ck]: on } });
@@ -452,7 +470,7 @@ function fire(s, role) {
   let next = { ...s, staff };
   if (m.promise?.type === "time" && (m.contract || 0) > 0) {
     next = { ...next, staffReputation: (next.staffReputation || 0) + 1 };
-    next = addMail(next, mail(next, "mail_staff_promise", `You promised ${m.name} time to build`, `${m.name} was promised time to build and has been let go before the contract was up. Word gets round: candidates will be warier of your promises.`, "staff"));
+    next = addMail(next, mail(next, "mail_staff_promise", `You promised ${m.name} time to build`, `${m.name} was promised time to build and has been let go before the contract was up. Word gets round: candidates will be warier of your promises.`, "staff", { data: { kind: "staffCard", role, staffId: m.id ?? null, member: staffSnap({ ...m, role }), left: true } }));
   }
   next = applyStaffDeparture(next, m, role, { how: "released" });
   return pay(next, -severance(m), "staff", `Released ${m.name} (${STAFF_ROLES[role]?.name || role})`);
@@ -535,6 +553,14 @@ function startStandJob(s, key, draftIn, builder) {
   return { ...r.state, stadium: recomputeStadium({ ...r.state.stadium, stands: { ...r.state.stadium.stands, [key]: st } }) };
 }
 
+/**
+ * Several stands at once (a style for the whole ground, one roof all round):
+ * a job for each with the same builder. No builder = at once (sandbox).
+ */
+function startGroundJob(s, drafts, builder) {
+  return Object.entries(drafts || {}).reduce((n, [key, d]) => (builder ? startStandJob(n, key, d, builder) : applyStandDraft(n, key, d)), s);
+}
+
 /** Instant change (sandbox, or free cosmetic changes): pays the full price now. */
 function applyStandDraft(s, key, draftIn) {
   if (!STAND_DEFS[key]) return s;
@@ -574,6 +600,7 @@ function upgradeJob(s, plotId, builder) {
 function cornerJob(s, ck, builder) {
   if (!CORNER_KEYS.includes(ck) || jobOn(s, { corner: ck })) return s;
   const on = !s.stadium.corners?.[ck];
+  if (on && cornerBlock(s.stadium, ck)) return s;
   const cost = on ? cornerCost(s.stadium, ck) : 200_000;
   const r = startContract(s, { kind: "corner", label: `${ck.toUpperCase()} corner ${on ? "fill-in" : "clearance"}`, target: { corner: ck, on }, cost, weeks: on ? 8 : 2 }, builder, pay);
   return r.error ? s : r.state;
@@ -688,6 +715,7 @@ function setBudget(s, key, preset) {
  * (winBonusRecord.done also keeps the level it was played on, for the pay).
  */
 export function commitWinBonusGame(s, match) {
+  if (match?.forfeit != null) return s; // not a game the squad played
   if (!match?.id || !s?.playerTeam || match.isFriendly) return s;
   const rec0 = s.winBonusRecord || {};
   if ((rec0.done || []).some((d) => d.id === match.id)) return s;
@@ -774,6 +802,7 @@ export function clubReducer(state, action) {
     case clubActions.CUSTOMIZE_STAND: return customizeStand(s, p.stand, p.change);
     case clubActions.TOGGLE_CORNER: return p.builder ? cornerJob(s, p.corner, p.builder) : toggleCorner(s, p.corner);
     case clubActions.START_STAND_JOB: return startStandJob(s, p.stand, p.draft, p.builder);
+    case clubActions.START_GROUND_JOB: return startGroundJob(s, p.drafts, p.builder);
     case clubActions.APPLY_STAND_DRAFT: return applyStandDraft(s, p.stand, p.draft);
     case clubActions.CANCEL_CONTRACT: return cancelContract(s, p.id);
     case clubActions.RESUME_CONTRACT: {
@@ -797,6 +826,7 @@ export function clubReducer(state, action) {
     case clubActions.SET_STADIUM_NAME: return { ...s, stadium: { ...s.stadium, name: String(p.name || "").trim().slice(0, 40) } };
     case clubActions.SAVE_SANDBOX_DESIGN: return saveSandboxDesign(s, p);
     case clubActions.DELETE_SANDBOX_DESIGN: return deleteSandboxDesign(s, p.id);
+    case clubActions.SET_BUILD_TARGET: return setBuildTarget(s, p.id);
     case clubActions.SIGN_SPONSOR_OFFER: return signOffer(s, (s.sponsorOffers || []).find((o) => o.id === p.offerId) || p.offer);
     case clubActions.END_SPONSOR: return endSponsor(s, p.slot);
     case clubActions.STAFF_COURSE: return course(s, p.role);
@@ -893,8 +923,34 @@ export function answerMail(s, id, answer) {
 
 const processed = (s, matchId) => (s.fans?.attendance || []).some((a) => a.matchId === matchId);
 
+/**
+ * A final (or a semi-final) of ours on neutral ground: our share of the gate,
+ * whichever side of the draw we were on. Nothing happens at our own ground.
+ */
+const NEUTRAL_SHARE = 0.3; // each club's part of the tickets: the rest is the organisers' and the ground's
+function processNeutralMatch(s, match) {
+  const me = String(s.playerTeam);
+  if (!match?.played || match.isFriendly || match.isTournament || match.venue || (String(match.homeTeam) !== me && String(match.awayTeam) !== me)) return s;
+  // Paid once: at full time, or by the weekly pass for a match played another way
+  if ((s.finances || []).some((f) => f.type === "matchday" && f.matchId === match.id && f.season === s.currentSeason)) return s;
+  const venue = neutralVenue(s, match);
+  const crowd = neutralCrowd(s, match, venue.capacity);
+  const price = autoTicketPrice(leagueWealth(s.teams), myTeam(s)?.reputation ?? 60) * 1.4;
+  const share = Math.round((crowd * price * NEUTRAL_SHARE) / 1000) * 1000;
+  const oppId = String(match.homeTeam) === me ? match.awayTeam : match.homeTeam;
+  const vs = `${match.competition || "Cup"} vs ${s.teams.find((t) => t.id === oppId)?.name || s.world?.teams?.[oppId]?.name || "opponent"}`;
+  let next = pay(s, share, "matchday", `Share of the gate, ${vs}: ${crowd.toLocaleString()} at ${venue.label}`, { matchId: match.id });
+  const meta = next.clubMeta || { pendingLines: [] };
+  next = { ...next, clubMeta: { ...meta, pendingLines: [...(meta.pendingLines || []), { label: `Gate share ${vs}`, amount: share, icon: "ticket", color: "#4DA3FF" }] } };
+  const text = `${crowd.toLocaleString()} at ${venue.label} (neutral ground). Our share of the gate: ${formatMoney(share)}.`;
+  const report = (next.mailbox || []).find((m) => m.type === "match" && m.matchId === match.id && !m.gate);
+  return report ? { ...next, mailbox: next.mailbox.map((m) => (m === report ? { ...m, body: `${m.body}${m.body ? "\n\n" : ""}${text}` } : m)) } : next;
+}
+
 export function processHomeMatch(s, match) {
   // Friendlies take their own (small) gate in friendlies.js
+  if (match?.forfeit != null) return s; // nobody came through the gates
+  if (isNeutral(match)) return processNeutralMatch(s, match);
   if (!match?.played || match.isFriendly || match.homeTeam !== s.playerTeam || processed(s, match.id)) return s;
   const opp = s.teams.find((t) => t.id === match.awayTeam);
   const att = computeAttendance(s, match);
@@ -1044,7 +1100,7 @@ function weeklyTick(prev, s0) {
   if (s0.clubMeta?.lastWeekKey === key) return s0;
   const doneWeek = s0.currentWeek - 1;
   let s = s0;
-  (s.matches || []).filter((m) => m.week === doneWeek && m.played && m.homeTeam === s.playerTeam).forEach((m) => (s = processHomeMatch(s, m)));
+  (s.matches || []).filter((m) => m.week === doneWeek && m.played && (m.homeTeam === s.playerTeam || isNeutral(m))).forEach((m) => (s = processHomeMatch(s, m)));
   const lines = [...(s.clubMeta?.pendingLines || [])];
   const costLines = [...(s.clubMeta?.pendingCosts || [])];
   const ctx = {};
@@ -1150,11 +1206,13 @@ function weeklyTick(prev, s0) {
   const hotel = Math.round(ge.hotelLevel * 60 * 7 * 140 * Math.min(0.95, 0.5 + rep / 200));
   const clubhouse = Math.round(ge.clubhouseLevel * 45_000 * scale * (0.7 + (s.fans ? Object.values(s.fans.segments).reduce((a, x) => a + x.mood, 0) / 500 : 0.55) * 0.6));
   const fives = Math.round(ge.fiveASide * 22_000 * scale);
-  if (museum + hotel + clubhouse + fives > 0) {
-    s = pay(s, museum + hotel + clubhouse + fives, "income", `Trade in the week: ${[clubhouse && `clubhouse ${formatMoney(clubhouse)}`, fives && `five-a-side ${formatMoney(fives)}`, museum && `museum ${formatMoney(museum)}`, hotel && `hotel ${formatMoney(hotel)}`].filter(Boolean).join(", ")}`);
-    lines.push({ label: "Trade in the week", amount: museum + hotel + clubhouse + fives, icon: "storefront", color: "#C7A15A" });
+  const places = weeklyTrade(ge, { scale, rep });
+  const trade = museum + hotel + clubhouse + fives + places.reduce((a, x) => a + x.amount, 0);
+  if (trade > 0) {
+    s = pay(s, trade, "income", `Trade in the week: ${[clubhouse && `clubhouse ${formatMoney(clubhouse)}`, fives && `five-a-side ${formatMoney(fives)}`, museum && `museum ${formatMoney(museum)}`, hotel && `hotel ${formatMoney(hotel)}`, ...places.map((x) => `${x.label} ${formatMoney(x.amount)}`)].filter(Boolean).join(", ")}`);
+    lines.push({ label: "Trade in the week", amount: trade, icon: "storefront", color: "#C7A15A" });
   }
-  const upkeep = ge.upkeep + stadiumUpkeep(s.stadium);
+  const upkeep = ge.upkeep + Math.round(stadiumUpkeep(s.stadium) * (1 - ge.upkeepCut));
   if (upkeep > 0) {
     s = pay(s, -upkeep, "upkeep", `Ground & stadium upkeep (week ${s.currentWeek})`);
     costLines.push({ label: "Ground upkeep", amount: -upkeep, icon: "construct", color: "#FF9F0A" });
@@ -1174,8 +1232,8 @@ function weeklyTick(prev, s0) {
   s = { ...s, teams: sw.teams };
 
   // 6. Pitch, followers and fans
-  const homeThisWeek = mine.filter((m) => m.homeTeam === s.playerTeam);
-  const rain = homeThisWeek.some((m) => ["rain", "cold"].includes(weatherFor(m, m.week)));
+  const homeThisWeek = mine.filter((m) => m.homeTeam === s.playerTeam && !isNeutral(m));
+  const rain = homeThisWeek.some((m) => ["rain", "cold"].includes(weatherFor(s, m)));
   s = { ...s, pitch: weeklyPitch(s, { homeMatches: homeThisWeek.length, rain, eventWear: ctx.eventWear || 0, seasonLength: getSeasonLength(s) }) };
   if (s.fans) s = { ...s, fans: { ...s.fans, followers: weeklyFollowers(s, { won, lost }) } };
   const fans = weeklyFans(s, doneWeek);
@@ -1183,7 +1241,7 @@ function weeklyTick(prev, s0) {
   if (s.dynamics) s = { ...s, dynamics: { ...s.dynamics, fanMood: Math.max(-0.5, Math.min(0.5, (s.dynamics.fanMood || 0) * 0.6 + fansSentiment(fans) * 0.4)) } };
 
   // Youth budget: the kids develop faster with backing
-  const youth = YOUTH_SPEED[budgetIndex(s, "youth")];
+  const youth = YOUTH_SPEED[budgetIndex(s, "youth")] + ge.youthSpeed; // the college and the second stadium help too
   if (youth > 0) {
     s = { ...s, teams: s.teams.map((t) => (t.id !== s.playerTeam ? t : { ...t, academyPlayers: (t.academyPlayers || []).map((p) => {
       const pot = p.academyPotential || 70;
@@ -1289,7 +1347,7 @@ function staffWeek(s0, doneWeek, ctx, rep) {
       s = addMail(s, mail(s, `mail_offer_${c.id}`, note ? `${c.name} said yes — replaces ${note.replaced}` : `${c.name} said yes`, `${c.name} joins as ${STAFF_ROLES[c.role]?.name.toLowerCase()} on ${formatMoney(wage)} a week for ${c.offer.contract} season${c.offer.contract > 1 ? "s" : ""} (fee ${formatMoney(fee)}).${hired.promise ? ` You promised: ${WANTS[hired.promise.type].label.toLowerCase()}. Break it and they'll remember.` : ""}${note ? `\n\n${note.text}` : ""}`, "staff", { link: { screen: "Office", params: { tab: "Staff" } }, data: { kind: "staffJoined", staffId: c.id, member: staffSnap(hired), ...(note ? { severance: note.severance, replaced: note.replaced, fans: note.fans, morale: note.morale } : {}) } }));
     } else {
       s = { ...s, staffMarket: s.staffMarket.filter((x) => x.id !== c.id) };
-      s = addMail(s, mail(s, `mail_offer_${c.id}`, `${c.name} said no`, yes ? `${c.name} would have come, but the club couldn't cover the ${formatMoney(fee)} fee.` : `${c.name} has taken another job. One offer only: they're gone.`, "staff"));
+      s = addMail(s, mail(s, `mail_offer_${c.id}`, `${c.name} said no`, yes ? `${c.name} would have come, but the club couldn't cover the ${formatMoney(fee)} fee.` : `${c.name} has taken another job. One offer only: they're gone.`, "staff", { data: { kind: "staffCard", role: c.role, staffId: c.id, member: staffSnap({ ...c, interviewed: true }), refused: true, offer: { wage, contract: c.offer.contract, chance: c.offer.chance ?? null } } }));
     }
   });
 
@@ -1315,7 +1373,7 @@ function staffWeek(s0, doneWeek, ctx, rep) {
         promise = { ...promise, broken: true };
         morale -= 25;
         s = { ...s, staffReputation: (s.staffReputation || 0) + 0.5 };
-        s = addMail(s, mail(s, `mail_broken_${role}`, `${m.name}: "You promised"`, `${m.name} was promised ${WANTS[m.promise.type].label.toLowerCase()} and feels let down. Morale has crashed, and other staff have heard about it.`, "staff"));
+        s = addMail(s, mail(s, `mail_broken_${role}`, `${m.name}: "You promised"`, `${m.name} was promised ${WANTS[m.promise.type].label.toLowerCase()} and feels let down. Morale has crashed, and other staff have heard about it.`, "staff", { data: { kind: "staffCard", role, staffId: m.id ?? null, member: staffSnap({ ...m, role, morale: Math.round(Math.max(0, morale)) }) } }));
       } else target += 6;
     }
     morale += (target - morale) * 0.15;
@@ -1411,7 +1469,7 @@ function letterTick(s0, ctx) {
 function seasonTick(prev, s0) {
   let s = s0;
   // Last-week home match if the season ended without a week advance
-  (prev.matches || []).filter((m) => m.played && m.homeTeam === prev.playerTeam && m.week === prev.currentWeek).forEach((m) => {
+  (prev.matches || []).filter((m) => m.played && (m.homeTeam === prev.playerTeam || isNeutral(m)) && m.week === prev.currentWeek).forEach((m) => {
     if (!processed(s, m.id)) s = processHomeMatch({ ...s, matches: prev.matches, league: prev.league, currentWeek: prev.currentWeek, currentSeason: prev.currentSeason }, m);
   });
   s = { ...s, matches: s0.matches, league: s0.league, currentWeek: s0.currentWeek, currentSeason: s0.currentSeason };

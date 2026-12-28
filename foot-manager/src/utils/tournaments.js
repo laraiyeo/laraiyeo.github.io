@@ -40,12 +40,14 @@ import {
 } from "../data/tournamentData";
 import { TIER_BY_KEY } from "../data/worldLeagues";
 import { BASE_YEAR } from "./schedule";
+import { editionInfo, editionOf } from "./edition";
 import { seeded, seededShuffle } from "./sim";
 import { hashStr, fakeTeamName } from "./fictional";
 import { generatedSquadRows } from "./world";
 import { getSeasonLength } from "./weekFlow";
 import { simulateWeekMatches, processAIMatchStats } from "./matchSimulation";
 import { resolveShootout } from "./cup";
+import { decidedText } from "./extraTime";
 import { TOURNAMENT_ACTIONS } from "./tournamentMode";
 import { registerDrawSource, attachDraw } from "./draws";
 import { flagEmoji } from "./flags";
@@ -53,7 +55,7 @@ import { matchLogEntries, foldIntlIntoCareer } from "./intlStats";
 import { worldPool, worldPoolReady, squadAt } from "./worldSim";
 import { ageDbRow } from "./worldPlayers";
 import { playSide } from "./cupSim";
-import { simulateScore, simulatePens } from "./sim";
+import { simulateScore, settleLevel } from "./sim";
 import { fakePlayerName } from "./fictional";
 import { tournamentPrizeLines } from "./tournamentPrizes";
 import { pay } from "./clubReducer";
@@ -365,7 +367,9 @@ export function qualifyClubs(state, key, year) {
   const frozen = state?.cwcQual?.year === year && state.cwcQual.key === key ? state.cwcQual : null;
   const bonus = (c) => (frozen ? (c.clubId === frozen.clubId ? (frozen.mine ? 1000 : -1000) : 0) : c.clubId === me && champ ? 50 : 0);
   const form = (c) => c.rating + ((hashStr(`${key}|${year}|${c.id}`) % 300) / 100 - 1.5) + bonus(c);
-  const pool = [...all, ...extras].sort((a, b) => form(b) - form(a));
+  // (a country with a league in this world sends its own clubs)
+  const covered = new Set(all.map((c) => c.nation));
+  const pool = [...all, ...extras.filter((c) => !covered.has(c.nation))].sort((a, b) => form(b) - form(a));
   const picked = [];
   const perCountry = {};
   const take = (confed, n, cap) => {
@@ -770,6 +774,8 @@ function tMatch(T, season, tag, home, away, round, extra = {}) {
   const def = TOURNAMENTS[T.key];
   const k = hashStr(`${T.id}|${tag}`);
   const when = roundDate(def, T.year, round, k);
+  // Extra time in the knockouts (some tournaments only have it in the final)
+  const extraTime = extra.stage === "ko" && (def.extraTime !== "final" || !!extra.isFinal);
   return {
     id: `t${T.year}${T.key}_${tag}`,
     homeTeam: home,
@@ -787,6 +793,7 @@ function tMatch(T, season, tag, home, away, round, extra = {}) {
     venue: venueFor(T, k),
     date: when.iso,
     dateLabel: when.label,
+    ...(extraTime ? { extraTime } : {}),
     ...extra,
   };
 }
@@ -904,7 +911,7 @@ export function bracketRounds(T) {
           return {
             top: { id: m.homeTeam, score: m.played ? m.homeScore : null, win: m.played && w === m.homeTeam },
             bottom: { id: m.awayTeam, score: m.played ? m.awayScore : null, win: m.played && w === m.awayTeam },
-            note: m.shootout ? `${m.shootout.home}-${m.shootout.away} pens` : m.played ? "" : m.dateLabel || "",
+            note: decidedText(m) || (m.played ? "" : m.dateLabel || ""),
             matchId: m.id,
           };
         })
@@ -1488,8 +1495,10 @@ export function rollOfHonour(state, key) {
   const rn = state?.realNames !== false;
   const career = (state?.tournamentHistory || []).filter((h) => h.key === key);
   const years = new Set(career.map((h) => h.year));
+  // Only what had been played when the career began (the 2025 AFCON ended in January 2026)
+  const { baseYear } = editionInfo(editionOf(state));
   const real = (PAST_WINNERS[key] || [])
-    .filter(([y]) => !years.has(y))
+    .filter(([y]) => !years.has(y) && y < baseYear + (key === "AFCON" ? 0 : 1))
     .map(([year, w, r, club]) => ({
       year,
       key,
@@ -1564,11 +1573,17 @@ function editionSquads(state, T) {
 function playEditionMatch(T, m, squads) {
   const rating = (id) => T.entrants.find((e) => e.id === id)?.rating || 65;
   const r = seeded(hashStr(`${m.id}|score`));
-  const [hg, ag] = simulateScore(rating(m.homeTeam), rating(m.awayTeam), r, true);
+  let [hg, ag] = simulateScore(rating(m.homeTeam), rating(m.awayTeam), r, true);
+  let aet = false;
   let shootout = null;
   if (m.stage === "ko" && hg === ag) {
-    const p = simulatePens(rating(m.homeTeam), rating(m.awayTeam), r);
-    shootout = { home: p[0], away: p[1] };
+    const { x, p } = settleLevel(rating(m.homeTeam), rating(m.awayTeam), r, { extra: m.extraTime, neutral: true });
+    if (x) {
+      hg += x[0];
+      ag += x[1];
+      aet = true;
+    }
+    if (p) shootout = { home: p[0], away: p[1] };
   }
   const events = [];
   const lineups = {};
@@ -1582,7 +1597,7 @@ function playEditionMatch(T, m, squads) {
     events.push(...out.events);
     lineups[side] = { starters: out.starters };
   }
-  return { ...m, homeScore: hg, awayScore: ag, played: true, ...(shootout ? { shootout } : {}), events, lineups };
+  return { ...m, homeScore: hg, awayScore: ag, played: true, ...(aet ? { aet } : {}), ...(shootout ? { shootout } : {}), events, lineups };
 }
 
 /**

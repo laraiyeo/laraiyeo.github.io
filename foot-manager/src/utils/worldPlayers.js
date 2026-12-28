@@ -26,6 +26,7 @@
 import { ageCurve, valueAfterAging, wageAfterAging, potentialGrowth, roundRandom } from "./aging";
 import { retirementChance, makeRegen, FREE_AGENT_SEASONS } from "./retirement";
 import { BASE_YEAR } from "./schedule";
+import { setActiveEdition, editionOf, onEdition, LATEST_EDITION } from "./edition";
 
 let ctx = { years: 0, season: 1, week: 1, moved: new Map(), movesRef: null, homesRef: null };
 const cache = new Map();
@@ -36,6 +37,12 @@ export const setDbTeamNames = (map) => {
 };
 /** A database club's real name (once the world pool has loaded), or null. */
 export const dbTeamName = (club) => dbTeamNames.get(String(club)) || null;
+
+// Another database: the same ids can be different ages there
+onEdition(() => {
+  cache.clear();
+  dbTeamNames = new Map();
+});
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -88,6 +95,7 @@ function movedNow(world, season, week) {
 
 /** Point the database layer at this career (cheap; GameContext calls it every render). */
 export function setWorldContext(state) {
+  if (state?.playerTeam) setActiveEdition(editionOf(state));
   const years = worldYearsOf(state);
   const season = Math.max(1, Number(state?.currentSeason) || 1);
   const week = Math.max(1, Number(state?.currentWeek) || 1);
@@ -102,8 +110,9 @@ export function setWorldContext(state) {
   return ctx;
 }
 
-/** A new career reads the real database (no years yet). */
-export function resetWorldContext() {
+/** A new career reads the real database, the newest one (no years yet). */
+export function resetWorldContext(edition = LATEST_EDITION) {
+  setActiveEdition(edition);
   if (ctx.years !== 0) cache.clear();
   ctx = { years: 0, season: 1, week: 1, moved: new Map(), movesRef: null, homesRef: null };
 }

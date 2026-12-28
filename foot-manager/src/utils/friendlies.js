@@ -37,12 +37,14 @@ import { getSeasonLength, fixtureDay } from "./weekFlow";
 import { matchDate, MONTHS } from "./matchContext";
 import { worldLeagueDay, euroDayFor, friendlyKickoff, dayShort } from "./schedule";
 import { euroWeeks } from "./europeFlow";
+import { cupWeeksOf } from "./cup";
 import { squadRating } from "./world";
 import { simulateScore, seeded } from "./sim";
 import { hashStr } from "./fictional";
 import { computeAttendance } from "./fans";
 import { formatMoney } from "./clubSystems";
 import { aOrAn } from "./grammar";
+import { forfeitPenalties, MIN_PLAYERS } from "./forfeit";
 
 export const FRIENDLY_MONTH_CAP = 3;
 /** Weeks ahead (or more) for a full refund when cancelling. */
@@ -221,10 +223,7 @@ export function busyDays(state, id) {
   // A club from another league plays its own league once every weekend (Fri–Mon)
   if (!league && sid !== str(state?.playerTeam)) for (let w = 1; w <= sL; w++) busy.add(absDay(w, worldLeagueDay(sid, state.currentSeason, w)));
   // Domestic cup rounds not drawn yet, while the club is still in it
-  const cup = state?.cup;
-  if (cup?.season === state.currentSeason && !cup.winner && (cup.alive || []).map(str).includes(sid) && !(sid in (cup.exitedIn || {}))) {
-    (cup.rounds || []).filter((r) => !r.drawn && r.week).forEach((r) => busy.add(absDay(r.week, 4)));
-  }
+  cupWeeksOf(state, sid, { open: true }).forEach((w) => busy.add(absDay(w, 4)));
   // The manager's European dates still to come (knock-out legs are only drawn later)
   const eu = state?.euro;
   if (sid === str(state?.playerTeam) && eu?.season === state.currentSeason && eu.weeks && !eu.out && !eu.done && !eu.skipped) {
@@ -426,6 +425,21 @@ const INJURY_TYPES = ["Hamstring strain", "Ankle sprain", "Groin strain", "Calf 
 /** Is this matchday result for a friendly? */
 export const isFriendlyResult = (state, result) => !!(state?.matches || []).find((m) => m.id === result?.matchId)?.isFriendly;
 
+/** A friendly the club can't field a side for: 3-0, a small knock to morale and a mail — no gate, no fine, no board. */
+function forfeitFriendly(state, match, result) {
+  const oppId = str(match.homeTeam) === str(state.playerTeam) ? match.awayTeam : match.homeTeam;
+  const played = { ...match, played: true, forfeit: result.forfeit, homeScore: result.homeScore, awayScore: result.awayScore, events: [], matchStats: null, lineups: result.lineups };
+  const s = forfeitPenalties({ ...state, matches: state.matches.map((m) => (m.id === match.id ? played : m)) }, played, pay).state;
+  const mail = {
+    id: `mail_forfeit_${match.id}_${Date.now()}`, read: false, week: s.currentWeek, season: s.currentSeason, timestamp: Date.now(),
+    subject: `Friendly forfeited: 0-3 vs ${teamName(state, oppId)}`,
+    body: `We couldn't name ${MIN_PLAYERS} fit players, so the friendly goes down as a 3-0 defeat. There is no fine for a friendly, but the squad aren't happy about it.`,
+    type: "general",
+    matchId: match.id,
+  };
+  return { ...s, mailbox: [mail, ...(s.mailbox || [])].slice(0, 200), lastMatchSummary: null };
+}
+
 /**
  * FINALIZE_MATCHDAY for a friendly: record the game, fitness, (lighter)
  * injuries, tactical familiarity, gate money and a report mail. Nothing for
@@ -435,6 +449,7 @@ export const isFriendlyResult = (state, result) => !!(state?.matches || []).find
 export function finalizeFriendly(state, result, helpers = {}) {
   const match = (state.matches || []).find((m) => m.id === result?.matchId);
   if (!match || match.played || !match.isFriendly) return state;
+  if (result.forfeit != null) return forfeitFriendly(state, match, result);
   const finalMatch = {
     ...match,
     played: true,

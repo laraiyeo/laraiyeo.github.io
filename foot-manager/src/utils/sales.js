@@ -15,6 +15,12 @@
  *   a little more every week he's on the list (a player who asked to leave is
  *   pleased instead); taken off the list he gets some of it back.
  *
+ *   A transfer request (requestListings): a player who asks to leave goes on
+ *   the market by himself, at a quick-sale price, for REQUEST_WEEKS weeks. The
+ *   manager can sell him earlier but not take him off it; what does is getting
+ *   his morale back (dynamics.REQUEST_SETTLED). Out of time, he goes to the
+ *   best offer.
+ *
  *   A sale to a league club puts him in its squad; to a club of another
  *   league, he leaves the career's squads (leagueAlumni files his record) and
  *   joins that club in the world's moves (state.world.moves), so the database
@@ -72,6 +78,10 @@ export const SELL_ON_SEASONS = 6;
 export const NEW_ARRIVAL_WEEKS = 2;
 /** A loan club's one approach stays open this many weeks. */
 export const APPROACH_WEEKS = 2;
+/** A player who has asked to leave: weeks to win him back, and the share of his worth he goes for. */
+export const REQUEST_WEEKS = 5;
+export const REQUEST_PRICE = 0.75;
+const REQUEST_MIN_SQUAD = 16; // (insolvency.MIN_SQUAD) never sold from under a squad this small
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 const str = (v) => (v == null ? "" : String(v));
@@ -137,7 +147,7 @@ export function canListForSale(state, player) {
   if (player.isLoan) return { ok: false, reason: "He is on loan to you from another club." };
   if (player.loanOut || player.loanedOut) return { ok: false, reason: "He is away on loan." };
   const l = saleListing(state, player.id);
-  if (l && l.kind !== "approach") return { ok: false, reason: "Already on the transfer list." };
+  if (l && l.kind !== "approach") return { ok: false, reason: l.kind === "request" ? "He has asked to leave and is already on the transfer list." : "Already on the transfer list." };
   if (isLastKeeper(state, player)) return { ok: false, reason: "He's your only goalkeeper: sign or promote another keeper before selling him." };
   return { ok: true };
 }
@@ -343,6 +353,7 @@ function closeListing(state, l, status, { restore = true } = {}) {
 
 function cancelSaleListing(state, playerId) {
   const l = saleListing(state, playerId);
+  if (l?.kind === "request") return state; // his wish, not the manager's: only better morale changes his mind
   return l ? closeListing(state, l, "cancelled") : state;
 }
 
@@ -440,6 +451,72 @@ export function sellPlayerTo(state, playerId, offer) {
   ]);
 }
 
+// ── Transfer requests ───────────────────────────────────────────────────────
+/** What a player who wants out goes for: a quick sale. */
+export const requestPrice = (p) => roundFee((p?.value || saleWorth(p)) * REQUEST_PRICE);
+
+/**
+ * Keeps the market in step with the dressing room: everyone who has asked to
+ * leave (state.dynamics.requests) is on it, and a player who has taken his
+ * request back is off it. Runs after the weekly morale round and a talk.
+ */
+export function requestListings(state) {
+  const wants = new Set((state?.dynamics?.requests || []).map(str));
+  const open = (state?.saleListings || []).filter((l) => l?.active && l.kind === "request");
+  let s = state;
+  const mails = [];
+  for (const l of open) {
+    if (wants.has(str(l.playerId)) && playerMine(s, l.playerId)) continue;
+    const stays = playerMine(s, l.playerId);
+    s = closeListing(s, l, "withdrawn", { restore: false });
+    if (stays) mails.push(mailItem(s, `mail_req_off_${l.playerId}`, `${l.playerName} wants to stay`, `${l.playerName} has taken back his transfer request: his morale is up again and he is off the transfer list.`, { type: "dynamics", playerId: l.playerId }));
+  }
+  for (const id of wants) {
+    const p = playerMine(s, id);
+    const prev = p && saleListing(s, p.id);
+    if (!p || p.isLoan || p.loanOut || p.loanedOut || prev?.kind === "request") continue;
+    const listing = {
+      playerId: p.id, playerName: p.name, position: p.position, overall: p.overall, kind: "request", listedSeason: s.currentSeason, listedWeek: s.currentWeek,
+      terms: { price: requestPrice(p), sellOn: 0, where: "any", weeks: REQUEST_WEEKS }, weeks: REQUEST_WEEKS, ticks: 0, tickKey: `${s.currentSeason}|${s.currentWeek}`,
+      offers: prev ? pendingSaleOffers(prev) : [], passed: [], moraleLost: 0, active: true, status: "listed",
+    };
+    s = { ...s, saleListings: [listing, ...(s.saleListings || []).filter((l) => str(l.playerId) !== str(p.id))].slice(0, 60) };
+  }
+  return withMail(s, mails);
+}
+
+/** Out of time: he goes to the best offer on the table (or the best a club will make today). */
+function sellOnRequest(state, playerId) {
+  const l = saleListing(state, playerId);
+  const p = playerMine(state, playerId);
+  if (!l || !p) return state;
+  const seniors = (myTeam(state).players || []).filter((x) => !x.isLoan && !x.loanOut && !x.loanedOut).length;
+  const wait = (why) => ({
+    ...state,
+    saleListings: state.saleListings.map((x) => (x === l ? { ...x, weeks: (x.ticks || 0) + 1 } : x)),
+    ...(l.held ? {} : { mailbox: [mailItem(state, `mail_req_wait_${p.id}`, `${p.name} still wants to go`, why, { playerId: p.id, link: MARKET_LINK }), ...(state.mailbox || [])].slice(0, 200) }),
+  });
+  const hold = (why) => {
+    const s = wait(why);
+    return { ...s, saleListings: s.saleListings.map((x) => (x.active && str(x.playerId) === str(p.id) ? { ...x, held: true } : x)) };
+  };
+  if (isLastKeeper(state, p)) return hold(`${p.name}'s five weeks are up, but he is your only goalkeeper. He goes as soon as you have another one.`);
+  if (seniors <= REQUEST_MIN_SQUAD) return hold(`${p.name}'s five weeks are up, but the squad is too small to let him go. He leaves once you have more than ${REQUEST_MIN_SQUAD} players.`);
+  let s = state;
+  let best = pendingSaleOffers(l).filter((o) => o.abroad ? state.world?.teams?.[str(o.teamId)] : state.teams.some((t) => !t.guest && str(t.id) === str(o.teamId))).sort((a, b) => b.amount - a.amount)[0];
+  if (!best) {
+    const price = l.terms?.price || requestPrice(p);
+    const x = saleSuitors(state, p, "any").sort((a, b) => Math.min(b.maxPay, price) - Math.min(a.maxPay, price) || b.fit - a.fit)[0];
+    if (!x) return hold(`${p.name}'s five weeks are up, but no club has come in for him yet. He goes to the first one that does.`);
+    best = offerFrom(state, p, x, Math.min(price, roundFee(Math.max(10000, Math.min(x.maxPay, price) * 0.85))));
+    s = { ...state, saleListings: state.saleListings.map((y) => (y === l ? { ...y, offers: [...(y.offers || []), best] } : y)) };
+  }
+  const sold = respondSaleOffer(s, { playerId: p.id, offerId: best.id, accept: true });
+  if (sold === s) return state;
+  const next = { ...sold, dynamics: { ...(sold.dynamics || {}), requests: (sold.dynamics?.requests || []).filter((x) => str(x) !== str(p.id)) } };
+  return withMail(next, [mailItem(state, `mail_req_sold_${p.id}`, `${p.name} has got his move`, `${p.name} asked to leave and five weeks later he was still unhappy, so he was sold to the best offer: ${best.teamName}, ${money(best.amount)}.`, { type: "dynamics", playerId: p.id })]);
+}
+
 // ── The weekly tick ─────────────────────────────────────────────────────────
 /**
  * ADVANCE_WEEK: offers for listed players (and the week's morale cost),
@@ -451,6 +528,7 @@ export function salesWeek(state) {
   const list = s.saleListings || [];
   if (list.some((l) => l?.active)) {
     const mails = [];
+    const due = []; // transfer requests whose time is up
     let morale = [];
     const next = list.map((l) => {
       if (!l?.active) return l;
@@ -461,6 +539,10 @@ export function salesWeek(state) {
       if (!p || p.loanOut) return { ...l, active: false, status: "cancelled" };
       const ticks = (l.ticks || 0) + 1;
       const pending = pendingSaleOffers(l);
+      if (l.kind === "request" && ticks > (l.weeks || 1)) {
+        due.push(p.id);
+        return { ...l, ticks };
+      }
       if (ticks > (l.weeks || 1)) {
         if (l.kind === "approach") {
           mails.push(mailItem(s, `mail_sale_lapsed_${p.id}`, `${l.offers?.[0]?.teamName || "The club"} move on`, `${l.offers?.[0]?.teamName || "The club"} waited two weeks for an answer about ${p.name} and have moved on: their offer has lapsed.`, { playerId: p.id }));
@@ -509,8 +591,8 @@ export function salesWeek(state) {
             s,
             `mail_sale_offer_${p.id}`,
             fresh.length > 1 ? `${fresh.length} offers for ${p.name}` : `Offer for ${p.name}`,
-            fresh.map((o) => `${o.teamName}${o.leagueName ? ` (${o.leagueName}${o.country ? `, ${o.country}` : ""})` : ""} bid ${money(o.amount)} for ${p.name}.`).join("\n") +
-              `\n\nYour asking price: ${money(l.terms?.price)}${l.terms?.sellOn ? ` with a ${Math.round(l.terms.sellOn * 100)}% sell-on clause` : ""}. Accept one in Team Management (Sell & Loan); offers stay open until the listing closes${left > 0 ? ` in ${left} week${left === 1 ? "" : "s"}` : " after this week"}.`,
+            (l.kind === "request" ? `${p.name} has asked to leave.\n\n` : "") + fresh.map((o) => `${o.teamName}${o.leagueName ? ` (${o.leagueName}${o.country ? `, ${o.country}` : ""})` : ""} bid ${money(o.amount)} for ${p.name}.`).join("\n") +
+              `\n\nYour asking price: ${money(l.terms?.price)}${l.terms?.sellOn ? ` with a ${Math.round(l.terms.sellOn * 100)}% sell-on clause` : ""}. Accept one in Team Management (Sell & Loan); offers stay open until the listing closes${left > 0 ? ` in ${left} week${left === 1 ? "" : "s"}` : " after this week"}.${l.kind === "request" ? " If he is still unhappy then, he goes to the best offer." : ""}`,
             { playerId: p.id, link: MARKET_LINK, data: { kind: "saleOffer", playerId: p.id, player: snap(p), offers: fresh } },
           ),
         );
@@ -521,6 +603,7 @@ export function salesWeek(state) {
     s = { ...s, saleListings: next.map((l, i) => (l !== list[i] && l?.ticks !== list[i]?.ticks ? { ...l, tickKey: key } : l)) };
     for (const [id, d] of morale) s = setMorale(s, id, d);
     s = withMail(s, mails);
+    for (const id of due) s = sellOnRequest(s, id);
   }
   return sellOnWeek(s);
 }

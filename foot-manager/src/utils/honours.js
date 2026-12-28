@@ -39,7 +39,8 @@ export function clubHonours(state, team) {
   const wonPlayoff = (season) => !!po && same(po.season, season) && po.winner != null && same(po.winner, state.playerTeam);
 
   hist.forEach((h) => {
-    if (h.position === 1) add({ season: h.season, name: `${h.league || "League"} champions`, kind: "league", icon: "trophy" });
+    if (h.position === 1 && h.title) add({ season: h.season, name: `${h.league || "League"} regular-season winners`, kind: "league", icon: "ribbon" });
+    else if (h.position === 1) add({ season: h.season, name: `${h.league || "League"} champions`, kind: "league", icon: "trophy" });
     else if (h.move === "promoted") {
       if (wonPlayoff(h.season)) add({ season: h.season, name: `${po.name || "Play-offs"} winners`, kind: "playoff", icon: "trophy" });
       else add({ season: h.season, name: `Promoted from the ${h.league || "league"}`, kind: "promotion", icon: "arrow-up-circle" });

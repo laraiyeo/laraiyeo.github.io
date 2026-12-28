@@ -3,19 +3,21 @@
  *
  * Every fixture gets conditions that never change under the manager's feet
  * (seeded from the fixture, like its kick-off time):
- *   • weather  clear | cloudy | rain | heavyRain | snow | fog | wind. It is
- *     built on fans.weatherFor (what the attendance model already uses), so
- *     a wet day that kept the crowd down is the wet day on the pitch. It is
- *     then refined by the month and the home club's climate: snow needs a
- *     cold winter, fog comes in the autumn and winter, a hot country is
- *     mostly clear.
- *   • temperature (°C) from the month, the climate, the time of day and the
- *     weather.
+ *   • weather  clear | cloudy | rain | heavyRain | snow | fog | wind, from the
+ *     climate of the town the match is played in on that date (climate.js,
+ *     data/climates.js): Seville is dry and hot in August, Bergen is wet all
+ *     year, Milan has its winter fog, Mumbai its monsoon. The crowd model
+ *     (fans.js) uses the same weather, so a wet day that kept the crowd down
+ *     is the wet day on the pitch.
+ *   • temperature (°C) from that climate, the date and the hour.
  *   • phase  day | afternoon | evening | night: the kick-off time against the
- *     month's sunset. The light also changes during the game (lightAt): a
- *     5:30 PM kick-off in October starts at dusk and ends under floodlights.
- *   • roofClosed: a retractable roof at the manager's ground shuts out rain,
- *     snow and fog (the pitch plays like a dry, still day).
+ *     sunset there and then. The light also changes during the game (lightAt):
+ *     a 5:30 PM kick-off in October starts at dusk and ends under floodlights.
+ *   • neutral, place: a final on neutral ground has the weather of its city,
+ *     and no home crowd (venues.js).
+ *   • roofClosed: a retractable roof (the manager's ground, or a neutral one
+ *     that has it) shuts out rain, snow and fog (the pitch plays like a dry,
+ *     still day).
  *
  * effects (consumed by engine/liveMatchEngine.js):
  *   goals, shots, fouls, offside, corners, injury, drain   rate multipliers
@@ -28,7 +30,8 @@
  *   homeEdge   extra home advantage (a night game under the lights)
  *   move       off-ball running pace in the live view
  */
-import { weatherFor } from "./fans";
+import { stationFor, climateKind, dayOfYear, dayWeather, sunsetAt } from "./climate";
+import { neutralVenue, stationOfMatch } from "./venues";
 import { scheduleOf, matchDateOf } from "./schedule";
 
 export const WEATHER_KEYS = ["clear", "cloudy", "rain", "heavyRain", "snow", "fog", "wind"];
@@ -69,52 +72,14 @@ export const WEATHER_EFFECTS = {
 };
 
 // ── Climate ──────────────────────────────────────────────────────────────────
-const COLD = /russia|ukraine|norway|sweden|finland|denmark|poland|czech|slovakia|austria|switzerland|scotland|iceland|belarus|kazakhstan|canada|estonia|latvia|lithuania|hungary|romania|serbia|croatia|slovenia|bosnia|bulgaria|germany|georgia|armenia|azerbaijan|moldova|faroe/i;
-const WARM = /spain|portugal|italy|greece|turkey|t[üu]rkiye|cyprus|israel|malta|morocco|tunisia|algeria|united states|usa|japan|korea|china|chile|uruguay|argentina|south africa|australia|new zealand/i;
-const HOT = /brazil|saudi|emirates|uae|qatar|egypt|mexico|nigeria|ghana|india|thailand|indonesia|colombia|ecuador|peru|venezuela|senegal|cameroon|ivory|c[ôo]te|bahrain|kuwait|oman|jordan|iraq|iran|paraguay|bolivia|costa rica|jamaica|panama/i;
-const SOUTH = /argentina|brazil|chile|uruguay|paraguay|australia|new zealand|south africa|peru|bolivia/i;
-
-/** "cold" | "temperate" | "warm" | "hot" for a country name. */
-export function climateOf(country = "") {
-  const c = String(country || "");
-  if (!c) return "temperate";
-  if (HOT.test(c)) return "hot";
-  if (WARM.test(c)) return "warm";
-  if (COLD.test(c)) return "cold";
-  return "temperate";
-}
-export const southern = (country = "") => SOUTH.test(String(country || ""));
-
-// Afternoon temperature by month (°C), temperate north (England-like)
-const TEMP = [7, 8, 11, 14, 17, 20, 22, 22, 19, 15, 10, 7];
-const CLIMATE_SHIFT = {
-  cold: [-7, -6, -4, -2, -1, 0, 0, 0, -1, -3, -5, -7],
-  temperate: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-  warm: [6, 6, 6, 6, 6, 7, 8, 8, 7, 6, 6, 6],
-  hot: [16, 16, 15, 14, 13, 13, 13, 13, 13, 14, 15, 16],
-};
-// Sunset (minutes after midnight, local clock) by month for a temperate north
-const SUNSET = [980, 1035, 1110, 1200, 1250, 1280, 1270, 1220, 1155, 1080, 980, 955];
+/** "cold" | "temperate" | "warm" | "hot" for a country (its usual climate). */
+export const climateOf = (country = "") => climateKind(stationFor(country));
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-function hash01(s) {
-  let h = 2166136261;
-  const t = String(s);
-  for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619);
-  return ((h >>> 0) % 100000) / 100000;
-}
 const smooth = (a, b, x) => {
   const t = clamp((x - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
 };
-
-/** Sunset for a month (0-11) in a climate (warmer = nearer the equator = less swing). */
-export function sunsetFor(month, climate = "temperate", south = false) {
-  const mi = (((south ? month + 6 : month) % 12) + 12) % 12;
-  const s = SUNSET[mi];
-  const squeeze = climate === "hot" ? 0.3 : climate === "warm" ? 0.65 : climate === "cold" ? 1.15 : 1;
-  return Math.round(1170 + (s - 1170) * squeeze);
-}
 
 /** Clock time (minutes after midnight) at a match minute: the half-time break counts. */
 export const clockAt = (kickoff, minute = 0) => (kickoff || 900) + clamp(minute || 0, 0, 130) + ((minute || 0) > 45 ? 15 : 0);
@@ -136,7 +101,8 @@ export function lightAt(cond, minute = 0) {
 /**
  * Conditions for a fixture.
  * @param match   the fixture ({ id, week, day, kickoff, season… })
- * @param opts    { season, country (home club's), roof: "retractable"|… (the manager's ground when at home), month }
+ * @param opts    { season, country + town (where it is played; town: a club's name or a city) or station (climate.js),
+ *                  roof: "retractable"|… , month, neutral, place (the neutral ground's city) }
  */
 export function conditionsFor(match, opts = {}) {
   const m = match || {};
@@ -148,59 +114,31 @@ export function conditionsFor(match, opts = {}) {
     }
   })();
   const kickoff = Number.isFinite(m.kickoff) ? m.kickoff : Number.isFinite(sch.kickoff) ? sch.kickoff : 900;
-  let month = Number.isFinite(opts.month) ? opts.month : null;
-  if (month == null) {
-    try {
-      month = m.week ? matchDateOf(m, opts.season || m.season || 1).getMonth() : 5; // a summer tournament / no calendar: June
-    } catch (e) {
-      month = 9;
-    }
+  // The date: a summer tournament's own, a given month, else the calendar's
+  let date = null;
+  try {
+    if (m.date) date = new Date(`${String(m.date).slice(0, 10)}T12:00:00`);
+    else if (Number.isFinite(opts.month)) date = new Date(2026, opts.month, 15, 12);
+    else if (m.week) date = matchDateOf(m, opts.season || m.season || 1);
+  } catch (e) {
+    date = null;
   }
-  const country = opts.country || "";
-  const climate = climateOf(country);
-  const south = southern(country);
-  const lm = south ? (month + 6) % 12 : month; // the month as the local season feels it
-  const winter = lm === 11 || lm <= 1;
-  const autumnWinter = lm >= 9 || lm <= 2;
+  if (!date || Number.isNaN(date.getTime())) date = new Date(2026, 5, 15, 12);
+  const doy = dayOfYear(date);
+  const month = date.getMonth();
+  const station = opts.station || stationFor(opts.country || "", opts.town || "");
+  const climate = climateKind(station);
 
-  // Base roll: the attendance model's weather for this fixture, then refined
-  const base = weatherFor(m, m.week || 1);
-  const r = hash01(`cond|${m.id}|${m.week || 0}|${m.season || opts.season || 0}`);
-  let weather;
-  if (base === "sunny") weather = "clear";
-  else if (base === "cloudy") weather = climate !== "hot" && autumnWinter && r < 0.3 ? "fog" : "cloudy";
-  else if (base === "rain") {
-    if ((climate === "hot" || climate === "warm") && lm >= 5 && lm <= 7) weather = r < 0.5 ? "clear" : "cloudy";
-    else weather = r < 0.3 ? "heavyRain" : "rain";
-  } else if (base === "wind") weather = "wind";
-  else if (base === "cold") {
-    const snowy = climate === "cold" ? autumnWinter && r < 0.75 : climate === "temperate" ? winter && r < 0.4 : false;
-    weather = snowy ? "snow" : climate === "hot" ? "clear" : r < 0.5 ? "clear" : "cloudy";
-  } else weather = "cloudy";
-  // A hot country is mostly dry
-  if (climate === "hot" && (weather === "fog" || weather === "snow")) weather = "clear";
-  // Snow only in a cold month
-  if (weather === "snow" && !(winter || (climate === "cold" && autumnWinter))) weather = "rain";
-  // A fixture can carry its weather (a scripted occasion, tests)
-  if (WEATHERS[m.weather]) weather = m.weather;
-
-  const sunset = sunsetFor(month, climate, south);
+  const sunset = sunsetAt(station, doy);
   const d0 = darknessAt(sunset, clockAt(kickoff, 0));
   const phase = d0 >= 0.7 ? "night" : d0 > 0.12 ? "evening" : kickoff < 840 ? "day" : "afternoon";
-
-  // Temperature
-  let temp = TEMP[lm] + CLIMATE_SHIFT[climate][lm];
-  temp += phase === "night" ? -4 : phase === "evening" ? -2 : phase === "day" ? -1 : 0;
-  if (weather === "clear" && (phase === "day" || phase === "afternoon")) temp += 2;
-  if (weather === "rain" || weather === "heavyRain") temp -= 2;
-  if (weather === "wind") temp -= 1;
-  temp += Math.round((hash01(`t|${m.id}`) - 0.5) * 4);
-  if (weather === "snow") temp = Math.min(temp, 1);
-  if (base === "cold" && weather !== "snow") temp = Math.min(temp, 4);
-  temp = Math.round(temp);
+  const day = dayWeather(station, doy, `${m.id}|${m.week || 0}|${m.season || opts.season || 0}`, clamp((kickoff - 960) / 300, 0, 1));
+  // A fixture can carry its weather (a scripted occasion, tests)
+  const weather = WEATHERS[m.weather] ? m.weather : day.weather;
+  const temp = weather === "snow" ? Math.min(day.temp, 1) : day.temp;
 
   const roofClosed = opts.roof === "retractable" && ["rain", "heavyRain", "snow", "fog"].includes(weather);
-  const cond = { weather, phase, temp, kickoff, sunset, month, climate, roofClosed, base };
+  const cond = { weather, phase, temp, kickoff, sunset, month, climate, roofClosed, ...(opts.neutral ? { neutral: true } : {}), ...(opts.place ? { place: opts.place } : {}) };
   cond.effects = effectsOf(cond);
   return cond;
 }
@@ -223,8 +161,8 @@ export function effectsOf(cond) {
   }
   // Freezing: tight hamstrings
   if (Number.isFinite(t) && t <= 1 && !cond.roofClosed) e.injury *= 1.12;
-  // A night game under the lights: the home crowd is louder
-  if (cond.phase === "night" || cond.phase === "evening") e.homeEdge += 0.25;
+  // A night game under the lights: the home crowd is louder (on neutral ground there isn't one)
+  if (!cond.neutral && (cond.phase === "night" || cond.phase === "evening")) e.homeEdge += 0.25;
   return e;
 }
 
@@ -256,7 +194,8 @@ export function conditionNotes(cond) {
   else if (cond.weather === "wind") out.push("A strong wind: long balls and crosses will go astray. More set pieces.");
   if (e.drain >= 1.1) out.push(`It's ${cond.temp}°C: legs will go quicker than usual. Fresh subs will matter.`);
   if (cond.temp <= 1 && !cond.roofClosed) out.push(`It's ${cond.temp}°C: cold muscles pull more easily.`);
-  if (cond.phase === "night" || cond.phase === "evening") out.push("Under the lights: the home crowd is louder.");
+  if (cond.neutral) out.push("Neutral ground: no home advantage, and half the crowd is theirs.");
+  else if (cond.phase === "night" || cond.phase === "evening") out.push("Under the lights: the home crowd is louder.");
   return out;
 }
 
@@ -345,19 +284,24 @@ export function particlesOf(cond) {
   return { kind: null };
 }
 
-/** Conditions for the manager's current fixture from game state (home club's country, the user's roof). */
+/** The conditions as the crowd model knows them (fans.WEATHER). */
+export const crowdWeather = (cond) =>
+  !cond ? "cloudy" : cond.weather === "snow" || (cond.temp <= 1 && !cond.roofClosed) ? "cold" : cond.weather === "rain" || cond.weather === "heavyRain" ? "rain" : cond.weather === "wind" ? "wind" : cond.weather === "clear" ? "sunny" : "cloudy";
+
+/** Conditions of a fixture from game state: the home club's town or the neutral ground's city, and the roof there. */
 export function matchConditions(state, match, homeTeam) {
   if (!match) return null;
-  const userHome = homeTeam && state && String(homeTeam.id) === String(state.playerTeam);
-  const world = state?.world || {};
-  const league = world.meta?.[world.userLeague] || {};
-  const id = homeTeam ? String(homeTeam.id) : "";
-  // A visiting club abroad (a European tie): its own country, else its league's
-  const wc = id ? world.teams?.[id] : null;
-  const leagueKey = id && world.leagues ? Object.keys(world.leagues).find((k) => (world.leagues[k]?.teams || []).map(String).includes(id)) : null;
-  const country = homeTeam?.country || wc?.nationality || (leagueKey && world.meta?.[leagueKey]?.country) || league.country || state?.leagueData?.country || "";
   try {
-    return conditionsFor(match, { season: state?.currentSeason || 1, country, roof: userHome ? state?.stadium?.roof : null, month: match.month });
+    const venue = neutralVenue(state, match);
+    const userHome = !venue && homeTeam && state && String(homeTeam.id) === String(state.playerTeam);
+    return conditionsFor(match, {
+      season: state?.currentSeason || 1,
+      station: stationOfMatch(state, match, homeTeam),
+      roof: venue ? (venue.roof ? "retractable" : null) : userHome ? state?.stadium?.roof : null,
+      month: match.month,
+      neutral: !!venue,
+      place: venue?.city || null,
+    });
   } catch (e) {
     return null;
   }

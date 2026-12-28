@@ -10,6 +10,7 @@ import { getPitchOption, staffStars } from "./clubSystems";
 import { budgetIndex } from "./budgets";
 import { moneyScale, niceMoney } from "./clubScale";
 import { staffMember } from "./staffRelativity";
+import { buildingLevel } from "./groundBuilder";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -45,8 +46,9 @@ export function pitchModel(state, budgetIdx = budgetIndex(state, "pitch")) {
   const g = groundsmanSkill(state);
   const budgetBits = [0, 6, 11, 15][budgetIdx] * (0.6 + g.knowhow * 0.1);
   const ceiling = clamp(70 + owned.reduce((s, k) => s + (k.ceiling || 0), 0) + surface * 4, 60, 99);
-  const mean = clamp(38 + g.graft * 4 + budgetBits + surface * 5, 15, ceiling);
-  const winterDip = Math.max(0, 15 - owned.reduce((s, k) => s + (k.winter || 0), 0) - surface * 2);
+  const yard = buildingLevel(state.ground, "groundsYard"); // mowers, spare turf, grow lights
+  const mean = clamp(38 + g.graft * 4 + budgetBits + surface * 5 + yard * 3, 15, ceiling);
+  const winterDip = Math.max(0, 15 - yard * 2 - owned.reduce((s, k) => s + (k.winter || 0), 0) - surface * 2);
   const summer = 8;
   const recovery = 0.22 + g.graft * 0.02 + owned.reduce((s, k) => s + (k.recovery || 0), 0);
   const rainWear = owned.some((k) => k.rain) ? 0.5 : 1;

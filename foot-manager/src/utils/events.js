@@ -16,7 +16,7 @@ import { moneyScale, niceMoney, absWeek, myTeam, hash01 } from "./clubScale";
 import { groundEffects, buildingLevel, BUILDINGS } from "./groundBuilder";
 import { staffStars, getFacilityLevel } from "./clubSystems";
 import { budgetIndex } from "./budgets";
-import { weatherFor, WEATHER } from "./fans";
+import { groundWeather, WEATHER } from "./fans";
 import { staffMember, staffRating } from "./staffRelativity";
 
 /** Events a week can hold with the first Club Offices (yours, the PA's and office business share them). */
@@ -261,7 +261,7 @@ export function runWeekEvents(state, doneWeek) {
     const short = false;
     const est = eventEstimate(state, ev);
     const roll = hash01(`${b.id}_${doneWeek}`);
-    const weatherKey = ev.outdoor ? weatherFor({ id: `ev_${b.id}` }, doneWeek) : null;
+    const weatherKey = ev.outdoor ? groundWeather(state, `ev_${b.id}`, doneWeek) : null;
     const wet = weatherKey === "rain" || weatherKey === "cold";
     let money = est.lo + (est.hi - est.lo) * roll;
     money *= fundraising * (wet ? 0.45 : 1);

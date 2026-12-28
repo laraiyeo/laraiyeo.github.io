@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from "react-native";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles } from "../styles/theme";
+import CompetitionLogo from "../components/CompetitionLogo";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
@@ -9,10 +10,11 @@ import SplitPanes from "../components/SplitPanes";
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "../components/UI";
-import { cupOverview, winnerOf, cupBracketRounds } from "../utils/cup";
+import { cupOverview, winnerOf, cupBracketRounds, entryRound } from "../utils/cup";
 import BracketView from "../components/BracketView";
 import { formatBonus } from "../utils/objectives";
 import { teamById } from "../utils/teamLookup";
+import { neutralVenue } from "../utils/venues";
 import { CompStats } from "../components/WorldLeaguesView";
 import SuperCupCard from "../components/SuperCupCard";
 import { tierName } from "../utils/world";
@@ -21,17 +23,22 @@ import { countryTiers, TIER_BY_KEY, fictionalLeagueShort } from "../data/worldLe
 // Short name for lists, unless it is only a made-up code ("SHE" for Sheffield United): then the name
 // Stats: every tie of the cup, the ones without the manager's league clubs played out (cupSim.js)
 const CUP_SOURCE = { kind: "domestic" };
+const LEAGUE_CUP_SOURCE = { kind: "domestic", slot: "leagueCup" };
 const listName = (t) => (t?.shortName && !/^[A-Z]{2,4}$/.test(t.shortName) ? t.shortName : t?.name || "?");
 
-/** Domestic cup: every round's draw and results, prize money and past winners. */
-export default function CupScreen({ navigation }) {
+/** The domestic cups (the national one and, where there is one, the league cup): every round's draw and results, prize money and past winners. */
+export default function CupScreen({ navigation, route }) {
   const { state } = useGame();
   const insets = useSafeAreaInsets();
   const { split } = useScreenSize();
-  const ov = useMemo(() => cupOverview(state), [state]);
+  const hasLeagueCup = state.leagueCup?.season === state.currentSeason;
+  const [picked, setPicked] = useState(route?.params?.slot || "cup");
+  const slot = picked === "leagueCup" && hasLeagueCup ? "leagueCup" : "cup";
+  const ov = useMemo(() => cupOverview(state, slot), [state, slot]);
   const current = ov ? Math.max(0, ov.rounds.findIndex((r) => r.drawn && !r.done)) : 0;
   const [sel, setSel] = useState(null);
   const [view, setView] = useState("rounds");
+  const [showByes, setShowByes] = useState(false);
   const ri = sel ?? (ov?.winner ? ov.rounds.length - 1 : current);
   // Entrants come from every division of the country: clubs outside the
   // manager's league are looked up in the world (or the guest squads)
@@ -66,7 +73,11 @@ export default function CupScreen({ navigation }) {
     );
   }
 
-  const round = ov.rounds[ri];
+  const finals = (state.cupHistory || []).filter((h) => (h.slot || "cup") === slot).reverse();
+  const round = ov.rounds[Math.min(ri, ov.rounds.length - 1)];
+  // Where a neutral round is played: the one ground of a final, several for a round of ties
+  const grounds = round.neutral ? [...new Set(round.ties.map((m) => neutralVenue(state, m)?.label).filter(Boolean))] : [];
+  const roundVenue = grounds.length === 1 ? grounds[0] : "Neutral ground";
   const myTie = round.ties.find((m) => m.homeTeam === state.playerTeam || m.awayTeam === state.playerTeam);
   const status = ov.winner
     ? ov.winner === state.playerTeam
@@ -75,7 +86,7 @@ export default function CupScreen({ navigation }) {
     : ov.userExitRound
       ? { text: `Knocked out in the ${ov.userExitRound}`, color: "#F0526B", icon: "close-circle" }
       : (ov.rounds[current]?.byes || []).includes(state.playerTeam)
-        ? { text: `Bye into the ${ov.rounds[current + 1]?.name || "next round"}`, color: "#22C55E", icon: "checkmark-circle" }
+        ? { text: `We come in at the ${(current < (entryRound(ov, state.playerTeam)?.index ?? 0) ? entryRound(ov, state.playerTeam) : ov.rounds[current + 1])?.name || "next round"}`, color: "#22C55E", icon: "checkmark-circle" }
         : { text: `Still in it — ${ov.rounds[current]?.name}`, color: "#22C55E", icon: "checkmark-circle" };
 
   // The cup itself (status, rounds / bracket / stats) and what is around it
@@ -83,8 +94,26 @@ export default function CupScreen({ navigation }) {
   // split screen (a phone on its side, a tablet)
   const main = (
       <>
+        {hasLeagueCup && (
+          <View style={[styles.segment, { marginTop: 0, marginBottom: 10 }]} testID="cup-picker">
+            {[["cup", state.cup?.name], ["leagueCup", state.leagueCup?.name]].map(([k, name]) => (
+              <TouchableOpacity
+                key={k}
+                testID={`cup-pick-${k}`}
+                style={[styles.segBtn, slot === k && styles.segOn]}
+                onPress={() => {
+                  setPicked(k);
+                  setSel(null);
+                }}
+              >
+                <CompetitionLogo name={name} size={16} fallback={<Ionicons name="trophy" size={13} color={slot === k ? theme.colors.accent : theme.colors.textTertiary} />} />
+                <Text style={[styles.chipText, slot === k && { color: theme.colors.accent }]} numberOfLines={1}>{name}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
         <View style={[styles.hero]} testID="cup-status">
-          <Ionicons name={status.icon} size={26} color={status.color} />
+          <CompetitionLogo name={ov.name} size={44} fallback={<Ionicons name={status.icon} size={26} color={status.color} />} />
           <View style={{ flex: 1 }}>
             <Text style={[styles.heroText, { color: status.color }]}>{status.text}</Text>
             <Text style={styles.dim}>
@@ -108,13 +137,13 @@ export default function CupScreen({ navigation }) {
 
         {view === "bracket" && (
           <View style={[styles.card, { marginTop: 4 }]} testID="cup-bracket">
-            <BracketView rounds={cupBracketRounds(state)} team={bracketTeam} highlightId={state.playerTeam} />
+            <BracketView rounds={cupBracketRounds(state, slot)} team={bracketTeam} highlightId={state.playerTeam} />
           </View>
         )}
 
         {view === "stats" && (
           <View style={{ marginTop: 8 }}>
-            <CompStats state={state} source={CUP_SOURCE} teamOf={statsTeam} testID="cup-stats" emptyText="No cup matches played yet." />
+            <CompStats state={state} source={slot === "leagueCup" ? LEAGUE_CUP_SOURCE : CUP_SOURCE} teamOf={statsTeam} testID="cup-stats" emptyText="No cup matches played yet." />
           </View>
         )}
 
@@ -124,7 +153,7 @@ export default function CupScreen({ navigation }) {
           {ov.rounds.map((r, i) => (
             <TouchableOpacity key={r.index} testID={`cup-round-${i}`} style={[styles.chip, ri === i && styles.chipOn, !r.drawn && { opacity: 0.5 }]} onPress={() => setSel(i)}>
               <Text style={[styles.chipText, ri === i && { color: theme.colors.accent }]}>{r.name}</Text>
-              <Text style={styles.chipSub}>Wk {r.week}</Text>
+              <Text style={styles.chipSub}>Wk {r.week}{r.week2 ? ` & ${r.week2}` : ""}</Text>
             </TouchableOpacity>
           ))}
         </ScrollView>
@@ -132,8 +161,13 @@ export default function CupScreen({ navigation }) {
         <View style={styles.card}>
           <View style={styles.cardHead}>
             <Text style={styles.cardTitle}>{round.name}</Text>
-            <Text style={styles.dim}>Week {round.week} · win {formatBonus(ov.prizes[ri])}</Text>
+            <Text style={styles.dim}>Week {round.week}{round.week2 ? ` & ${round.week2}` : ""} · win {formatBonus(ov.prizes[ri])}</Text>
           </View>
+          {(round.legs === 2 || round.neutral) && (
+            <Text style={[styles.dim, { marginBottom: 4 }]} testID="cup-round-note">
+              {[round.legs === 2 ? "Two legs" : "", round.neutral ? roundVenue : ""].filter(Boolean).join(" · ")}
+            </Text>
+          )}
           {!round.drawn && <Text style={styles.dim}>The draw is made after the previous round.</Text>}
           {round.drawn && !round.ties.length && <Text style={styles.dim}>No matches this round.</Text>}
           {myTie && (
@@ -141,8 +175,10 @@ export default function CupScreen({ navigation }) {
               Your match{round.tvMatchId === myTie.id ? " · live on TV 📺" : ""}
             </Text>
           )}
-          {round.ties.map((m) => {
-            const w = winnerOf(m);
+          {round.ties.map((m, ti) => {
+            const back = round.legs === 2 ? round.second[ti] : null; // the second leg
+            const w = winnerOf(back || m);
+            const agg = back?.played ? [m.homeScore + back.awayScore, m.awayScore + back.homeScore] : null;
             const mine = m.homeTeam === state.playerTeam || m.awayTeam === state.playerTeam;
             return (
               <TouchableOpacity
@@ -150,13 +186,13 @@ export default function CupScreen({ navigation }) {
                 testID="cup-tie"
                 style={[styles.tie, mine && styles.tieMine]}
                 disabled={!m.played}
-                onPress={() => navigation.navigate("MatchDetail", { matchId: m.id })}
+                onPress={() => navigation.navigate("MatchDetail", { matchId: (back?.played ? back : m).id })}
               >
                 {[m.homeTeam, m.awayTeam].map((id, k) => (
                   <View key={id} style={[styles.side, k === 1 ? { flexDirection: "row-reverse", paddingLeft: 38 } : { paddingRight: 38 }]}>
                     <TeamBadge teamName={team(id)?.name} teamColor={team(id)?.teamColor} logoUrl={team(id)?.teamLogoUrl} size={20} />
                     <Text
-                      style={[styles.teamName, k === 1 && { textAlign: "right" }, m.played && w !== id && { color: theme.colors.textTertiary }, id === state.playerTeam && { color: theme.colors.accent }]}
+                      style={[styles.teamName, k === 1 && { textAlign: "right" }, w != null && w !== id && { color: theme.colors.textTertiary }, id === state.playerTeam && { color: theme.colors.accent }]}
                       numberOfLines={1}
                     >
                       {listName(team(id))}
@@ -169,7 +205,10 @@ export default function CupScreen({ navigation }) {
                   </View>
                 ))}
                 <View style={styles.scoreBox}>
-                  <Text style={styles.score}>{m.played ? `${m.homeScore} - ${m.awayScore}` : "v"}</Text>
+                  <Text style={styles.score}>{agg ? `${agg[0]} - ${agg[1]}` : m.played ? `${m.homeScore} - ${m.awayScore}` : "v"}</Text>
+                  {!!back && m.played && <Text style={styles.pens}>{agg ? `${m.homeScore}-${m.awayScore}, ${back.awayScore}-${back.homeScore}` : "1st leg"}</Text>}
+                  {!!back?.shootout && <Text style={styles.pens}>{back.shootout.away}-{back.shootout.home} pens</Text>}
+                  {(m.aet && !m.shootout) || (back?.aet && !back.shootout) ? <Text style={styles.pens}>a.e.t.</Text> : null}
                   {m.shootout && <Text style={styles.pens}>{m.shootout.home}-{m.shootout.away} pens</Text>}
                   {round.tvMatchId === m.id && <Text style={styles.tv}>TV</Text>}
                 </View>
@@ -177,9 +216,13 @@ export default function CupScreen({ navigation }) {
             );
           })}
           {round.byes?.length > 0 && (
-            <Text style={[styles.dim, { marginTop: 8 }]}>
-              Byes: {round.byes.map((id) => listName(team(id))).join(", ")}
-            </Text>
+            <TouchableOpacity testID="cup-byes" onPress={() => setShowByes((v) => !v)} style={styles.byes} accessibilityRole="button">
+              <Text style={[styles.dim, { flex: 1 }]}>
+                {round.byes.length} {round.byes.length === 1 ? "club comes" : "clubs come"} in later{round.byes.includes(state.playerTeam) ? ", us among them" : ""}
+                {showByes ? `: ${round.byes.map((id) => listName(team(id))).join(", ")}` : ""}
+              </Text>
+              <Ionicons name={showByes ? "chevron-up" : "chevron-down"} size={14} color={theme.colors.textTertiary} />
+            </TouchableOpacity>
           )}
         </View>
         </>
@@ -201,8 +244,8 @@ export default function CupScreen({ navigation }) {
 
         <Text style={styles.section}>Roll of honour</Text>
         <View style={styles.card}>
-          {(state.cupHistory || []).length === 0 && <Text style={styles.dim}>No finals played yet.</Text>}
-          {[...(state.cupHistory || [])].reverse().map((h) => (
+          {finals.length === 0 && <Text style={styles.dim}>No finals played yet.</Text>}
+          {finals.map((h) => (
             <View key={h.season} style={styles.prizeRow}>
               <Text style={styles.prizeName}>Season {h.season}</Text>
               <Text style={[styles.prizeVal, h.winner === state.playerTeam && { color: theme.colors.gold }]} numberOfLines={1}>
@@ -257,6 +300,7 @@ function Header({ insets, navigation, title }) {
 }
 
 const styles = trackStyles({
+  byes: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8, paddingVertical: 6 },
   container: { flex: 1, backgroundColor: theme.colors.primary },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingBottom: 12, backgroundColor: theme.colors.secondary },
   iconBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },

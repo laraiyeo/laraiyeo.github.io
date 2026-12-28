@@ -23,10 +23,11 @@
  * created players) — none of those have a real name to go back to.
  */
 import { fictionalizePlayerRow, fakeTeamName } from "./fictional";
-import { ALL_TIERS, TIER_BY_KEY, fictionalLeagueName, fictionalLeagueShort, fictionalCupName } from "../data/worldLeagues";
-import { EURO_COMPS, NATION_CUP_NAMES } from "./competitions";
+import { ALL_TIERS, TIER_BY_KEY, fictionalLeagueName, fictionalLeagueShort, fictionalCupName, lineupClub } from "../data/worldLeagues";
+import { editionOf } from "./edition";
+import { EURO_COMPS, NATION_CUP_NAMES, fallbackClub } from "./competitions";
 import { SUPER_CUP_DEFS, superCupName } from "./superCups";
-import { cupName } from "./cup";
+import { cupName, leagueCupName } from "./cup";
 
 // Database player ids; generated squads start at 9,000,000 (world.js)
 const isDbPlayerId = (x) => {
@@ -130,14 +131,20 @@ export function applyRealNames(state, { teams: teamRows = [], players: playerRow
     if (t.isCustom) customIds.add(String(t.id));
     else if (t.formerNames?.length) keepIds.add(String(t.id));
   });
+  // Clubs outside the player data (g_<division>_<place>, eu_<n>): real ones, with made-up squads
+  const lineupRows = [];
   Object.values(state.world?.teams || {}).forEach((t) => {
-    if (t?.generated) customIds.add(String(t.id));
+    if (!t?.generated) return;
+    const real = t.custom || customIds.has(String(t.id)) ? null : lineupClub(t.id, editionOf(state)) || fallbackClub(t.id);
+    if (real) lineupRows.push({ team_id: t.id, display_name: real.name, short_name: real.short || "", symbolic_name: real.short || "", team_logo_url: real.logo || "", team_color: real.color });
+    else customIds.add(String(t.id));
   });
+  const fromLineup = new Set(lineupRows.map((r) => String(r.team_id)));
 
   const teams = new Map(); // id → { real, short, symbolic, logo, fakes:Set }
-  for (const r of teamRows) {
+  for (const r of [...teamRows, ...lineupRows]) {
     const id = String(r?.team_id ?? "");
-    if (!isNumericId(id) || customIds.has(id) || keepIds.has(id)) continue;
+    if (!(isNumericId(id) || fromLineup.has(id)) || customIds.has(id) || keepIds.has(id)) continue;
     const real = r.display_name || r.team_name;
     if (!real) continue;
     teams.set(id, { real, short: r.short_name || abbr(real), shortName: r.short_name || "", symbolic: r.symbolic_name || "", logo: r.team_logo_url || "", fakes: new Set(), stateFakes: new Set() });
@@ -161,14 +168,14 @@ export function applyRealNames(state, { teams: teamRows = [], players: playerRow
   }
   for (const [id, t] of Object.entries(state.world?.teams || {})) {
     if (!t) continue;
-    if (t.generated) noteOtherTeam(`gen:${id}`, t.name);
+    if (t.generated && !fromLineup.has(String(id))) noteOtherTeam(`gen:${id}`, t.name);
     else {
       noteTeamName(id, t.name);
       noteOtherTeam(id, t.name);
     }
   }
   // Names the market / scouting derive on the fly (fictional.js) for clubs outside the save
-  const colorById = new Map(teamRows.map((r) => [String(r?.team_id), r?.team_color]));
+  const colorById = new Map([...teamRows, ...lineupRows].map((r) => [String(r?.team_id), r?.team_color]));
   for (const [id, T] of teams) {
     for (const f of [fakeTeamName(T.real, colorById.get(id)), fakeTeamName(T.real, "")]) if (f && f !== T.real) T.fakes.add(f);
   }
@@ -245,7 +252,7 @@ export function applyRealNames(state, { teams: teamRows = [], players: playerRow
       }
     }
     // A database club
-    if (v.id != null && !looksPlayer(v) && !v.generated && !v.isCustom) {
+    if (v.id != null && !looksPlayer(v) && (!v.generated || fromLineup.has(String(v.id))) && !v.isCustom) {
       const T = teams.get(String(v.id));
       if (T && typeof v.name === "string" && T.fakes.has(v.name)) {
         fix.name = T.real;
@@ -375,9 +382,12 @@ export function applyRealNames(state, { teams: teamRows = [], players: playerRow
   } catch (e) {
     realCup = null;
   }
-  if (realCup && realCup !== oldCup) {
+  const oldLeagueCup = s.leagueCup?.name;
+  const realLeagueCup = oldLeagueCup ? leagueCupName(s) : null;
+  if ((realCup && realCup !== oldCup) || (realLeagueCup && realLeagueCup !== oldLeagueCup)) {
     const cupWalk = (v) => {
-      if (v === oldCup) return realCup;
+      if (v === oldCup) return realCup || v;
+      if (oldLeagueCup && v === oldLeagueCup) return realLeagueCup;
       if (!v || typeof v !== "object") return v;
       if (Array.isArray(v)) {
         let out = null;

@@ -2,11 +2,11 @@
  * database.js
  *
  * Database service layer for the Football Manager app.
- * Uses expo-sqlite to open the bundled football.db on first launch,
+ * Uses expo-sqlite to open the bundled databases (one per edition, edition.js),
  * then provides query helpers for teams, players, and leagues.
  *
  * Architecture:
- *   - football.db (bundled, read-only reference data) -> copied to app SQLite dir on first launch
+ *   - football.db / football27.db (bundled, read-only reference data) -> copied to app SQLite dir the first time each is needed
  *   - All game state (saves, transfers, injuries, etc.) stays in AsyncStorage via gameState.js
  *   - This service is only used to READ real player/team/league data for initialization
  */
@@ -18,196 +18,120 @@ import * as FileSystem from "expo-file-system/legacy";
 import { Asset } from "expo-asset";
 import { Platform } from "react-native";
 import { clearFaceCache } from "./imageCache";
+import { DB_STAMPS } from "../data/dbStamps";
+import { activeEdition, editionInfo, LATEST_EDITION } from "./edition";
 
-let db = null;
-let dbReady = false;
+// One open database per edition (edition.js): careers from before the FC 27
+// update stay on football.db, new ones use football27.db. A new file name per
+// edition, with the build's stamp in it (data/dbStamps.js), also means an app
+// update always brings its data (the bundled file is only copied when the
+// device doesn't have that one yet).
+const BUNDLED = {
+  26: () => require("../../assets/data/football.db"),
+  27: () => require("../../assets/data/football27.db"),
+};
+const handles = {}; // edition → open database
+const opening = {}; // edition → promise of one
 
 // ── Query helpers (expo-sqlite v55: prepareAsync -> executeAsync -> getAllAsync/getFirstAsync) ──
 
-async function queryAll(sql, params = []) {
+const run = async (db, sql, params, read) => {
   const stmt = await db.prepareAsync(sql);
   try {
-    const result = await stmt.executeAsync(params);
-    return await result.getAllAsync();
+    return await read(await stmt.executeAsync(params));
   } finally {
     await stmt.finalizeAsync();
   }
-}
+};
+const firstIn = (db, sql) => run(db, sql, [], async (r) => (await r.getFirstAsync()) || null);
 
-async function queryFirst(sql, params = []) {
-  const stmt = await db.prepareAsync(sql);
-  try {
-    const result = await stmt.executeAsync(params);
-    return (await result.getFirstAsync()) || null;
-  } finally {
-    await stmt.finalizeAsync();
-  }
+// (the edition is read as the call is made, so a career change can't redirect it)
+async function queryAll(sql, params = [], edition = activeEdition()) {
+  return run(await initDatabase(edition), sql, params, (r) => r.getAllAsync());
+}
+async function queryFirst(sql, params = [], edition = activeEdition()) {
+  return run(await initDatabase(edition), sql, params, async (r) => (await r.getFirstAsync()) || null);
 }
 
 // ── Database initialization ──
 
-const DB_NAME = "football.db";
+/** The tables and the columns added since the first release are all there. */
+async function schemaOk(db) {
+  try {
+    const team = await firstIn(db, "SELECT team_color FROM teams LIMIT 1");
+    const league = await firstIn(db, "SELECT league_api_id FROM leagues LIMIT 1");
+    const player = await firstIn(db, "SELECT position_ratings FROM players LIMIT 1");
+    return !!team && !!league && !!player;
+  } catch (e) {
+    return false; // a table or column is missing
+  }
+}
+
+async function copyBundled(edition, dbPath) {
+  const asset = Asset.fromModule(BUNDLED[edition]());
+  await asset.downloadAsync();
+  await FileSystem.copyAsync({ from: asset.localUri || asset.uri, to: dbPath });
+}
+
+async function openEdition(edition) {
+  // A rebuilt database has a new stamp, so it's copied again and the old copy goes
+  const base = editionInfo(edition).db;
+  const stamp = DB_STAMPS[edition];
+  const name = stamp ? base.replace(".db", `.${stamp}.db`) : base;
+  // expo-sqlite stores databases under <documentDirectory>/SQLite/
+  const sqliteDir = `${FileSystem.documentDirectory}SQLite/`;
+  const dbPath = `${sqliteDir}${name}`;
+  if (!(await FileSystem.getInfoAsync(sqliteDir)).exists) await FileSystem.makeDirectoryAsync(sqliteDir, { intermediates: true });
+  if (!(await FileSystem.getInfoAsync(dbPath)).exists) {
+    await copyBundled(edition, dbPath);
+    if (stamp) {
+      const files = await FileSystem.readDirectoryAsync(sqliteDir).catch(() => []);
+      const mine = base.replace(".db", "");
+      for (const f of files) if (f !== name && (f.startsWith(`${base}`) || f.startsWith(`${mine}.`)) && !f.startsWith(name)) await FileSystem.deleteAsync(`${sqliteDir}${f}`, { idempotent: true }).catch(() => {});
+    }
+  }
+
+  let db = await SQLite.openDatabaseAsync(name);
+  if (!(await schemaOk(db))) {
+    // An empty file or an old schema: copy the bundled one again
+    console.warn(`${name}: missing tables or an old schema — copying it again`);
+    await clearFaceCache().catch(() => {}); // (its team and league logos may be stale)
+    await db.closeAsync();
+    await SQLite.deleteDatabaseAsync(name).catch(() => {});
+    await FileSystem.deleteAsync(dbPath, { idempotent: true });
+    await copyBundled(edition, dbPath);
+    db = await SQLite.openDatabaseAsync(name);
+    if (!(await schemaOk(db))) {
+      await db.closeAsync().catch(() => {});
+      throw new Error(`${name} has no player data`);
+    }
+  }
+  return db;
+}
 
 /**
- * Initialize the database by copying the bundled .db file from assets
- * to the app's SQLite directory (only on first launch), then opening it.
+ * The database of an edition (the active career's by default), opened once:
+ * the bundled file is copied to the app's SQLite directory the first time.
  */
-export async function initDatabase() {
-  if (dbReady && db) return db;
-
-  try {
-    if (Platform.OS === "web") {
-      console.log("⚠️  SQLite not supported on web, skipping DB init");
-      return null;
-    }
-
-    // expo-sqlite stores databases under <documentDirectory>/SQLite/
-    const sqliteDir = `${FileSystem.documentDirectory}SQLite/`;
-    const dbPath = `${sqliteDir}${DB_NAME}`;
-
-    // Ensure the SQLite directory exists
-    const dirInfo = await FileSystem.getInfoAsync(sqliteDir);
-    if (!dirInfo.exists) {
-      await FileSystem.makeDirectoryAsync(sqliteDir, { intermediates: true });
-    }
-
-    // Check if DB file already exists on disk
-    const fileInfo = await FileSystem.getInfoAsync(dbPath);
-    if (!fileInfo.exists) {
-      console.log("📦 Copying bundled football.db to SQLite directory...");
-      const asset = Asset.fromModule(require("../../assets/data/football.db"));
-      await asset.downloadAsync();
-      const sourceUri = asset.localUri || asset.uri;
-      console.log("   Source:", sourceUri);
-      console.log("   Dest:", dbPath);
-      await FileSystem.copyAsync({ from: sourceUri, to: dbPath });
-      console.log("✅ football.db copied successfully");
-    } else {
-      console.log("✅ football.db already exists on disk");
-    }
-
-    // Try to open the database
-    db = await SQLite.openDatabaseAsync(DB_NAME);
-
-    // Verify tables and schema are up to date
-    let tableCheck = await queryFirst(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name='players'",
-    );
-
-    // Also check that the teams table has the branding columns (added after initial release)
-    let schemaOk = false;
-    if (tableCheck) {
-      try {
-        const colCheck = await queryFirst(
-          "SELECT team_color FROM teams LIMIT 1",
-        );
-        // Also check that leagues table has logo_url column
-        const leagueColCheck = await queryFirst(
-          "SELECT league_api_id FROM leagues LIMIT 1",
-        );
-        // Also check that players table has position_ratings column
-        const posRatingCheck = await queryFirst(
-          "SELECT position_ratings FROM players LIMIT 1",
-        );
-        schemaOk = !!colCheck && !!leagueColCheck && !!posRatingCheck;
-      } catch (e) {
-        // Column doesn't exist → schema is outdated
-        schemaOk = false;
-      }
-      if (!schemaOk) {
-        console.log(
-          "⚠️  DB schema outdated (missing team branding or league logo columns) — re-copying...",
-        );
-        // Clear image cache so stale team/league logos are re-downloaded
-        await clearFaceCache().catch(() => {});
-      }
-    }
-
-    if (!tableCheck || !schemaOk) {
-      // The cached connection is stale (empty DB) or has old schema. Close it, delete the
-      // cached reference, re-copy the file, and open fresh.
-      console.error(
-        "❌ Players table missing or schema outdated — flushing cache and re-opening...",
-      );
-      await db.closeAsync();
-      await SQLite.deleteDatabaseAsync(DB_NAME);
-      db = null;
-
-      // Re-copy the bundled DB to ensure the file on disk is correct
-      await FileSystem.deleteAsync(dbPath, { idempotent: true });
-      const asset = Asset.fromModule(require("../../assets/data/football.db"));
-      await asset.downloadAsync();
-      await FileSystem.copyAsync({
-        from: asset.localUri || asset.uri,
-        to: dbPath,
+export async function initDatabase(edition = activeEdition()) {
+  if (handles[edition]) return handles[edition];
+  if (Platform.OS === "web") return null;
+  if (!opening[edition])
+    opening[edition] = openEdition(edition)
+      .then((db) => (handles[edition] = db))
+      .catch((e) => {
+        console.error("Database init failed:", e);
+        throw e;
+      })
+      .finally(() => {
+        delete opening[edition];
       });
-
-      // Open fresh
-      db = await SQLite.openDatabaseAsync(DB_NAME);
-
-      tableCheck = await queryFirst(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='players'",
-      );
-      if (!tableCheck) {
-        throw new Error("Players table still missing after re-copy");
-      }
-      // Verify new schema columns exist
-      const postCopyColCheck = await queryFirst(
-        "SELECT team_color FROM teams LIMIT 1",
-      );
-      if (!postCopyColCheck) {
-        throw new Error("Teams table missing branding columns after re-copy");
-      }
-      const postCopyLeagueColCheck = await queryFirst(
-        "SELECT league_api_id FROM leagues LIMIT 1",
-      );
-      if (!postCopyLeagueColCheck) {
-        throw new Error(
-          "Leagues table missing league_api_id column after re-copy",
-        );
-      }
-      const postCopyPosRatingCheck = await queryFirst(
-        "SELECT position_ratings FROM players LIMIT 1",
-      );
-      if (!postCopyPosRatingCheck) {
-        throw new Error(
-          "Players table missing position_ratings column after re-copy",
-        );
-      }
-    }
-
-    // Quick sanity check — count players
-    const countRow = await queryFirst("SELECT COUNT(*) as count FROM players");
-    console.log(`✅ Database ready — ${countRow?.count ?? 0} players`);
-
-    dbReady = true;
-    return db;
-  } catch (error) {
-    console.error("❌ Database init failed:", error);
-    // Last-ditch fallback: maybe the DB is already open from a previous run
-    try {
-      if (db) {
-        const check = await queryFirst(
-          "SELECT name FROM sqlite_master WHERE type='table' AND name='players'",
-        );
-        if (check) {
-          dbReady = true;
-          return db;
-        }
-      }
-    } catch (_) {
-      // ignore
-    }
-    db = null;
-    dbReady = false;
-    throw error;
-  }
+  return opening[edition];
 }
 
 // ── Public query methods ──
 
 export async function getLeagues(minTeams = 10) {
-  if (!db) await initDatabase();
   try {
     return await queryAll(
       `SELECT league_id, league_name, league_short_name, league_color, league_logo_url, league_api_id, league_level, team_count, country
@@ -222,7 +146,6 @@ export async function getLeagues(minTeams = 10) {
 }
 
 export async function getCountries(minTeams = 10) {
-  if (!db) await initDatabase();
   try {
     return await queryAll(
       `SELECT country, COUNT(*) as league_count, SUM(team_count) as total_teams
@@ -237,7 +160,6 @@ export async function getCountries(minTeams = 10) {
 }
 
 export async function getLeaguesByCountry(country, minTeams = 10) {
-  if (!db) await initDatabase();
   try {
     return await queryAll(
       `SELECT league_id, league_name, league_short_name, league_color, league_logo_url, league_api_id, league_level, team_count, country
@@ -252,7 +174,6 @@ export async function getLeaguesByCountry(country, minTeams = 10) {
 }
 
 export async function getTeamsInLeague(leagueId) {
-  if (!db) await initDatabase();
   try {
     return await queryAll(
       `SELECT team_id, team_name, display_name, short_name, symbolic_name,
@@ -268,7 +189,6 @@ export async function getTeamsInLeague(leagueId) {
 }
 
 export async function getAllTeams() {
-  if (!db) await initDatabase();
   try {
     return await queryAll(
       `SELECT team_id, team_name, display_name, short_name, symbolic_name,
@@ -289,7 +209,6 @@ async function clubRows(rows, ids) {
 }
 
 export async function getPlayersForTeams(teamIds) {
-  if (!db) await initDatabase();
   const ids = (teamIds || []).map((x) => parseInt(x, 10)).filter((x) => Number.isFinite(x));
   if (!ids.length) return [];
   try {
@@ -307,7 +226,6 @@ export async function getPlayersForTeams(teamIds) {
  * `perPosition` keeps only each nation's best N per position.
  */
 export async function getPlayersByNationalities(nationalities, perPosition = 0) {
-  if (!db) await initDatabase();
   const sql = nationalityPlayersSql(nationalities, perPosition);
   if (!sql) return [];
   try {
@@ -319,7 +237,6 @@ export async function getPlayersByNationalities(nationalities, perPosition = 0) 
 }
 
 export async function getPlayersForTeam(teamId) {
-  if (!db) await initDatabase();
   try {
     return await clubRows(await queryAll(`SELECT * FROM players WHERE team_id = ? ORDER BY overall DESC`, [teamId]), [teamId]);
   } catch (e) {
@@ -329,7 +246,6 @@ export async function getPlayersForTeam(teamId) {
 }
 
 export async function getPlayerById(playerId) {
-  if (!db) await initDatabase();
   try {
     return worldRow(await queryFirst(`SELECT * FROM players WHERE player_id = ?`, [playerId]));
   } catch (e) {
@@ -340,7 +256,6 @@ export async function getPlayerById(playerId) {
 
 /** Name, nationality and face of the given players (Settings → real names). */
 export async function getPlayerNamesByIds(playerIds) {
-  if (!db) await initDatabase();
   const ids = [...new Set((playerIds || []).map((x) => parseInt(x, 10)).filter((x) => Number.isFinite(x)))];
   const out = [];
   try {
@@ -355,7 +270,6 @@ export async function getPlayerNamesByIds(playerIds) {
 }
 
 export async function getDatabaseStats() {
-  if (!db) await initDatabase();
   try {
     const leagues = await queryFirst("SELECT COUNT(*) as count FROM leagues");
     const teams = await queryFirst("SELECT COUNT(*) as count FROM teams");
@@ -380,7 +294,6 @@ export async function searchPlayers({
   maxOverall = 99,
   excludeTeamId = null,
 } = {}) {
-  if (!db) await initDatabase();
   try {
     let sql = `SELECT * FROM players WHERE overall BETWEEN ? AND ?`;
     const params = [minOverall, maxOverall];
@@ -424,7 +337,6 @@ export async function getTransferMarketPlayers({
   excludeTeamId = null,
   keepRetired = false,
 } = {}) {
-  if (!db) await initDatabase();
   try {
     let sql = `SELECT * FROM players WHERE overall BETWEEN ? AND ?`;
     const params = [minOverall, maxOverall];
@@ -448,7 +360,6 @@ export async function getTransferMarketPlayers({
  * them per season.
  */
 export async function getWorldPoolRows() {
-  if (!db) await initDatabase();
   try {
     return await queryAll(`SELECT player_id, short_name, long_name, position, overall, potential, age, team_id, team_name, nationality, pace, shooting, passing, defending, dribbling, physic, value_eur, wage_eur, preferred_foot, height_cm FROM players WHERE team_id IS NOT NULL`);
   } catch (e) {
@@ -459,7 +370,6 @@ export async function getWorldPoolRows() {
 
 /** Full rows of the given players (aged; worldSim's signings into the league). */
 export async function getPlayersByIds(playerIds) {
-  if (!db) await initDatabase();
   const ids = [...new Set((playerIds || []).map((x) => parseInt(x, 10)).filter((x) => Number.isFinite(x)))];
   if (!ids.length) return [];
   try {
@@ -471,7 +381,6 @@ export async function getPlayersByIds(playerIds) {
 }
 
 export async function getLeagueDestinations(leagueId) {
-  if (!db) await initDatabase();
   try {
     return await queryAll(
       `SELECT * FROM league_destinations WHERE league_id = ? ORDER BY position_start ASC`,
@@ -484,7 +393,6 @@ export async function getLeagueDestinations(leagueId) {
 }
 
 export async function getTeamDetails(teamId) {
-  if (!db) await initDatabase();
   try {
     return await queryFirst(`SELECT * FROM teams WHERE team_id = ?`, [teamId]);
   } catch (e) {
@@ -494,7 +402,6 @@ export async function getTeamDetails(teamId) {
 }
 
 export async function getTeamBrandingRows() {
-  if (!db) await initDatabase();
   try {
     return await queryAll(
       "SELECT team_id, team_logo_url, team_name, team_color FROM teams WHERE team_logo_url IS NOT NULL AND team_logo_url != ''",
@@ -506,22 +413,19 @@ export async function getTeamBrandingRows() {
 }
 
 export async function closeDatabase() {
-  if (db) {
+  for (const ed of Object.keys(handles)) {
+    const db = handles[ed];
+    delete handles[ed];
     await db.closeAsync();
-    db = null;
-    dbReady = false;
   }
 }
 
-export function isDatabaseReady() {
-  return dbReady;
-}
+export const isDatabaseReady = () => !!handles[activeEdition()];
 
-/** Lightweight rows for the Ultimate Team card pool. */
+/** Lightweight rows for the Ultimate Team card pool (always the newest database). */
 export async function getCardPool(minOverall = 50) {
-  if (!db) await initDatabase();
   try {
-    return await queryAll(`SELECT player_id, short_name, overall, potential, position, original_positions, nationality, team_id, team_name, league_id, league_name, pace, shooting, passing, defending, dribbling, physic, player_face_url, age, height_cm, skill_moves, goalkeeping_diving, goalkeeping_handling, goalkeeping_kicking, goalkeeping_reflexes, goalkeeping_positioning, movement_sprint_speed FROM players WHERE overall >= ? AND team_id IS NOT NULL`, [minOverall]);
+    return await queryAll(`SELECT player_id, short_name, overall, potential, position, original_positions, nationality, team_id, team_name, league_id, league_name, pace, shooting, passing, defending, dribbling, physic, player_face_url, age, height_cm, skill_moves, goalkeeping_diving, goalkeeping_handling, goalkeeping_kicking, goalkeeping_reflexes, goalkeeping_positioning, movement_sprint_speed FROM players WHERE overall >= ? AND team_id IS NOT NULL`, [minOverall], LATEST_EDITION);
   } catch (e) {
     console.error("getCardPool:", e);
     return [];

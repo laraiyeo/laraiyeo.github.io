@@ -130,7 +130,6 @@ export const NATIONS = Object.keys(NATION_FLAGS).sort((a, b) => {
   const y = foldName(b);
   return x < y ? -1 : x > y ? 1 : 0;
 });
-export const HAIR_STYLES = ["Buzz", "Short", "Quiff", "Afro", "Bald"];
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const mean = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);

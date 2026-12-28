@@ -284,7 +284,7 @@ function GoldenBallInfo({ visible, onClose, isWorld }) {
               <InfoLine
                 icon="globe"
                 title="Who is in the pool"
-                text={`The top flight of every European country in the game: England, Spain, Germany, France, Italy, the Netherlands, Portugal, Belgium, Turkey and Scotland. Second divisions and below don't count, so your players are only in it while your club plays in one of those top flights. Players of the other leagues have their whole season played out match by match over their club's real squad — league, domestic cup and European games — the same stats their player screens show, and need ${pctMin}% of their club's league games.`}
+                text={`The top flights of England, Spain, Germany, France, Italy, the Netherlands, Portugal, Belgium, Turkey and Scotland, and your own league if it is another European one. Second divisions and below don't count, so your players are only in it while your club plays in one of those top flights. Players of the other leagues have their whole season played out match by match over their club's real squad — league, domestic cup and European games — the same stats their player screens show, and need ${pctMin}% of their club's league games.`}
               />
             ) : (
               <InfoLine icon="globe" title="Who is in the pool" text="Every player in your league with enough games." />

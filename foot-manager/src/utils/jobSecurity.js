@@ -724,6 +724,7 @@ export function takeJob(state, teamId, opts = {}) {
     insolvency: null,
     facilities: createDefaultFacilities(),
     stadium: createDefaultStadium(),
+    buildTarget: null, // the plan for the old club's ground
     ticketing: defaultTicketing(),
     staff: {},
     staffMarket: generateStaffMarket(6, 0),

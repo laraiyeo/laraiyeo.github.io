@@ -6,10 +6,13 @@
  * close out the season.
  */
 
-import { scheduleOf, byMatchOrder, matchWhen } from "./schedule";
+import { rulesFor } from "../data/leagueRules";
+import { scheduleOf, byMatchOrder, dateLabel, matchDateOf, matchWhen } from "./schedule";
+import { isNeutral } from "./venues";
 import { standingPosition } from "./standings";
 import { TIER_BY_KEY } from "../data/worldLeagues";
 import { tournamentContinueAction } from "./tournamentMode";
+import { forfeitCheck } from "./forfeit";
 
 /**
  * Day of the week a fixture is played, as an offset from the week's
@@ -19,7 +22,10 @@ import { tournamentContinueAction } from "./tournamentMode";
 export const fixtureDay = (m) => scheduleOf(m).day;
 
 export function getSeasonLength(state) {
-  return (state.matches || []).reduce((mx, m) => (m.isCup ? mx : Math.max(mx, m.week || 0)), 0) || 38;
+  const n = (state.matches || []).reduce((mx, m) => (m.isCup ? mx : Math.max(mx, m.week || 0)), 0) || 38;
+  // A league that splits (Scotland): its last rounds are drawn later, but they count
+  const fmt = state.leagueFormat;
+  return fmt?.splitAt && fmt.season === state.currentSeason ? Math.max(n, fmt.rounds) : n;
 }
 
 /**
@@ -78,10 +84,12 @@ export function getContinueAction(state) {
 
   if (userMatch && !userMatch.played) {
     const home = userMatch.homeTeam === state.playerTeam;
+    const squad = forfeitCheck(state, userMatch);
     return {
       type: "match",
-      label: userMatch.isFriendly ? "Friendly" : userMatch.isCup ? "Cup Match" : "Match Day",
-      sub: `${home ? "vs" : "@"} ${teamName(home ? userMatch.awayTeam : userMatch.homeTeam)} · ${userMatch.isFriendly ? "Club friendly" : userMatch.isCup ? `${userMatch.competition} ${userMatch.round}` : `Week ${state.currentWeek}`} · ${matchWhen(userMatch, state.currentSeason)}`,
+      ...(squad.due ? { forfeit: true } : {}),
+      label: squad.due ? "Short of players" : userMatch.isFriendly ? "Friendly" : userMatch.isCup ? "Cup Match" : "Match Day",
+      sub: squad.due ? `${squad.available} fit, ${squad.need} needed: find ${squad.short} more or forfeit 3-0` : `${home || isNeutral(userMatch) ? "vs" : "@"} ${teamName(home ? userMatch.awayTeam : userMatch.homeTeam)} · ${userMatch.isFriendly ? "Club friendly · " : userMatch.isCup ? `${userMatch.competition} ${userMatch.round} · ` : ""}${matchWhen(userMatch, state.currentSeason)}`,
       matchId: userMatch.id,
     };
   }
@@ -100,7 +108,7 @@ export function getContinueAction(state) {
     type: "advance",
     label: "Continue",
     sub: next
-      ? `Next: ${nextHome ? "vs" : "@"} ${teamName(nextHome ? next.awayTeam : next.homeTeam)} · Week ${next.week} · ${matchWhen(next, state.currentSeason)}`
+      ? `Next: ${nextHome || isNeutral(next) ? "vs" : "@"} ${teamName(nextHome ? next.awayTeam : next.homeTeam)} · ${dateLabel(matchDateOf(next, state.currentSeason), true)}`
       : `Advance to week ${state.currentWeek + 1}`,
   };
 }
@@ -139,22 +147,32 @@ export function getBoardObjective(state) {
   let label;
   // Below the top flight the ambitions are promotion (top two up, 3rd–6th play off)
   const level = Number(state.leagueData?.level) || TIER_BY_KEY[state.world?.userLeague]?.level || 1;
+  const key = state.world?.userLeague;
+  const rules = rulesFor(state.world, key || `T${level}`);
   // The bottom division has no drop: the ask there is to stay out of the bottom three
-  const SURVIVE = TIER_BY_KEY[state.world?.userLeague]?.lowest ? "Stay out of the bottom three" : "Avoid relegation";
+  const lowest = state.world?.meta?.[key]?.lowest ?? TIER_BY_KEY[key]?.lowest;
+  const SURVIVE = lowest ? "Stay out of the bottom three" : "Avoid relegation";
+  const safe = n - (lowest ? 3 : (rules.down || 0) + (rules.relPo ? 1 : 0) + (rules.playout ? 2 : 0) || 3);
+  const auto = Math.max(1, rules.auto || 2);
+  const reach = Math.max(auto + 1, rules.po?.to || rules.challenger || auto + 1);
   if (level > 1 && n >= 12) {
-    if (rank <= 2) {
-      target = 2;
-      label = "Win automatic promotion";
-    } else if (rank <= 6) {
-      target = 6;
+    if (rank <= auto) {
+      target = auto;
+      label = auto === 1 ? "Win the league" : "Win automatic promotion";
+    } else if (rank <= reach) {
+      target = reach;
       label = "Reach the play-offs";
     } else if (rank <= Math.ceil(n * 0.6)) {
       target = Math.ceil(n / 2);
       label = "Finish in the top half";
     } else {
-      target = n - 3;
+      target = safe;
       label = SURVIVE;
     }
+  } else if (rules.title && rank > 2) {
+    // (MLS, Argentina: the season is about the play-offs)
+    target = rank <= Math.ceil(n * 0.3) ? Math.ceil(rules.title.to / 2) : rules.title.to;
+    label = target === rules.title.to ? "Reach the play-offs" : `Finish in the top ${target}`;
   } else if (rank <= 2) {
     target = 1;
     label = "Win the league";
@@ -165,22 +183,22 @@ export function getBoardObjective(state) {
     target = 7;
     label = "Qualify for Europe";
   } else if (rank <= Math.ceil(n * 0.6)) {
-    target = Math.ceil(n * 0.6);
+    target = Math.ceil(n / 2);
     label = "Finish in the top half";
   } else {
-    target = n - 3;
+    target = safe;
     label = SURVIVE;
   }
   // A club founded for this career starts at the bottom: its first season's ask is survival
   const mine = teams.find((t) => t.id === state.playerTeam);
-  if (mine?.isCustom && (state.currentSeason || 1) <= 1 && target < n - 3) {
-    target = n - 3;
+  if (mine?.isCustom && (state.currentSeason || 1) <= 1 && target < safe) {
+    target = safe;
     label = SURVIVE;
   }
   const pos = standingPosition(state.league, state.playerTeam);
   const played = (state.league || []).find((e) => e.teamId === state.playerTeam)?.played || 0;
   // Promotion needs the ground too (grading.js): failed this season's inspection → can't go up
-  const promotion = level > 1 && target <= 6;
+  const promotion = level > 1 && target <= reach;
   const groundBlocked = promotion && groundFailedThisSeason(state);
   let status = groundBlocked ? "failing" : "neutral";
   if (played > 0 && !groundBlocked) status = pos <= target ? "on_track" : pos <= target + 3 ? "behind" : "failing";

@@ -15,6 +15,7 @@ import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { theme, themed } from "../styles/theme";
 import { PlayerFace, TeamBadge } from "./UI";
+import TeamGlow, { glowColor } from "./TeamGlow";
 import { formatMoney } from "../utils/clubSystems";
 import { AWARD_DEFS, AWARD_ORDER } from "../utils/awards";
 import { STAFF_ROLES } from "../utils/clubSystems";
@@ -31,6 +32,7 @@ import { TOURNAMENTS } from "../data/tournamentData";
 import { flagEmoji } from "../utils/flags";
 import KitChangeMail from "./kit/KitChangeMail";
 import { ratingRange } from "../utils/scouting";
+import { lastName } from "../utils/playerName";
 
 const C = theme.colors;
 const ORD = (n) => `${n}${["th", "st", "nd", "rd"][(n % 100 > 10 && n % 100 < 14) || n % 10 > 3 ? 0 : n % 10]}`;
@@ -508,6 +510,7 @@ function Totw({ d, state, nav }) {
   const byLine = {};
   (d.entries || []).forEach((e) => (byLine[e.position || "MID"] = byLine[e.position || "MID"] || []).push(e));
   const mine = (d.entries || []).filter((e) => e.mine);
+  const myColor = (state.teams || []).find((t) => t.id === state.playerTeam)?.teamColor;
   return (
     <>
       {mine.length ? (
@@ -548,10 +551,13 @@ function Totw({ d, state, nav }) {
             <View key={l} style={s.pitchRow}>
               {byLine[l].map((e) => (
                 <View key={e.playerId} style={s.pitchSpot}>
-                  <View style={[s.pitchDot, e.mine && { borderColor: C.gold, borderWidth: 2 }]}>
-                    <PlayerFace name={e.name} playerId={e.playerId} size={30} color={theme.getPositionColor(e.position) + "33"} />
+                  <View>
+                    {e.mine ? <TeamGlow color={myColor} size={36} testID="mail-totw-glow" /> : null}
+                    <View style={[s.pitchDot, e.mine && { borderColor: glowColor(myColor), borderWidth: 2 }]}>
+                      <PlayerFace name={e.name} playerId={e.playerId} size={30} color={theme.getPositionColor(e.position) + "33"} />
+                    </View>
                   </View>
-                  <Text style={[s.pitchName, e.mine && { color: C.gold }]} numberOfLines={1}>{String(e.name || "").split(" ").slice(-1)[0]}</Text>
+                  <Text style={[s.pitchName, e.mine && { color: glowColor(myColor) }]} numberOfLines={1}>{lastName(e.name)}</Text>
                   <Text style={[s.pitchRating, { color: theme.getRatingColor(e.rating) }]}>{Number(e.rating).toFixed(1)}</Text>
                 </View>
               ))}
@@ -931,7 +937,7 @@ function FixtureList({ d }) {
         <View key={i} style={s.fixRow}>
           <Text style={s.fixLabel}>{r.label}</Text>
           <View style={[s.haPill, { backgroundColor: r.home ? C.accentSoft : C.surfaceSecondary }]}>
-            <Text style={[s.haText, { color: r.home ? C.accent : C.textSecondary }]}>{r.home ? "H" : "A"}</Text>
+            <Text style={[s.haText, { color: r.home ? C.accent : C.textSecondary }]}>{r.neutral ? "N" : r.home ? "H" : "A"}</Text>
           </View>
           <Crest t={r.opp} size={22} />
           <Text style={[s.pName, { flex: 1, fontSize: 13 }]} numberOfLines={1}>{r.opp?.name}</Text>
@@ -1365,6 +1371,68 @@ function TournamentInvite({ d, state, mail }) {
   );
 }
 
+/**
+ * One person's card: a candidate who said no, or a member of staff the mail is
+ * about (a promise broken, one let go early).
+ */
+function StaffCardMail({ d, state, nav }) {
+  const live = d.refused ? null : liveStaffFor(state, d.role, d.staffId, d.member?.name);
+  const m = live || d.member;
+  if (!m) return null;
+  const role = d.role || m.role;
+  const subs = SUBSTATS[role] || [];
+  const o = d.offer;
+  return (
+    <Section title={d.refused ? "SAID NO" : "STAFF"} icon={d.refused ? "person-remove-outline" : "person-circle-outline"} tone={d.refused ? C.amber : C.sky} testID="mail-ctx-staffcard">
+      <View style={s.staffBubble}>
+        <StaffBubble member={m} role={role} sub={[m.age ? `Age ${m.age}` : null, m.background || m.character || null].filter(Boolean).join(" · ") || undefined} testID="mail-staffcard-member" />
+      </View>
+      {o ? (
+        <View style={s.factGrid}>
+          <Fact label="You offered" value={`${money(o.wage)}/wk`} />
+          {m.wage ? <Fact label="They asked" value={`${money(m.wage)}/wk`} tone={o.wage < m.wage ? C.amber : undefined} /> : null}
+          <Fact label="Contract" value={`${o.contract} yr${o.contract > 1 ? "s" : ""}${m.idealContract && m.idealContract !== o.contract ? ` (wanted ${m.idealContract})` : ""}`} />
+          {o.chance != null ? <Fact label="Chance was" value={`${Math.round(o.chance * 100)}%`} /> : null}
+        </View>
+      ) : null}
+      {live ? (
+        <StaffMemberDetail member={live} role={role} state={state} testID="mail-staffcard-detail" />
+      ) : (
+        <>
+          {subs.length && m.sub ? (
+            <View style={s.subGrid}>
+              {subs.map(([k, label]) => (
+                <View key={k} style={s.subCell}>
+                  <Text style={s.factLabel}>{label.toUpperCase()}</Text>
+                  <HalfStars value={m.sub?.[k] || 0} size={11} />
+                </View>
+              ))}
+            </View>
+          ) : null}
+          {m.character || (m.wants && WANTS[m.wants]) ? (
+            <View style={[s.chipWrap, { marginTop: 8 }]}>
+              {m.character ? (
+                <View style={s.statChip}>
+                  <Ionicons name="person-outline" size={11} color={C.violet} />
+                  <Text style={s.statChipText}>{m.character}</Text>
+                </View>
+              ) : null}
+              {m.wants && WANTS[m.wants] ? (
+                <View style={s.statChip}>
+                  <Ionicons name="hand-right-outline" size={11} color={C.gold} />
+                  <Text style={s.statChipText}>{WANTS[m.wants].label}</Text>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+          <Text style={[s.pSub, { color: C.amber, marginTop: 8 }]}>{d.refused ? "No longer available" : "No longer at the club"}</Text>
+        </>
+      )}
+      {nav ? <LinkBtn label={d.refused ? "Look for someone else" : "Open the Club Office"} onPress={() => nav("Office", { tab: d.refused ? "Hiring" : "Staff" })} /> : null}
+    </Section>
+  );
+}
+
 function StaffJoined({ d, state }) {
   const m = d.member || {};
   const live = state.staff?.[m.role] && String(state.staff[m.role].id) === String(d.staffId) ? state.staff[m.role] : null;
@@ -1465,7 +1533,7 @@ export const MAIL_DATA_KINDS = new Set([
   "contracts", "tournamentInvite", "academyIntake", "aiYouth", "prospect", "cupDraw", "cupFinal", "cupResult", "awards", "objectives", "totw", "badge", "badgeDigest",
   "injury", "suspension", "training", "transfer", "loanIn", "loanOut", "loanReturn", "loanEnd", "loanOffer",
   "loanListing", "seasonReview", "leagueMove", "fixtureList", "euroTable", "gate",
-  "staffExpired", "staffInterview", "staffJoined", "staffPoach", "sponsorExpired", "sponsorSigned", "newKits",
+  "staffExpired", "staffInterview", "staffJoined", "staffPoach", "staffCard", "sponsorExpired", "sponsorSigned", "newKits",
 ]);
 
 /**
@@ -1622,6 +1690,8 @@ function MailDataViewInner({ data: d, state, dispatch, nav, mail }) {
       return <StaffJoined {...props} />;
     case "staffPoach":
       return <StaffPoach {...props} />;
+    case "staffCard":
+      return <StaffCardMail {...props} />;
     case "sponsorExpired":
     case "sponsorSigned":
       return <SponsorDeals {...props} />;
@@ -1650,8 +1720,21 @@ function SponsorContext({ state, nav }) {
   );
 }
 
-function StaffContext({ state, nav }) {
-  const staff = Object.entries(state.staff || {}).filter(([, m]) => m && m.name);
+/** A staff mail without a card of its own (old saves): only the people it names. */
+function StaffContext({ mail, state, nav }) {
+  const text = `${mail?.subject || ""} ${mail?.body || ""}`;
+  const staff = Object.entries(state.staff || {}).filter(([, m]) => m && m.name && text.includes(m.name));
+  if (staff.length === 1) return <StaffCardMail d={{ role: staff[0][0], staffId: staff[0][1].id ?? null, member: staff[0][1] }} state={state} nav={nav} />;
+  const no = /^(.+) said no$/.exec(String(mail?.subject || ""));
+  if (no) {
+    return (
+      <Section title="SAID NO" icon="person-remove-outline" tone={C.amber} testID="mail-ctx-staffcard">
+        <Text style={s.pName}>{no[1]}</Text>
+        <Text style={[s.pSub, { color: C.amber, marginTop: 4 }]}>No longer available</Text>
+        <LinkBtn label="Look for someone else" onPress={() => nav("Office", { tab: "Hiring" })} />
+      </Section>
+    );
+  }
   if (!staff.length) return null;
   return (
     <Section title="YOUR STAFF" icon="people-circle-outline" tone={C.sky}>
@@ -1746,7 +1829,7 @@ export function MailTypeContext({ mail, state, nav, dispatch }) {
       // A club after one of your staff (old saves: no payload): their profile, not the whole staff list
       const poach = mail.data?.kind === "staffPoach" ? mail.data : poachDataFromMail(mail, state);
       if (poach) return <StaffPoach d={poach} state={state} nav={nav} mail={mail} />;
-      return <StaffContext state={state} nav={nav} />;
+      return <StaffContext mail={mail} state={state} nav={nav} />;
     }
     if (mail.type === "fans") return <FansContext state={state} />;
     return null;

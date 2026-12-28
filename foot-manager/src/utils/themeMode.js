@@ -27,10 +27,13 @@ export async function loadThemeMode() {
     // (no storage: dark)
   }
   applyThemeMode(saved === "light" ? "light" : "dark");
-  // The icon matches the mode the app opens in (a reinstall resets it)
-  AppIconService.changeAppIcon(getThemeMode() === "dark", "red").catch(
-    () => {},
-  );
+  // The icon matches the mode the app opens in (nothing chosen yet: it is the
+  // app's own icon, the dark one)
+  if (saved) {
+    AppIconService.changeAppIcon(getThemeMode() === "dark", "red").catch(
+      () => {},
+    );
+  }
   return getThemeMode();
 }
 

@@ -818,13 +818,32 @@ const EVENT_TEMPLATES = [
   },
 ];
 
+/** Events that talk about results only come up when the last four games fit them. */
+const EVENT_FITS = {
+  sponsor_bonus: (form) => form.played >= 3 && form.points >= 7,
+  fan_protest: (form) => form.played >= 3 && form.points <= 3,
+};
+const recentForm = (state) => {
+  const me = state.playerTeam;
+  const last = (state.matches || []).filter((m) => m.played && !m.isFriendly && (m.homeTeam === me || m.awayTeam === me))
+    .sort((a, b) => a.week - b.week)
+    .slice(-4);
+  const points = last.reduce((n, m) => {
+    const d = (m.homeScore - m.awayScore) * (m.homeTeam === me ? 1 : -1);
+    return n + (d > 0 ? 3 : d === 0 ? 1 : 0);
+  }, 0);
+  return { played: last.length, points };
+};
+
 export const rollRandomEvent = (state) => {
   // ~22% chance of an event each week
   if (Math.random() > 0.22) return null;
-  const totalWeight = EVENT_TEMPLATES.reduce((s, e) => s + e.weight, 0);
+  const form = recentForm(state);
+  const pool = EVENT_TEMPLATES.filter((e) => !EVENT_FITS[e.id] || EVENT_FITS[e.id](form));
+  const totalWeight = pool.reduce((s, e) => s + e.weight, 0);
   let r = Math.random() * totalWeight;
-  let picked = EVENT_TEMPLATES[0];
-  for (const e of EVENT_TEMPLATES) {
+  let picked = pool[0];
+  for (const e of pool) {
     r -= e.weight;
     if (r <= 0) {
       picked = e;

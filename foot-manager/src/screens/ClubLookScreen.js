@@ -245,7 +245,7 @@ export default function ClubLookScreen({ navigation }) {
           />
           <Text style={styles.label}>Short name</Text>
           <TextInput
-            style={[styles.input, { width: 120, letterSpacing: 2 }, usedThisSeason && styles.inputOff]}
+            style={[styles.input, { width: 120, letterSpacing: 2, textTransform: "uppercase" }, usedThisSeason && styles.inputOff]}
             editable={!usedThisSeason}
             value={draft.shortName}
             onChangeText={(t) => setDraft((d) => ({ ...d, shortName: t.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4) }))}

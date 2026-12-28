@@ -170,6 +170,7 @@ export const TOURNAMENTS = {
     field: 16,
     groups: 4,
     ko: 8,
+    extraTime: "final", // the earlier rounds go straight to penalties
     region: "AMERICAS",
     icon: "sunny",
     color: "#00C7BE",
@@ -218,6 +219,7 @@ export const TOURNAMENTS = {
     field: 16,
     groups: 4,
     ko: 8,
+    extraTime: "final", // the earlier rounds go straight to penalties
     region: "NORTH_AMERICA",
     icon: "medal",
     color: "#E6C200",
@@ -270,13 +272,16 @@ export const HOST_CITIES = {
   Senegal: ["Dakar", "Thiès"], Australia: ["Sydney", "Melbourne", "Brisbane", "Perth"],
 };
 
+/** Host city → its country. */
+export const CITY_COUNTRY = Object.fromEntries(Object.entries(HOST_CITIES).flatMap(([country, cities]) => cities.map((c) => [c, country])));
+
 /** The real roll of honour each tournament starts from: [year, winner, runner-up]. */
 // prettier-ignore
 export const PAST_WINNERS = {
-  WC: [[2022, "Argentina", "France"], [2018, "France", "Croatia"], [2014, "Germany", "Argentina"], [2010, "Spain", "Netherlands"], [2006, "Italy", "France"], [2002, "Brazil", "Germany"], [1998, "France", "Brazil"]],
+  WC: [[2026, "Spain", "Argentina"], [2022, "Argentina", "France"], [2018, "France", "Croatia"], [2014, "Germany", "Argentina"], [2010, "Spain", "Netherlands"], [2006, "Italy", "France"], [2002, "Brazil", "Germany"], [1998, "France", "Brazil"]],
   EURO: [[2024, "Spain", "England"], [2020, "Italy", "England"], [2016, "Portugal", "France"], [2012, "Spain", "Italy"], [2008, "Spain", "Germany"]],
   COPA: [[2024, "Argentina", "Colombia"], [2021, "Argentina", "Brazil"], [2019, "Brazil", "Peru"], [2016, "Chile", "Argentina"], [2015, "Chile", "Argentina"]],
-  AFCON: [[2023, "Côte d'Ivoire", "Nigeria"], [2021, "Senegal", "Egypt"], [2019, "Algeria", "Senegal"], [2017, "Cameroon", "Egypt"]],
+  AFCON: [[2025, "Senegal", "Morocco"], [2023, "Côte d'Ivoire", "Nigeria"], [2021, "Senegal", "Egypt"], [2019, "Algeria", "Senegal"], [2017, "Cameroon", "Egypt"]],
   ASIAN: [[2023, "Qatar", "Jordan"], [2019, "Qatar", "Japan"], [2015, "Australia", "Korea Republic"], [2011, "Japan", "Australia"]],
   GOLD: [[2025, "Mexico", "United States"], [2023, "Mexico", "Panama"], [2021, "United States", "Mexico"], [2019, "Mexico", "United States"]],
   CWC: [[2025, "Chelsea", "Paris Saint-Germain", "club"]],
@@ -299,6 +304,10 @@ export const COUNTRY_CONFED = {
   England: "UEFA", Spain: "UEFA", Italy: "UEFA", Germany: "UEFA", France: "UEFA", Portugal: "UEFA", Netherlands: "UEFA", Belgium: "UEFA",
   Scotland: "UEFA", Turkey: "UEFA", "Türkiye": "UEFA", Argentina: "CONMEBOL", Brazil: "CONMEBOL", USA: "CONCACAF", "United States": "CONCACAF",
   Mexico: "CONCACAF", Japan: "AFC", "South Korea": "AFC", "Korea Republic": "AFC", "Saudi Arabia": "AFC",
+  Greece: "UEFA", Czechia: "UEFA", Denmark: "UEFA", Norway: "UEFA", Austria: "UEFA", Switzerland: "UEFA", Poland: "UEFA", Sweden: "UEFA",
+  Croatia: "UEFA", Ukraine: "UEFA", Cyprus: "UEFA", Hungary: "UEFA", Romania: "UEFA", Azerbaijan: "UEFA", Finland: "UEFA", Ireland: "UEFA",
+  Colombia: "CONMEBOL", Chile: "CONMEBOL", Uruguay: "CONMEBOL", Paraguay: "CONMEBOL", Ecuador: "CONMEBOL", Peru: "CONMEBOL", Bolivia: "CONMEBOL", Venezuela: "CONMEBOL",
+  China: "AFC", Australia: "AFC", UAE: "AFC", India: "AFC",
 };
 /** World-league country → nationality spelling used by the maps and flags. */
-export const COUNTRY_NATION = { USA: "United States", "South Korea": "Korea Republic", Turkey: "Türkiye" };
+export const COUNTRY_NATION = { USA: "United States", "South Korea": "Korea Republic", Turkey: "Türkiye", China: "China PR", Ireland: "Republic of Ireland", UAE: "United Arab Emirates" };

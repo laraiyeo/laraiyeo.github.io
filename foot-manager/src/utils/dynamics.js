@@ -12,10 +12,13 @@
  *                   context-aware reactions.
  *  • Promises       playing time / strengthen the squad, with deadlines.
  *                   Kept promises lift morale, broken ones hit it hard.
- *  • Requests       players unhappy for weeks hand in a transfer request.
+ *  • Requests       players unhappy for weeks hand in a transfer request and go on
+ *                   the market (sales.js requestListings) until morale is back.
  *  • Press          pre-match press conferences with consequences for squad
  *                   morale, board confidence and fan sentiment.
  */
+
+import { buildingLevel } from "./groundBuilder";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const weekKey = (s) => `${s.currentSeason}-${s.currentWeek}`;
@@ -29,6 +32,9 @@ export const STATUS = {
   backup: { label: "Backup", expect: 0.08, color: "#8E9BB3" },
   prospect: { label: "Hot Prospect", expect: 0.12, color: "#F5B942" },
 };
+
+/** A player who has asked to leave stays if his morale gets back to this. */
+export const REQUEST_SETTLED = 55;
 
 /** Playing-time shortfall (expected share − actual share over 6 weeks) before a player minds. */
 export const BENCH_GAP = 0.2;
@@ -95,6 +101,7 @@ export const fanSentiment = (state) => clamp(state.dynamics?.fanMood || 0, -0.5,
 
 /** Did `pid` appear in match m (start or sub)? */
 function appeared(m, teamId, pid) {
+  if (m.forfeit != null) return false; // never kicked off
   const lu = m.lineups?.[teamId];
   if (lu) return (lu.starters || []).includes(pid) || (lu.subs || []).some((x) => (x?.playerId || x?.id || x) === pid);
   return (m.events || []).some((e) => e.playerId === pid && e.type === "match_rating");
@@ -105,7 +112,7 @@ function recentRatings(p, season, n = 3) {
   return log.slice(-n).map((e) => e.rating);
 }
 
-const mail = (state, id, subject, body, type = "dynamics") => ({ id, subject, body, type, read: false, week: state.currentWeek, season: state.currentSeason, timestamp: Date.now() });
+const mail = (state, id, subject, body, extra) => ({ id, subject, body, type: "dynamics", read: false, week: state.currentWeek, season: state.currentSeason, timestamp: Date.now(), ...(extra || {}) });
 
 /**
  * Weekly dressing-room update for the manager's club. Runs once per week
@@ -123,6 +130,7 @@ export function weeklyDynamics(state) {
   const myMatches = (state.matches || []).filter(
     (m) => m.played && m.week === doneWeek && (m.homeTeam === team.id || m.awayTeam === team.id),
   );
+  const kickedOff = myMatches.filter((m) => m.forfeit == null); // nobody was left out of a forfeited match
   const status = squadStatuses(team);
   const hier = hierarchy(team);
   const apps = { ...d.apps };
@@ -170,11 +178,12 @@ export function weeklyDynamics(state) {
 
   const leaderMood = hier.leaders.length ? hier.leaders.reduce((s, p) => s + (p.morale ?? 75), 0) / hier.leaders.length : 75;
   const requests = new Set(d.requests);
+  const lodge = buildingLevel(state.ground, "playersLodge");
 
   const players = team.players.map((p) => {
     let m = p.morale ?? 75;
     const st = status[p.id] || "rotation";
-    const played = myMatches.length ? myMatches.some((x) => appeared(x, team.id, p.id)) : null;
+    const played = kickedOff.length ? kickedOff.some((x) => appeared(x, team.id, p.id)) : null;
     const hist = [...(apps[p.id] || [])];
     // A week out injured doesn't count as being left out
     if (played !== null && (played || !(p.injured > 0))) hist.push(played ? 1 : 0);
@@ -193,6 +202,8 @@ export function weeklyDynamics(state) {
     // still left out (it used to bounce back every week, so nobody stayed unhappy)
     m += (leaderMood - m) * (benched ? 0.03 : 0.06);
     m += (70 - m) * (benched ? 0.04 : 0.12);
+    // A lodge of their own: nobody stews alone
+    if (lodge && m < 70) m += lodge * 0.6;
 
     const pr = settled.find((x) => x.playerId === p.id);
     if (pr) m += pr.status === "kept" ? 10 : -18;
@@ -201,9 +212,9 @@ export function weeklyDynamics(state) {
     unhappy[p.id] = m < 35 ? (unhappy[p.id] || 0) + 1 : 0;
     if (unhappy[p.id] >= 3 && !requests.has(p.id) && st !== "backup") {
       requests.add(p.id);
-      mails.push(mail(state, `mail_req_${p.id}_${key}`, `${p.name} hands in a transfer request`, `${p.name} is deeply unhappy (${moraleLabel(m).label} morale) and has asked to leave. Talk to him in the Dressing Room, give him minutes, or accept offers for him. Unhappy players unsettle the rest of the squad.`));
+      mails.push(mail(state, `mail_req_${p.id}_${key}`, `${p.name} hands in a transfer request`, `${p.name} is deeply unhappy (${moraleLabel(m).label} morale) and has asked to leave. He goes on the transfer list at a quick-sale price for five weeks.\n\nTalk to him in the Dressing Room and give him minutes: get his morale back to ${REQUEST_SETTLED} in time and he stays. If not, he is sold to the best offer when the five weeks are up. Unhappy players unsettle the rest of the squad.`, { playerId: p.id, link: { screen: "Dynamics", params: { playerId: p.id } } }));
     }
-    if (requests.has(p.id) && m >= 55) requests.delete(p.id);
+    if (requests.has(p.id) && m >= REQUEST_SETTLED) requests.delete(p.id);
     return m === p.morale ? p : { ...p, morale: m };
   });
 
@@ -322,8 +333,11 @@ export function playerTalk(state, playerId, talkId) {
   const promises = promise
     ? [...d.promises, { id: `pr_${p.id}_${now}_${promise.type}`, playerId: p.id, playerName: p.name, made: now, status: "active", ...promise }]
     : d.promises;
+  // Talked round: he takes his transfer request back there and then
+  const stays = (d.requests || []).some((x) => String(x) === String(p.id)) && morale >= REQUEST_SETTLED;
+  if (stays) reaction += " He's staying: the transfer request is withdrawn.";
   return {
-    state: { ...state, teams, dynamics: { ...d, promises, talks: { ...d.talks, [p.id]: weekKey(state) } } },
+    state: { ...state, teams, dynamics: { ...d, ...(stays ? { requests: d.requests.filter((x) => String(x) !== String(p.id)) } : {}), promises, talks: { ...d.talks, [p.id]: weekKey(state) } } },
     reaction,
     delta,
   };

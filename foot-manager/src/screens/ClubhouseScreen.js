@@ -19,6 +19,7 @@ import SplitPanes, { paneWidths } from "../components/SplitPanes";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from "react-native";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles } from "../styles/theme";
+import CompetitionLogo from "../components/CompetitionLogo";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import Svg, { Path, Line, Circle, Rect, Text as SvgText } from "react-native-svg";
@@ -685,7 +686,7 @@ function FansTab({ state, team, width }) {
               <Text style={styles.cardTitle} numberOfLines={1}>
                 Next home game: vs {oppName}
               </Text>
-              <Text style={[styles.big, { color: C.accent }]}>+{adv.total.toFixed(2)}</Text>
+              <Text style={[styles.big, { color: adv.total >= 0 ? C.success : C.error }]}>{adv.total >= 0 ? "+" : "−"}{Math.abs(adv.total).toFixed(2)}</Text>
             </View>
             <Text style={styles.dim}>
               Week {nextHome.week} · expected crowd {fmtNum(adv.attendance)}. Away sides get a flat +0.40.
@@ -953,7 +954,7 @@ function MatchdayTab({ state, initialMatchId, onPrices, navigation }) {
             <Text style={styles.cardTitle}>vs {projection.opp}</Text>
             <View style={[styles.rowBetween, { marginTop: 8 }]}>
               <Stat label="EXPECTED CROWD" value={fmtNum(projection.att.attendance)} sub={`${pct(projection.att.fill)} of ${fmtNum(projection.att.capacity)}`} />
-              <Stat label="TAKINGS" value={formatMoney(projection.att.total)} color={C.accent} sub={`fans ${projection.att.fanMood.toLowerCase()} with prices`} />
+              <Stat label="TAKINGS" value={formatMoney(projection.att.total)} color={C.success} sub={`fans ${projection.att.fanMood.toLowerCase()} with prices`} />
             </View>
             <View style={{ marginTop: 8 }}>
               <Bar value={projection.att.fill} color={C.sky} />
@@ -1057,7 +1058,7 @@ function PricesTab({ state, dispatch, width, split = false }) {
             </Text>
           </View>
           <View style={{ alignItems: "flex-end" }}>
-            <Text style={[styles.heroNum, { color: C.accent }]}>{formatMoney(net)}</Text>
+            <Text style={[styles.heroNum, { color: C.success }]}>{formatMoney(net)}</Text>
             <Text style={[styles.dim, { color: diff === 0 ? C.textTertiary : diff > 0 ? GREEN : RED }]}>{diff === 0 ? "net, at the going rate" : `net, ${diff > 0 ? "+" : "−"}${formatMoney(Math.abs(diff))} vs going rate`}</Text>
           </View>
         </View>
@@ -1136,12 +1137,12 @@ function PricesTab({ state, dispatch, width, split = false }) {
               <View style={styles.sweepReadCol}>
                 <Text style={[styles.kicker, { color: C.gold }]}>AT YOUR {fmtPrice(proj.price)}</Text>
                 <Text style={styles.sweepReadVal}>{fmtNum(proj.attendance)} fans · {pct(proj.fill)}</Text>
-                <Text style={[styles.sweepReadVal, { color: C.accent }]}>{formatMoney(net)} net</Text>
+                <Text style={[styles.sweepReadVal, { color: C.success }]}>{formatMoney(net)} net</Text>
               </View>
               <View style={styles.sweepReadCol}>
                 <Text style={[styles.kicker, { color: C.accent }]}>BEST {fmtPrice(sweep.best.price)}</Text>
                 <Text style={styles.sweepReadVal}>{fmtNum(sweep.best.crowd)} fans · {pct(sweep.best.fill)}</Text>
-                <Text style={[styles.sweepReadVal, { color: C.accent }]}>{formatMoney(sweep.best.takings)} net</Text>
+                <Text style={[styles.sweepReadVal, { color: C.success }]}>{formatMoney(sweep.best.takings)} net</Text>
               </View>
             </View>
             <Note icon="warning" color={C.gold}>{`"Best" is the most money before the fans turn furious${sweep.furiousFrom != null ? ` (from about ${fmtPrice(Math.round(sweep.auto * 1.3))})` : ""}. Past that you take a little more on the day, but furious fans lose mood every week and the crowds shrink.`}</Note>
@@ -1294,8 +1295,8 @@ function EventsTab({ state, team, dispatch, navigation, split = false }) {
           <Bar value={hm.free / Math.max(1, hm.max)} color={hm.color} />
         </View>
         <View style={[styles.statRow, { marginTop: 12, marginBottom: 0 }]}>
-          <Stat label="SLOTS FREE THIS WEEK" value={`${free} of ${slotCapacity(state)}`} color={free ? C.textPrimary : C.textTertiary} />
-          <Stat label="RAISED THIS SEASON" value={formatMoney(raised)} color={C.accent} />
+          <Stat label="SLOTS FREE" value={`${free} of ${slotCapacity(state)}`} color={free ? C.textPrimary : C.textTertiary} />
+          <Stat label="RAISED THIS SEASON" value={formatMoney(raised)} color={C.success} />
           <Stat label="BANK" value={formatMoney(team.budget || 0)} color={fundsColor(team.budget)} />
         </View>
         <Note icon="person">{paSentence(state)}</Note>
@@ -1576,7 +1577,7 @@ function HonoursTab({ state, team }) {
               <View style={styles.cupList} testID={`clubhouse-season-${season}-cups`}>
                 {cups.map((t) => (
                   <View key={t.key} style={[styles.cupRow, { borderColor: theme.alpha(t.color, 0.35), backgroundColor: theme.alpha(t.color, 0.08) }]}>
-                    <Ionicons name={t.kind === "europe" ? "star" : "trophy"} size={14} color={t.color} />
+                    <CompetitionLogo name={t.name} size={20} icon={t.kind === "europe" ? "star" : "trophy"} color={t.color} />
                     <Text style={[styles.cupName, { color: t.color }]} numberOfLines={1}>
                       {t.kind === "playoff" ? t.name : `${t.name} winners`}
                     </Text>
@@ -1587,7 +1588,7 @@ function HonoursTab({ state, team }) {
             <View style={[styles.chipRow, { marginTop: 8 }]}>
               {h?.points != null && <MiniTag icon="podium" text={`${h.points} pts`} />}
               {!!h?.competition && <MiniTag icon="star" text={h.competition} color={C.gold} />}
-              {!!h?.prize && <MiniTag icon="cash" text={`${formatMoney(h.prize)} prize`} color={C.accent} />}
+              {!!h?.prize && <MiniTag icon="cash" text={`${formatMoney(h.prize)} prize`} color={C.success} />}
               {f?.avgAttendance != null && <MiniTag icon="people" text={`Avg crowd ${fmtNum(f.avgAttendance)}${f.homeGames ? ` (${f.homeGames})` : ""}`} />}
               {f?.baseEnd != null && <MiniTag icon="heart" text={`${fmtNum(f.baseEnd)} fans`} />}
               {!!ml && <MiniTag icon="happy" text={`Fans ${ml.label.toLowerCase()}`} color={ml.color} />}

@@ -1,20 +1,25 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { MODAL_ORIENTATIONS } from "../utils/orientation";
+import { MODAL_ORIENTATIONS, gradientEdge } from "../utils/orientation";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import SplitPanes from "../components/SplitPanes";
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, Alert, TextInput, Modal } from "react-native";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles } from "../styles/theme";
+import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { theme } from "../styles/theme";
 import { useUT } from "./UTContext";
 import UTCard from "./UTCard";
+import Coin from "./Coin";
+import ClubIdentity from "./ClubIdentity";
+import CrestBadge from "../components/crest/CrestBadge";
+import { utColor, utCrest } from "./utIdentity";
 import PackOpening from "./PackOpening";
 import { formatMoney } from "../utils/clubSystems";
 import { SquadTab, ClubTab, SbcTab, MarketTab } from "./UTTabs";
-import ModesTab from "./ModesTab";
+import ModesTab, { askForMode, modesNow } from "./ModesTab";
 import {
   PACKS,
   PACK_BY_ID,
@@ -48,6 +53,8 @@ import {
 import { TiltCard } from "./UTCard";
 import ModalSides from "../components/ModalSides";
 
+// Gold on a panel that is dark in both modes
+const PANEL_GOLD = "#FFC94A";
 const ZONE_COLOR = { promotion: "#22C55E", relegation: "#F0526B" };
 const OUTCOME_LABEL = { promoted: "Promoted!", relegated: "Relegated", champion: "Elite champions!", held: "Division held" };
 const RES_COLOR = { w: "#22C55E", d: "#F5B942", l: "#F0526B" };
@@ -113,7 +120,7 @@ function LastMatchCard({ ut }) {
       )}
       <View style={styles.lmFoot}>
         <View style={styles.lmChip}>
-          <Ionicons name="logo-bitcoin" size={11} color={theme.colors.gold} />
+          <Coin size={11} />
           <Text style={styles.lmChipText}>+{(r.reward || 0).toLocaleString()}</Text>
         </View>
         {r.breakdown && (
@@ -267,7 +274,7 @@ function BestPull({ ut, width, onDragChange }) {
   );
 }
 
-function StandingsTable({ rows, division, testID }) {
+function StandingsTable({ userColor, rows, division, testID }) {
   return (
     <View style={styles.table} testID={testID}>
       <View style={[styles.tr, styles.thRow]}>
@@ -284,7 +291,7 @@ function StandingsTable({ rows, division, testID }) {
           <View key={r.id} testID={r.user ? "ut-table-me" : "ut-table-row"} style={[styles.tr, r.user && styles.trMe, zone && { borderLeftColor: ZONE_COLOR[zone] }]}>
             <Text style={[styles.td, styles.cPos, zone && { color: ZONE_COLOR[zone], fontWeight: "900" }]}>{r.pos}</Text>
             <View style={[styles.cClub, styles.clubCell]}>
-              <View style={[styles.clubDot, { backgroundColor: r.user ? theme.colors.accent : r.color }]} />
+              <View style={[styles.clubDot, { backgroundColor: r.user ? userColor || theme.colors.accent : r.color }]} />
               <Text style={[styles.td, styles.clubName, r.user && { color: theme.colors.accent }]} numberOfLines={1}>{r.name}</Text>
             </View>
             {[r.p, r.w, r.d, r.l, r.gf, r.ga, r.gd > 0 ? `+${r.gd}` : r.gd].map((v, i) => (
@@ -309,7 +316,7 @@ function OddsModal({ pack, pool, onClose }) {
         {pack && odds && (
           <TouchableOpacity activeOpacity={1} style={styles.oddsCard} testID="ut-odds">
             <LinearGradient colors={pack.color} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.oddsHead}>
-              <Ionicons name="albums" size={22} color="#FFFFFF" />
+              <Ionicons name="albums" size={22} color={pack.ink || "#FFFFFF"} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.packName}>{pack.name} odds</Text>
                 <Text style={styles.packDesc}>{pack.desc}</Text>
@@ -378,6 +385,7 @@ export default function UltimateTeamScreen({ navigation }) {
   const [opening, setOpening] = useState(null);
   const [oddsPack, setOddsPack] = useState(null);
   const [clubName, setClubName] = useState("");
+  const [identityOpen, setIdentityOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   // Dragging the best-pull card must not scroll the page
   const [scrollLock, setScrollLock] = useState(false);
@@ -431,20 +439,27 @@ export default function UltimateTeamScreen({ navigation }) {
 
   // (a phone on its side: a slim header, the tabs in it)
   const renderHeader = (inlineTabs = null) => (
-    <LinearGradient colors={["#2A0D4A", "#121212"]} style={[styles.header, compact && styles.headerCompact, { paddingTop: compact ? headerTop : insets.top + 8 }, headerEdge]}>
+    <LinearGradient colors={["#2A0D4A", "#121212"]} style={[styles.header, compact && styles.headerCompact, { paddingTop: compact ? headerTop : insets.top + 8 }, gradientEdge(headerEdge, 14)]}>
+      {/* The header is dark in both modes */}
+      <StatusBar style="light" />
       <TouchableOpacity style={[styles.iconBtn, compact && styles.iconBtnCompact]} onPress={() => navigation.goBack()} testID="ut-back">
         <Ionicons name="chevron-back" size={22} color="#FFFFFF" />
       </TouchableOpacity>
+      {ut?.created ? (
+        <TouchableOpacity testID="ut-crest" onPress={() => setIdentityOpen(true)} accessibilityLabel="Club name, colour and crest">
+          <CrestBadge spec={utCrest(ut)} size={compact ? 26 : 38} />
+        </TouchableOpacity>
+      ) : null}
       <View style={inlineTabs ? styles.titleWrapCompact : { flex: 1 }}>
         {!compact && <Text style={styles.kicker}>ULTIMATE TEAM</Text>}
         <Text style={[styles.title, compact && styles.titleCompact]} numberOfLines={1}>{ut?.clubName || "Build your dream XI"}</Text>
       </View>
       {inlineTabs}
       {ut?.created && (
-        <View style={styles.coins} testID="ut-coins">
-          <Ionicons name="logo-bitcoin" size={14} color={theme.colors.gold} />
-          <Text style={styles.coinsText}>{ut.coins.toLocaleString()}</Text>
-        </View>
+        <TouchableOpacity style={styles.coins} testID="ut-coins" onPress={() => navigation.navigate("Coins")} hitSlop={8} accessibilityLabel="Coins and store">
+          <Coin size={14} />
+          <Text asWritten style={[styles.coinsText, { color: PANEL_GOLD }]}>{ut.coins.toLocaleString()}</Text>
+        </TouchableOpacity>
       )}
     </LinearGradient>
   );
@@ -457,7 +472,7 @@ export default function UltimateTeamScreen({ navigation }) {
           <Ionicons name="albums" size={64} color={theme.colors.gold} style={{ marginTop: 20 }} />
           <Text style={styles.introTitle}>Your Ultimate Team</Text>
           <Text style={styles.introText}>
-            Open packs of real players from every league, build a squad with chemistry, complete Squad Building Challenges and climb Division Rivals from Division 10 to Elite. Completely separate from your career — play it any time.
+            Open packs of real players from every league, build a squad with chemistry, complete Squad Building Challenges and climb Division Rivals from Division 10 to Elite. It has its own club and squad, and shares its coins with your careers. Play it any time.
           </Text>
           <TextInput
             testID="ut-club-name"
@@ -497,6 +512,7 @@ export default function UltimateTeamScreen({ navigation }) {
   const pileCount = unassignedCards(ut).length;
   const clubFull = clubRoom(ut) <= 0;
   const capacityNote = capacityBlock(ut);
+  const modes = modesNow(ut);
 
   const tabsEl = (
     <View style={[styles.tabs, compact && styles.tabsInline]}>
@@ -504,7 +520,7 @@ export default function UltimateTeamScreen({ navigation }) {
         <TouchableOpacity key={t.id} testID={`ut-tab-${t.id}`} style={[styles.tab, compact && styles.tabCompact, tab === t.id && styles.tabOn]} onPress={() => setTab(t.id)}>
           <Ionicons name={t.icon} size={15} color={tab === t.id ? theme.colors.accent : theme.colors.textTertiary} />
           <Text style={[styles.tabText, tab === t.id && { color: theme.colors.accent }]}>{t.label}</Text>
-          {t.id === "modes" && ut.myPlayer?.notice ? <View style={styles.badge}><Text style={styles.badgeText}>★</Text></View> : null}
+          {t.id === "modes" && modes.some((m) => m.dot) ? <View style={styles.badge} testID="ut-modes-badge"><Text style={styles.badgeText}>★</Text></View> : null}
           {t.id === "store" && ut.unopened.length > 0 && <View style={styles.badge}><Text style={styles.badgeText}>{ut.unopened.length}</Text></View>}
           {t.id === "club" && (pileCount > 0 || clubFull) && (
             <View style={[styles.badge, { backgroundColor: theme.colors.gold }]} testID="ut-club-full-badge"><Text style={[styles.badgeText, { color: "#04120C" }]}>{pileCount || "!"}</Text></View>
@@ -521,19 +537,19 @@ export default function UltimateTeamScreen({ navigation }) {
             <LinearGradient colors={["#3B1F7A", "#141B33"]} style={styles.rivals}>
               <View style={{ flexDirection: "row", alignItems: "center" }}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.kicker}>DIVISION RIVALS</Text>
-                  <Text style={styles.divName} testID="ut-division">{divisionLabel(ut.division)}</Text>
-                  <Text style={styles.dimLight}>Opponents ~{div.ovr} rated · Round {Math.min(SEASON_GAMES, (ut.league?.round || 0) + 1)}/{SEASON_GAMES}</Text>
+                  <Text asWritten style={styles.kicker}>DIVISION RIVALS</Text>
+                  <Text asWritten style={styles.divName} testID="ut-division">{divisionLabel(ut.division)}</Text>
+                  <Text asWritten style={styles.dimLight}>Opponents ~{div.ovr} rated · Round {Math.min(SEASON_GAMES, (ut.league?.round || 0) + 1)}/{SEASON_GAMES}</Text>
                 </View>
                 <View style={{ alignItems: "center" }} testID="ut-position">
-                  <Text style={[styles.pts, myZone && { color: ZONE_COLOR[myZone] }]}>{me ? ordinal(me.pos) : "–"}</Text>
-                  <Text style={styles.dimLight}>{me?.pts ?? 0} PTS</Text>
+                  <Text asWritten style={[styles.pts, myZone && { color: ZONE_COLOR[myZone] }]}>{me ? ordinal(me.pos) : "–"}</Text>
+                  <Text asWritten style={styles.dimLight}>{me?.pts ?? 0} PTS</Text>
                 </View>
               </View>
               <View style={styles.progressTrack}>
                 <View style={[styles.progressFill, { width: `${Math.min(100, ((ut.league?.round || 0) / SEASON_GAMES) * 100)}%` }]} />
               </View>
-              <Text style={styles.dimLight}>
+              <Text asWritten style={styles.dimLight}>
                 {me ? `${me.w}W ${me.d}D ${me.l}L · ` : ""}
                 {ut.division === TOP_DIVISION ? "Finish 1st to be crowned champion" : `Top ${PROMO_SPOTS} promoted`}
                 {ut.division === BOTTOM_DIVISION ? "" : ` · bottom ${RELEGATION_SPOTS} relegated`}
@@ -541,19 +557,19 @@ export default function UltimateTeamScreen({ navigation }) {
               </Text>
               {fixture && (
                 <View style={styles.nextRow} testID="ut-next-opponent">
-                  <Text style={styles.kicker}>NEXT · ROUND {fixture.round}</Text>
+                  <Text asWritten style={styles.kicker}>NEXT · ROUND {fixture.round}</Text>
                   <View style={[styles.clubDot, { width: 12, height: 12, borderRadius: 6, backgroundColor: fixture.team.color }]} />
-                  <Text style={styles.nextName} numberOfLines={1}>{fixture.team.name}</Text>
-                  <Text style={styles.nextRating}>{fixture.team.rating}</Text>
-                  <Text style={styles.dimLight}>{ordinal(table.find((r) => r.id === fixture.team.id)?.pos || 0)}</Text>
+                  <Text asWritten style={styles.nextName} numberOfLines={1}>{fixture.team.name}</Text>
+                  <Text asWritten style={[styles.nextRating, { color: PANEL_GOLD }]}>{fixture.team.rating}</Text>
+                  <Text asWritten style={styles.dimLight}>{ordinal(table.find((r) => r.id === fixture.team.id)?.pos || 0)}</Text>
                 </View>
               )}
               <View style={styles.teamRow}>
-                <View style={styles.meta}><Text style={[styles.metaVal, styles.metaValOnCard]}>{strength.rating}</Text><Text style={[styles.metaLabel, styles.metaLabelOnCard]}>RATING</Text></View>
-                <View style={styles.meta}><Text style={[styles.metaVal, styles.metaValOnCard]}>{strength.chem}<Text style={[styles.metaLabel, styles.metaLabelOnCard]}>/33</Text></Text><Text style={[styles.metaLabel, styles.metaLabelOnCard]}>CHEM</Text></View>
+                <View style={styles.meta}><Text asWritten style={[styles.metaVal, styles.metaValOnCard]}>{strength.rating}</Text><Text asWritten style={[styles.metaLabel, styles.metaLabelOnCard]}>RATING</Text></View>
+                <View style={styles.meta}><Text asWritten style={[styles.metaVal, styles.metaValOnCard]}>{strength.chem}<Text asWritten style={[styles.metaLabel, styles.metaLabelOnCard]}>/33</Text></Text><Text asWritten style={[styles.metaLabel, styles.metaLabelOnCard]}>CHEM</Text></View>
                 <TouchableOpacity testID="ut-play" style={styles.playBtn} onPress={() => navigation.navigate("UTMatch")}>
-                  <Ionicons name="football" size={16} color="#FFFFFF" />
-                  <Text style={styles.playText}>Play match</Text>
+                  <Ionicons asWritten name="football" size={16} color="#FFFFFF" />
+                  <Text asWritten style={styles.playText}>Play match</Text>
                 </TouchableOpacity>
               </View>
             </LinearGradient>
@@ -584,12 +600,12 @@ export default function UltimateTeamScreen({ navigation }) {
             {ut.seasonEnd?.table && (
               <>
                 <Text style={styles.section}>Final table · {divisionLabel(ut.seasonEnd.division)}</Text>
-                <StandingsTable rows={ut.seasonEnd.table} division={ut.seasonEnd.division} testID="ut-final-table" />
+                <StandingsTable userColor={utColor(ut)} rows={ut.seasonEnd.table} division={ut.seasonEnd.division} testID="ut-final-table" />
               </>
             )}
 
             <Text style={styles.section}>{divisionLabel(ut.division)} standings</Text>
-            <StandingsTable rows={table} division={ut.division} testID="ut-standings" />
+            <StandingsTable userColor={utColor(ut)} rows={table} division={ut.division} testID="ut-standings" />
             <View style={styles.legend}>
               {ut.division !== TOP_DIVISION && (
                 <View style={styles.legendItem}><View style={[styles.legendDot, { backgroundColor: ZONE_COLOR.promotion }]} /><Text style={styles.legendText}>Promotion (top {PROMO_SPOTS})</Text></View>
@@ -609,7 +625,10 @@ export default function UltimateTeamScreen({ navigation }) {
               testID="ut-free-pack"
               style={[styles.card, styles.freeRow, !freeAvailable && { opacity: 0.5 }]}
               disabled={!freeAvailable}
-              onPress={() => dispatch({ type: "CLAIM_FREE" })}
+              onPress={() => {
+                dispatch({ type: "CLAIM_FREE" });
+                setTab("store"); // the pack is on the shelf there, ready to open
+              }}
             >
               <Ionicons name="gift" size={20} color={theme.colors.gold} />
               <View style={{ flex: 1 }}>
@@ -618,6 +637,17 @@ export default function UltimateTeamScreen({ navigation }) {
               </View>
               <Text style={styles.claim}>{freeAvailable ? "CLAIM" : "✓"}</Text>
             </TouchableOpacity>
+
+            <Text style={styles.section}>More to play</Text>
+            <View style={styles.modes} testID="ut-home-modes">
+              {modes.map((m) => (
+                <TouchableOpacity key={m.id} testID={`ut-home-mode-${m.id}`} style={styles.modeTile} onPress={() => { askForMode(m.id); setTab("modes"); }}>
+                  <Ionicons name={m.icon} size={18} color={m.dot ? theme.colors.gold : theme.colors.accent} />
+                  <Text style={styles.modeName} numberOfLines={1}>{m.label}</Text>
+                  <Text style={[styles.dim, m.dot && { color: theme.colors.gold }]} numberOfLines={1}>{m.meta}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
 
             <Text style={styles.section}>Daily objectives</Text>
             <View style={styles.card}>
@@ -661,7 +691,7 @@ export default function UltimateTeamScreen({ navigation }) {
             <TouchableOpacity
               style={[styles.card, { marginTop: 16 }]}
               onPress={() =>
-                Alert.alert("Reset Ultimate Team?", "Your club, cards and coins will be deleted. Your career is not affected.", [
+                Alert.alert("Reset Ultimate Team?", "Your club and cards will be deleted. Coins you bought or earned in your career stay; coins won in Ultimate Team go. Your career is not affected.", [
                   { text: "Cancel", style: "cancel" },
                   { text: "Reset", style: "destructive", onPress: () => dispatch({ type: "RESET" }) },
                 ])
@@ -703,8 +733,8 @@ export default function UltimateTeamScreen({ navigation }) {
                   {ut.unopened.map((id, i) => (
                     <TouchableOpacity key={`${id}${i}`} testID="ut-unopened" onPress={() => openPackNow(id, 0)}>
                       <LinearGradient colors={PACK_BY_ID[id].color} style={styles.miniPack}>
-                        <Ionicons name="albums" size={22} color="#FFFFFF" />
-                        <Text style={styles.miniPackText}>{PACK_BY_ID[id].name}</Text>
+                        <Ionicons name="albums" size={22} color={PACK_BY_ID[id].ink || "#FFFFFF"} />
+                        <Text style={[styles.miniPackText, PACK_BY_ID[id].ink && { color: PACK_BY_ID[id].ink }]}>{PACK_BY_ID[id].name}</Text>
                         <Text style={styles.openText}>OPEN</Text>
                       </LinearGradient>
                     </TouchableOpacity>
@@ -726,13 +756,13 @@ export default function UltimateTeamScreen({ navigation }) {
             {PACKS.map((p) => (
               <LinearGradient key={p.id} colors={p.color} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.packRow}>
                 <TouchableOpacity testID={`ut-buy-${p.id}`} style={styles.packMain} onPress={() => openPackNow(p.id, p.price)}>
-                  <Ionicons name="albums" size={30} color="rgba(255,255,255,0.95)" />
+                  <Ionicons name="albums" size={30} color={p.ink || "#FFFFFF"} />
                   <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={styles.packName}>{p.name}</Text>
-                    <Text style={styles.packDesc}>{p.desc}</Text>
+                    <Text style={[styles.packName, p.ink && { color: p.ink, textShadowRadius: 0, textShadowColor: "transparent" }]}>{p.name}</Text>
+                    <Text style={[styles.packDesc, p.ink && { color: p.ink, textShadowRadius: 0, textShadowColor: "transparent" }]}>{p.desc}</Text>
                   </View>
                   <View style={styles.pricePill}>
-                    <Ionicons name="logo-bitcoin" size={11} color="#111111" />
+                    <Coin size={11} />
                     <Text style={styles.priceText}>{p.price.toLocaleString()}</Text>
                   </View>
                 </TouchableOpacity>
@@ -749,10 +779,11 @@ export default function UltimateTeamScreen({ navigation }) {
         {tab === "club" && <ClubTab />}
         {tab === "sbc" && <SbcTab />}
         {tab === "market" && <MarketTab onGoClub={() => setTab("club")} />}
-        {tab === "modes" && <ModesTab />}
+        {tab === "modes" && <ModesTab navigation={navigation} />}
       </ScrollView>
       )}
 
+      <ClubIdentity visible={identityOpen} onClose={() => setIdentityOpen(false)} />
       <OddsModal pack={oddsPack} pool={pool} onClose={() => setOddsPack(null)} />
       <PackOpening
         key={opening?.id || "none"}
@@ -798,6 +829,9 @@ const styles = trackStyles({
   tab: { flex: 1, alignItems: "center", gap: 2, paddingVertical: 8, borderBottomWidth: 2, borderBottomColor: "transparent" },
   tabOn: { borderBottomColor: theme.colors.accent },
   tabText: { fontSize: 9.5, fontWeight: "800", color: theme.colors.textTertiary },
+  modes: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  modeTile: { flexGrow: 1, flexBasis: "22%", minWidth: 84, alignItems: "center", gap: 3, paddingVertical: 10, paddingHorizontal: 4, borderRadius: 12, backgroundColor: theme.colors.cardBackground, borderWidth: 1, borderColor: theme.colors.cardBorder },
+  modeName: { fontSize: 11.5, fontWeight: "900", color: theme.colors.textPrimary },
   badge: { position: "absolute", top: 3, right: 10, minWidth: 15, height: 15, borderRadius: 8, backgroundColor: theme.colors.rose, alignItems: "center", justifyContent: "center", paddingHorizontal: 3 },
   badgeText: { fontSize: 9, fontWeight: "900", color: "#FFFFFF" },
   dim: { fontSize: 11, color: theme.colors.textTertiary, lineHeight: 16, marginTop: 4 },

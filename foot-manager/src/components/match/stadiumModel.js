@@ -12,6 +12,7 @@
  *      of SVG draw ops (polygons, lines, dashed crowd rows).
  */
 import { normalizeStand, ROOF_COLORS, pylonCorners } from "../../utils/groundBuilder";
+import { getSeatTier } from "../../utils/clubSystems";
 import { PITCH_L, PITCH_W } from "../../engine/choreographer";
 
 const SIDES = ["north", "east", "south", "west"];
@@ -75,6 +76,9 @@ export function venueCapacity(venue) {
   return Math.round((40000 + r * 40000) / 500) * 500;
 }
 
+/** Who sits in a corner: the home side, or on a split (neutral) ground the away side at its end. */
+export const cornerCrowd = (stands, ck) => (stands?.east?.split && ck[1] === "e" ? { away: [0, 1], awayFill: stands.east.awayFill, split: true } : { away: null });
+
 // ── Models ───────────────────────────────────────────────────────────────────
 function splitRows(total, tiers) {
   if (tiers <= 1) return [Math.round(total)];
@@ -85,9 +89,9 @@ function splitRows(total, tiers) {
 /**
  * A ground for a club the user doesn't own. Deterministic per club.
  * @param team  { id, name, reputation, teamColor, teamAwayColor }
- * @param opts  { capacity, fill (0..1), awayFill (0..1) }
+ * @param opts  { capacity, fill (0..1), awayFill (0..1), split: neutral ground, the east half of it is the away side's }
  */
-export function generatedGroundModel(team, { capacity, fill = 0.8, awayFill = 0.6 } = {}) {
+export function generatedGroundModel(team, { capacity, fill = 0.8, awayFill = 0.6, split = false } = {}) {
   const R = makeRand(hashStr(`ground|${team?.id}|${team?.name}`));
   const rep = team?.reputation ?? 60;
   const cap = Math.max(1500, capacity || estimateCapacity(team));
@@ -103,11 +107,37 @@ export function generatedGroundModel(team, { capacity, fill = 0.8, awayFill = 0.
   const weights = { north: 1.15 + R() * 0.35, south: 0.85 + R() * 0.35, east: 0.55 + R() * 0.4, west: 0.55 + R() * 0.4 };
   const kop = era >= 1 && era <= 2 && R() < 0.6 ? pick(R, ["east", "west"]) : null;
   const wsum = Object.values(weights).reduce((a, b) => a + b, 0);
-  const roofTone = era >= 4 ? pick(R, ["#FFFFFF", "#D9DEE7", "#D9DEE7"]) : R() < 0.3 ? shade(club, -0.1) : pick(R, ROOF_COLORS);
+  const tone0 = era >= 4 ? pick(R, ["#FFFFFF", "#D9DEE7", "#D9DEE7"]) : R() < 0.3 ? shade(club, -0.1) : pick(R, ROOF_COLORS);
+  // Bright roofs only in the club's own colour
+  const roofTone = ["#B23A3A", "#1F4E8C", "#2E6B45", "#E7C35A", "#6B3FA0"].includes(tone0) ? (lum(club) > 0.75 ? "#8E99AB" : era >= 2 ? "#59636F" : shade(club, -0.1)) : tone0;
   const fascia = R() < 0.5 ? club : pick(R, ["#1E2533", "#3B4456", "#D9DEE7"]);
   const pattern = era >= 2 ? pick(R, ["solid", "solid", "stripes", "halves", "crest", "gradient", "checker", "hoops"]) : "solid";
   const style = era === 4 ? pick(R, ["shell", "cantilever", "shell"]) : era === 3 ? pick(R, ["cantilever", "pylons", "cantilever", "goalpost"]) : era === 2 ? pick(R, ["goalpost", "truss", "cantilever"]) : "columns";
   const wall = era >= 3 ? pick(R, ["glass", "steel", "concrete"]) : era === 2 ? pick(R, ["steel", "concrete"]) : "brick";
+
+  // How it looks in 3D: one idea for the whole ground, on its own dice so the
+  // rest of the ground stays what it was
+  const Q = makeRand(hashStr(`look|${team?.id}|${team?.name}`));
+  const idea =
+    era === 4 ? pick(Q, ["cushions", "lattice", "scales", "glass", "fins", "bowl"])
+    : era === 3 ? pick(Q, ["glass", "fins", "sails", "arches", "scales", "plain", "stone"])
+    : era === 2 ? pick(Q, ["plain", "arches", "stone", "plain", "towers"])
+    : era === 1 ? pick(Q, ["gables", "stone", "plain", "gables"]) : "plain";
+  const LOOKS = {
+    cushions: { backShape: "curved", outerSkin: "cushions", outerColor: Q() < 0.5 ? club : "#F3F5F7", covering: "cushions", access: "inside" },
+    lattice: { backShape: "curved", outerSkin: "lattice", outerColor: "#D9DEE7", covering: Q() < 0.5 ? "lattice" : "fabric", access: "ramps" },
+    scales: { backShape: Q() < 0.5 ? "curved" : "leaning", outerSkin: "pearl", outerColor: Q() < 0.4 ? club : "#E9ECEF", covering: "panels" },
+    glass: { wallType: "glass", backShape: Q() < 0.5 ? "leaning" : "straight", covering: "clearfront", lightStrip: true, access: "stairs" },
+    fins: { wallType: "fins", covering: Q() < 0.5 ? "clearfront" : "bands", lightStrip: true },
+    bowl: { backShape: "leaning", access: "ramps", covering: "bands" },
+    sails: { roofStyle: "canopy", covering: "fabric", roofColor: "#F6F4EE", access: "steps", flags: true },
+    arches: { roofStyle: "girders", roofShape: "arched", covering: Q() < 0.5 ? "clearfront" : "sheet", access: "stairs" },
+    stone: { wallType: "stone", outerSkin: Q() < 0.45 ? "colonnade" : "none", access: "steps" },
+    towers: { access: Q() < 0.5 ? "ramps" : "stairs", backShape: Q() < 0.4 ? "stepped" : "straight" },
+    gables: { roofStyle: "pitched", access: "steps", roofColor: pick(Q, ["#5B4238", "#6E4A3B", "#474C52"]) },
+    plain: {},
+  };
+  const look3 = LOOKS[idea];
 
   const stands = {};
   SIDES.forEach((k) => {
@@ -137,7 +167,7 @@ export function generatedGroundModel(team, { capacity, fill = 0.8, awayFill = 0.
       tiers: splitRows(rows, tiers),
       roof,
       roofStyle: k === kop ? "barrel" : era <= 1 ? (R() < 0.75 ? "columns" : "truss") : style,
-      roofColor: k === kop ? pick(R, ["#8E99AB", club, "#B23A3A"]) : roofTone,
+      roofColor: k === kop ? pick(R, ["#8E99AB", club, "#59636F"]) : roofTone,
       fasciaColor: fascia,
       seatColor: seatBase,
       seatColor2: club2,
@@ -146,13 +176,15 @@ export function generatedGroundModel(team, { capacity, fill = 0.8, awayFill = 0.
       fill: clamp(fill * (0.9 + R() * 0.15) * (k === "north" ? 1 : 0.97), 0.05, 1),
       boxes: type === "seats" && tiers > 1 && (k === "north" || (era >= 4 && k === "south")),
       banners: type !== "seats" || (era <= 2 && R() < 0.4) ? Math.floor(2 + R() * 4) : 0,
+      ...(type === "rail" ? null : { ...look3, ...(k === kop ? { roofStyle: "barrel" } : null), backName: k === "north", backCrest: era >= 2 && k === "south", ribbon: era >= 3 && tiers > 1, litRoof: era >= 3, entrance: k !== "north" ? "none" : era >= 3 ? "atrium" : era >= 1 ? "hall" : "none" }),
       bigScreen: era >= 3 && (k === "east" || k === "west") && R() < 0.6,
       scoreboard: era === 1 || era === 2 ? k === "south" && R() < 0.5 : false,
     };
   });
   // Away fans get a block of one end
   const awayEnd = kop === "east" ? "west" : kop === "west" ? "east" : pick(R, ["east", "west"]);
-  stands[awayEnd] = { ...stands[awayEnd], away: [0.55, 0.95], awayFill };
+  if (split) for (const k of ["north", "south", "east"]) stands[k] = { ...stands[k], away: k === "east" ? [0, 1] : [0.5, 1], awayFill, split: true };
+  else stands[awayEnd] = { ...stands[awayEnd], away: [0.55, 0.95], awayFill };
 
   const cornerOn = era >= 4 ? 1 : era === 3 ? 0.65 : era === 2 ? 0.2 : 0;
   const corners = {};
@@ -160,7 +192,7 @@ export function generatedGroundModel(team, { capacity, fill = 0.8, awayFill = 0.
     corners[ck] = R() < cornerOn;
   });
   return {
-    key: `gen|${team?.id}|${cap}|${Math.round(fill * 20)}|${club}|${club2}`,
+    key: `gen|${team?.id}|${cap}|${Math.round(fill * 20)}|${club}|${club2}${split ? "|split" : ""}`,
     stands,
     corners,
     floodlights: era >= 1 ? 4 : 2,
@@ -200,7 +232,9 @@ export function userGroundModel(look, stadium, { fill = 0.85, awayFill = 0.6, ho
       wall: validHex(ls.wall) || WALL[st.wall] || WALL.brick,
       fill: clamp(fill * (1 - closed), 0, 1),
       closed,
-      boxes: !!st.extras?.execBoxes && tiers > 1,
+      own: true, // the user's ground: only what was built is drawn
+      comfort: getSeatTier(stadium?.seatTier).comfort,
+      boxes: !!st.extras?.execBoxes,
       banners: st.extras?.banners ? 5 : 0,
       bigScreen: !!st.extras?.bigScreen,
       scoreboard: !!st.extras?.scoreboard,
@@ -209,6 +243,12 @@ export function userGroundModel(look, stadium, { fill = 0.85, awayFill = 0.6, ho
       family: !!st.extras?.familySection,
       gantry: !!st.extras?.tvGantry,
       press: !!st.extras?.pressBox,
+      awayEnd: !!st.extras?.awayEnd,
+      tunnel: stadium?.tunnelSet ? !!st.extras?.tunnel : k === "south",
+      // Only the 3D view shows these (world3d/spec.js)
+      covering: st.covering, roofShape: st.roofShape, wallType: st.wall, wallColor: validHex(st.wallColor), wallBase: st.wallBase || null, backShape: st.backShape, outerSkin: st.outerSkin, outerColor: validHex(st.outerColor),
+      entrance: st.entrance || "none", access: st.access, curve: st.curve || 0, length: st.length || 1,
+      backName: !!st.extras?.backName, backCrest: !!st.extras?.backCrest, flags: !!st.extras?.flags, lightStrip: !!st.extras?.lightStrip, ribbon: !!st.extras?.ribbon, litRoof: !!st.extras?.litRoof, sign: !!st.extras?.nameSign,
     };
   });
   const away = awayEnd || (stands.east ? "east" : stands.west ? "west" : null);
@@ -246,11 +286,13 @@ export function legacyLookModel(look = {}) {
     pattern: "solid",
     wall: WALL.concrete,
     fill: 0.8,
+    // Ultimate Team's arena: one glowing bowl
+    ...(look.arena ? { roofStyle: "shell", roofShape: "domed", covering: "panels", roofColor: "#EDEBF5", backShape: "curved", outerSkin: "cushions", outerColor: validHex(look.seatColor) || "#3A2A66", ribbon: true, litRoof: true, backName: false, entrance: k === "north" ? "atrium" : "none" } : null),
   });
   return {
-    key: `legacy|${rows}|${tiers}|${look.roof}|${look.seatColor}`,
-    stands: { north: st("north", 1), south: st("south", 0.9), east: st("east", 0.7), west: { ...st("west", 0.7), away: [0.55, 0.95], awayFill: 0.6 } },
-    corners: {},
+    key: `legacy|${rows}|${tiers}|${look.roof}|${look.seatColor}|${look.arena ? 1 : 0}`,
+    stands: { north: st("north", 1), south: st("south", look.arena ? 1 : 0.9), east: st("east", look.arena ? 1 : 0.7), west: { ...st("west", look.arena ? 1 : 0.7), away: [0.55, 0.95], awayFill: 0.6 } },
+    corners: look.arena ? { nw: true, ne: true, se: true, sw: true } : {},
     floodlights: look.floodlights || 2,
     roofLights: false,
     skyline: "town",
@@ -488,7 +530,7 @@ export function buildStadiumScene(P, model, { cw, ch, homeColor = "#00B36E", awa
         const sw = clamp(Math.hypot(a.x - b.x, a.y - b.y) * 0.82, 0.7, 9);
         const unit = Math.max(0.9, P.ppm * mid.s * 0.5);
         const sections = [];
-        const aw = st.away && (ti === 0 || pr.tiers.length === 1) ? st.away : null;
+        const aw = st.away && (st.split || ti === 0 || pr.tiers.length === 1) ? st.away : null;
         if (aw) {
           const A = uMin + (uMax - uMin) * aw[0];
           const B = uMin + (uMax - uMin) * aw[1];
@@ -699,7 +741,7 @@ export function buildStadiumScene(P, model, { cw, ch, homeColor = "#00B36E", awa
     const [a, b] = CORNERS[ck];
     if (!stands[a] || !stands[b]) return;
     const { st, pr, surf } = cornerFor(ck);
-    drawStand(back, { ...st, away: null, bigScreen: false, scoreboard: false, banners: 0, roofLights: !!(stands[a].roofLights || stands[b].roofLights) }, pr, surf, { K: 6, vrMax: 8, isCorner: true, liftF: 0.5 });
+    drawStand(back, { ...st, ...cornerCrowd(stands, ck), bigScreen: false, scoreboard: false, banners: 0, roofLights: !!(stands[a].roofLights || stands[b].roofLights) }, pr, surf, { K: 6, vrMax: 8, isCorner: true, liftF: 0.5 });
   });
   ["west", "east"].forEach((s) => {
     if (!stands[s]) return;
@@ -714,7 +756,7 @@ export function buildStadiumScene(P, model, { cw, ch, homeColor = "#00B36E", awa
     const [a, b] = CORNERS[ck];
     if (!stands[a] || !stands[b]) return;
     const { st, pr, surf } = cornerFor(ck);
-    drawStand(front, { ...st, away: null, bigScreen: false, scoreboard: false, banners: 0, roof: "none" }, pr, surf, { K: 5, vrMax: 5, isCorner: true });
+    drawStand(front, { ...st, ...cornerCrowd(stands, ck), bigScreen: false, scoreboard: false, banners: 0, roof: "none" }, pr, surf, { K: 5, vrMax: 5, isCorner: true });
   });
   if (stands.south) {
     const st = { ...stands.south, roof: "none", bigScreen: false, scoreboard: false };

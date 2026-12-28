@@ -6,6 +6,8 @@ import { reducer } from "./utReducer";
 import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
 import { formatMoney } from "../utils/clubSystems";
+import { unpaidCoins, coinsToMoney, exchangeLeft } from "../utils/coinRewards";
+import { onCoinPurchase } from "../services/purchases";
 
 export { reducer };
 
@@ -87,13 +89,14 @@ export function UTProvider({ children }) {
     [loadPool],
   );
 
-  const refreshMarket = useCallback(() => {
+  const refreshMarket = useCallback((opts) => {
+    const first = opts?.first === true;
     if (!poolCache || !state) return false;
-    if (state.coins < marketRefreshInfo(state).cost) return false;
+    if (!first && state.coins < marketRefreshInfo(state).cost) return false;
     const strength = Object.values(state.cards).map(cardRating).sort((a, b) => b - a).slice(0, 11);
     const around = Math.round(strength.reduce((a, b) => a + b, 0) / Math.max(1, strength.length)) || 72;
     const seed = (Date.now() & 0xffffffff) >>> 0;
-    dispatch({ type: "MARKET_REFRESH", market: { seed, at: Date.now(), listings: makeMarket(poolCache, seed, around) } });
+    dispatch({ type: "MARKET_REFRESH", first, market: { seed, at: Date.now(), listings: makeMarket(poolCache, seed, around) } });
     return true;
   }, [state]);
 
@@ -136,6 +139,40 @@ export function UTProvider({ children }) {
     dispatch({ type: "CAREER_REWARDS_PAID", ids: pending.map((r) => r.id), paid });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending, careerReady]);
+  // One balance for the whole app (coinRewards.js): what the career has earned
+  // is paid in here, once per reward, then ticked off in the career's book
+  const unpaid = careerReady ? unpaidCoins(game.state) : null;
+  const unpaidKey = unpaid?.length ? unpaid.map((e) => e.id).join(",") : "";
+  useEffect(() => {
+    if (!loaded || !unpaidKey) return;
+    dispatch({ type: "CREDIT", items: unpaid });
+    game.dispatch({ type: gameActions.COINS_PAID, payload: { ids: unpaid.map((e) => e.id) } });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, unpaidKey]);
+  // Coins bought in the store: paid in once per transaction (services/purchases.js)
+  useEffect(() => {
+    if (!loaded) return undefined;
+    return onCoinPurchase((items) => dispatch({ type: "CREDIT", items }));
+  }, [loaded]);
+  // Paid-in coins are written straight away, not with the next change
+  const paidIn = state?.wallet?.ids?.length || 0;
+  useEffect(() => {
+    if (loaded && paidIn) persist();
+  }, [loaded, paidIn, persist]);
+
+  const coins = state?.coins || 0;
+  /** Coins → transfer budget of the career being played. @returns money, or 0 */
+  const exchangeCoins = useCallback(
+    (amount) => {
+      const gs = game?.state;
+      if (!gs?.playerTeam || !(amount > 0) || latest.current.state?.coins < amount || !latest.current.state || exchangeLeft(gs) < amount) return 0;
+      const money = coinsToMoney(gs, amount);
+      dispatch({ type: "SPEND", amount });
+      game.dispatch({ type: gameActions.COIN_EXCHANGE, payload: { id: `x${Date.now()}`, coins: amount, money } });
+      return money;
+    },
+    [game],
+  );
   const shown = useMemo(() => (realNames && state ? mapUTCards(state, realNameCard) : state), [state, realNames]);
 
   // Licensed careers see the real club crests too (walkouts)
@@ -161,8 +198,8 @@ export function UTProvider({ children }) {
   const showCard = useCallback((c) => (realNames ? realNameCard(c) : c), [realNames]);
 
   const value = useMemo(
-    () => ({ ut: shown, dispatch, loaded, pool, loadPool, createClub, refreshMarket, realNames, clubLogo, showCard }),
-    [shown, loaded, pool, loadPool, createClub, refreshMarket, realNames, clubLogo, showCard],
+    () => ({ ut: shown?.created ? shown : null, coins, exchangeCoins, dispatch, loaded, pool, loadPool, createClub, refreshMarket, realNames, clubLogo, showCard }),
+    [shown, coins, exchangeCoins, loaded, pool, loadPool, createClub, refreshMarket, realNames, clubLogo, showCard],
   );
   return <UTContext.Provider value={value}>{children}</UTContext.Provider>;
 }

@@ -14,14 +14,16 @@ import { View, Text, ActivityIndicator, StyleSheet, InteractionManager, AppState
 import { trackStyles } from "../styles/theme";
 import { initialGameState, gameReducer, gameActions } from "../utils/gameState";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { saveGame, loadGame, autoSave, deleteSave, setSavesUrgent } from "../utils/saveSystem";
+import { saveGame, loadGame, autoSave, deleteSave, setSavesUrgent, listSaves, setActiveSlot, getActiveSlot, rememberSlot, rememberedSlot } from "../utils/saveSystem";
+import { careerSwitched } from "../utils/careerSwitch";
 import { safeReducer } from "../utils/errorLog";
 import { SIM_EARLY_KICKOFFS, SIM_REST_OF_WEEK, simEarlyKickoffs } from "../engine/earlyKickoffs";
 import { simulateRestOfWeek } from "../engine/matchdayFinalizer";
 import { initDatabase, getWorldPoolRows, getPlayersByIds } from "../utils/database";
 import { ensureWorldPool, onWorldPool, worldPoolReady } from "../utils/worldSim";
+import { activeEdition, editionOf } from "../utils/edition";
 import { leagueWorldBids } from "../utils/worldMarket";
-import { ensureWorld, ensureEuroSquads } from "../utils/worldFlow";
+import { ensureWorld, ensureEuroSquads, worldIncomplete } from "../utils/worldFlow";
 import { euroSquadsNeeded } from "../utils/europeFlow";
 import { syncCrestRegistry, notifyCrestRegistry } from "../utils/crest";
 import { setWorldContext } from "../utils/worldPlayers";
@@ -70,7 +72,7 @@ export const GameProvider = ({ children }) => {
   // The database's players age with this career (utils/worldPlayers.js): set
   // during render so any read a screen starts sees the right year
   // (and finds the world's transferred players at their new clubs: worldMarket.js)
-  useMemo(() => setWorldContext(state), [state.playerTeam, state.lastAgedYear, state.currentSeason, state.currentWeek, state.world?.moves, state.world?.homes]); // eslint-disable-line react-hooks/exhaustive-deps
+  useMemo(() => setWorldContext(state), [state.playerTeam, state.edition, state.lastAgedYear, state.currentSeason, state.currentWeek, state.world?.moves, state.world?.homes]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (crestsChanged) notifyCrestRegistry();
   }, [crestsChanged, state.teams]);
@@ -87,9 +89,10 @@ export const GameProvider = ({ children }) => {
         // App can still work with random data as fallback
       }
 
-      // Try to load saved game
+      // Open the save the manager was in (none: he left to the home menu)
       try {
-        const saved = await loadGame();
+        const slot = await rememberedSlot();
+        const saved = slot == null ? null : await loadGame(slot);
         if (saved && saved.version) {
           dispatch({ type: gameActions.LOAD_GAME, payload: saved });
         }
@@ -100,30 +103,44 @@ export const GameProvider = ({ children }) => {
     initialize();
   }, []);
 
-  // Saves from before the multi-league world get one built on load
+  // Work that reads the database for one career must not land in another one
+  // the manager opened meanwhile (closeCareer / openCareer count this up)
+  const epoch = useRef(0);
+  const careerDispatch = () => {
+    const mine = epoch.current;
+    return (action) => {
+      if (mine === epoch.current) dispatch(action);
+    };
+  };
+
+  // Saves from before the multi-league world get one built on load, and the ones
+  // from before the rest of FC 27's leagues get those
+  const lacksWorld = !booting && worldIncomplete(state);
   useEffect(() => {
-    if (!booting && state.playerTeam && !state.world) ensureWorld(state, dispatch);
-  }, [booting, state.playerTeam, !!state.world]);
+    if (lacksWorld) ensureWorld(state, careerDispatch());
+  }, [lacksWorld, state.playerTeam]);
 
   // The other leagues' players (light, once a session): their simulated
   // stats and transfers (utils/worldSim.js). Loaded after the screen settles.
+  // (dropped and read again when the new-career screen has been in another edition's database)
+  const [poolTick, setPoolTick] = useState(0);
+  useEffect(() => onWorldPool(() => setPoolTick((n) => n + 1)), []);
   useEffect(() => {
-    if (booting || !state.world) return undefined;
+    if (booting || !state.world || worldPoolReady() || activeEdition() !== editionOf(state)) return undefined;
     const task = InteractionManager.runAfterInteractions(() => {
       ensureWorldPool(getWorldPoolRows);
     });
     return () => task?.cancel?.();
-  }, [booting, !!state.world]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [booting, !!state.world, state.edition, poolTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // In the windows the league's AI clubs shop abroad too (worldMarket.leagueWorldBids):
   // their targets' full records come from the database, then the reducer signs them
-  const [poolTick, setPoolTick] = useState(0);
-  useEffect(() => onWorldPool(() => setPoolTick((n) => n + 1)), []);
   const stateRef = useRef(state);
   stateRef.current = state;
   useEffect(() => {
     if (booting || !state.world || !worldPoolReady()) return undefined;
     let cancelled = false;
+    const send = careerDispatch();
     const task = InteractionManager.runAfterInteractions(async () => {
       try {
         const s = stateRef.current;
@@ -134,7 +151,7 @@ export const GameProvider = ({ children }) => {
         if (cancelled) return;
         const byId = new Map((rows || []).map((r) => [String(r.player_id), r]));
         const signings = bids.map((b) => ({ ...b, row: byId.get(String(b.pid)) })).filter((b) => b.row);
-        dispatch({ type: gameActions.AI_WORLD_SIGNINGS, payload: { season: s.currentSeason, week: s.currentWeek, signings } });
+        send({ type: gameActions.AI_WORLD_SIGNINGS, payload: { season: s.currentSeason, week: s.currentWeek, signings } });
       } catch (e) {
         console.warn("League world signings:", e);
       }
@@ -181,7 +198,7 @@ export const GameProvider = ({ children }) => {
     [state.world, state.matches, state.teams, state.euroTeams, state.euro, state.guestSquadsTried, state.playerTeam, state.currentSeason],
   );
   useEffect(() => {
-    if (!booting && euroNeed) ensureEuroSquads(state, dispatch);
+    if (!booting && euroNeed) ensureEuroSquads(state, careerDispatch());
   }, [booting, euroNeed]);
 
   // Auto-save after state changes. Debounced, run only once animations and
@@ -225,6 +242,65 @@ export const GameProvider = ({ children }) => {
    * and put the store back to a fresh state. The caller then sends the manager
    * to the new-game flow.
    */
+  /** Leave the running career where it is: saved, and the store empty again. */
+  const closeCareer = useCallback(async () => {
+    resetting.current = true; // (no autosave may start from here on)
+    setSavesUrgent(true);
+    try {
+      try {
+        await savePromise.current;
+      } catch (e) {
+        // (reported by saveSystem; the save below is the one that counts)
+      }
+      if (latest.current.playerTeam && !(await autoSave(latest.current))) throw new Error("Could not save the career");
+    } catch (e) {
+      resetting.current = false;
+      throw e;
+    } finally {
+      setSavesUrgent(false);
+    }
+    epoch.current++;
+    careerSwitched();
+    dispatch({ type: RESET_ALL_DATA });
+  }, []);
+
+  /** Settings → Home menu: save, close the career and show the title screen. */
+  const exitToMenu = useCallback(async () => {
+    await closeCareer();
+    await rememberSlot(null);
+  }, [closeCareer]);
+
+  /** Open the career in a slot (home menu). False: it couldn't be read. */
+  const openCareer = useCallback(
+    async (slot) => {
+      if (latest.current.playerTeam) {
+        if (getActiveSlot() === slot) return true;
+        await closeCareer();
+      }
+      const saved = await loadGame(slot);
+      if (!saved?.version) return false;
+      resetting.current = false;
+      epoch.current++;
+      careerSwitched();
+      dispatch({ type: gameActions.LOAD_GAME, payload: saved });
+      await rememberSlot(slot);
+      return true;
+    },
+    [closeCareer],
+  );
+
+  /** The next new career is saved in this slot (an empty one). */
+  const pickNewCareerSlot = useCallback((slot) => {
+    careerSwitched();
+    setActiveSlot(slot);
+  }, []);
+
+  /** Delete the save in a slot from the home menu (never the career being played). */
+  const deleteCareer = useCallback(async (slot) => {
+    if (latest.current.playerTeam && getActiveSlot() === slot) return false;
+    return deleteSave(slot);
+  }, []);
+
   const resetGame = useCallback(async () => {
     resetting.current = true;
     try {
@@ -236,6 +312,8 @@ export const GameProvider = ({ children }) => {
       await AsyncStorage.removeItem("footballManagerSave").catch(() => {});
       const ok = await deleteSave();
       if (!ok) throw new Error("Could not delete the save");
+      epoch.current++;
+      careerSwitched();
       dispatch({ type: RESET_ALL_DATA });
     } catch (e) {
       resetting.current = false;
@@ -298,8 +376,8 @@ export const GameProvider = ({ children }) => {
   );
 
   const value = useMemo(
-    () => ({ state, dispatch: enhancedDispatch, saveGame: saveGameManually, resetGame }),
-    [state, enhancedDispatch, saveGameManually, resetGame],
+    () => ({ state, dispatch: enhancedDispatch, saveGame: saveGameManually, flushSave: runSave, resetGame, exitToMenu, openCareer, deleteCareer, pickNewCareerSlot, listSaves }),
+    [state, enhancedDispatch, saveGameManually, runSave, resetGame, exitToMenu, openCareer, deleteCareer, pickNewCareerSlot],
   );
 
   if (booting) {
@@ -308,7 +386,7 @@ export const GameProvider = ({ children }) => {
         <Text style={splash.kicker}>FOOTBALL MANAGER</Text>
         <Text style={splash.title}>27</Text>
         <ActivityIndicator color="#DC2626" style={{ marginTop: 24 }} />
-        <Text style={splash.sub}>Loading career?</Text>
+        <Text style={splash.sub}>Loading career…</Text>
       </View>
     );
   }

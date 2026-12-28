@@ -16,9 +16,14 @@
  *     category: "hockey",           // or sport: "nhl"
  *   });
  *   // sources → { "Main": { url, label, quality, live }, "FHD": {...} }
+ *
+ * Pass `gameDate`, `awayAbbr` and `homeAbbr` as well (with `sport`) to also get
+ * a "Streamer" source from streamer.st, whose embed URLs are built directly:
+ *   https://streamer.st/embed/{sport}/{YYYY-MM-DD}/{awayAbbr}-{homeAbbr}
  * ────────────────────────────────────────────────────────────────────────── */
 
 const API_BASE = "https://streamfree.top/api/v1";
+const STREAMER_EMBED_BASE = "https://streamer.st/embed";
 const CACHE_TTL_MS = 90 * 1000;
 const MATCH_THRESHOLD = 0.6;
 
@@ -200,8 +205,62 @@ export function buildSources(stream) {
   return out;
 }
 
+// ─── Streamer (streamer.st) ─────────────────────────────────────────────────
+// Games are filed under their US calendar date, so convert to Eastern time: a
+// night game's UTC timestamp already falls on the following day.
+function toEasternDate(value) {
+  if (!value) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(value))) return String(value);
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const [month, day, year] = date
+    .toLocaleDateString("en-US", {
+      timeZone: "America/New_York",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    })
+    .split("/");
+  return `${year}-${month}-${day}`;
+}
+
+export function buildStreamerUrl({ sport, gameDate, awayAbbr, homeAbbr } = {}) {
+  const clean = (v) =>
+    String(v || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "");
+  const league = clean(sport);
+  const date = toEasternDate(gameDate);
+  const away = clean(awayAbbr);
+  const home = clean(homeAbbr);
+  if (!league || !date || !away || !home) return "";
+  return `${STREAMER_EMBED_BASE}/${league}/${date}/${away}-${home}`;
+}
+
 // ─── Public API ─────────────────────────────────────────────────────────────
+// StreamFree sources first, then Streamer. Streamer has no lookup API, so it is
+// offered whenever its URL can be built, even if StreamFree has no match.
 export async function findMatchStreams(options = {}) {
+  const result = await findStreamFreeMatch(options);
+  const url = buildStreamerUrl(options);
+  if (!url) return result;
+  return {
+    ...result,
+    sources: {
+      ...result.sources,
+      Streamer: {
+        url,
+        embedUrl: url,
+        label: "Streamer",
+        quality: "",
+        live: true,
+        source: "streamer",
+      },
+    },
+  };
+}
+
+async function findStreamFreeMatch(options) {
   const category = options.category || getCategoryForSport(options.sport);
   if (!category) return { sources: {}, match: null };
 
@@ -256,6 +315,7 @@ export default {
   normalizeTeamName,
   getCategoryForSport,
   getStreamsForCategory,
+  buildStreamerUrl,
   findMatchStreams,
   findStreamByName,
   buildSources,

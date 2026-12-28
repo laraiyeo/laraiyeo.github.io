@@ -191,7 +191,7 @@ export function ruleConditionMet(rule, m, side) {
  */
 export function runMatchPlan(m, api) {
   const fired = [];
-  if (!m || (m.period !== "1H" && m.period !== "2H")) return fired;
+  if (!m || !["1H", "2H", "ET1", "ET2"].includes(m.period)) return fired;
   for (const side of ["home", "away"]) {
     const s = m[side];
     const plan = s?.matchPlan;

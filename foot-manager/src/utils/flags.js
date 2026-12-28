@@ -24,7 +24,7 @@ const ISO = {
   "Saudi Arabia": "sa", Scotland: "gb-sct", Senegal: "sn", Serbia: "rs", "Sierra Leone": "sl", Slovakia: "sk", Slovenia: "si", Somalia: "so",
   "South Africa": "za", Spain: "es", "Sri Lanka": "lk", Sudan: "sd", Suriname: "sr", Sweden: "se", Switzerland: "ch", Syria: "sy",
   Tajikistan: "tj", Tanzania: "tz", Thailand: "th", Togo: "tg", "Trinidad and Tobago": "tt", Tunisia: "tn", Turkey: "tr", "Türkiye": "tr",
-  Uganda: "ug", Ukraine: "ua", "United Arab Emirates": "ae", "United States": "us", USA: "us", Uruguay: "uy", Uzbekistan: "uz", Vanuatu: "vu",
+  Uganda: "ug", Ukraine: "ua", "United Arab Emirates": "ae", UAE: "ae", "United States": "us", USA: "us", Uruguay: "uy", Uzbekistan: "uz", Vanuatu: "vu",
   Venezuela: "ve", Wales: "gb-wls", Yemen: "ye", Zambia: "zm", Zimbabwe: "zw",
   // International tournaments (data/tournamentData.js)
   Bahrain: "bh", Fiji: "fj", Kuwait: "kw", Kyrgyzstan: "kg", Nicaragua: "ni", Oman: "om", "Papua New Guinea": "pg",

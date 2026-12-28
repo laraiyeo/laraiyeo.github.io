@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { MODAL_ORIENTATIONS } from "../utils/orientation";
-import { View, Text, StyleSheet, TouchableOpacity, Modal, Animated, Easing, ScrollView, Platform, useWindowDimensions } from "react-native";
+import { View, Text, StyleSheet, TouchableOpacity, Modal, Animated, Image, Easing, ScrollView, Platform, useWindowDimensions } from "react-native";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles } from "../styles/theme";
 import { LinearGradient } from "expo-linear-gradient";
@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import UTCard from "./UTCard";
 import Walkout from "./Walkout";
+import { nationIso } from "./Walkout";
 import { cardRating, quickSellValue, isWalkoutCard, revealOrder, RARITY_STYLE, styleKey, CLUB_LIMIT, cardBackLabel } from "./utCore";
 
 const useNative = Platform.OS !== "web";
@@ -29,11 +30,11 @@ function CardBack({ width, height, colors }) {
       ))}
       <View style={[styles.backInner, { borderRadius: radius * 0.75, gap: Math.max(2, Math.min(8, width * 0.04)) }]}>
         <View style={[styles.backEmblem, { width: width * 0.42, height: width * 0.42, borderRadius: width * 0.21 }]}>
-          <Ionicons name="football" size={width * 0.22} color="rgba(255,255,255,0.95)" />
+          <Ionicons asWritten name="football" size={width * 0.22} color="rgba(255,255,255,0.95)" />
         </View>
         <View style={{ alignItems: "center", alignSelf: "stretch" }} testID="card-back-label">
           {label.lines.map((line) => (
-            <Text
+            <Text asWritten
               key={line}
               style={[styles.backText, { fontSize: label.fontSize, lineHeight: Math.ceil(label.fontSize * 1.15), letterSpacing: label.letterSpacing }]}
               numberOfLines={1}
@@ -48,6 +49,13 @@ function CardBack({ width, height, colors }) {
     </LinearGradient>
   );
 }
+
+let deals = 0;
+/** Fresh animation values for one card on the stack (`up`: already face up). */
+const dealValues = (up = false) => {
+  const v = () => new Animated.Value(up ? 1 : 0);
+  return { id: ++deals, up, flip: v(), out: new Animated.Value(0), pop: v(), enter: v() };
+};
 
 /**
  * Pack opening, Pokémon-TCG style: shake the pack → the cards come out as a
@@ -75,10 +83,11 @@ export default function PackOpening({ visible, pack, cards, ownedPids, onFinish,
   const shake = useRef(new Animated.Value(0)).current;
   const glow = useRef(new Animated.Value(0)).current;
   const reveal = useRef(new Animated.Value(0)).current;
-  const flip = useRef(new Animated.Value(0)).current;
-  const out = useRef(new Animated.Value(0)).current;
-  const pop = useRef(new Animated.Value(0)).current;
-  const enter = useRef(new Animated.Value(0)).current;
+  // The card on top of the stack has its own values and its own view: setting
+  // values back to 0 on a view the native side had animated off the screen
+  // didn't bring it back on Android, and the pack was stuck at card 2
+  const [deal, setDeal] = useState(() => dealValues());
+  const { flip, out, pop, enter } = deal;
 
   const order = useMemo(() => revealOrder(cards), [cards]);
   const top = order[idx] || null;
@@ -106,6 +115,14 @@ export default function PackOpening({ visible, pack, cards, ownedPids, onFinish,
     return () => loop.stop();
   }, [visible, shake, glow]);
 
+  // The walkouts' flags and crests are fetched while the pack is still closed
+  useEffect(() => {
+    (cards || []).filter(isWalkoutCard).forEach((c) => {
+      const iso = nationIso(c.nat);
+      [iso && `https://flagcdn.com/w320/${iso}.png`, clubLogo?.(c.clubId)].filter(Boolean).forEach((u) => Image.prefetch?.(u)?.catch?.(() => {}));
+    });
+  }, [cards, clubLogo]);
+
   // A new pack must never be priced with the previous pack's selection
   useEffect(() => {
     setSellSet(new Set());
@@ -119,13 +136,13 @@ export default function PackOpening({ visible, pack, cards, ownedPids, onFinish,
   };
 
   // Deal the next card onto the top of the stack
-  const dealIn = () => {
-    flip.setValue(0);
-    out.setValue(0);
-    pop.setValue(0);
-    enter.setValue(0);
-    Animated.spring(enter, { toValue: 1, friction: 8, tension: 70, useNativeDriver: useNative }).start();
-  };
+  const dealIn = () => setDeal(dealValues());
+  useEffect(() => {
+    if (phase !== "reveal" || deal.up) return undefined;
+    const a = Animated.spring(deal.enter, { toValue: 1, friction: 8, tension: 70, useNativeDriver: useNative });
+    a.start();
+    return () => a.stop();
+  }, [deal, phase]);
 
   const open = () => {
     shake.stopAnimation();
@@ -190,10 +207,7 @@ export default function PackOpening({ visible, pack, cards, ownedPids, onFinish,
     if (walk.then === "grid") return showGrid();
     // Back to the stack with the walked-out card face up
     setWalk(null);
-    flip.setValue(1);
-    out.setValue(0);
-    pop.setValue(1);
-    enter.setValue(1);
+    setDeal(dealValues(true));
     setFaceUp(true);
     setPhase("reveal");
   };
@@ -256,12 +270,12 @@ export default function PackOpening({ visible, pack, cards, ownedPids, onFinish,
               }}
             >
               <LinearGradient colors={pack?.color || ["#FFE27A", "#8C6510"]} style={styles.pack}>
-                <Ionicons name="albums" size={48} color="rgba(255,255,255,0.9)" />
-                <Text style={styles.packName}>{pack?.name}</Text>
-                <Text style={styles.packItems}>{cards.length} items</Text>
+                <Ionicons asWritten name="albums" size={48} color="rgba(255,255,255,0.9)" />
+                <Text asWritten style={styles.packName}>{pack?.name}</Text>
+                <Text asWritten style={styles.packItems}>{cards.length} items</Text>
               </LinearGradient>
             </Animated.View>
-            <Text style={styles.tapText}>Tap to open</Text>
+            <Text asWritten style={styles.tapText}>Tap to open</Text>
           </TouchableOpacity>
         )}
 
@@ -269,14 +283,14 @@ export default function PackOpening({ visible, pack, cards, ownedPids, onFinish,
           <View style={styles.revealWrap} testID="pack-reveal">
             <View style={styles.revealHead}>
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={styles.revealTitle} numberOfLines={1}>{pack?.name}</Text>
-                <Text style={styles.revealSub} testID="pack-reveal-count">
+                <Text asWritten style={styles.revealTitle} numberOfLines={1}>{pack?.name}</Text>
+                <Text asWritten style={styles.revealSub} testID="pack-reveal-count">
                   Card {idx + 1} of {order.length}
                   {walkTotal ? ` · ${walkTotal} walkout${walkTotal > 1 ? "s" : ""} inside` : ""}
                 </Text>
               </View>
               <TouchableOpacity testID="pack-reveal-all" style={styles.revealAll} onPress={revealAll} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                <Text style={styles.revealAllText}>Reveal all ›</Text>
+                <Text asWritten style={styles.revealAllText}>Reveal all ›</Text>
               </TouchableOpacity>
             </View>
 
@@ -290,7 +304,7 @@ export default function PackOpening({ visible, pack, cards, ownedPids, onFinish,
                   </View>
                 );
               })}
-              <Animated.View style={[styles.stackCard, { top: 15, left: 15 }, topMotion]}>
+              <Animated.View key={deal.id} style={[styles.stackCard, { top: 15, left: 15 }, topMotion]}>
                 <TouchableOpacity testID="pack-reveal-card" activeOpacity={1} onPress={tapTop} style={{ width: cardW, height: cardH }}>
                   <Animated.View style={[styles.face, flipBack]} pointerEvents="none">
                     <CardBack width={cardW} height={cardH} colors={pack?.color} />
@@ -305,15 +319,15 @@ export default function PackOpening({ visible, pack, cards, ownedPids, onFinish,
             <View style={styles.revealInfo}>
               {faceUp ? (
                 <>
-                  <Text style={[styles.rarity, { color: topStyle?.colors?.[0] || "#FFFFFF" }]}>
+                  <Text asWritten style={[styles.rarity, { color: topStyle?.colors?.[0] || "#FFFFFF" }]}>
                     {(topStyle?.label || "").toUpperCase()} · {cardRating(top)}
                   </Text>
-                  <Text style={styles.revealName} numberOfLines={1}>{top.name}</Text>
-                  <Text style={topDup ? styles.dupTag : styles.newTag}>{topDup ? "DUPLICATE" : "NEW"}</Text>
-                  <Text style={styles.tapText}>{isLast ? "Tap to see all your cards" : "Tap for the next card"}</Text>
+                  <Text asWritten style={styles.revealName} numberOfLines={1}>{top.name}</Text>
+                  <Text asWritten style={topDup ? styles.dupTag : styles.newTag}>{topDup ? "DUPLICATE" : "NEW"}</Text>
+                  <Text asWritten style={styles.tapText}>{isLast ? "Tap to see all your cards" : "Tap for the next card"}</Text>
                 </>
               ) : (
-                <Text style={styles.tapText}>Tap the card to flip it</Text>
+                <Text asWritten style={styles.tapText}>Tap the card to flip it</Text>
               )}
             </View>
 
@@ -333,10 +347,10 @@ export default function PackOpening({ visible, pack, cards, ownedPids, onFinish,
 
         {phase === "grid" && (
           <Animated.View style={[{ flex: 1, width: "100%" }, { opacity: reveal, transform: [{ translateY: reveal.interpolate({ inputRange: [0, 1], outputRange: [30, 0] }) }] }]}>
-            <Text style={styles.gridTitle}>{pack?.name}</Text>
-            <Text style={styles.gridSub}>Tap cards to mark them for quick sell{dupes.length ? ` · ${dupes.length} duplicate${dupes.length > 1 ? "s" : ""}` : ""}</Text>
+            <Text asWritten style={styles.gridTitle}>{pack?.name}</Text>
+            <Text asWritten style={styles.gridSub}>Tap cards to mark them for quick sell{dupes.length ? ` · ${dupes.length} duplicate${dupes.length > 1 ? "s" : ""}` : ""}</Text>
             {room != null && (
-              <Text style={[styles.gridSub, { marginTop: -6 }, over > 0 && { color: "#F5B942", fontWeight: "800" }]} testID="pack-capacity">
+              <Text asWritten style={[styles.gridSub, { marginTop: -6 }, over > 0 && { color: "#F5B942", fontWeight: "800" }]} testID="pack-capacity">
                 Club {Math.min(CLUB_LIMIT, (clubBefore ?? CLUB_LIMIT - room) + Math.min(kept.length, room))}/{CLUB_LIMIT}
                 {over > 0 ? ` · ${over} card${over > 1 ? "s" : ""} over the limit` : ` · ${Math.max(0, room - kept.length)} free after this pack`}
               </Text>
@@ -346,28 +360,28 @@ export default function PackOpening({ visible, pack, cards, ownedPids, onFinish,
                 <TouchableOpacity key={c.uid} testID="pack-card" onPress={() => toggleSell(c.uid)} style={{ alignItems: "center" }}>
                   <UTCard card={c} size="md" dim={sellSet.has(c.uid)} />
                   {sellSet.has(c.uid) ? (
-                    <Text style={styles.sellTag}>SELL {quickSellValue(c)}</Text>
+                    <Text asWritten style={styles.sellTag}>SELL {quickSellValue(c)}</Text>
                   ) : noRoom.has(c.uid) ? (
-                    <Text style={styles.noRoomTag}>NO ROOM</Text>
+                    <Text asWritten style={styles.noRoomTag}>NO ROOM</Text>
                   ) : ownedPids?.has(c.pid) ? (
-                    <Text style={styles.dupTag}>DUPLICATE</Text>
+                    <Text asWritten style={styles.dupTag}>DUPLICATE</Text>
                   ) : (
-                    <Text style={styles.newTag}>NEW</Text>
+                    <Text asWritten style={styles.newTag}>NEW</Text>
                   )}
                 </TouchableOpacity>
               ))}
             </ScrollView>
             {over > 0 && (
               <View style={styles.overBox} testID="pack-over-limit">
-                <Text style={styles.overText}>
+                <Text asWritten style={styles.overText}>
                   Your club holds {CLUB_LIMIT} cards. Quick sell {over} more to send this pack to your club, or decide in the Club tab (sell, list or combine players there) — until then the extra card{over > 1 ? "s wait" : " waits"} unassigned and no new packs or market buys are possible.
                 </Text>
                 <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
                   <TouchableOpacity testID="pack-fit" style={styles.overBtn} onPress={markToFit}>
-                    <Text style={styles.overBtnText}>Mark {over} weakest to sell</Text>
+                    <Text asWritten style={styles.overBtnText}>Mark {over} weakest to sell</Text>
                   </TouchableOpacity>
                   <TouchableOpacity testID="pack-later" style={[styles.overBtn, { backgroundColor: "rgba(255,255,255,0.1)" }]} onPress={() => onFinish(cards, new Set(selling.map((c) => c.uid)))}>
-                    <Text style={[styles.overBtnText, { color: "#FFFFFF" }]}>Decide in Club ›</Text>
+                    <Text asWritten style={[styles.overBtnText, { color: "#FFFFFF" }]}>Decide in Club ›</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -378,7 +392,7 @@ export default function PackOpening({ visible, pack, cards, ownedPids, onFinish,
                 style={styles.secondary}
                 onPress={() => setSellSet(new Set(cards.filter((c) => ownedPids?.has(c.pid) || cardRating(c) < 65).map((c) => c.uid)))}
               >
-                <Text style={styles.secondaryText}>Mark dupes & bronze</Text>
+                <Text asWritten style={styles.secondaryText}>Mark dupes & bronze</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 testID="pack-done"
@@ -386,7 +400,7 @@ export default function PackOpening({ visible, pack, cards, ownedPids, onFinish,
                 style={[styles.primary, over > 0 && { opacity: 0.4 }]}
                 onPress={() => onFinish(cards, new Set(selling.map((c) => c.uid)))}
               >
-                <Text style={styles.primaryText}>
+                <Text asWritten style={styles.primaryText}>
                   {over > 0 ? `${over} over the limit` : selling.length ? `Keep ${cards.length - selling.length} · Sell ${sellValue}` : "Send all to club"}
                 </Text>
               </TouchableOpacity>

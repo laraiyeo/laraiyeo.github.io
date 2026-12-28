@@ -9,6 +9,7 @@
  *
  *   Everything here is pure so it can be tested without React.
  */
+import { isNeutral } from "./venues";
 
 const LINES = ["GK", "DEF", "MID", "FWD"];
 export const LINE_LABEL = { GK: "Goalkeeping", DEF: "Defence", MID: "Midfield", FWD: "Attack" };
@@ -61,6 +62,7 @@ export function buildMatchReport(match, teamId, teams = [], topN = 3) {
     v: 1,
     s: [home ? match.homeScore : match.awayScore, home ? match.awayScore : match.homeScore],
     h: home ? 1 : 0,
+    ...(isNeutral(match) ? { n: 1 } : {}),
     opp: home ? match.awayTeam : match.homeTeam,
     top: rated.slice(0, topN),
     low: rated.length > topN + 2 ? rated.slice(-2).reverse() : [],
@@ -362,13 +364,14 @@ function awardsFromHistory(mail, state) {
 }
 
 function cupDrawFromState(mail, state) {
-  const mm = String(mail.id).match(/^mail_cupdraw_(\d+)_(\d+)/);
-  if (!mm || !state?.cup || Number(mm[1]) !== state.cup.season) return null;
-  const r = (state.cup.rounds || [])[Number(mm[2])];
+  const mm = String(mail.id).match(/^mail_(l?)cupdraw_(\d+)_(\d+)/);
+  const cup = mm && (mm[1] ? state?.leagueCup : state?.cup);
+  if (!cup || Number(mm[2]) !== cup.season) return null;
+  const r = (cup.rounds || [])[Number(mm[3])];
   if (!r?.drawn) return null;
   const ms = (r.matchIds || []).map((id) => (state.matches || []).find((m) => m.id === id)).filter(Boolean);
   if (!ms.length) return null;
-  return cupDrawData(state, { cupName: state.cup.name, roundName: r.name, week: r.week, matches: ms, byes: r.byes || [], tvMatchId: r.tvMatchId });
+  return cupDrawData(state, { cupName: cup.name, roundName: r.name, week: r.week, matches: ms, byes: r.byes || [], tvMatchId: r.tvMatchId });
 }
 
 function totwFromState(mail, state) {
@@ -450,7 +453,7 @@ export function dataForMail(mail, state) {
   try {
     const id = String(mail.id || "");
     if (mail.type === "award" || /^mail_awards_/.test(id)) return awardsFromHistory(mail, state);
-    if (/^mail_cupdraw_/.test(id)) return cupDrawFromState(mail, state);
+    if (/^mail_l?cupdraw_/.test(id)) return cupDrawFromState(mail, state);
     if (mail.type === "totw" && /Team of the Week/i.test(mail.subject || "")) return totwFromState(mail, state);
     if (mail.type === "academy") return academyFromState(mail, state);
     if (mail.type === "transfer" && /^(Transfer Complete|Player Sold)/.test(mail.subject || "")) return transferFromHistory(mail, state);

@@ -23,6 +23,7 @@ import { TIER_BY_KEY, countryTiers } from "../../data/worldLeagues";
 import { fictionalizeTeamRows, fictionalizePlayerRow, fakeTeamName } from "../../utils/fictional";
 import { convertDbPlayerToGamePlayer } from "../../utils/gameState";
 import { marketPick, squadPrice } from "../../utils/customSquad";
+import { activeEdition } from "../../utils/edition";
 
 export const SCOPES = [
   { id: "league", label: "League" },
@@ -38,8 +39,13 @@ export function inferRealNames(dbTeams, explicit) {
 }
 
 let allTeamsCache = null;
+let allTeamsEdition = 0;
 async function allTeams() {
-  if (!allTeamsCache) allTeamsCache = (await getAllTeams()) || [];
+  const edition = activeEdition();
+  if (!allTeamsCache || allTeamsEdition !== edition) {
+    allTeamsCache = (await getAllTeams()) || [];
+    allTeamsEdition = edition;
+  }
   return allTeamsCache;
 }
 
@@ -49,7 +55,9 @@ async function allTeams() {
 const POOL_TTL_MS = 10 * 60 * 1000;
 const poolCache = new Map();
 const poolTimers = new Map();
-function cached(key, load) {
+function cached(name, load) {
+  resetWorldContext(); // a custom club starts a new career: the newest database, no years yet
+  const key = `${activeEdition()}|${name}`;
   let p = poolCache.get(key);
   if (!p) {
     p = load();

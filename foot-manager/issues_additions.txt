@@ -1,4 +1,7 @@
-- Following edits are for landscape mode
-For fixtures screen, tiles per row should be 3
-For transfers screen, change it to be split view. For the bar at the bottom, find new way to position the pagination. Get rid of the style view switch and button to view loan. View should force grid view. Left will be players available and right will show clicked on players info and all (like it does when I click their bubble in bubble view). For portrait mode, grid view click should function like bubble view click. As it is now, when in grid mode and I click on player, it immediately shows offer pop up instead of first showing the player pop up with button to make offer 
-For pre match screen view, the sticky header takes up practicaly the entire view and the scrollable area is extremely miniscule
+- For the final matches of the league or cup games, if your team is the winner (or champion of the league), have an animation at the end of the game to hold the trophy celebration (look at a sample trophy celebration video to see how it's done)
+- When a player scores a goal, they should do a celebration (or team celebration) for 6 seconds. Like knee slide, stand on ad board, run with ball, etc and camera should zoom in on them
+- Have the fans be dynamic. If their team is losing badly, fans will leave and the stadium will empty. If away team scores, only fans in away end and a few away fans around the stadium should be jumping and celebrating
+- Have a walkout and stretch animation when game starts. Players walk out from tunnel (if available. Also, add tunnel extra in stands. Only 1 available. If no stand, then players come from their benches). After they walk on field, they should do stretches for 12s (some doing jogging drills, some doing shooting drills, etc.) before getting to their spot and starting the game
+- When players say they hand in transfer request because of morale, then it should auto put them in the transfer market for quick sell price for 5 weeks. If you don't talk to them and get their morale back up in time, then they will be sold to the best offer
+- Red cards seem too frequent
+- Look to add more features and modes to ultimate team to make it more interactive, fun and intersting

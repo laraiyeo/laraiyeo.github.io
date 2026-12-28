@@ -61,10 +61,10 @@ export function winRateSeries(matches, teamId) {
  *             plot: {left:number,right:number,top:number,bottom:number},
  *             yOf: (v:number)=>number }}
  */
-export function lineChartGeometry(points, { width, height, min = 0, max = 20 }) {
+export function lineChartGeometry(points, { width, height, min = 0, max = 20, padLeft = PAD.left }) {
   const n = points ? points.length : 0;
   const r = dotRadius(n);
-  const left = PAD.left + r + 1;
+  const left = padLeft + r + 1;
   const right = Math.max(left, width - PAD.right - r - 1);
   const top = PAD.top;
   const bottom = Math.max(top, height - PAD.bottom);
@@ -120,16 +120,18 @@ export function LineChart({
   }, []);
   const w = measured || Math.max(0, Math.floor(width || 0)) || 300;
 
+  // Room for the longest label on the axis ("$19.9M")
+  const padLeft = Math.max(PAD.left, Math.ceil(Math.max(0, ...ticks.map((t) => String(format(t)).length)) * 5.6) + 8);
   const geo = useMemo(
-    () => lineChartGeometry(points || [], { width: w, height, min, max }),
-    [points, w, height, min, max],
+    () => lineChartGeometry(points || [], { width: w, height, min, max, padLeft }),
+    [points, w, height, min, max, padLeft],
   );
 
   const gradientId = useMemo(() => `grad-${Math.random().toString(36).slice(2, 9)}`, []);
 
   if (!points || !points.length) {
     return (
-      <View style={[styles.empty, { height }]} testID={testID}>
+      <View style={[styles.empty, { height: Math.min(height, 72) }]} testID={testID}>
         <Text style={styles.emptyText}>{emptyLabel}</Text>
       </View>
     );
@@ -157,8 +159,8 @@ export function LineChart({
           if (!Number.isFinite(y) || y < geo.plot.top - 1 || y > geo.plot.bottom + 1) return null;
           return (
             <React.Fragment key={`${i}-${t}`}>
-              <Line x1={PAD.left} y1={y} x2={w - PAD.right} y2={y} stroke={theme.colors.cardBorder} strokeWidth="0.5" strokeDasharray="4,4" />
-              <SvgText x={PAD.left - 5} y={y + 3.5} fontSize="9" fill={theme.colors.textTertiary} textAnchor="end">
+              <Line x1={padLeft} y1={y} x2={w - PAD.right} y2={y} stroke={theme.colors.cardBorder} strokeWidth="0.5" strokeDasharray="4,4" />
+              <SvgText x={padLeft - 5} y={y + 3.5} fontSize="9" fill={theme.colors.textTertiary} textAnchor="end">
                 {format(t)}
               </SvgText>
             </React.Fragment>

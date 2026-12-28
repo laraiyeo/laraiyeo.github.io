@@ -2,6 +2,7 @@
  * utReducer.js — pure Ultimate Team state reducer (no storage / DB imports,
  * so it can be exercised from node tests).
  */
+import { applyIdentity } from "./utIdentity";
 import {
   autoSquad,
   makeDailies,
@@ -29,7 +30,10 @@ import {
 } from "./utCore";
 import { myPlayerReducer, myPlayerAfterRivals, migrateMyPlayer, guardMyPlayerAction } from "./utCareer";
 import { ladderReducer } from "./utLadder";
+import { modesReducer, evoAfterMatch, xpFor, addXp } from "./utModes";
 
+/** ids: rewards and purchases already paid in; credited: what they came to. */
+export const emptyWallet = () => ({ ids: [], credited: 0 });
 export const emptySeason = () => ({ games: 0, pts: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 });
 
 function cleanSquad(squad, cards) {
@@ -69,7 +73,14 @@ export function migrate(state) {
   return migrateMyPlayer(next);
 }
 
-export function reducer(state, actionIn) {
+/** The season track runs alongside: anything that changed the club earns its XP (utModes.js). */
+export function reducer(state, action) {
+  const next = reduce(state, action);
+  const xp = next !== state && state?.created && next?.created ? xpFor(action) : 0;
+  return xp ? addXp(next, xp, action.month) : next;
+}
+
+function reduce(state, actionIn) {
   // My Player can't be sold, listed, trained, merged, combined or used in SBCs
   const action = guardMyPlayerAction(state, actionIn);
   if (!action) return state;
@@ -84,7 +95,9 @@ export function reducer(state, actionIn) {
         created: true,
         version: 2,
         clubName: action.clubName || "My Ultimate XI",
-        coins: 20000,
+        // (and whatever was waiting in the wallet: career rewards, coins bought)
+        coins: 20000 + (state?.coins || 0),
+        wallet: state?.wallet || emptyWallet(),
         cards,
         squad: autoSquad(cards, "4-3-3"),
         division: 10,
@@ -103,12 +116,38 @@ export function reducer(state, actionIn) {
         form: [],
       };
     }
-    case "RESET":
-      return null;
+    // Name, shirt colour, crest (ClubIdentity.js)
+    case "IDENTITY":
+      return applyIdentity(state, action);
+    case "RESET": {
+      // The club goes; coins that were bought or earned in the career stay (never
+      // more than the club still had, and not the starter coins of the next club)
+      const w = state?.wallet;
+      const keep = Math.max(0, Math.min(state?.coins || 0, w?.credited || 0));
+      return w ? { created: false, coins: keep, wallet: { ...w, credited: keep } } : null;
+    }
+    // Coins from outside Ultimate Team (career rewards, the store): each id once.
+    // They wait in the wallet when there is no Ultimate Team club yet.
+    case "CREDIT": {
+      const base = state || { created: false, coins: 0, wallet: emptyWallet() };
+      const w = base.wallet || emptyWallet();
+      const seen = new Set(w.ids);
+      let sum = 0;
+      const ids = [];
+      (action.items || []).forEach((x) => {
+        const amount = Math.round(x?.coins || 0);
+        if (!x?.id || !(amount > 0) || seen.has(x.id)) return;
+        seen.add(x.id);
+        ids.push(x.id);
+        sum += amount;
+      });
+      if (!ids.length) return state;
+      return { ...base, coins: (base.coins || 0) + sum, wallet: { ...w, ids: [...w.ids, ...ids].slice(-3000), credited: (w.credited || 0) + sum } };
+    }
     case "ROLL_DAY":
       return { ...state, daily: makeDailies(action.key) };
     case "SPEND":
-      return { ...state, coins: state.coins - action.amount };
+      return !state || state.coins < action.amount ? state : { ...state, coins: state.coins - action.amount };
     case "ADD_COINS":
       return { ...state, coins: state.coins + action.amount };
     case "TAKE_PACK": {
@@ -221,6 +260,8 @@ export function reducer(state, actionIn) {
     case "MARKET":
       return { ...state, market: action.market };
     case "MARKET_REFRESH": {
+      // First stock of a new club: free, and doesn't use up the free refresh
+      if (action.first) return state.market ? state : { ...state, market: action.market };
       const info = marketRefreshInfo(state);
       if (state.coins < info.cost) return state;
       return {
@@ -332,6 +373,7 @@ export function reducer(state, actionIn) {
       }
       // My Player: appearance + goals/assists, and stars + a trophy for a top-3 finish
       const finished = league.round >= SEASON_GAMES;
+      next = evoAfterMatch(next, { gf, ga, goals: action.goals, appeared: action.appeared, xi: base.squad?.xi });
       return myPlayerAfterRivals(next, { goals: action.goals, appeared: action.appeared, xi: base.squad?.xi, motm: action.motm, seasonFinish: finished ? { position: pos, division: base.division, outcome: seasonOutcome(pos, base.division).outcome } : null });
     }
     case "CAREER_REWARDS_PAID": {
@@ -344,7 +386,7 @@ export function reducer(state, actionIn) {
     case "ACK_SEASON":
       return { ...state, seasonEnd: null };
     default:
-      // UT modes (utLadder.js / utCareer.js): LADDER_* and MYPLAYER_* actions
-      return myPlayerReducer(ladderReducer(state, action), action);
+      // UT modes (utLadder.js / utCareer.js / utModes.js): LADDER_*, MYPLAYER_*, CUP_*, DRAFT_*, PENS_*, EVO_*, TRACK_*
+      return modesReducer(myPlayerReducer(ladderReducer(state, action), action), action);
   }
 }

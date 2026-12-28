@@ -194,8 +194,8 @@ export default function DrawCeremony({ spec, onDone, onClose, autoPlay = true, i
               <Text style={s.ctrlText}>Replay</Text>
             </TouchableOpacity>
             <TouchableOpacity style={[s.ctrl, s.ctrlPrimary]} onPress={onDone} testID="draw-done">
-              <Ionicons name="checkmark" size={15} color={C.primary} />
-              <Text style={[s.ctrlText, { color: C.primary }]}>Done</Text>
+              <Ionicons name="checkmark" size={15} color="#FFFFFF" />
+              <Text style={[s.ctrlText, { color: "#FFFFFF" }]}>Done</Text>
             </TouchableOpacity>
           </>
         ) : (
@@ -234,7 +234,7 @@ export default function DrawCeremony({ spec, onDone, onClose, autoPlay = true, i
         <DrawBoard spec={spec} placed={placed} current={done ? -1 : step} selected={selected} onSelect={setSelected} />
         {done ? (
           <TouchableOpacity style={[s.ctrl, s.ctrlPrimary, { alignSelf: "center", marginTop: 16, paddingHorizontal: 28 }]} onPress={onDone} testID="draw-done-bottom">
-            <Text style={[s.ctrlText, { color: C.primary }]}>Done</Text>
+            <Text style={[s.ctrlText, { color: "#FFFFFF" }]}>Done</Text>
           </TouchableOpacity>
         ) : null}
       </ScrollView>

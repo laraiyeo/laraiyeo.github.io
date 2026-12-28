@@ -1,6 +1,7 @@
 import { resolveShootout, simulateDetachedMatch } from "./cup";
 import { fatiguePenalty, selectionPenalty } from "./fitness";
 import { penaltyTaker } from "../engine/matchEvents";
+import { isNeutral } from "./venues";
 // Match simulation engine for football manager game
 
 // Calculate team strength based on formation and player stats
@@ -394,7 +395,7 @@ const defensiveWeight = (p) => {
 };
 
 // Simulate a single match
-export const simulateMatch = (homeTeam, awayTeam, teams) => {
+export const simulateMatch = (homeTeam, awayTeam, teams, { neutral = false } = {}) => {
   const home = teams.find((t) => t.id === homeTeam);
   const away = teams.find((t) => t.id === awayTeam);
 
@@ -409,7 +410,7 @@ export const simulateMatch = (homeTeam, awayTeam, teams) => {
   const awayMods = getTacticsModifiers(away);
 
   // Quality ratings (0-100, clamped)
-  const homeQuality = getTeamQualityRating(home, homeFormation) + 1.5; // Home advantage
+  const homeQuality = getTeamQualityRating(home, homeFormation) + (neutral ? 0 : 1.5); // Home advantage
   const awayQuality = getTeamQualityRating(away, awayFormation);
 
   // Formation matchup bonus
@@ -481,6 +482,7 @@ export const simulateMatch = (homeTeam, awayTeam, teams) => {
     awayScore: awayGoals,
     played: true,
     events,
+    formations: { [homeTeam]: homeFormation, [awayTeam]: awayFormation },
   };
 };
 
@@ -553,8 +555,8 @@ export const generateMatchEvents = (
     return Math.floor(Math.random() * 90) + 1;
   };
 
-  const homePlayers = home.players.filter((p) => !p.injured && !p.suspended);
-  const awayPlayers = away.players.filter((p) => !p.injured && !p.suspended);
+  const homePlayers = home.players.filter((p) => !p.injured && !p.suspended && !p.loanedOut);
+  const awayPlayers = away.players.filter((p) => !p.injured && !p.suspended && !p.loanedOut);
   // Select starting XI for each team so we can build the correct bench
   const homeStarters = selectStartingEleven(home.players, getFormationPositions(homeFormation));
   const awayStarters = selectStartingEleven(away.players, getFormationPositions(awayFormation));
@@ -562,10 +564,39 @@ export const generateMatchEvents = (
   const awayStarterIds = new Set(awayStarters.map((p) => p.id));
   const homeBench = homePlayers.filter((p) => !homeStarterIds.has(p.id));
   const awayBench = awayPlayers.filter((p) => !awayStarterIds.has(p.id));
-  const homeGK = homePlayers.find((p) => p.position === "GK");
-  const awayGK = awayPlayers.find((p) => p.position === "GK");
-  const homeOutfield = homePlayers.filter((p) => p.position !== "GK");
-  const awayOutfield = awayPlayers.filter((p) => p.position !== "GK");
+
+  // Changes first (1-3 a side, usually after the hour), so that everything
+  // below happens to somebody who is on the pitch at that minute
+  const changes = { [homeTeam]: [], [awayTeam]: [] };
+  for (const [tid, starters, bench] of [
+    [homeTeam, homeStarters, homeBench],
+    [awayTeam, awayStarters, awayBench],
+  ]) {
+    if (bench.length === 0) continue;
+    const subCount = 1 + Math.floor(Math.random() * 3);
+    const used = new Set();
+    for (let i = 0; i < subCount; i++) {
+      const pool = starters.filter((p) => p.position !== "GK" && !used.has(p.id));
+      const out = pool[Math.floor(Math.random() * pool.length)];
+      const free = bench.filter((p) => !used.has(p.id));
+      const outfield = free.filter((p) => p.position !== "GK");
+      const inn = free.find((p) => p.position === out?.position) || outfield[0];
+      if (!out || !inn) continue;
+      used.add(out.id);
+      used.add(inn.id);
+      changes[tid].push({ out, in: inn, minute: 60 + Math.floor(Math.random() * 30) });
+    }
+  }
+  const onPitch = (tid, minute = 0) => {
+    const xi = tid === homeTeam ? homeStarters : awayStarters;
+    const done = changes[tid].filter((c) => c.minute < minute);
+    if (!done.length) return xi;
+    const off = new Set(done.map((c) => c.out.id));
+    return [...xi.filter((p) => !off.has(p.id)), ...done.map((c) => c.in)];
+  };
+  const outfieldAt = (tid, minute) => onPitch(tid, minute).filter((p) => p.position !== "GK");
+  const homeGK = homeStarters.find((p) => p.position === "GK") || homeStarters[0];
+  const awayGK = awayStarters.find((p) => p.position === "GK") || awayStarters[0];
 
   // Generate goals with stat-weighted scorers and assisters (~70% have assists).
   // About one goal in twelve comes from the spot: the designated taker (or the
@@ -573,15 +604,16 @@ export const generateMatchEvents = (
   // missed too, so the award rate (~0.3 a match) matches the live engine.
   const PEN_GOAL_SHARE = 0.085;
   const PEN_MISS_RATE = 0.035; // per side per match
-  for (const [tid, goals, outfield, starters, team, oppGK] of [
-    [homeTeam, homeGoals, homeOutfield, homeStarters, home, awayGK],
-    [awayTeam, awayGoals, awayOutfield, awayStarters, away, homeGK],
+  for (const [tid, goals, team, oppGK] of [
+    [homeTeam, homeGoals, home, awayGK],
+    [awayTeam, awayGoals, away, homeGK],
   ]) {
-    const pool = (starters || []).filter((p) => p && p.position !== "GK" && !p.injured && !p.suspended);
-    const taker = penaltyTaker(pool.length ? pool : outfield, team?.penaltyTaker);
-    const squad = tid === homeTeam ? homePlayers : awayPlayers;
+    const takerAt = (minute) => penaltyTaker(outfieldAt(tid, minute), team?.penaltyTaker);
     for (let i = 0; i < goals; i++) {
       const minute = getMinute();
+      const squad = onPitch(tid, minute);
+      const outfield = outfieldAt(tid, minute);
+      const taker = takerAt(minute);
       if (taker && Math.random() < PEN_GOAL_SHARE) {
         events.push({
           type: "goal",
@@ -618,8 +650,9 @@ export const generateMatchEvents = (
       }
     }
     // A missed (saved or skied) penalty: a shot, never a goal
-    if (taker && Math.random() < PEN_MISS_RATE) {
-      const minute = getMinute();
+    const minute = Math.random() < PEN_MISS_RATE ? getMinute() : null;
+    const taker = minute ? takerAt(minute) : null;
+    if (taker) {
       const saved = oppGK && Math.random() < 0.62;
       events.push({ type: saved ? "shot_on_target" : "shot_off_target", team: tid, player: taker.name, playerId: taker.id, minute, penalty: true });
       events.push({ type: "penalty_missed", team: tid, player: taker.name, playerId: taker.id, minute, saved: !!saved });
@@ -632,8 +665,9 @@ export const generateMatchEvents = (
   const yellowCount = 2 + Math.floor(Math.random() * 3);
   for (let i = 0; i < yellowCount; i++) {
     const isHome = Math.random() < homeControlChance;
-    const teamPlayers = isHome ? homePlayers : awayPlayers;
     const teamId = isHome ? homeTeam : awayTeam;
+    const minute = getMinute();
+    const teamPlayers = onPitch(teamId, minute);
     const posPool = [
       ...teamPlayers.filter((p) => p.position === "DEF"),
       ...teamPlayers.filter((p) => p.position === "MID"),
@@ -648,7 +682,7 @@ export const generateMatchEvents = (
         team: teamId,
         player: player.name,
         playerId: player.id,
-        minute: getMinute(),
+        minute,
       });
     }
   }
@@ -656,8 +690,9 @@ export const generateMatchEvents = (
   // Red cards (MUCH rarer: 3% chance)
   if (Math.random() < 0.03) {
     const isHome = Math.random() < 0.5;
-    const teamPlayers = isHome ? homePlayers : awayPlayers;
     const teamId = isHome ? homeTeam : awayTeam;
+    const minute = getMinute();
+    const teamPlayers = onPitch(teamId, minute);
     const player = teamPlayers[Math.floor(Math.random() * teamPlayers.length)];
     if (player) {
       events.push({
@@ -665,7 +700,7 @@ export const generateMatchEvents = (
         team: teamId,
         player: player.name,
         playerId: player.id,
-        minute: getMinute(),
+        minute,
       });
     }
   }
@@ -678,14 +713,15 @@ export const generateMatchEvents = (
   const homeShotBase = Math.round((3 + Math.floor(Math.random() * 4)) * homeModsRef.attackMultiplier);
   const awayShotBase = Math.round((3 + Math.floor(Math.random() * 4)) * awayModsRef.attackMultiplier);
 
-  for (const [tid, players, gk, shotCount] of [
-    [homeTeam, homeOutfield, awayGK, homeShotBase],
-    [awayTeam, awayOutfield, homeGK, awayShotBase],
+  for (const [tid, gk, shotCount] of [
+    [homeTeam, awayGK, homeShotBase],
+    [awayTeam, homeGK, awayShotBase],
   ]) {
     for (let i = 0; i < shotCount; i++) {
       // Weight shooter by shooting stat
+      const minute = getLooseMinute();
       const shooter = weightedPick(
-        players,
+        outfieldAt(tid, minute),
         (p) =>
           p.overall * 0.3 + (p.shooting || 50) * 0.5 + (p.pace || 50) * 0.2,
       );
@@ -695,7 +731,7 @@ export const generateMatchEvents = (
           team: tid,
           player: shooter.name,
           playerId: shooter.id,
-          minute: getLooseMinute(),
+          minute,
         });
         // GK save paired with shot on target
         if (gk && Math.random() < 0.8) {
@@ -712,13 +748,14 @@ export const generateMatchEvents = (
   }
 
   // Shot off target events (quality-scaled)
-  for (const [tid, players, shotCount] of [
-    [homeTeam, homeOutfield, 1 + Math.floor(Math.random() * 3)],
-    [awayTeam, awayOutfield, 1 + Math.floor(Math.random() * 3)],
+  for (const [tid, shotCount] of [
+    [homeTeam, 1 + Math.floor(Math.random() * 3)],
+    [awayTeam, 1 + Math.floor(Math.random() * 3)],
   ]) {
     for (let i = 0; i < shotCount; i++) {
+      const minute = getLooseMinute();
       const shooter = weightedPick(
-        players,
+        outfieldAt(tid, minute),
         (p) =>
           p.overall * 0.3 + (p.shooting || 50) * 0.5 + (p.pace || 50) * 0.2,
       );
@@ -728,7 +765,7 @@ export const generateMatchEvents = (
           team: tid,
           player: shooter.name,
           playerId: shooter.id,
-          minute: getLooseMinute(),
+          minute,
         });
       }
     }
@@ -757,8 +794,9 @@ export const generateMatchEvents = (
   const foulCount = 6 + Math.floor(Math.random() * 7);
   for (let i = 0; i < foulCount; i++) {
     const isHome = Math.random() < 0.5;
-    const teamPlayers = isHome ? homePlayers : awayPlayers;
     const teamId = isHome ? homeTeam : awayTeam;
+    const minute = getLooseMinute();
+    const teamPlayers = onPitch(teamId, minute);
     const fouler = teamPlayers[Math.floor(Math.random() * teamPlayers.length)];
     if (fouler) {
       events.push({
@@ -766,7 +804,7 @@ export const generateMatchEvents = (
         team: teamId,
         player: fouler.name,
         playerId: fouler.id,
-        minute: getLooseMinute(),
+        minute,
       });
     }
   }
@@ -775,8 +813,9 @@ export const generateMatchEvents = (
   const offsideCount = Math.floor(Math.random() * 4);
   for (let i = 0; i < offsideCount; i++) {
     const isHome = Math.random() < homeControlChance;
-    const outfield = isHome ? homeOutfield : awayOutfield;
     const teamId = isHome ? homeTeam : awayTeam;
+    const minute = getLooseMinute();
+    const outfield = outfieldAt(teamId, minute);
     // Offside more likely for forwards
     const player = weightedPick(outfield, (p) =>
       p.position === "FWD" ? 80 : p.position === "MID" ? 30 : 10,
@@ -787,7 +826,7 @@ export const generateMatchEvents = (
         team: teamId,
         player: player.name,
         playerId: player.id,
-        minute: getLooseMinute(),
+        minute,
       });
     }
   }
@@ -796,8 +835,9 @@ export const generateMatchEvents = (
   const fkCount = 2 + Math.floor(Math.random() * 4);
   for (let i = 0; i < fkCount; i++) {
     const isHome = Math.random() < 0.5;
-    const outfield = isHome ? homeOutfield : awayOutfield;
     const teamId = isHome ? homeTeam : awayTeam;
+    const minute = getLooseMinute();
+    const outfield = outfieldAt(teamId, minute);
     // Free kick takers: midfielders with good passing
     const taker = weightedPick(
       outfield,
@@ -810,7 +850,7 @@ export const generateMatchEvents = (
         team: teamId,
         player: taker.name,
         playerId: taker.id,
-        minute: getLooseMinute(),
+        minute,
       });
     }
   }
@@ -830,8 +870,9 @@ export const generateMatchEvents = (
   const blockCount = 1 + Math.floor(Math.random() * 3);
   for (let i = 0; i < blockCount; i++) {
     const isHome = Math.random() < 0.5;
-    const outfield = isHome ? homeOutfield : awayOutfield;
     const teamId = isHome ? homeTeam : awayTeam;
+    const minute = getLooseMinute();
+    const outfield = outfieldAt(teamId, minute);
     const blocker = weightedPick(outfield, defensiveWeight);
     if (blocker) {
       events.push({
@@ -839,7 +880,7 @@ export const generateMatchEvents = (
         team: teamId,
         player: blocker.name,
         playerId: blocker.id,
-        minute: getLooseMinute(),
+        minute,
       });
     }
   }
@@ -848,8 +889,9 @@ export const generateMatchEvents = (
   const intCount = 2 + Math.floor(Math.random() * 3);
   for (let i = 0; i < intCount; i++) {
     const isHome = Math.random() < 0.5;
-    const outfield = isHome ? homeOutfield : awayOutfield;
     const teamId = isHome ? homeTeam : awayTeam;
+    const minute = getLooseMinute();
+    const outfield = outfieldAt(teamId, minute);
     const player = weightedPick(outfield, defensiveWeight);
     if (player) {
       events.push({
@@ -857,52 +899,24 @@ export const generateMatchEvents = (
         team: teamId,
         player: player.name,
         playerId: player.id,
-        minute: getLooseMinute(),
+        minute,
       });
     }
   }
 
-  // Substitution events (auto-sub: 1-3 subs per team, typically after 60')
-  for (const [tid, starters, bench] of [
-    [homeTeam, homeStarters, homeBench],
-    [awayTeam, awayStarters, awayBench],
-  ]) {
-    if (bench.length === 0) continue;
-    const subCount = 1 + Math.floor(Math.random() * 3);
-    const usedBench = new Set();
-    for (let i = 0; i < subCount; i++) {
-      const subMinute = 60 + Math.floor(Math.random() * 30);
-      // Pick a tired outfield player to sub out (lower fitness first)
-      const outfieldPool = starters.filter(
-        (p) =>
-          p.position !== "GK" &&
-          !events.some(
-            (e) =>
-              e.type === "substitution" &&
-              e.playerOutId === p.id &&
-              e.team === tid,
-          ),
-      );
-      const subOut =
-        outfieldPool[Math.floor(Math.random() * outfieldPool.length)];
-      const availableBench = bench.filter(
-        (p) => !usedBench.has(p.id) && p.position === subOut?.position,
-      );
-      const fallbackBench = bench.filter((p) => !usedBench.has(p.id));
-      const subIn = availableBench[0] || fallbackBench[0];
-      if (subOut && subIn) {
-        usedBench.add(subIn.id);
-        events.push({
-          type: "substitution",
-          team: tid,
-          playerOut: subOut.name,
-          playerOutId: subOut.id,
-          playerIn: subIn.name,
-          playerInId: subIn.id,
-          player: subIn.name,
-          minute: subMinute,
-        });
-      }
+  // Substitution events
+  for (const tid of [homeTeam, awayTeam]) {
+    for (const c of changes[tid]) {
+      events.push({
+        type: "substitution",
+        team: tid,
+        playerOut: c.out.name,
+        playerOutId: c.out.id,
+        playerIn: c.in.name,
+        playerInId: c.in.id,
+        player: c.in.name,
+        minute: c.minute,
+      });
     }
   }
 
@@ -999,7 +1013,7 @@ export const simulateWeekMatches = (matches, teams, week, skipTeamId = null) => 
 
   return weekMatches
     .map((match) => {
-      const result = simulateMatch(match.homeTeam, match.awayTeam, teams);
+      const result = simulateMatch(match.homeTeam, match.awayTeam, teams, { neutral: isNeutral(match) });
       // Domestic cup ties against clubs from other divisions (no full squad here)
       const detached = !result && simulateDetachedMatch(match, teams);
       if (detached) return resolveShootout({ ...match, ...detached, played: true }, teams);
@@ -1130,6 +1144,7 @@ export const processAIMatchStats = (aiMatches, teams, season, opts = {}) => {
   const updatedMatches = [];
 
   for (const match of aiMatches) {
+    if (match.forfeit != null) continue; // nobody played (forfeit.js)
     const homeTeamObj = teams.find((t) => t.id === match.homeTeam);
     const awayTeamObj = teams.find((t) => t.id === match.awayTeam);
     if (!homeTeamObj || !awayTeamObj) continue;
@@ -1171,7 +1186,7 @@ export const processAIMatchStats = (aiMatches, teams, season, opts = {}) => {
           .map((id) => team.players.find((p) => p.id === id))
           .filter(Boolean);
       } else {
-        const positions = getFormationPositions(team.formation || "4-4-2");
+        const positions = getFormationPositions(match.formations?.[team.id] || team.formation || "4-4-2");
         starters = selectStartingEleven(team.players, positions);
       }
 
@@ -1323,17 +1338,18 @@ export const processAIMatchStats = (aiMatches, teams, season, opts = {}) => {
     // Initialize tallies for all participants
     allParticipantObjs.forEach(({ player }) => ensure(player.id));
     const minsOf = {};
+    const full = match.aet ? 120 : 90;
 
     // Generate stats for actual participants only
     allParticipantObjs.forEach(({ player: p, team, isSubIn, outMinute, inMinute }) => {
         // Calculate correct minutes played
         let mp;
         if (isSubIn) {
-          mp = 90 - (inMinute || 45);
+          mp = full - (inMinute || 45);
         } else if (outMinute != null) {
           mp = outMinute;
         } else {
-          mp = 90;
+          mp = full;
         }
         mp = Math.max(1, mp);
         minsOf[p.id] = mp;
@@ -1443,7 +1459,7 @@ export const processAIMatchStats = (aiMatches, teams, season, opts = {}) => {
           player: p.name,
           playerId: p.id,
           rating,
-          mins: minsOf[p.id] ?? 90,
+          mins: minsOf[p.id] ?? full,
         });
       });
     });

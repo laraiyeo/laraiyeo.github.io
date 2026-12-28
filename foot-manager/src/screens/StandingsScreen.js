@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from "react";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import CompetitionLogo from "../components/CompetitionLogo";
 import SplitPanes, { paneWidths } from "../components/SplitPanes";
 import {
   View,
@@ -28,9 +29,11 @@ import Svg, {
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
 import { PlayerFace, TeamBadge } from "../components/UI";
+import TeamGlow from "../components/TeamGlow";
 import WorldLeaguesView from "../components/WorldLeaguesView";
 import { sortStandings } from "../utils/standings";
 import { compSeasonStats } from "../utils/careerStats";
+import { lastName } from "../utils/playerName";
 
 const TABS = ["World", "Teams", "Stats", "TOTW"];
 // A wide screen: Team of the Week's pitch | the picked player's game
@@ -49,8 +52,11 @@ const StandingsScreen = ({ navigation, route }) => {
   // The one table order (utils/standings.js) — the Home tab's mini table uses it too
   const sortedLeague = useMemo(() => sortStandings(state.league), [state.league]);
 
-  const playerPosition =
-    sortedLeague.findIndex((e) => e.teamId === state.playerTeam) + 1;
+  // (0 until the season's first game: an unplayed table is only in alphabetical order)
+  const playerPosition = sortedLeague.some((e) => e.played > 0) ? sortedLeague.findIndex((e) => e.teamId === state.playerTeam) + 1 : 0;
+  // Green in a place that leads somewhere (Europe, promotion), red in a relegation place of this league
+  const posZone = playerPosition > 0 ? (state.leagueData?.destinations || []).find((x) => playerPosition >= x.position_start && playerPosition <= x.position_end) : null;
+  const posTone = !posZone ? null : /releg/i.test(posZone.destination_name || "") ? theme.colors.error : theme.colors.success;
 
 
   // ─── Tab Bar ───
@@ -400,7 +406,8 @@ const StandingsScreen = ({ navigation, route }) => {
                   if (!rowMap[row]) rowMap[row] = [];
                   rowMap[row].push({ entry: p, index: i });
                 });
-                const sortedRows = Object.keys(rowMap).sort((a, b) => b - a);
+                // Attack at the top, goalkeeper at the bottom, as on the tactics board
+                const sortedRows = Object.keys(rowMap).sort((a, b) => a - b);
 
                 return sortedRows.map((rowKey) => {
                   const items = rowMap[rowKey];
@@ -437,6 +444,7 @@ const StandingsScreen = ({ navigation, route }) => {
                                 setTotwSelectedIdx(isSelected ? null : index)
                               }
                               isSelected={isSelected}
+                              mine={entry.teamId === state.playerTeam}
                             />
                           </View>
                         );
@@ -787,7 +795,7 @@ const StandingsScreen = ({ navigation, route }) => {
   };
 
   const lastWeek = state.matches.length > 0 ? Math.max(...state.matches.map((m) => m.week)) : 38;
-  const posColor = playerPosition <= 4 ? theme.colors.success : playerPosition >= 18 ? theme.colors.error : theme.colors.textSecondary;
+  const posColor = posTone || theme.colors.textSecondary;
   const totwSplit = split && activeTab === "TOTW";
 
   return (
@@ -836,7 +844,11 @@ const StandingsScreen = ({ navigation, route }) => {
           <Text style={[styles.headerTitle, styles.headerTitleFlex]} numberOfLines={1}>
             {state.leagueData?.leagueName || "League"}
           </Text>
-          {navigation.canGoBack() && <View style={styles.backSpacer} />}
+          {navigation.canGoBack() && (
+            <View style={[styles.backSpacer, { alignItems: "flex-end", justifyContent: "center" }]}>
+              <CompetitionLogo name={state.leagueData?.leagueName} size={34} fallback={null} />
+            </View>
+          )}
         </View>
         <Text style={styles.headerSubtitle}>
           Season {state.currentSeason} • Week {state.currentWeek}/
@@ -850,11 +862,7 @@ const StandingsScreen = ({ navigation, route }) => {
               styles.posBadge,
               {
                 backgroundColor:
-                  playerPosition <= 4
-                    ? theme.colors.success + "33"
-                    : playerPosition >= 18
-                      ? theme.colors.error + "33"
-                      : theme.colors.surface,
+                  posTone ? posTone + "33" : theme.colors.surface,
               },
             ]}
           >
@@ -863,11 +871,7 @@ const StandingsScreen = ({ navigation, route }) => {
                 styles.posBadgeText,
                 {
                   color:
-                    playerPosition <= 4
-                      ? theme.colors.success
-                      : playerPosition >= 18
-                        ? theme.colors.error
-                        : theme.colors.textSecondary,
+                    posTone || theme.colors.textSecondary,
                 },
               ]}
             >
@@ -1366,7 +1370,7 @@ const styles = trackStyles({
 // Custom comparator: only re-render when visually-relevant props change.
 // Ignores new object/function references from .find(), .filter(), inline callbacks.
 const TotwPlayerTile = React.memo(
-  ({ playerData, playerObj, teamObj, matchEvents, onPress, isSelected }) => {
+  ({ playerData, playerObj, teamObj, matchEvents, onPress, isSelected, mine }) => {
     if (!playerData) return null;
     const pEvts = (matchEvents || []).filter(
       (e) =>
@@ -1406,6 +1410,8 @@ const TotwPlayerTile = React.memo(
             isSelected && { transform: [{ scale: 1.08 }] },
           ]}
         >
+          {/* Your own players stand out with a soft glow in your club's colour */}
+          {mine && <TeamGlow color={teamColor} size={55} testID="totw-mine-glow" />}
           <View
             style={[
               styles.totwTileAvatar,
@@ -1553,7 +1559,7 @@ const TotwPlayerTile = React.memo(
             numberOfLines={1}
           >
             {playerData.playerName
-              ? playerData.playerName.split(" ").pop()
+              ? lastName(playerData.playerName)
               : "?"}
           </Text>
         </View>
@@ -1566,6 +1572,7 @@ const TotwPlayerTile = React.memo(
       prev.playerData?.playerId === next.playerData?.playerId &&
       prev.playerData?.rating === next.playerData?.rating &&
       prev.isSelected === next.isSelected &&
+      prev.mine === next.mine &&
       prev.playerObj?.playerFaceUrl === next.playerObj?.playerFaceUrl &&
       prev.teamObj?.teamColor === next.teamObj?.teamColor
     );

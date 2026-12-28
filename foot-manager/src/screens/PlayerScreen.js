@@ -20,6 +20,8 @@ import {
 } from "react-native";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles } from "../styles/theme";
+import CompetitionLogo from "../components/CompetitionLogo";
+import StatusScrim from "../components/StatusScrim";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons, Foundation } from "@expo/vector-icons";
 import Svg, {
@@ -732,6 +734,8 @@ function MatchCardComponent({
             {match.sub}
           </Text>
         ) : null}
+        {/* The competition's real logo (none for a name without one) */}
+        <CompetitionLogo name={match.comp} size={22} fallback={null} />
       </View>
     </View>
   );
@@ -1069,12 +1073,6 @@ function CurrentSeasonCard({ player, team, seasonStats, currentSeason }) {
   // A player of another league: his own league (worldSim.worldSimPlayer)
   const wl = seasonStats.worldLeague;
   const leagueName = wl?.name || state.leagueData?.leagueName || "League";
-  const leagueLogoUrl = wl
-    ? null
-    : state.leagueData?.leagueLogoUrl ||
-    (state.leagueData?.leagueApiId
-      ? `https://api.sportsapipro.com/v1/football/images/competitions/${state.leagueData.leagueApiId}?imageVersion=1`
-      : null);
 
   // Collect top stats — the season aggregates count every match (cups and
   // Europe included); the per-match log is only a fallback for old saves
@@ -1134,12 +1132,7 @@ function CurrentSeasonCard({ player, team, seasonStats, currentSeason }) {
       <View style={csStyles.titleRow}>
         <Text style={csStyles.titleLabel}>CURRENT SEASON</Text>
         <View style={csStyles.leagueRow}>
-          <TeamBadge
-            teamName={leagueName}
-            teamColor={wl ? theme.colors.accent : state.leagueData?.leagueColor || theme.colors.accent}
-            logoUrl={leagueLogoUrl}
-            size={18}
-          />
+          <CompetitionLogo name={leagueName} size={22} icon="list" />
           <Text style={csStyles.leagueName} numberOfLines={1}>
             {leagueName}
           </Text>
@@ -2030,7 +2023,8 @@ const PlayerScreenBody = ({ route, navigation }) => {
                 }
                 activeOpacity={0.7}
                 style={{
-                  width: (SCREEN_WIDTH - 80) / 3,
+                  width: "30%",
+                  flexGrow: 1,
                   backgroundColor: theme.colors.primary,
                   borderRadius: 10,
                   padding: 10,
@@ -2164,7 +2158,7 @@ const PlayerScreenBody = ({ route, navigation }) => {
                   { label: "AST", value: String(x.a || 0) },
                   { label: "MP", value: String(x.mins || 90) },
                 ];
-            const match = { id: m.id, played: true, homeScore: x.hs, awayScore: x.as, homeTeam: x.h ? x.t : x.opp, awayTeam: x.h ? x.opp : x.t, label: x.loan ? "LOAN" : intlRoundShort(x.rd, x.st), sub: x.loan ? `${x.comp} · ${intlRoundShort(x.rd, x.st) === "KO" ? x.rd : intlRoundShort(x.rd, x.st)}` : x.comp };
+            const match = { id: m.id, played: true, homeScore: x.hs, awayScore: x.as, homeTeam: x.h ? x.t : x.opp, awayTeam: x.h ? x.opp : x.t, label: x.loan ? "LOAN" : intlRoundShort(x.rd, x.st), comp: x.comp, sub: x.loan ? `${x.comp} · ${intlRoundShort(x.rd, x.st) === "KO" ? x.rd : intlRoundShort(x.rd, x.st)}` : x.comp };
             return (
               <View key={m.id} style={mcStyles.cardWrap} testID={x.loan ? `gamelog-loan-${x.m}` : `gamelog-intl-${x.m}`}>
                 <MatchCardComponent
@@ -2224,7 +2218,7 @@ const PlayerScreenBody = ({ route, navigation }) => {
           return (
             <View key={m.id} style={mcStyles.cardWrap}>
               <MatchCardComponent
-                match={roundShort(m) ? { ...m, label: roundShort(m), sub: m.round } : m}
+                match={{ ...m, comp: m.isFriendly ? null : m.competition || state.leagueData?.leagueName, ...(roundShort(m) ? { label: roundShort(m), sub: m.round } : null) }}
                 playerTeam={pTeam}
                 opponent={matchOpponent(state, m, pTeam?.id, appEntry)}
                 stats4={statValues}
@@ -2440,9 +2434,7 @@ const PlayerScreenBody = ({ route, navigation }) => {
                       return (
                         <View key={`${c.k}_${c.n}_${ci}`} style={careerStyles.compRow}>
                           <View style={[careerStyles.rowLabel, { flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 8 }]}>
-                            <View style={[careerStyles.compIcon, { backgroundColor: theme.alpha(COMP_COLOR[c.k] || theme.colors.accent, 0.16) }]}>
-                              <Ionicons name={COMP_ICON[c.k] || "football"} size={11} color={COMP_COLOR[c.k] || theme.colors.accent} />
-                            </View>
+                            <CompetitionLogo name={c.n} size={22} icon={COMP_ICON[c.k] || "football"} color={COMP_COLOR[c.k] || theme.colors.accent} />
                             <View style={{ flex: 1 }}>
                               <Text style={careerStyles.compName} numberOfLines={1}>{c.n}</Text>
                               <Text style={careerStyles.compKind}>{COMP_KIND_LABEL[c.k] || "Competition"}</Text>
@@ -2510,9 +2502,7 @@ const PlayerScreenBody = ({ route, navigation }) => {
                     row.tours.map((x) => (
                       <View key={x.tid} style={careerStyles.compRow} testID={`country-tour-${x.tid}`}>
                         <View style={[careerStyles.rowLabel, { flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 8 }]}>
-                          <View style={[careerStyles.compIcon, { backgroundColor: theme.alpha(theme.colors.gold, 0.16) }]}>
-                            <Ionicons name="trophy" size={11} color={theme.colors.gold} />
-                          </View>
+                          <CompetitionLogo name={x.name} size={22} color={theme.colors.gold} />
                           <View style={{ flex: 1 }}>
                             <Text style={careerStyles.compName} numberOfLines={1}>{x.name}</Text>
                             <Text style={[careerStyles.compKind, x.won && { color: "#FFD23F" }]} numberOfLines={1}>
@@ -2856,7 +2846,7 @@ const PlayerScreenBody = ({ route, navigation }) => {
                           return (
                             <View key={`${h.award}_${i}`} style={careerStyles.trophy}>
                               <View style={[careerStyles.trophyDisc, { borderColor: medal, backgroundColor: theme.alpha(def.color, 0.14) }]}>
-                                <Ionicons name={def.icon} size={22} color={def.color} />
+                                <CompetitionLogo name={h.tid || h.club ? h.name || h.short : null} size={34} fallback={<Ionicons name={def.icon} size={22} color={def.color} />} />
                                 <View style={[careerStyles.rankPip, { backgroundColor: medal }]}>
                                   <Text style={careerStyles.rankPipText}>{h.rank}</Text>
                                 </View>
@@ -2962,6 +2952,9 @@ const PlayerScreenBody = ({ route, navigation }) => {
 
         {tabContent}
       </Animated.ScrollView>
+      )}
+      {split ? null : (
+        <StatusScrim scrollY={scrollY} color={theme.colors.surface} />
       )}
 
       {/* Badge Detail Modal — next level only, no carryover, fixed labels */}
@@ -3762,7 +3755,6 @@ const careerStyles = trackStyles({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: theme.colors.cardBorder,
   },
-  compIcon: { width: 20, height: 20, borderRadius: 6, alignItems: "center", justifyContent: "center" },
   compName: { fontSize: 11.5, fontWeight: "700", color: theme.colors.textPrimary },
   compKind: { fontSize: 9.5, color: theme.colors.textTertiary, marginTop: 1 },
   compCell: { fontSize: 11 },

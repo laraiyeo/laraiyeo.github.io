@@ -76,7 +76,7 @@ export default function TicketingPanel() {
         </View>
         <View style={{ alignItems: "flex-end" }}>
           <Text style={styles.kicker}>PER HOME GAME</Text>
-          <Text style={[styles.big, { color: theme.colors.accent }]}>{formatMoney(proj.total)}</Text>
+          <Text style={[styles.big, { color: theme.colors.success }]}>{formatMoney(proj.total)}</Text>
           <Text style={[styles.dim, { color: diff >= 0 ? "#22C55E" : "#F0526B" }]}>
             {diff === 0 ? "Going rate" : `${diff > 0 ? "+" : ""}${formatMoney(diff)} vs going rate`}
           </Text>

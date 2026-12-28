@@ -1,0 +1,163 @@
+import React, { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { PanResponder, StyleSheet, View } from "react-native";
+import { MatchView } from "../world3d/match3d";
+import { glView, LOW, SHARPNESS, SOFTEN } from "../world3d/glView";
+import { lastName } from "../../utils/playerName";
+import { legacyLookModel } from "./stadiumModel";
+import { SeatHud, useSeat } from "../stands/StandsView";
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+/** Tells the 3D view about a change, once there is one. */
+function useView(box, fail, fn, deps) {
+  useEffect(() => {
+    const v = box.current.view;
+    if (!v) return;
+    try {
+      fn(v);
+    } catch (err) {
+      fail(err);
+    }
+  }, deps); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+/**
+ * The match in 3D (world3d/match3d.js) on a GL canvas. MatchPitch owns the
+ * match and calls frame(refs, dt, pace) once a frame; nothing here re-renders
+ * while the ball is in play.
+ *
+ * camera: "wide" | "broadcast" | "goal" | "free" (drag to turn, pinch to
+ * zoom) | "stands" (your seat, with arrows to change it).
+ */
+const Match3DView = forwardRef(function Match3DView({ width, height, look, clubName, homeColor, awayColor, homeKit, awayKit, camera, conditions, minute = 0, score = null, standNames, gone = null, hidden = false, onFail }, ref) {
+  const View3D = glView();
+  const box = useRef({ view: null, gl: null });
+  const [ready, setReady] = useState(false);
+  const key = look?.model?.key || JSON.stringify([look?.seatColor, look?.standHeight, look?.tiers, look?.roof, look?.floodlights]);
+  const model = useMemo(() => look?.model || legacyLookModel(look || {}), [key]);
+  const seat = useSeat(model, standNames);
+  const step = Math.round((minute || 0) / 5);
+  const opts = {
+    low: LOW, soften: SOFTEN, model, clubName, homeKit, awayKit, homeColor, awayColor, score, pitchQuality: look?.pitchQuality || 2,
+    teamColors: [homeColor, homeKit?.outfield?.secondary || "#FFFFFF"], awayColors: [awayColor, awayKit?.outfield?.secondary || "#FFFFFF"], boardColors: look?.boardColors || null,
+  };
+  const live = useRef({});
+  live.current = { opts, gone, conditions, minute: step * 5, camera, seat: seat.seat.id, onFail };
+
+  const fail = (err) => {
+    if (__DEV__) console.warn("3D match:", err?.message);
+    box.current.view = null;
+    live.current.onFail?.();
+  };
+  const onContext = (gl) => {
+    try {
+      const p = live.current, v = new MatchView(gl, p.opts);
+      v.setDay(p.conditions, p.minute);
+      v.setCamera(p.camera);
+      v.setGone(p.gone, true);
+      v.seat = p.seat;
+      box.current = { view: v, gl };
+      setReady(true);
+    } catch (err) {
+      fail(err);
+    }
+  };
+  useEffect(
+    () => () => {
+      try {
+        box.current.view?.destroy();
+      } catch (e) {
+        // the canvas went first
+      }
+      box.current = { view: null, gl: null };
+    },
+    [],
+  );
+  const first = useRef(true);
+  useView(box, fail, (v) => {
+    if (first.current) first.current = false;
+    else v.setGround(live.current.opts);
+  }, [key, clubName, ready]);
+  useView(box, fail, (v) => v.setKits(live.current.opts), [homeKit, awayKit, homeColor, awayColor]);
+  useView(box, fail, (v) => v.setDay(conditions, step * 5), [conditions, step]);
+  useView(box, fail, (v) => v.setCamera(camera), [camera]);
+  useView(box, fail, (v) => v.setScore(score), [score?.h, score?.a, score?.clock]);
+  useView(box, fail, (v) => v.setGone(gone), [gone?.home, gone?.away]);
+  useView(box, fail, (v) => {
+    v.seat = seat.seat.id;
+    v.cut = true;
+  }, [seat.seat.id]);
+
+  useImperativeHandle(ref, () => ({
+    frame(S, dt, pace) {
+      const { view, gl } = box.current;
+      if (!view) return;
+      try {
+        const id = S.ovRef.current.carrier, p = id != null ? S.ctxRef.current?.roster?.[id] || [...(S.ctxRef.current?.onPitch?.home || []), ...(S.ctxRef.current?.onPitch?.away || [])].find((q) => q.id === id) : null;
+        view.e.dpr = gl.drawingBufferHeight / Math.max(1, box.current.h || gl.drawingBufferHeight);
+        view.frame(S, dt, pace, gl.drawingBufferWidth, gl.drawingBufferHeight, p ? { id, name: lastName(p.name) } : null);
+        gl.endFrameEXP?.();
+      } catch (err) {
+        fail(err);
+      }
+    },
+  }), []);
+  box.current.h = height;
+
+  // The free camera
+  const pan = useMemo(() => {
+    let last = null, gap = 0;
+    const apart = (t) => Math.hypot(t[0].pageX - t[1].pageX, t[0].pageY - t[1].pageY) || 1;
+    const mine = () => live.current.camera === "free";
+    return PanResponder.create({
+      onStartShouldSetPanResponder: mine,
+      onMoveShouldSetPanResponder: mine,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: (e) => {
+        last = [e.nativeEvent.pageX, e.nativeEvent.pageY];
+        gap = 0;
+      },
+      onPanResponderMove: (e) => {
+        const q = box.current.view?.free, t = e.nativeEvent.touches || [], x = e.nativeEvent.pageX, y = e.nativeEvent.pageY;
+        if (!q || !last) return;
+        if (t.length >= 2) {
+          const d = apart(t);
+          if (gap) q.dist = clamp((q.dist * gap) / d, 9, 190);
+          gap = d;
+        } else if (!gap) {
+          q.az -= (x - last[0]) * 0.007;
+          q.el = clamp(q.el + (y - last[1]) * 0.005, 0.03, 1.35);
+        }
+        last = [x, y];
+      },
+      onPanResponderRelease: () => (last = null),
+    });
+  }, []);
+  const wrap = useRef(null);
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el?.addEventListener) return undefined;
+    const wheel = (ev) => {
+      const q = box.current.view?.free;
+      if (!q || live.current.camera !== "free") return;
+      ev.preventDefault();
+      q.dist = clamp(q.dist * (ev.deltaY < 0 ? 0.9 : 1.11), 9, 190);
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, []);
+
+  if (!View3D) return null;
+  const w = Math.round(width * SHARPNESS), h = Math.round(height * SHARPNESS);
+  return (
+    <View ref={wrap} {...pan.panHandlers} testID={camera === "stands" ? "stands-view" : "match-3d"} style={[StyleSheet.absoluteFill, { overflow: "hidden", backgroundColor: "#0A0F14" }, hidden && { opacity: 0 }]} pointerEvents={hidden ? "none" : "auto"}>
+      {/* drawn a little smaller than the screen on very sharp phones, then stretched to fit */}
+      <View pointerEvents="none" style={{ position: "absolute", left: (width - w) / 2, top: (height - h) / 2, width: w, height: h, transform: [{ scaleX: width / Math.max(1, w) }, { scaleY: height / Math.max(1, h) }] }}>
+        <View3D key={`${w}x${h}`} style={{ width: w, height: h }} msaaSamples={4} onContextCreate={onContext} />
+      </View>
+      {camera === "stands" ? <SeatHud {...seat} /> : null}
+    </View>
+  );
+});
+
+export default memo(Match3DView);

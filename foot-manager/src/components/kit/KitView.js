@@ -88,6 +88,12 @@ function KitView({ kit, size = 120, number = 10, part = "full", style }) {
       </G>
       <Path d={BODY} fill="none" stroke={OUTLINE} strokeWidth={0.8} strokeLinejoin="round" />
       <Collar c={k.collar} />
+      {/* On a patterned shirt the number sits on a halo of the main colour */}
+      {number != null && number !== "" && pats.length && !k.number.outline ? (
+        <SvgText x={60} y={70} textAnchor="middle" fontSize={28} fill={k.primary} stroke={k.primary} strokeWidth={7} strokeLinejoin="round" {...fp}>
+          {String(number)}
+        </SvgText>
+      ) : null}
       {number != null && number !== "" ? (
         <SvgText
           x={60}

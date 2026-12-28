@@ -188,7 +188,7 @@ export function MatchContext({ rep, state }) {
         <Text style={styles.scoreTeam} numberOfLines={2}>{left || "Home"}</Text>
         <View style={{ alignItems: "center" }}>
           <Text style={[styles.scoreText, { color: tone }]}>{lScore} – {rScore}</Text>
-          <Text style={styles.scoreSub}>{mine > theirs ? "WIN" : mine === theirs ? "DRAW" : "LOSS"} · {rep.h ? "HOME" : "AWAY"}</Text>
+          <Text style={styles.scoreSub}>{mine > theirs ? "WIN" : mine === theirs ? "DRAW" : "LOSS"} · {rep.n ? "NEUTRAL" : rep.h ? "HOME" : "AWAY"}</Text>
         </View>
         <Text style={[styles.scoreTeam, { textAlign: "right" }]} numberOfLines={2}>{right || "Away"}</Text>
       </View>
@@ -240,7 +240,7 @@ export function MatchContext({ rep, state }) {
                   <View key={l} style={[styles.lineCell, weak && styles.lineCellWeak]}>
                     <Text style={[styles.lineLabel, weak && { color: theme.colors.warning }]}>{LINE_LABEL[l]}</Text>
                     <Text style={[styles.lineVal, { color: theme.getRatingColor(rep.lines[l]) }]}>{rep.lines[l].toFixed(1)}</Text>
-                    {weak ? <Text style={styles.lineWeakTag}>WEAKEST</Text> : null}
+                    {weak ? <Text style={styles.lineWeakTag}>TO WORK ON</Text> : null}
                   </View>
                 );
               })}

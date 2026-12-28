@@ -17,6 +17,7 @@ import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIn
 import { trackStyles } from "../../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
+import { gradientEdge } from "../../utils/orientation";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../../context/GameContext";
 import { theme } from "../../styles/theme";
@@ -67,7 +68,7 @@ export function myPlayersFor(state, entrant) {
 function Hero({ T, children, compact = false }) {
   const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   return (
-    <LinearGradient colors={[theme.alpha ? theme.alpha(T.color || "#1C2942", 0.45) : "#16213A", theme.colors.primary]} style={[styles.hero, compact && styles.heroCompact, headerEdge]}>
+    <LinearGradient colors={[theme.alpha ? theme.alpha(T.color || "#1C2942", 0.45) : "#16213A", theme.colors.primary]} style={[styles.hero, compact && styles.heroCompact, gradientEdge(headerEdge, 16)]}>
       {!compact && <Text style={styles.kicker}>{T.kind === "clubs" ? "CLUB TOURNAMENT" : "INTERNATIONAL TOURNAMENT"} · SUMMER {T.year}</Text>}
       <Text style={[styles.heroTitle, compact && styles.heroTitleCompact]} testID="tournament-title">{T.name}</Text>
       <Text style={styles.heroSub}>

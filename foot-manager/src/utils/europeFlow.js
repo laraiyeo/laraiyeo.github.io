@@ -24,8 +24,10 @@
 import { EURO_KO, leagueAt, leaguePhaseRounds, playMatchday, playLeg, nextStage, euroTable } from "./competitions";
 import { pay } from "./clubReducer";
 import { getSeasonLength } from "./weekFlow";
+import { cupWeeksOf } from "./cup";
 import { teamSnap } from "./mailReport";
 import { scheduleFixtures, matchWhen } from "./schedule";
+import { venueText } from "./venues";
 import { attachDraw } from "./draws";
 
 /** Prize money per competition (participation, per result, per round reached, winners). */
@@ -43,7 +45,8 @@ const legTag = (si, li) => `ko${si}_l${li}`;
 /** Weeks for every European date, in order, avoiding domestic-cup weeks and the last league week. */
 export function euroWeeks(state, comp) {
   const sL = getSeasonLength(state);
-  const cupWeeks = new Set(state.cup?.season === state.currentSeason ? (state.cup.rounds || []).map((r) => r.week) : []);
+  // (rounds played before the club comes in leave their midweek free)
+  const cupWeeks = cupWeeksOf(state, state.playerTeam);
   let prev = 1;
   const pick = (f) => {
     let w = Math.max(prev + 1, Math.round(f * sL));
@@ -215,10 +218,10 @@ function feed(s0) {
         const final = c.ko[si].legs.length === 1;
         const wk = eu.weeks.ko[si];
         const legs = final
-          ? [euroMatch(s, c, legTag(si, 0), t.a, t.b, wk[0], "Final", { euroStage: si, euroLeg: 0 })]
+          ? [euroMatch(s, c, legTag(si, 0), t.a, t.b, wk[0], "Final", { euroStage: si, euroLeg: 0, extraTime: true, neutral: true })]
           : [
               euroMatch(s, c, legTag(si, 0), t.b, t.a, wk[0], `${c.ko[si].name} · 1st leg`, { euroStage: si, euroLeg: 0, noShootout: true }),
-              euroMatch(s, c, legTag(si, 1), t.a, t.b, wk[1], `${c.ko[si].name} · 2nd leg`, { euroStage: si, euroLeg: 1 }),
+              euroMatch(s, c, legTag(si, 1), t.a, t.b, wk[1], `${c.ko[si].name} · 2nd leg`, { euroStage: si, euroLeg: 1, extraTime: true }),
             ];
         s = scheduleFixtures({ ...s, matches: [...s.matches, ...legs] });
         const dl = legs.map((l) => s.matches.find((m) => m.id === l.id) || l);
@@ -234,14 +237,14 @@ function feed(s0) {
             `mail_euro_${season}_draw${si}`,
             `${c.full}: ${c.ko[si].name} draw`,
             final
-              ? `We're in the ${c.full} final! ${nameOf(s, opp)} await on ${when(0)}. Reaching it earned ${money(P.rounds[si])}; winning adds ${money(P.winner)}.`
+              ? `We're in the ${c.full} final! ${nameOf(s, opp)} await on ${when(0)}${venueText(s, dl[0])}. Reaching it earned ${money(P.rounds[si])}; winning adds ${money(P.winner)}.`
               : `${c.ko[si].name}: ${nameOf(s, opp)}. 1st leg ${t.b === me ? "at home" : "away"} on ${when(0)}, 2nd leg ${t.a === me ? "at home" : "away"} on ${when(1)}. Prize for reaching this round: ${money(P.rounds[si])}.`,
             {
               kind: "fixtureList",
               comp: c.full,
               compKey: c.key,
               title: c.ko[si].name.toUpperCase(),
-              rows: dl.map((m) => ({ label: final ? "Final" : m.euroLeg === 0 ? "1st leg" : "2nd leg", week: m.week, when: matchWhen(m, season), matchId: m.id, home: String(m.homeTeam) === me, opp: euroSnap(s, opp) })),
+              rows: dl.map((m) => ({ label: final ? "Final" : m.euroLeg === 0 ? "1st leg" : "2nd leg", week: m.week, when: matchWhen(m, season), matchId: m.id, home: String(m.homeTeam) === me, ...(m.neutral ? { neutral: true } : {}), opp: euroSnap(s, opp) })),
             },
           )),
         );
@@ -259,7 +262,7 @@ function feed(s0) {
         const goals = (id) => (String(m.homeTeam) === id ? m.homeScore : m.awayScore);
         const g = [goals(t.a), goals(t.b)];
         const pens = m.shootout && li === stage.legs.length - 1 ? (String(m.homeTeam) === t.a ? [m.shootout.home, m.shootout.away] : [m.shootout.away, m.shootout.home]) : null;
-        override = { [`${t.a}|${t.b}`]: { g, p: pens } };
+        override = { [`${t.a}|${t.b}`]: { g, p: pens, aet: !!m.aet } };
         if (li === 0 && stage.legs.length === 2) {
           const leg2 = euroMatchId(season, legTag(si, 1));
           s = { ...s, matches: s.matches.map((x) => (x.id === leg2 ? { ...x, firstLeg: { [t.a]: g[0], [t.b]: g[1] } } : x)) };

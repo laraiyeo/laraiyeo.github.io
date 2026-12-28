@@ -54,6 +54,20 @@ export const SUPER_CUP_DEFS = {
   Argentina: { name: "Supercopa Argentina", format: "single", timing: "pre", double: "league2", day: -3, kickoff: 1290 },
   Japan: { name: "Japanese Super Cup", format: "single", timing: "pre", double: "league2", day: -7, kickoff: 815 },
   "Saudi Arabia": { name: "Saudi Super Cup", format: "four", timing: "pre" },
+  Norway: { name: "Mesterfinalen", format: "single", timing: "pre", double: "league2", day: -6, kickoff: 1080 },
+  Poland: { name: "Polish Super Cup", format: "single", timing: "pre", double: "league2", day: -6, kickoff: 1080 },
+  Romania: { name: "Supercupa României", format: "single", timing: "pre", double: "league2", day: -6, kickoff: 1230 },
+  Cyprus: { name: "Cypriot Super Cup", format: "single", timing: "pre", double: "cup2", day: -6, kickoff: 1200 },
+  Greece: { name: "Greek Super Cup", format: "single", timing: "mid", double: "league2" },
+  Ireland: { name: "President of Ireland's Cup", format: "single", timing: "pre", double: "league2", day: -7, kickoff: 1080 },
+  China: { name: "Chinese FA Super Cup", format: "single", timing: "pre", double: "cup2", day: -6, kickoff: 1170 },
+  UAE: { name: "UAE Super Cup", format: "single", timing: "mid", double: "league2" },
+  Mexico: { name: "Supercopa MX", format: "single", timing: "pre", double: "league2", day: -6, kickoff: 1200 },
+  Colombia: { name: "Superliga Colombiana", format: "single", timing: "pre", double: "league2", day: -6, kickoff: 1200 },
+  Chile: { name: "Supercopa de Chile", format: "single", timing: "pre", double: "league2", day: -6, kickoff: 1110 },
+  Uruguay: { name: "Supercopa Uruguaya", format: "single", timing: "pre", double: "league2", day: -6, kickoff: 1200 },
+  Paraguay: { name: "Supercopa Paraguay", format: "single", timing: "pre", double: "cup2", day: -6, kickoff: 1200 },
+  Ecuador: { name: "Supercopa Ecuador", format: "single", timing: "pre", double: "league2", day: -6, kickoff: 1200 },
 };
 /** Champions League winners v Europa League winners, the Wednesday before the season. */
 export const UEFA_SUPER_CUP = { key: "UEFA", name: "UEFA Super Cup", fake: "European Super Cup", format: "single", timing: "pre", day: -3, kickoff: 1200 };

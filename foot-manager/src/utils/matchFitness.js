@@ -16,6 +16,7 @@
 import { selectStartingEleven, getFormationPositions } from "./matchSimulation";
 import { teamTactics } from "./tactics";
 import { getFacilityLevel } from "./clubSystems";
+import { recoveryRooms } from "./groundBuilder";
 import {
   FITNESS_FLOOR,
   MAX_FATIGUE,
@@ -39,6 +40,7 @@ export function clubRecoveryOptions(state, teamId) {
     focus: state.training?.focus,
     fitnessCoachRating: staffRating(state, "fitnessCoach"),
     medicalLevel: getFacilityLevel(state.facilities, "medicalCentre"),
+    rooms: recoveryRooms(state.ground),
   });
 }
 
@@ -49,12 +51,14 @@ export function clubRecoveryOptions(state, teamId) {
  */
 export function minutesPlayed(m, team, pickFrom = team.players) {
   const out = new Map();
+  if (m.forfeit != null) return out; // never kicked off
   const lu = m.lineups?.[team.id];
   const evs = (m.events || []).filter((e) => (e.teamId ?? e.team) === team.id);
   const offAt = {};
+  const full = m.aet ? 120 : 90;
   evs.forEach((e) => {
     if (e.type === "substitution" && e.playerOutId) offAt[e.playerOutId] = e.minute ?? 90;
-    if (e.type === "red_card" && e.playerId) offAt[e.playerId] = Math.min(offAt[e.playerId] ?? 99, e.minute ?? 90);
+    if (e.type === "red_card" && e.playerId) offAt[e.playerId] = Math.min(offAt[e.playerId] ?? 999, e.minute ?? 90);
   });
   let starters;
   let subs;
@@ -65,11 +69,11 @@ export function minutesPlayed(m, team, pickFrom = team.players) {
     starters = selectStartingEleven(pickFrom, getFormationPositions(team.formation || "4-4-2")).map((p) => p.id);
     subs = evs.filter((e) => e.type === "substitution" && e.playerInId).map((e) => ({ id: e.playerInId, minute: e.minute }));
   }
-  starters.forEach((id) => out.set(id, clamp(offAt[id] ?? 90, 0, 90)));
+  starters.forEach((id) => out.set(id, clamp(offAt[id] ?? full, 0, full)));
   subs.forEach(({ id, minute }) => {
     if (id == null || out.has(id)) return;
-    const on = clamp(minute ?? 70, 0, 90);
-    out.set(id, Math.max(1, clamp(offAt[id] ?? 90, on, 90) - on));
+    const on = clamp(minute ?? 70, 0, full);
+    out.set(id, Math.max(1, clamp(offAt[id] ?? full, on, full) - on));
   });
   return out;
 }

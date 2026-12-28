@@ -181,10 +181,12 @@ export default function SeasonOverviewScreen({ navigation }) {
       <>
         {/* Headline: where the season stands */}
         <View style={styles.headlineCard}>
-          <Text style={styles.headlinePos}>{data.pos ? ord(data.pos) : "—"}</Text>
+          <Text style={styles.headlinePos}>{data.pos && data.entry?.played ? ord(data.pos) : "—"}</Text>
           <View style={{ flex: 1 }}>
             <Text style={styles.headlineLabel}>
-              {state.leagueData?.destinations
+              {!data.entry?.played
+                ? "Season to come"
+                : state.leagueData?.destinations
                 ? (() => {
                     const d = (state.leagueData.destinations || []).find((x) => data.pos >= x.position_start && data.pos <= x.position_end);
                     return d ? compDisplayName(d.destination_name, state.realNames !== false) : `${data.entry?.points ?? 0} pts`;
@@ -195,7 +197,7 @@ export default function SeasonOverviewScreen({ navigation }) {
               {data.entry?.played || 0}/{data.seasonLength} played · {data.ppg} pts/game
             </Text>
             <View style={styles.progressTrack}>
-              <View style={[styles.progressFill, { width: `${Math.round(data.progress * 100)}%`, backgroundColor: team.teamColor || theme.colors.accent }]} />
+              <View style={[styles.progressFill, { width: `${Math.round(data.progress * 100)}%`, backgroundColor: theme.legible(team.teamColor || theme.colors.accent) }]} />
             </View>
             <Text style={styles.dimTight}>{Math.round(data.progress * 100)}% of the league season complete</Text>
           </View>

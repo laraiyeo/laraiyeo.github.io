@@ -30,8 +30,9 @@ import Svg, { Polygon, Path, Circle, Defs, RadialGradient, Stop, G, Text as SvgT
 import { Ionicons } from "@expo/vector-icons";
 import { buildScene, buildProxyScene, paint, viewBounds, pickAt, tileOutline, areaOutline, standArea, plotCentre, rotatePt, project, viewDirection, northAngle } from "./scene";
 import { STAND_DEFS } from "../../utils/groundBuilder";
+import Ground3D, { ground3DReady } from "./Ground3D";
 import GeneratedCrest from "../GeneratedCrest";
-import { getCachedFaceUriSync } from "../../utils/imageCache";
+import { getCachedFaceUriSync, logoKey } from "../../utils/imageCache";
 
 const K = 6;
 const ROTATE_MS = 420;
@@ -110,7 +111,7 @@ function groundRuns(list) {
  */
 function CrestArt({ crest }) {
   const { logoUrl, name, color, ...rest } = crest || {};
-  const key = `team_${String(name || "").replace(/\s+/g, "_")}`;
+  const key = logoKey(name, logoUrl);
   const uri = !rest.crest && logoUrl ? getCachedFaceUriSync(logoUrl, key) || logoUrl : null;
   if (uri) return <SvgImage href={uri} x={0} y={0} width={100} height={100} preserveAspectRatio="xMidYMid meet" />;
   return <GeneratedCrest {...rest} name={name || "Club"} color={color} size={100} />;
@@ -475,7 +476,6 @@ function MapInner({
         if (w > 0 && (Math.abs(w - box.w) > 1 || Math.abs(hh - box.h) > 1)) setBox({ w, h: hh });
         wrap.current?.measure?.((x, y, ww, h2, px, py) => (page.current = { x: px, y: py }));
       }}
-      {...(interactive ? responder.panHandlers : {})}
     >
       {!solids && (
         <View style={styles.placeholder} pointerEvents="none">
@@ -509,6 +509,8 @@ function MapInner({
           )}
         </Animated.View>
       )}
+      {/* Dragging and tapping the ground: behind the buttons, or it would take their touches */}
+      {interactive && <View style={StyleSheet.absoluteFill} collapsable={false} testID="map-surface" {...responder.panHandlers} />}
       {showCompass && needle && (
         <View style={styles.compass} pointerEvents="none" testID="map-compass">
           <Svg width={30} height={30}>
@@ -546,7 +548,16 @@ function MapInner({
   );
 }
 
-export default React.memo(MapInner);
+/**
+ * The map every screen uses: the real 3D ground (Ground3D.js) where the app
+ * has WebGL, else this file's drawn one.
+ */
+function GroundMap(props) {
+  const [flat, setFlat] = useState(() => !ground3DReady());
+  return flat ? <MapInner {...props} /> : <Ground3D {...props} onFail={() => setFlat(true)} />;
+}
+
+export default React.memo(GroundMap);
 
 // Web: stop touch-drags on the map from scrolling or zooming the page.
 const WEB_NO_SCROLL = { touchAction: "none", overscrollBehavior: "contain", userSelect: "none", cursor: "grab" };

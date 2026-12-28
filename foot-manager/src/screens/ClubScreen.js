@@ -31,7 +31,7 @@ const SECTIONS = [
   {
     title: "Office",
     items: [
-      { id: "Office", label: "Club Office", icon: "briefcase", color: "#00C7BE", desc: "Staff, budgets, loans" },
+      { id: "Office", label: "Club Office", icon: "briefcase", color: "#00C7BE", desc: "Staff & loans" },
       { id: "Facilities", label: "Facilities", icon: "construct", color: "#FF5C7A", desc: "Upgrade buildings" },
       { id: "Finances", label: "Finances", icon: "wallet", color: "#00E08A", desc: "Ledger & budget" },
       { id: "Sponsors", label: "Sponsors", icon: "megaphone", color: "#FFC94A", desc: "Commercial deals" },
@@ -59,6 +59,8 @@ const SECTIONS = [
     items: [
       { id: "Mailbox", label: "Inbox", icon: "mail", color: "#00E08A", desc: "News & offers" },
       { id: "Clubhouse", params: { tab: "Prices" }, key: "Tickets", label: "Tickets", icon: "ticket", color: "#4DA3FF", desc: "Matchday prices" },
+      { id: "Coins", label: "Coins", icon: "server", color: "#FFC94A", desc: "Rewards & budget" },
+      { id: "Guide", label: "How to Play", icon: "book", color: "#4DA3FF", desc: "The game explained" },
       { id: "UltimateTeam", label: "Ultimate", icon: "albums", color: "#FF5C7A", desc: "Card minigame" },
       { id: "Settings", label: "Settings", icon: "settings", color: "#8E8E93", desc: "Save & data" },
     ],
@@ -138,7 +140,7 @@ export default function ClubScreen({ navigation }) {
             ].map(([k, v, sub, color, to, params]) => (
               <TouchableOpacity key={k} style={styles.meterCard} onPress={() => navigation.navigate(to, params)} activeOpacity={0.85}>
                 <Text style={styles.meterK}>{k}</Text>
-                <Text style={[styles.meterV, { color }]} numberOfLines={1}>{v}</Text>
+                <Text style={[styles.meterV, { color }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{v}</Text>
                 <Text style={styles.meterSub} numberOfLines={2}>{sub}</Text>
               </TouchableOpacity>
             ))}
@@ -165,7 +167,7 @@ export default function ClubScreen({ navigation }) {
             <Text style={styles.section}>{sec.title}</Text>
             <View style={styles.grid}>
               {sec.items.map((it) => (
-                <TouchableOpacity key={it.key || it.id} testID={`club-${it.key || it.id}`} style={styles.tile} activeOpacity={0.8} onPress={() => navigation.navigate(it.id, it.params)}>
+                <TouchableOpacity key={it.key || it.id} testID={`club-${it.key || it.id}`} style={[styles.tile, sec.items.length === 9 && !split && { width: "31%" }]} activeOpacity={0.8} onPress={() => navigation.navigate(it.id, it.params)}>
                   <View style={[styles.tileIcon, { backgroundColor: theme.alpha(it.color, 0.15) }]}>
                     <Ionicons name={it.icon} size={20} color={it.color} />
                   </View>
@@ -199,13 +201,13 @@ export default function ClubScreen({ navigation }) {
   }
 
   return (
-    <ScrollView showsVerticalScrollIndicator={false} style={styles.container} contentContainerStyle={{ paddingBottom: 24 }} testID="club-screen">
+    <View style={styles.container} testID="club-screen">
       {header}
-      <View style={{ paddingHorizontal: 14, paddingTop: 12 }}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 12, paddingBottom: 24 }}>
         {overview}
         {rooms}
-      </View>
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }
 
@@ -216,8 +218,8 @@ const styles = trackStyles({
   title: { fontSize: 22, fontWeight: "900", color: theme.colors.textPrimary },
   headerCompact: { paddingBottom: 6 },
   titleCompact: { fontSize: 18 },
-  budget: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: theme.colors.accentSoft, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.accent },
-  budgetText: { fontSize: 12, fontWeight: "900", color: theme.colors.accent },
+  budget: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: theme.alpha(theme.colors.success, 0.12), borderWidth: StyleSheet.hairlineWidth, borderColor: theme.alpha(theme.colors.success, 0.5) },
+  budgetText: { fontSize: 12, fontWeight: "900", color: theme.colors.success },
   stats: { flexDirection: "row", gap: 8, marginTop: 10 },
   groundTag: { position: "absolute", left: 10, bottom: 10, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: "rgba(12,12,12,0.78)", maxWidth: "80%" },
   groundTagText: { fontSize: 11, fontWeight: "800", color: "#FFFFFF" },

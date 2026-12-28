@@ -11,7 +11,7 @@ import { STAND_KEYS, standPlaces, standSeated, getRoof, groundEffects, normalize
 import { leagueLevel, leagueAbove, currentLeagueMeta, moneyScale } from "./clubScale";
 import { weeksLeft } from "./construction";
 import { sortStandings } from "./standings";
-import { AUTO_UP, PLAYOFF_SIZE } from "./world";
+import { leagueRules } from "./world";
 
 /** Requirements by division level (1 = top flight). */
 export const GRADING = {
@@ -26,7 +26,10 @@ export const luxName = (lux) => (lux >= 3500 ? "Elite LED" : lux >= 2400 ? "Broa
 const LUX_NAME = luxName;
 
 export function getSeasonLength(state) {
-  return (state.matches || []).reduce((mx, m) => (m.isCup ? mx : Math.max(mx, m.week || 0)), 0) || 38;
+  const n = (state.matches || []).reduce((mx, m) => (m.isCup ? mx : Math.max(mx, m.week || 0)), 0) || 38;
+  // A league that splits (Scotland): its last rounds are drawn later, but they count
+  const fmt = state.leagueFormat;
+  return fmt?.splitAt && fmt.season === state.currentSeason ? Math.max(n, fmt.rounds) : n;
 }
 export const inspectionWeek = (state) => Math.max(4, Math.round(getSeasonLength(state) * 0.8));
 
@@ -164,7 +167,8 @@ export function gradingStatus(state, { projected = true } = {}) {
 export function promotionMeter(state) {
   const g = gradingStatus(state);
   const table = state.league || [];
-  const pos = table.findIndex((e) => e.teamId === state.playerTeam) + 1;
+  // (no place to show until the first game)
+  const pos = table.some((e) => e.played > 0) ? table.findIndex((e) => e.teamId === state.playerTeam) + 1 : 0;
   const ord = (p) => `${p}${p % 10 === 1 && p % 100 !== 11 ? "st" : p % 10 === 2 && p % 100 !== 12 ? "nd" : p % 10 === 3 && p % 100 !== 13 ? "rd" : "th"}`;
   const tally = (lv, filled) => {
     const total = Math.max(1, lv.total);
@@ -196,7 +200,9 @@ export function promotionGroundRisk(state, { near = 0 } = {}) {
   const idx = table.findIndex((e) => e.teamId === state.playerTeam);
   if (idx < 0 || !(table[idx].played > 0)) return null;
   const pos = idx + 1;
-  const last = AUTO_UP + (table.length >= AUTO_UP + PLAYOFF_SIZE + 2 ? PLAYOFF_SIZE : 0);
+  const rules = leagueRules(state, state.world?.userLeague);
+  const auto = rules.auto || 0;
+  const last = Math.max(auto, rules.po?.to || rules.challenger || 0);
   if (pos > last + near) return null;
   const g = gradingStatus(state);
   if (!g.up) return null;
@@ -208,7 +214,7 @@ export function promotionGroundRisk(state, { near = 0 } = {}) {
         .map((c) => ({ key: c.key, label: c.label, text: c.kind === "number" ? `${Number(c.have).toLocaleString()} of ${Number(c.need).toLocaleString()}` : `${c.have}, needs ${c.need}`, fix: c.fix }));
   return {
     pos,
-    zone: pos <= AUTO_UP ? "auto" : pos <= last ? "playoff" : "near",
+    zone: pos <= auto ? "auto" : pos <= last ? "playoff" : "near",
     upName: g.up.name,
     missing,
     inspected: !!g.result,

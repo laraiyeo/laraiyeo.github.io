@@ -44,18 +44,25 @@ const AppIconService = {
     return Platform.OS !== "web" && !!setAppIcon && !isExpoGo();
   },
 
-  /** Switch the icon to the mode's (no-op when it already is: iOS tells the user on every change). */
+  /** Switch the icon to the mode's. */
   async changeAppIcon(isDarkMode, palette = "red") {
     if (!this.available()) return false;
     const name = iconNameFor(isDarkMode, palette);
     try {
-      const current = getAppIcon ? await getAppIcon() : null;
-      // The default icon is the dark one
-      if (
-        current === name ||
-        (isDarkMode && (current === "DEFAULT" || current == null))
-      )
-        return true;
+      if (Platform.OS === "android") {
+        const current = getAppIcon ? await getAppIcon() : null;
+        // Android changes the icon once the app is in the background, so the
+        // icon in use now says nothing about a change still waiting: always
+        // ask (asking for the icon in use drops the waiting change; see
+        // patches/nixa-expo-dynamic-app-icon). "" is the app's own icon, the
+        // dark one: no need to swap it for its copy
+        const atDefault = !current || /^default$/i.test(current);
+        const result = await setAppIcon(isDarkMode && atDefault ? "" : name, "DEFAULT");
+        return result !== false && !/^Error/.test(String(result));
+      }
+      // iOS: always ask, as SportsHeart does. The icon it reports can be the
+      // one the app was opened with, so skipping "already set" meant only the
+      // first switch ever happened (dark to light, never back)
       const result = await setAppIcon(name, "DEFAULT");
       return result !== false;
     } catch (e) {
@@ -68,7 +75,7 @@ const AppIconService = {
     if (!this.available() || !getAppIcon) return null;
     try {
       const icon = await getAppIcon();
-      return icon === "DEFAULT" ? null : icon;
+      return !icon || /^default$/i.test(icon) ? null : icon;
     } catch (e) {
       return null;
     }

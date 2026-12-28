@@ -1,0 +1,506 @@
+/**
+ * cast.js — everyone at a match in 3D: turns the positions engine/playback.js
+ * works out into bodies that run, kick, dive and celebrate, with the ball,
+ * the officials, the benches and the marks their boots leave.
+ *
+ * No GL here except through the engine it is given (figure.js draws bodies,
+ * weather.js keeps the footprints), so it can be stepped headlessly.
+ *
+ * Match coordinates (x 0..105, y 0..68) → world: x − 52.5, z = y − 34.
+ */
+import * as SH from "./shaders";
+import { Program } from "./program";
+import { faceTraits } from "../face/traits";
+import { ACTS, Figures, handOf, jointsOf, kitPaint, mixP, POSES, rgb01, zero } from "./figure";
+import { SceneProps } from "./props";
+
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const turn = (a, b) => {
+  let d = (b - a) % TAU;
+  if (d > Math.PI) d -= TAU;
+  if (d < -Math.PI) d += TAU;
+  return d;
+};
+const wx = (x) => x - 52.5, wz = (y) => y - 34;
+const BOOTS = ["#F2F4F5", "#15181C", "#E8432E", "#F5D320", "#29B6D8", "#9BE22D", "#E83E8C", "#2C4BD8"].map((c) => rgb01(c));
+const ORANGE = [1, 0.36, 0.06], WHITE = [0.94, 0.94, 0.93];
+const DUR = { kick: 0.55, header: 0.7, throwin: 0.75, catch: 0.6, dive: 1.0 };
+
+/** What a player's body looks like: the same face as the portrait (face/traits.js). */
+export function bodyLook(id, player) {
+  const t = faceTraits(id);
+  const cm = Number(player?.height || player?.heightCm) || 0;
+  return {
+    skin: rgb01(t.tone), hair: rgb01(t.hairTone), hairKind: t.mesh, beard: t.beardStyle ? (t.beardStyle === "stubble" ? 1 : 2) : t.shadow ? 1 : 0,
+    boot: BOOTS[(t.hash >>> 9) % BOOTS.length], size: cm > 140 && cm < 220 ? cm / 181 : 0.965 + ((t.hash >>> 13) % 100) / 1100, wide: 0.95 + t.build * 0.13, seed: t.hash % 97,
+  };
+}
+
+const paintOf = (shirt, trim, shorts, socks, o = {}) => ({ ...kitPaint({ primary: shirt, secondary: trim, shorts: { color: shorts, trim }, socks: { color: socks, trim } }), ...o });
+const REF_PAINT = paintOf("#15171A", "#E9C46A", "#15171A", "#15171A");
+const STEWARD = paintOf("#E8F02A", "#E8F02A", "#20262C", "#20262C", { long: 1 });
+const COACH = paintOf("#1B2028", "#1B2028", "#1B2028", "#1B2028", { long: 1 });
+const MEDIC = paintOf("#2FA56B", "#FFFFFF", "#1D2A24", "#1D2A24", { long: 1 });
+
+class Person {
+  constructor(id, look, paint, number) {
+    Object.assign(this, { id, look, number, x: 0, z: 0, yaw: 0, v: 0, ph: (look.seed || 0) / 97, act: null, mud: 0, fresh: true, p: zero(), falls: 0 });
+    this.f = { m: new Float32Array(168), paint, skin: look.skin, hair: look.hair, hairKind: look.hairKind, beard: look.beard, boot: look.boot, number, mud: 0 };
+  }
+  /** Joints from the current pose. */
+  place() {
+    this.f.m.set(jointsOf(this.p, this.x, this.y || 0, this.z, this.yaw, this.look.size, this.look.wide));
+    this.f.mud = this.mud;
+  }
+}
+
+export class Cast {
+  /** kits: { homeKit, awayKit, homeColor, awayColor } */
+  constructor(engine, kits = {}) {
+    this.e = engine;
+    this.people = new Map();
+    this.fig = engine.gl ? new Figures(engine) : { list: [], depth() {}, draw() {}, destroy() {} };
+    this.ball = { x: 0, y: 0.11, z: 0, spin: [1, 0, 0, 0, 1, 0, 0, 0, 1], off: [0, 0], lift: 0 };
+    this.time = 0;
+    this.reach = 34;
+    this.at = [0, 0, 0];
+    this.crowd = [0.15, 0.15]; // how lively each side's fans are
+    this.setKits(kits);
+    this.extras = [];
+    if (engine.gl) {
+      this.makeBall();
+      this.props = new SceneProps(engine);
+    }
+  }
+  setKits(k) {
+    const side = (kit, color, keeper) => (kit ? kitPaint(kit, { keeper }) : paintOf(color || "#C8102E", "#FFFFFF", keeper ? color : "#15181C", color || "#C8102E", { gloves: keeper ? 1 : 0 }));
+    const gk = (color) => (/^#f|^#e/i.test(color || "") ? "#2EC4B6" : "#FFD23F");
+    this.paints = {
+      home: side(k.homeKit?.outfield, k.homeColor), homeGk: side(k.homeKit?.keeper, gk(k.homeColor), true),
+      away: side(k.awayKit?.outfield, k.awayColor), awayGk: side(k.awayKit?.keeper, gk(k.awayColor), true),
+    };
+    this.colors = { home: k.homeColor || k.homeKit?.outfield?.primary || "#C8102E", away: k.awayColor || k.awayKit?.outfield?.primary || "#2A6FDB" };
+    this.people.clear();
+    this.bench = null;
+  }
+
+  // ── The people round the edge ───────────────────────────────────────────────
+  /** Substitutes, managers, assistants and stewards: they hardly move, so most are posed once. */
+  sideline(ctx) {
+    const sig = `${Object.values(ctx?.onPitch || {}).flat().map((p) => p.id).sort().join()}`;
+    if (this.bench && this.benchSig === sig) return;
+    this.benchSig = sig;
+    const on = new Set(Object.values(ctx?.onPitch || {}).flat().map((p) => p.id));
+    const used = new Set(on);
+    this.bench = [];
+    const n = this.e.low ? 4 : 7;
+    ["home", "away"].forEach((side) => {
+      const x0 = side === "home" ? -13.5 : 13.5;
+      const subs = (ctx?.bench?.[side] || []).filter((p) => !used.has(p.id)).slice(0, n);
+      while (subs.length < n) subs.push({ id: `${side}-sub-${subs.length}` });
+      const bib = paintOf(this.colors[side], "#FFFFFF", "#1B2028", "#1B2028", { long: 1 });
+      subs.forEach((p, i) => {
+        const q = new Person(p.id, bodyLook(p.id, p), bib, null);
+        const r = i >= 5 ? 1 : 0, u = -4.05 + (r ? i - 4 : i * 1.6 + 0.4) * 1.02;
+        Object.assign(q, { x: x0 - u, z: 39.2 + 0.4 + r * 0.85, y: 0.09 + r * 0.22, yaw: Math.PI, sits: true });
+        this.bench.push(q);
+      });
+      const boss = new Person(`${side}-boss`, { ...bodyLook(`${side}-boss-${this.colors[side]}`), size: 1 }, COACH, null);
+      Object.assign(boss, { x: x0 + 1.5, z: 37.1, yaw: Math.PI, boss: side, home: x0 });
+      this.bench.push(boss);
+    });
+    const S = this.e.low ? 4 : 10;
+    for (let i = 0; i < S; i++) {
+      const id = `steward-${i}`, q = new Person(id, { ...bodyLook(id), size: 0.99 }, STEWARD, null);
+      Object.assign(q, { x: -44 + (88 * i) / (S - 1), z: -40.4, yaw: Math.PI, still: true });
+      this.bench.push(q);
+    }
+    this.bench.forEach((q) => {
+      q.p = q.sits ? POSES.sit(0, q.look.seed) : POSES.idle(0, q.look.seed);
+      q.f.far = true;
+      q.place();
+    });
+  }
+
+  person(id, player, side) {
+    let p = this.people.get(id);
+    const gk = player?.position === "GK";
+    if (!p) {
+      const n = Number(player?.jerseyNumber);
+      p = new Person(id, bodyLook(id, player), this.paints[side + (gk ? "Gk" : "")], n > 0 && n < 100 ? n : null);
+      p.side = side;
+      p.gk = gk;
+      this.people.set(id, p);
+    }
+    return p;
+  }
+  official(id, paint, prop) {
+    let p = this.people.get(id);
+    if (!p) {
+      p = new Person(id, { ...bodyLook(id), size: 1, boot: BOOTS[1] }, paint, null);
+      p.official = true;
+      if (prop) {
+        p.f.prop = prop;
+        p.f.propColor = prop === 2 ? rgb01("#F2A81D") : rgb01("#C62F2F");
+      }
+      this.people.set(id, p);
+    }
+    return p;
+  }
+
+  /**
+   * One step. S = the refs of engine/playback.js; dt = seconds on the wall;
+   * pace = how much faster than life the match is being played (0 = paused).
+   */
+  step(S, dt, pace) {
+    const ctx = S.ctxRef.current;
+    if (!ctx) return;
+    const t = dt * pace; // seconds of play
+    this.time += dt * Math.min(1.6, Math.max(pace, pace ? 0.6 : 0));
+    this.sideline(ctx);
+    const st = (this.stage = S.stageRef?.current || null);
+    const pl = S.playRef.current, frame = pl?.script?.frames?.[pl.idx] || null, ov = S.ovRef.current;
+    if (frame?.goalFor) this.happy = frame.goalFor;
+    if (frame?.cue?.pens === "end" && frame.cue.side) this.happy = frame.cue.side;
+    // (for a trophy they wait for the lift)
+    const party = st ? (st.kind === "trophy" && st.confetti == null ? null : st.party) : frame?.mode === "celebrate" ? this.happy || "home" : null;
+    ["home", "away"].forEach((k, i) => (this.crowd[i] = party === k ? Math.min(1, this.crowd[i] + dt * 4) : Math.max(0.12, this.crowd[i] - dt * 0.35)));
+    const b = S.ballRef.current, bx = wx(b.x), bz = wz(b.y);
+    this.touches(S, frame);
+
+    const list = [];
+    const seen = new Set();
+    const put = (id, player, side) => {
+      const pos = S.posRef.current[id];
+      if (!pos || seen.has(id) || S.hiddenRef.current.has(id)) return;
+      seen.add(id);
+      const p = this.person(id, player, side);
+      this.move(p, wx(pos.x), wz(pos.y), !!pos.down, t, dt, bx, bz, b, { party, holder: S.holderRef.current, frame, does: st?.who[id] });
+      if (this.inTunnel(p)) return;
+      list.push(p);
+    };
+    ctx.onPitch.home.forEach((p) => put(p.id, p, "home"));
+    ctx.onPitch.away.forEach((p) => put(p.id, p, "away"));
+    S.ghostRef.current.forEach((g) => ctx.roster?.[g.id] && put(g.id, ctx.roster[g.id], g.side));
+
+    // The referee, and an assistant on each line level with the last defender but one
+    const ref = this.official("__ref", REF_PAINT), r = S.refPos.current;
+    if (ov.card && !ref.card) ref.act = { type: "signal", t: 0, dur: 2.2 };
+    ref.card = ov.card;
+    ref.f.prop = ov.card ? 1 : 0;
+    if (ov.card) ref.f.propColor = ov.card.color === "red" ? [0.85, 0.05, 0.06] : [0.98, 0.80, 0.05];
+    this.move(ref, wx(r.x), wz(r.y), false, t, dt, bx, bz, b, {});
+    if (!this.inTunnel(ref)) list.push(ref);
+    const xs = list.filter((p) => p.side && Math.abs(p.z) < 35).map((p) => p.x).sort((a, c) => a - c);
+    [["__ar1", 1, 34.9], ["__ar2", -1, -34.9]].forEach(([id, sg, z]) => {
+      const a = this.official(id, REF_PAINT, 2);
+      const line = sg > 0 ? Math.max(0, bx, xs[xs.length - 2] ?? 0) : Math.min(0, bx, xs[1] ?? 0);
+      const want = clamp(line, -52, 52);
+      if (a.fresh) a.gx = want;
+      a.gx += clamp(want - a.gx, -7 * t, 7 * t);
+      const up = ov.flag && Math.sign(wx(ov.flag.x) || 1) === sg;
+      if (up && (!a.act || a.act.type !== "flag")) a.act = { type: "flag", t: 0, dur: 1.6 };
+      this.move(a, a.gx, z, false, t, dt, bx, bz, b, {});
+      list.push(a);
+    });
+    if (ov.medic) {
+      const m = this.official("__medic", MEDIC, 3), to = [wx(ov.medic.x) + 0.7, wz(ov.medic.y) + 0.4];
+      if (!m.out) Object.assign(m, { out: true, fresh: true, gx: to[0] * 0.5, gz: 37 });
+      const d = Math.hypot(to[0] - m.gx, to[1] - m.gz), k = d > 0 ? Math.min(1, (6.5 * t) / d) : 0;
+      m.gx += (to[0] - m.gx) * k;
+      m.gz += (to[1] - m.gz) * k;
+      m.kneels = d < 0.6;
+      this.move(m, m.gx, m.gz, false, t, dt, to[0] - 0.7, to[1] - 0.4, b, {});
+      list.push(m);
+    } else if (this.people.has("__medic")) this.people.get("__medic").out = false;
+
+    // The benches: only the managers and, now and then, a sub get up
+    this.bench.forEach((q, i) => {
+      if (q.boss) {
+        const won = party === q.boss, x = q.home + 1.5 + Math.sin(this.time * 0.13 + q.look.seed) * 3.2;
+        if (won && !q.act) q.act = { type: "celebrate", t: 0, dur: 2.5 };
+        if (!q.act && ((this.time * 0.1 + q.look.seed) % 1) < dt * 0.1) q.act = { type: q.look.seed % 2 ? "signal" : "clap", t: 0, dur: 1.4 };
+        this.move(q, x, 37.1, false, dt, dt, bx, bz, b, {});
+      } else if (party && q.sits && party === (q.x < 0 ? "home" : "away")) {
+        q.p = mixP(q.p, POSES.celebrate(this.time, q.look.seed), 0.2);
+        q.y = 0.12;
+        q.up = true;
+        q.place();
+      } else if (q.up || (i + ((this.time * 20) | 0)) % 9 === 0) {
+        q.p = mixP(q.p, q.sits ? POSES.sit(this.time, q.look.seed) : POSES.idle(this.time, q.look.seed), q.up ? 0.2 : 1);
+        if (q.up && !party) q.up = Math.abs(q.p.y + 0.45) > 0.02;
+        q.place();
+      }
+      list.push(q);
+    });
+    this.moveBall(S, b, t, dt);
+    this.fig.list = list.map((p) => p.f);
+    this.shown = list;
+    this.e.hop = this.crowd;
+    this.props?.step(this, st);
+  }
+  /** Still in the tunnel, out of sight. */
+  inTunnel(p) {
+    const g = this.gate;
+    return !!g && (p.x - wx(g.x)) * g.ox + (p.z - wz(g.y)) * g.oy > -0.35 && Math.abs((p.z - wz(g.y)) * g.ox - (p.x - wx(g.x)) * g.oy) < 4;
+  }
+
+  /** Touches of the ball since the last frame → swings of the leg, headers, throws. */
+  touches(S, frame) {
+    const log = S.logRef.current;
+    if (!log) return;
+    log.forEach((e) => {
+      const p = this.people.get(e.pid);
+      if (!p) return;
+      if (e.type === "kick" || e.type === "late_kick") {
+        const z = S.ballRef.current.z || 0;
+        const line = e.ball && (e.ball.y < 0.8 || e.ball.y > 67.2) && e.ball.x > 1.5 && e.ball.x < 103.5;
+        const type = e.setPiece && line ? "throwin" : z > 1.25 ? "header" : "kick";
+        p.act = { type, t: type === "kick" ? 0.3 : 0.4, dur: DUR[type], hard: e.frameKind === "shot" };
+        p.hands = false;
+      } else if (p.gk && e.type === "receive" && (frame?.shot || frame?.banner?.kind === "save" || S.ballRef.current.z > 0.4)) {
+        p.hands = true;
+      }
+    });
+    log.length = 0;
+  }
+
+  move(p, x, z, down, t, dt, bx, bz, ball, o) {
+    const dx = x - p.x, dz = z - p.z, d = Math.hypot(dx, dz);
+    if (p.fresh || d > 5) {
+      // put there (a kick-off, a highlight starting elsewhere)
+      p.fresh = false;
+      p.x = x; p.z = z; p.v = 0; p.act = null; p.down = false; p.hands = false;
+      p.yaw = Math.atan2(bx - x, bz - z);
+      p.p = POSES.idle(this.time, p.look.seed);
+      p.place();
+      return;
+    }
+    const inst = t > 1e-5 ? d / t : 0;
+    if (t > 0) p.v += (Math.min(inst, 12) - p.v) * Math.min(1, t * 9);
+    const way = d > 1e-4 ? Math.atan2(dx, dz) : p.yaw;
+    // Running: face the way you go. Slow: watch the ball, stepping back if need be
+    const look = Math.atan2(bx - x, bz - z);
+    let want = p.v > 2.3 ? way : Math.hypot(bx - x, bz - z) > 0.7 ? look : p.yaw;
+    if (o.party && p.side) want = p.v > 1.2 ? way : z > 0 ? 0 : Math.PI;
+    const does = o.does, doing = does?.act && ACTS[does.act] && (does.on || p.v < 1.3 || (p.doing === does.n && p.v < 2.4));
+    if (does) {
+      const f = does.face;
+      want = f && (p.v < 1.5 || does.act === "flip") ? Math.atan2(wx(f.x) - x, wz(f.y) - z) : p.v > 0.8 ? way : f || Math.hypot(bx - x, bz - z) > 1.5 ? want : p.yaw;
+      // (a kick is a single swing, at the start of its key)
+      if (does.act === "kick" && p.doing !== does.n && does.since < 0.5) p.act = { type: "kick", t: 0, dur: DUR.kick + 0.1, hard: true };
+      p.doing = does.act === "kick" || doing ? does.n : null;
+    }
+    // Up onto a board or a platform, and down again
+    const lift = does?.h && Math.hypot(d, 0) < 0.4 ? does.h : 0;
+    p.y = Math.abs(lift - (p.y || 0)) < 0.004 ? lift : (p.y || 0) + (lift - (p.y || 0)) * Math.min(1, dt * (lift ? 9 : 7));
+    const diving = p.act?.type === "dive" || p.act?.type === "slide" || p.act?.type === "fall";
+    if (!diving && !down) p.yaw += turn(p.yaw, want) * Math.min(1, (t || 0) * (p.v > 2.3 ? 10 : 6));
+    const back = Math.cos(way - p.yaw) < -0.25 ? -1 : 1;
+
+    // Down: a keeper's dive, a slide, or felled
+    if (down && !p.down) {
+      const sp = Math.max(p.v, inst);
+      if (p.gk) {
+        if (!ball || Math.hypot(bx, 1) > 0) p.yaw = Math.atan2(-Math.sign(x || 1), 0.0001 + (bz - z) * 0.02);
+        const left = Math.cos(p.yaw) * dx - Math.sin(p.yaw) * dz;
+        p.act = { type: "dive", t: 0, dur: DUR.dive, side: left >= 0 ? 1 : -1, up: clamp((ball?.z || 0) / 2.2, 0, 1) };
+      } else {
+        if (sp > 1) p.yaw = way;
+        p.act = { type: sp > 5 ? "slide" : "fall", t: 0, dur: 1e9 };
+      }
+      p.falls++;
+    }
+    if (!down && p.down && diving) {
+      p.act = null;
+      p.rise = 0.7;
+    }
+    p.down = down;
+    p.x = x;
+    p.z = z;
+
+    const T = this.time, s = p.look.seed;
+    let pose, k = 1 - Math.exp(-dt * 15);
+    const gait = () => {
+      const old = p.ph, v = p.v;
+      p.ph = (p.ph + (back * d) / (1.0 + 0.42 * v) + 1) % 1;
+      // a boot comes down as each leg swings through
+      if (v > 0.4 && t > 0) [[0.33, 1], [0.83, -1]].forEach(([at, leg]) => {
+        const crossed = back > 0 ? (old < at && p.ph >= at) || (old > p.ph && (old < at || p.ph >= at)) : (old > at && p.ph <= at) || (old < p.ph && (old > at || p.ph <= at));
+        if (!crossed) return;
+        const c = Math.cos(p.yaw), n = Math.sin(p.yaw), w = 0.1 * leg, f = 0.12 + v * 0.02;
+        this.e.fx?.print(x + c * w + n * f, z - n * w + c * f, p.yaw, 0.62 + Math.min(0.3, v * 0.04));
+      });
+      const m = POSES.move(p.ph, v);
+      return v < 1.2 ? mixP(o.ready ? POSES.ready(T, s) : POSES.idle(T, s), m, v / 1.2) : m;
+    };
+    const near = Math.hypot(bx - x, bz - z);
+    if (p.act && p.act.type !== "fall") p.act.t += (t || 0) / p.act.dur;
+    if (p.act && p.act.t >= 1 && p.act.type !== "dive") p.act = null;
+    const a = p.act;
+    if (a?.type === "dive") {
+      const q = Math.min(1, a.t);
+      pose = POSES.dive(q, a.side, a.up);
+      k = 1 - Math.exp(-dt * 30);
+      if (t > 0 && q > 0.5 && d > 0.02) this.e.fx?.print(x, z, 0, 0.35, 1, 0.55);
+    } else if (a?.type === "slide") {
+      pose = POSES.slide();
+      if (t > 0 && d > 0.05) this.e.fx?.print(x, z, 0, 0.3, 1, 0.34);
+    } else if (a?.type === "fall") {
+      pose = POSES.down(T, s);
+      if (p.v > 0.3 && t > 0) this.e.fx?.print(x, z, 0, 0.25, 1, 0.5);
+    } else if (a) {
+      const g = gait();
+      if (a.type === "kick") pose = mixP(g, POSES.kick(a.t), Math.min(1, (1 - a.t) * 3.2));
+      else if (a.type === "header") pose = POSES.header(a.t);
+      else if (a.type === "throwin") pose = POSES.throwin(a.t);
+      else if (a.type === "signal") pose = POSES.signal();
+      else if (a.type === "flag") pose = POSES.flag();
+      else if (a.type === "clap") pose = POSES.clap(T);
+      else pose = POSES.celebrate(T, s);
+      if (a.type === "kick") k = 1 - Math.exp(-dt * 34);
+    } else if (p.kneels) pose = POSES.kneel();
+    else {
+      o.ready = p.gk && near < 38 && !o.party;
+      pose = gait();
+      if (doing) {
+        pose.still = p.v < 0.6;
+        pose = ACTS[does.act](pose, T, s, does.since);
+        k = pose.exact ? 1 : 1 - Math.exp(-dt * 11);
+        // (a somersault ends where it began)
+        if (!pose.exact && Math.abs(p.p.lean) > 3) p.p = { ...p.p, lean: 0 };
+      } else if (does) k = 1 - Math.exp(-dt * 10);
+      else if (o.party && p.side) {
+        if (p.side === o.party) pose = p.v > 1.4 ? { ...pose, la: [0.1, 1.45], ra: [0.1, 1.45], lf: 0.15, rf: 0.15, head: -0.3 } : POSES.celebrate(T, s);
+        else if (p.v < 1.6) pose = mixP(pose, POSES.dejected(T, s), 0.9);
+        k = 1 - Math.exp(-dt * 8);
+      } else if (p.hands) {
+        if (o.holder !== p.id) p.hands = false;
+        pose = { ...pose, la: [0.95, -0.06], ra: [0.95, -0.06], lf: 1.0, rf: 1.0 };
+      }
+    }
+    if (p.rise > 0) {
+      p.rise -= dt;
+      k = Math.min(k, 1 - Math.exp(-dt * 6));
+    }
+    if (t > 0 || !p.p) p.p = mixP(p.p, pose, k);
+    // Wet grass and snow leave their mark on a kit
+    const wet = this.e.fx ? Math.max(this.e.fx.wet * 0.9, 0.1) : 0;
+    if (t > 0) p.mud = Math.min(0.9, p.mud + (down ? 0.05 * wet * t * 10 : 0.0012 * wet * d));
+    p.place();
+  }
+
+  moveBall(S, b, t, dt) {
+    const B = this.ball, bx = wx(b.x), bz = wz(b.y);
+    const R = 0.115;
+    const h = S.holderRef.current && this.people.get(S.holderRef.current);
+    let ox = 0, oz = 0, lift = 0;
+    const carrier = this.stage?.held != null && this.people.get(this.stage.held);
+    if (carrier && (b.z || 0) > 0.4) {
+      // under his arm
+      const q = handOf(carrier.f.m, -1);
+      ox = q[0] - bx - Math.cos(carrier.yaw) * 0.06; oz = q[2] - bz + Math.sin(carrier.yaw) * 0.06; lift = q[1] - R - (b.z || 0) + 0.08;
+    } else if (h && (b.z || 0) < 0.35 && Math.hypot(h.x - bx, h.z - bz) < 1.2 && !h.down) {
+      const f = h.hands ? 0.34 : 0.34 + 0.2 * Math.min(1, h.v / 5) * (0.5 + 0.5 * Math.sin(h.ph * TAU * 2));
+      // (on the run the ball is played ahead of him, touch by touch, by engine/playback.js)
+      const near = h.hands ? 1 : 1 - clamp((h.v - 1.4) / 1.6, 0, 1);
+      ox = (h.x + Math.sin(h.yaw) * f - bx) * near;
+      oz = (h.z + Math.cos(h.yaw) * f - bz) * near;
+      lift = h.hands ? 1.02 : 0;
+    }
+    const k = 1 - Math.exp(-dt * 14);
+    B.off[0] += (ox - B.off[0]) * k;
+    B.off[1] += (oz - B.off[1]) * k;
+    B.lift += (lift - B.lift) * k;
+    const x = bx + B.off[0], z = bz + B.off[1], y = R + (b.z || 0) + B.lift;
+    const dx = x - B.x, dz = z - B.z, d = Math.hypot(dx, dz);
+    if (d > 1e-4 && d < 6 && t > 0) {
+      // roll: about the axis across its path
+      const a = Math.min(d / R, 2.4), ux = dz / d, uz = -dx / d, c = Math.cos(a), s = Math.sin(a), q = 1 - c, m = B.spin;
+      const r = [c + ux * ux * q, -uz * s, ux * uz * q, uz * s, c, -ux * s, ux * uz * q, ux * s, c + uz * uz * q];
+      const o = new Array(9);
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) o[i * 3 + j] = r[i * 3] * m[j] + r[i * 3 + 1] * m[3 + j] + r[i * 3 + 2] * m[6 + j];
+      const n0 = Math.hypot(o[0], o[1], o[2]), n1 = Math.hypot(o[3], o[4], o[5]), n2 = Math.hypot(o[6], o[7], o[8]);
+      B.spin = o.map((v, i) => v / (i < 3 ? n0 : i < 6 ? n1 : n2));
+      if (y < 0.16 && this.e.fx && this.e.fx.snow > 0 && d > 0.05) this.e.fx.print(x, z, 0, 0.18, 1, 0.13);
+    }
+    B.x = x; B.y = y; B.z = z;
+    this.at = [x, 0, z];
+  }
+
+  // ── What the engine asks of its actors ─────────────────────────────────────
+  makeBall() {
+    const e = this.e, gl = e.gl, v = [], N = e.low ? 10 : 16;
+    const p = (i, j) => {
+      const a = (i / N) * TAU, c = (j / (N / 2)) * Math.PI;
+      return [Math.sin(c) * Math.cos(a), Math.cos(c), Math.sin(c) * Math.sin(a)];
+    };
+    for (let j = 0; j < N / 2; j++) for (let i = 0; i < N; i++) [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]].forEach(([a, b]) => v.push(...p(i + a, j + b)));
+    this.pBall = new Program(gl, SH.BALL_VS, SH.BALL_FS, e.low);
+    this.pBallD = new Program(gl, SH.DEPTH_VS, SH.DEPTH_FS);
+    const vbo = e.rawBuffer(new Float32Array(v));
+    this.ballMesh = { vbo, count: v.length / 3, vao: e.vao(() => e.attr(0, 3, gl.FLOAT, false, 12, 0)) };
+  }
+  ballModel() {
+    // A touch larger than life from far off, so it never gets lost
+    const B = this.ball, eye = this.e.eye || [0, 30, 60], d = Math.hypot(B.x - eye[0], B.y - eye[1], B.z - eye[2]);
+    const r = 0.115 + clamp((d - 18) * 0.0016, 0, 0.11), m = B.spin;
+    return new Float32Array([m[0] * r, m[3] * r, m[6] * r, 0, m[1] * r, m[4] * r, m[7] * r, 0, m[2] * r, m[5] * r, m[8] * r, 0, B.x, B.y - 0.115 + r, B.z, 1]);
+  }
+  focus() {
+    return this.focusAt || this.at;
+  }
+  /** Everything else with the ball's shape: [x, y, z] of each. */
+  spare() {
+    return (this.stage?.balls || []).map((b) => [wx(b.x), 0.115 + b.z, wz(b.y)]);
+  }
+  depth(vp) {
+    const all = this.fig.list, c = this.focus(), R = this.reach + 2;
+    this.fig.list = (this.shown || []).filter((p) => Math.abs(p.x - c[0]) < R && Math.abs(p.z - c[2]) < R).map((p) => p.f);
+    this.fig.depth(vp);
+    this.fig.list = all;
+    if (this.ballMesh) {
+      const gl = this.e.gl;
+      this.pBallD.use().m4("uVP", vp).f("uGrow", 1);
+      gl.bindVertexArray(this.ballMesh.vao);
+      this.eachBall((m) => {
+        this.pBallD.m4("uModel", m);
+        gl.drawArrays(gl.TRIANGLES, 0, this.ballMesh.count);
+      });
+      this.props?.depth(this.pBallD);
+    }
+  }
+  draw() {
+    const e = this.e, eye = e.eye, far = e.low ? 26 : 48, z = Math.tan(e.fovY / 2) * 2.4;
+    // Close-ups: nobody walks through the camera or stands right in front of it
+    const shot = this.stage?.shot, room = !shot ? 0 : shot.type === "star" ? 4.4 : 3.3, star = shot?.who;
+    (this.shown || []).forEach((p) => {
+      const d = Math.hypot(p.x - eye[0], p.z - eye[2]);
+      p.f.far = Math.hypot(d, eye[1]) * z > far;
+      p.f.hide = d < room && String(p.id) !== String(star);
+    });
+    this.fig.draw();
+    const gl = e.gl, q = e.common(this.pBall.use());
+    q.v3("uTone", e.fx.snow > 0.2 ? ORANGE : WHITE);
+    gl.bindVertexArray(this.ballMesh.vao);
+    this.eachBall((m) => {
+      q.m4("uModel", m);
+      gl.drawArrays(gl.TRIANGLES, 0, this.ballMesh.count);
+    });
+  }
+  /** The match ball (there's none at a presentation), then the ones for a warm-up. */
+  eachBall(fn) {
+    const k = this.stage?.kind;
+    if (k !== "trophy" && k !== "walkout") fn(this.ballModel());
+    this.spare().forEach((p) => {
+      const a = p[0] * 5, b = p[2] * 5, c = Math.cos(a), s = Math.sin(a), C = Math.cos(b), S = Math.sin(b), r = 0.13;
+      fn(new Float32Array([c * C * r, s * C * r, -S * r, 0, -s * r, c * r, 0, 0, c * S * r, s * S * r, C * r, 0, p[0], p[1], p[2], 1]));
+    });
+  }
+  destroy() {
+    this.fig.destroy();
+    this.props?.destroy();
+    if (this.ballMesh) this.e.free(this.ballMesh);
+  }
+}

@@ -5,6 +5,7 @@ import { trackStyles } from "../styles/theme";
 import { LinearGradient } from "expo-linear-gradient";
 import { PlayerFace } from "../components/UI";
 import { RARITY_STYLE, styleKey, cardRating } from "./utCore";
+import { lastName } from "../utils/playerName";
 
 // Faces take ~42-46% of the card width so there is always clear space
 // between the headshot and the rating/position column on its left.
@@ -29,9 +30,16 @@ function UTCard({ card, size = "sm", width, chem, dim, selected, testID }) {
   const base = SIZES[size] || SIZES.sm;
   const k = width ? width / base.w : 1;
   const S = { ...base, w: base.w * k, h: base.h * k, ovr: base.ovr * k, name: base.name * k, face: Math.round(base.face * k) };
+  // Six stats from about 64 px wide; narrower cards get a bigger face instead,
+  // so the lower half is never empty
+  if (!base.compact && !base.stats) {
+    if (S.w >= 64) S.stats = true;
+    else S.face = Math.round(S.face * 1.3);
+  }
+  const small = !base.stats;
   const st = RARITY_STYLE[styleKey(card)] || RARITY_STYLE.gold;
   const ovr = cardRating(card);
-  const lastName = String(card.name || "").split(" ").pop();
+  const surname = lastName(card.name);
   const pos = (card.roles || card.pos).split(",")[0].trim();
   const radius = S.w * 0.12;
   const pad = Math.max(2, 5 * k * (S.compact ? 0.7 : 1));
@@ -52,14 +60,14 @@ function UTCard({ card, size = "sm", width, chem, dim, selected, testID }) {
           {card.rare || card.special ? <View style={[styles.shine, { borderRadius: radius }]} /> : null}
           <View style={styles.compactTop}>
             <View style={{ alignItems: "center" }}>
-              <Text style={[styles.ovr, { fontSize: S.ovr, color: st.text, lineHeight: S.ovr * 1.1 }]}>{ovr}</Text>
-              <Text style={[styles.pos, { fontSize: S.ovr * 0.5, color: st.text, marginTop: 0 }]}>{pos}</Text>
+              <Text asWritten style={[styles.ovr, { fontSize: S.ovr, color: st.text, lineHeight: S.ovr * 1.1 }]}>{ovr}</Text>
+              <Text asWritten style={[styles.pos, { fontSize: S.ovr * 0.5, color: st.text, marginTop: 0 }]}>{pos}</Text>
             </View>
             <View style={{ flex: 1, alignItems: "center", marginLeft: S.w * 0.04 }}>
               <PlayerFace name={card.name} faceUrl={null} playerId={card.pid} size={S.face} />
             </View>
           </View>
-          <Text style={[styles.name, { fontSize: S.name, color: st.text, marginTop: 1 }]} numberOfLines={1}>{lastName}</Text>
+          <Text asWritten style={[styles.name, { fontSize: S.name, color: st.text, marginTop: 1 }]} numberOfLines={1}>{surname}</Text>
           <View style={[styles.footer, { justifyContent: "center" }]}>{chemDots}</View>
         </LinearGradient>
       </View>
@@ -72,15 +80,16 @@ function UTCard({ card, size = "sm", width, chem, dim, selected, testID }) {
         {card.rare || card.special ? <View style={[styles.shine, { borderRadius: radius }]} /> : null}
         <View style={styles.topRow}>
           <View style={{ alignItems: "center" }}>
-            <Text style={[styles.ovr, { fontSize: S.ovr, color: st.text }]}>{ovr}</Text>
-            <Text style={[styles.pos, { fontSize: S.ovr * 0.42, color: st.text }]}>{pos}</Text>
-            {size !== "xs" && <Text style={[styles.nat, { fontSize: S.ovr * 0.34, color: st.text }]}>{NAT_ABBR(card.nat)}</Text>}
+            <Text asWritten style={[styles.ovr, { fontSize: S.ovr, color: st.text }]}>{ovr}</Text>
+            <Text asWritten style={[styles.pos, { fontSize: S.ovr * 0.42, color: st.text }]}>{pos}</Text>
+            {!small && <Text asWritten style={[styles.nat, { fontSize: S.ovr * 0.34, color: st.text }]}>{NAT_ABBR(card.nat)}</Text>}
+            {small && card.level > 0 ? <Text asWritten style={[styles.level, { fontSize: S.ovr * 0.34, color: st.text }]}>{"★".repeat(card.level)}</Text> : null}
           </View>
           <View style={{ flex: 1, alignItems: "center", justifyContent: "center", marginLeft: S.w * 0.05, marginTop: S.h * 0.03 }}>
             <PlayerFace name={card.name} faceUrl={null} playerId={card.pid} size={S.face} />
           </View>
         </View>
-        <Text style={[styles.name, { fontSize: S.name, color: st.text }]} numberOfLines={1}>{lastName}</Text>
+        <Text asWritten style={[styles.name, { fontSize: S.name, color: st.text }]} numberOfLines={1}>{surname}</Text>
         {S.stats ? (
           <View style={styles.stats}>
             {(card.gk || [
@@ -92,17 +101,17 @@ function UTCard({ card, size = "sm", width, chem, dim, selected, testID }) {
               ["PHY", card.phy],
             ]).map(([key, v]) => (
               <View key={key} style={styles.stat}>
-                <Text style={[styles.statVal, { fontSize: S.name * 0.95, color: st.text }]}>{Math.min(99, v + (card.level || 0))}</Text>
-                <Text style={[styles.statKey, { fontSize: S.name * 0.62, color: st.text }]}>{key}</Text>
+                <Text asWritten style={[styles.statVal, { fontSize: S.name * 0.95, color: st.text }]}>{Math.min(99, v + (card.level || 0))}</Text>
+                <Text asWritten style={[styles.statKey, { fontSize: S.name * 0.62, color: st.text }]}>{key}</Text>
               </View>
             ))}
           </View>
         ) : null}
         <View style={styles.footer}>
-          {card.level > 0 ? <Text style={[styles.level, { fontSize: S.name * 0.75, color: st.text }]}>{"★".repeat(card.level)}</Text> : <View />}
+          {!small && card.level > 0 ? <Text asWritten style={[styles.level, { fontSize: S.name * 0.75, color: st.text }]}>{"★".repeat(card.level)}</Text> : <View />}
           {chemDots}
         </View>
-        {size === "lg" && <Text style={[styles.club, { color: st.text, fontSize: 9 * k }]} numberOfLines={1}>{card.club} · {card.league}</Text>}
+        {size === "lg" && <Text asWritten style={[styles.club, { color: st.text, fontSize: 9 * k }]} numberOfLines={1}>{card.club} · {card.league}</Text>}
       </LinearGradient>
     </View>
   );
@@ -239,8 +248,8 @@ const styles = trackStyles({
   name: { textAlign: "center", fontWeight: "900", marginTop: 2 },
   stats: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", marginTop: 2 },
   stat: { width: "33%", alignItems: "center" },
-  statVal: { fontWeight: "900" },
-  statKey: { fontWeight: "700", opacity: 0.8, marginTop: -2 },
+  statVal: { fontWeight: "900", includeFontPadding: false },
+  statKey: { fontWeight: "700", opacity: 0.8, marginTop: -2, includeFontPadding: false },
   footer: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: "auto" },
   level: { fontWeight: "900" },
   chemRow: { flexDirection: "row" },

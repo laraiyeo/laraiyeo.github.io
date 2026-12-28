@@ -27,6 +27,7 @@ import Svg, { Defs, LinearGradient, RadialGradient, Stop, Rect, Polygon, Polylin
 import { Ionicons } from "@expo/vector-icons";
 import { legacyLookModel } from "../match/stadiumModel";
 import { availableSeats, closedStands, cycleSeat, buildSeatCamera, buildBackdrop, followTarget, stepFollow, followTransform, projectFrame, FIGURE_H } from "./standsCamera";
+import { lastName } from "../../utils/playerName";
 
 /**
  * Viewing choice for the rest of the session (survives leaving the match):
@@ -57,6 +58,52 @@ export function PitchStandsToggle({ value, onChange, style }) {
         </TouchableOpacity>
       ))}
     </View>
+  );
+}
+
+/** The seats of a ground and the one you're in (kept for the session). */
+export function useSeat(model, standNames) {
+  const seats = useMemo(() => availableSeats(model, standNames), [model, standNames]);
+  // Stands shut for building work: empty, and no seat there until the builders are out
+  const shut = useMemo(() => closedStands(model, standNames), [model, standNames]);
+  const [seatPick, setSeatPick] = useState(() => standsSession.seat);
+  const seat = seats.find((s) => s.id === seatPick) || seats.find((s) => s.kind === "side") || seats[0];
+  const go = useCallback(
+    (dir) => {
+      const next = cycleSeat(seats, seat.id, dir);
+      standsSession.seat = next;
+      setSeatPick(next);
+    },
+    [seats, seat.id],
+  );
+  return { seats, seat, shut, go };
+}
+
+/** Which seat you're in, and the arrows to the next one. */
+export function SeatHud({ seats, seat, shut, go }) {
+  return (
+    <>
+      <View pointerEvents="none" style={styles.seatPill} testID="stands-seat">
+        <Text style={styles.seatKicker}>YOUR SEAT</Text>
+        <Text style={styles.seatName} numberOfLines={1}>
+          {seat.label}
+        </Text>
+        <Text style={styles.seatSub} numberOfLines={1}>
+          {seat.sub}
+        </Text>
+        {shut.length ? (
+          <Text style={styles.seatShut} numberOfLines={2} testID="stands-closed">
+            {shut.map((c) => c.label).join(", ")} closed for building work
+          </Text>
+        ) : null}
+      </View>
+      <TouchableOpacity testID="stands-prev" style={[styles.arrow, { left: 6 }, seats.length < 2 && styles.arrowOff]} disabled={seats.length < 2} onPress={() => go(-1)}>
+        <Ionicons name="chevron-back" size={20} color="#FFFFFF" />
+      </TouchableOpacity>
+      <TouchableOpacity testID="stands-next" style={[styles.arrow, { right: 6 }, seats.length < 2 && styles.arrowOff]} disabled={seats.length < 2} onPress={() => go(1)}>
+        <Ionicons name="chevron-forward" size={20} color="#FFFFFF" />
+      </TouchableOpacity>
+    </>
   );
 }
 
@@ -225,7 +272,6 @@ function colorsFor(e, { homeKit, awayKit, homeColor, awayColor }) {
   };
 }
 const REF_COLORS = { kit: null, shirt: "#111111", sleeves: "#111111", shorts: "#111111", socks: "#111111", skin: "#D9A274", trim: null, number: "", numColor: "#FFFFFF" };
-const lastName = (n) => String(n || "").trim().split(" ").pop();
 
 /**
  * @param sprites  MatchPitch's [{ p: player, side, pos: { x, y, down } }] for this frame
@@ -234,19 +280,8 @@ const lastName = (n) => String(n || "").trim().split(" ").pop();
  */
 function StandsView({ width, height, look, light = null, model: model0, homeColor, awayColor, homeKit, awayKit, sprites, ball, refPos, carrier, standNames, boardColors }) {
   const model = useMemo(() => model0 || look?.model || legacyLookModel(look || {}), [model0, look]);
-  const seats = useMemo(() => availableSeats(model, standNames), [model, standNames]);
-  // Stands shut for building work: empty, and no seat there until the builders are out
-  const shut = useMemo(() => closedStands(model, standNames), [model, standNames]);
-  const [seatPick, setSeatPick] = useState(() => standsSession.seat);
-  const seat = seats.find((s) => s.id === seatPick) || seats.find((s) => s.kind === "side") || seats[0];
-  const go = useCallback(
-    (dir) => {
-      const next = cycleSeat(seats, seat.id, dir);
-      standsSession.seat = next;
-      setSeatPick(next);
-    },
-    [seats, seat.id],
-  );
+  const hud = useSeat(model, standNames);
+  const { seat } = hud;
 
   // Static: the camera and the whole ground for this seat
   const cam = useMemo(() => buildSeatCamera(model, seat.id, width, height), [model, seat.id, width, height]);
@@ -326,26 +361,7 @@ function StandsView({ width, height, look, light = null, model: model0, homeColo
         <Foreground cw={cam.cw} ch={cam.ch} ops={scene.fg} />
       </View>
 
-      <View pointerEvents="none" style={styles.seatPill} testID="stands-seat">
-        <Text style={styles.seatKicker}>YOUR SEAT</Text>
-        <Text style={styles.seatName} numberOfLines={1}>
-          {seat.label}
-        </Text>
-        <Text style={styles.seatSub} numberOfLines={1}>
-          {seat.sub}
-        </Text>
-        {shut.length ? (
-          <Text style={styles.seatShut} numberOfLines={2} testID="stands-closed">
-            {shut.map((c) => c.label).join(", ")} closed for building work
-          </Text>
-        ) : null}
-      </View>
-      <TouchableOpacity testID="stands-prev" style={[styles.arrow, { left: 6 }, seats.length < 2 && styles.arrowOff]} disabled={seats.length < 2} onPress={() => go(-1)}>
-        <Ionicons name="chevron-back" size={20} color="#FFFFFF" />
-      </TouchableOpacity>
-      <TouchableOpacity testID="stands-next" style={[styles.arrow, { right: 6 }, seats.length < 2 && styles.arrowOff]} disabled={seats.length < 2} onPress={() => go(1)}>
-        <Ionicons name="chevron-forward" size={20} color="#FFFFFF" />
-      </TouchableOpacity>
+      <SeatHud {...hud} />
     </View>
   );
 }

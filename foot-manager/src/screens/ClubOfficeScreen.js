@@ -436,13 +436,14 @@ function StaffCard({ role, m, state, dispatch, budget, onFind, onMarket }) {
           </View>
         </View>
 
-        <View style={[styles.pillRow, { alignItems: "center" }]}>
-          <Pill icon="cash-outline" label={m.wage ? `${formatMoney(m.wage)}/wk` : "Unpaid"} color={C.gold} />
-          <Pill icon="document-text-outline" label={m.contract ? `${plural(m.contract, "year")} left` : "Contract ending"} color={m.contract ? C.sky : C.amber} />
-          <Pill icon={mood === "Settled" ? "happy-outline" : mood === "Content" ? "remove-circle-outline" : "sad-outline"} label={mood} color={moodColor(morale)} />
-          {m.character ? <Pill icon="person-outline" label={m.character} color={C.violet} /> : null}
-          {keyHit ? <Pill icon="key-outline" label="Key staff" color={C.amber} /> : null}
-          <View style={{ flex: 1 }} />
+        <View style={styles.pillLine}>
+          <View style={[styles.pillRow, { flex: 1, minWidth: 0, marginTop: 0, alignItems: "center" }]}>
+            <Pill icon="cash-outline" label={m.wage ? `${formatMoney(m.wage)}/wk` : "Unpaid"} color={C.gold} />
+            <Pill icon="document-text-outline" label={m.contract ? `${plural(m.contract, "year")} left` : "Contract ending"} color={m.contract ? C.sky : C.amber} />
+            <Pill icon={mood === "Settled" ? "happy-outline" : mood === "Content" ? "remove-circle-outline" : "sad-outline"} label={mood} color={moodColor(morale)} />
+            {m.character ? <Pill icon="person-outline" label={m.character} color={C.violet} /> : null}
+            {keyHit ? <Pill icon="key-outline" label="Key staff" color={C.amber} /> : null}
+          </View>
           <Ionicons name={open ? "chevron-up" : "chevron-down"} size={16} color={C.textTertiary} />
         </View>
       </TouchableOpacity>
@@ -691,13 +692,14 @@ function CandidateCard({ c, state, dispatch, free, budget, open, onToggle, draft
             <Text style={styles.tiny}>{rangeText(lo, hi)}</Text>
           </View>
         </View>
-        <View style={[styles.pillRow, { alignItems: "center" }]}>
-          <Pill icon="cash-outline" label={`Asking ${formatMoney(c.wage || 0)}/wk`} color={C.gold} />
-          {!c.offer && !c.interviewing ? (
-            <Pill icon="time-outline" label={leaves <= 2 ? "Going soon" : `Around for ${leaves} weeks`} color={leaves <= 2 ? C.error : C.textSecondary} />
-          ) : null}
-          {status ? <Pill icon={status.icon} label={status.label} color={status.color} /> : null}
-          <View style={{ flex: 1 }} />
+        <View style={styles.pillLine}>
+          <View style={[styles.pillRow, { flex: 1, minWidth: 0, marginTop: 0, alignItems: "center" }]}>
+            <Pill icon="cash-outline" label={`Asking ${formatMoney(c.wage || 0)}/wk`} color={C.gold} />
+            {!c.offer && !c.interviewing ? (
+              <Pill icon="time-outline" label={leaves <= 2 ? "Going soon" : `Around for ${leaves} weeks`} color={leaves <= 2 ? C.error : C.textSecondary} />
+            ) : null}
+            {status ? <Pill icon={status.icon} label={status.label} color={status.color} /> : null}
+          </View>
           <Ionicons name={!inline ? "chevron-forward" : open ? "chevron-up" : "chevron-down"} size={16} color={C.textTertiary} />
         </View>
       </TouchableOpacity>
@@ -1333,6 +1335,7 @@ const styles = trackStyles({
   cmpText: { fontSize: 10.5, fontWeight: "800", marginBottom: 3, maxWidth: 150 },
   reason: { fontSize: 11, color: C.amber, marginTop: 6, lineHeight: 15 },
 
+  pillLine: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 10 },
   pillRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 10 },
   pill: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingVertical: 3, borderRadius: theme.borderRadius.pill, borderWidth: StyleSheet.hairlineWidth },
   pillText: { fontSize: 10.5, fontWeight: "700" },

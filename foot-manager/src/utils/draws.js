@@ -64,7 +64,7 @@
  *     RESOLVE_DRAW_MAIL { id, how: "attended" | "skipped" } reveals it.
  *
  * Built-in sources (buildDrawSpec):
- *   { source: "cup", season, round }                the domestic cup (state.cup)
+ *   { source: "cup", season, round, slot? }         a domestic cup (state.cup, or state.leagueCup)
  *   { source: "euroLP", season, key }               European league phase
  *   { source: "euroKO", season, key, stage }        European knockout stage (EURO_KO index)
  *   { source: "nationsCup", season, country, round } another nation's cup (world.cups)
@@ -257,7 +257,7 @@ const ballOrder = (ids, seedKey) => seededShuffle(ids, seeded(hashStr(seedKey)))
 
 // Domestic cup round: one bowl of numbered balls, "home team… will play… away team"
 function cupSpec(state, ref) {
-  const cup = state?.cup;
+  const cup = ref.slot === "leagueCup" ? state?.leagueCup : state?.cup;
   if (!cup || (ref.season != null && cup.season !== ref.season)) return null;
   const r = cup.rounds?.[ref.round];
   if (!r?.drawn) return null;
@@ -285,7 +285,7 @@ function cupSpec(state, ref) {
   });
   const tvK = ms.findIndex((m) => m.id === r.tvMatchId);
   return {
-    id: `cup:${cup.season}:${ref.round}`,
+    id: `${ref.slot || "cup"}:${cup.season}:${ref.round}`,
     comp: cup.name,
     title: `${r.name} draw`,
     subtitle: `${ms.length} tie${ms.length === 1 ? "" : "s"}${r.week ? ` · week ${r.week}` : ""}`,
@@ -293,11 +293,16 @@ function cupSpec(state, ref) {
     style: "numbered",
     accent: "#E8C547",
     mine: S(state.playerTeam),
-    legs: 1,
+    legs: r.legs || 1,
     pots: [{ name: "Ball numbers", teams: teamsList }],
     steps,
     byes: (r.byes || []).map((id) => drawTeam(state, id, { sub: sub(id) })),
-    notes: (r.byes || []).length ? [`${r.byes.length} club${r.byes.length === 1 ? "" : "s"} go straight into the next round.`] : [],
+    notes: [
+      (r.byes || []).length ? `${r.byes.length} club${r.byes.length === 1 ? " comes" : "s come"} in later.` : "",
+      r.legs === 2 ? "Two legs: the first-named club is at home first." : "",
+      r.neutral ? "Played on neutral ground." : "",
+      cup.rule?.lowerHome ? "A club from a lower division plays at home, whatever the draw." : "",
+    ].filter(Boolean),
     tvTie: tvK >= 0 ? tvK : null,
     matchIds: ms.map((m) => m.id),
   };
@@ -471,9 +476,9 @@ registerDrawSource("nationsCup", nationsCupSpec);
 /** Every draw the save can show right now (current season), newest first: [{ ref, label }]. */
 export function availableDraws(state) {
   const out = [];
-  const cup = state?.cup;
-  if (cup && cup.season === state.currentSeason) {
-    cup.rounds.forEach((r, i) => r.drawn && out.push({ ref: { source: "cup", season: cup.season, round: i }, label: `${cup.name} · ${r.name}` }));
+  for (const cup of [state?.leagueCup, state?.cup]) {
+    if (!cup || cup.season !== state.currentSeason) continue;
+    cup.rounds.forEach((r, i) => r.drawn && out.push({ ref: { source: "cup", season: cup.season, round: i, ...(cup.slot ? { slot: cup.slot } : {}) }, label: `${cup.name} · ${r.name}` }));
   }
   const europe = state?.world?.europe;
   const myKey = state?.euro?.season === state?.currentSeason ? state.euro.key : null;
@@ -508,8 +513,8 @@ export function drawRefForMail(mail) {
   if (mail.draw?.spec) return { spec: mail.draw.spec };
   if (mail.draw?.ref) return mail.draw.ref;
   const id = String(mail.id || "");
-  let m = id.match(/^mail_cupdraw_(\d+)_(\d+)$/);
-  if (m) return { source: "cup", season: Number(m[1]), round: Number(m[2]) };
+  let m = id.match(/^mail_(l?)cupdraw_(\d+)_(\d+)$/);
+  if (m) return { source: "cup", season: Number(m[2]), round: Number(m[3]), ...(m[1] ? { slot: "leagueCup" } : {}) };
   m = id.match(/^mail_sc_(\d+)_(.+)_fixture$/);
   if (m && mail.data?.draw?.pairs) return { source: "superCup", season: Number(m[1]), key: mail.data.superKey || m[2] };
   m = id.match(/^mail_euro_(\d+)_draw(\d*)$/);

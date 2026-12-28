@@ -8,7 +8,8 @@
  * reading at less than 3:1 on white is deepened (same hue) until it does.
  * Greys, white and black are left alone (white text sits on coloured buttons),
  * and nothing changes in dark mode. Elements are adjusted as they are created
- * (the JSX runtime and React.createElement), with a cache per colour.
+ * (the JSX runtime and React.createElement), with a cache per colour. Text on
+ * a panel that stays dark in light mode opts out with the prop `asWritten`.
  *
  * Installed by index.js (and the crash sweep) before the app's modules load.
  */
@@ -98,7 +99,8 @@ export function installLightModeText({ Text, AnimatedText = null, flatten = null
   const isText = (t) => t && (t === Text || (AnimatedText && t === AnimatedText));
   const isIcon = (t) => t && typeof t === "function" && t.glyphMap && typeof t.glyphMap === "object";
   const adjust = (type, props) => {
-    if (!props || getThemeMode() !== "light") return props;
+    // (`asWritten`: on a panel that is dark in both modes, the colour is right already)
+    if (!props || props.asWritten || getThemeMode() !== "light") return props;
     if (isText(type)) {
       const c = flatColor(props.style, flatten);
       if (typeof c !== "string") return props;

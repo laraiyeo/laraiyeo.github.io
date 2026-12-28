@@ -12,10 +12,14 @@
 import { worldRows, worldRow, movedInto, atClubs } from "./worldPlayers";
 import { nationalityPlayersSql } from "./tournamentSql";
 import { Asset } from "expo-asset";
+import { activeEdition, editionInfo, LATEST_EDITION } from "./edition";
 
-let db = null;
-let dbReady = false;
-let initPromise = null;
+const BUNDLED = {
+  26: () => require("../../assets/data/football.db"),
+  27: () => require("../../assets/data/football27.db"),
+};
+const handles = {}; // edition → open database (edition.js)
+const opening = {};
 
 async function loadSqlJs() {
   const initSqlJs = require("sql.js/dist/sql-wasm-browser.js");
@@ -27,32 +31,31 @@ async function loadSqlJs() {
   return initSqlJs({ locateFile: () => wasmUrl });
 }
 
-export async function initDatabase() {
-  if (dbReady && db) return db;
-  if (initPromise) return initPromise;
-
-  initPromise = (async () => {
-    const SQL = await loadSqlJs();
-    const dbAsset = Asset.fromModule(require("../../assets/data/football.db"));
-    await dbAsset.downloadAsync();
-    const res = await fetch(dbAsset.localUri || dbAsset.uri);
-    if (!res.ok) throw new Error(`football.db fetch failed: ${res.status}`);
-    const buf = new Uint8Array(await res.arrayBuffer());
-    db = new SQL.Database(buf);
-    dbReady = true;
-    return db;
-  })();
-
-  try {
-    return await initPromise;
-  } catch (e) {
-    initPromise = null;
-    console.error("❌ Web database init failed:", e);
-    throw e;
-  }
+export async function initDatabase(edition = activeEdition()) {
+  if (handles[edition]) return handles[edition];
+  if (!opening[edition])
+    opening[edition] = (async () => {
+      const SQL = await loadSqlJs();
+      const asset = Asset.fromModule(BUNDLED[edition]());
+      await asset.downloadAsync();
+      const res = await fetch(asset.localUri || asset.uri);
+      if (!res.ok) throw new Error(`${editionInfo(edition).db} fetch failed: ${res.status}`);
+      handles[edition] = new SQL.Database(new Uint8Array(await res.arrayBuffer()));
+      return handles[edition];
+    })()
+      .catch((e) => {
+        console.error("Web database init failed:", e);
+        throw e;
+      })
+      .finally(() => {
+        delete opening[edition];
+      });
+  return opening[edition];
 }
 
-function queryAll(sql, params = []) {
+// (the edition is read as the call is made, so a career change can't redirect it)
+async function queryAll(sql, params = [], edition = activeEdition()) {
+  const db = await initDatabase(edition);
   const stmt = db.prepare(sql);
   try {
     stmt.bind(params);
@@ -64,18 +67,12 @@ function queryAll(sql, params = []) {
   }
 }
 
-function queryFirst(sql, params = []) {
-  const rows = queryAll(sql, params);
-  return rows[0] || null;
-}
-
-async function ensure() {
-  if (!db) await initDatabase();
+async function queryFirst(sql, params = [], edition = activeEdition()) {
+  return (await queryAll(sql, params, edition))[0] || null;
 }
 
 export async function getLeagues(minTeams = 10) {
-  await ensure();
-  return queryAll(
+  return await queryAll(
     `SELECT league_id, league_name, league_short_name, league_color, league_logo_url, league_api_id, league_level, team_count, country
      FROM leagues WHERE team_count >= ?
      ORDER BY league_level ASC, team_count DESC`,
@@ -84,8 +81,7 @@ export async function getLeagues(minTeams = 10) {
 }
 
 export async function getCountries(minTeams = 10) {
-  await ensure();
-  return queryAll(
+  return await queryAll(
     `SELECT country, COUNT(*) as league_count, SUM(team_count) as total_teams
      FROM leagues WHERE team_count >= ? AND country IS NOT NULL AND country != ''
      GROUP BY country ORDER BY total_teams DESC`,
@@ -94,8 +90,7 @@ export async function getCountries(minTeams = 10) {
 }
 
 export async function getLeaguesByCountry(country, minTeams = 10) {
-  await ensure();
-  return queryAll(
+  return await queryAll(
     `SELECT league_id, league_name, league_short_name, league_color, league_logo_url, league_api_id, league_level, team_count, country
      FROM leagues WHERE country = ? AND team_count >= ? AND league_level <= 2
      ORDER BY league_level ASC, team_count DESC`,
@@ -104,8 +99,7 @@ export async function getLeaguesByCountry(country, minTeams = 10) {
 }
 
 export async function getTeamsInLeague(leagueId) {
-  await ensure();
-  return queryAll(
+  return await queryAll(
     `SELECT team_id, team_name, display_name, short_name, symbolic_name,
             team_color, team_away_color, team_logo_url,
             league_id, league_name, avg_overall, player_count
@@ -115,8 +109,7 @@ export async function getTeamsInLeague(leagueId) {
 }
 
 export async function getAllTeams() {
-  await ensure();
-  return queryAll(
+  return await queryAll(
     `SELECT team_id, team_name, display_name, short_name, symbolic_name,
             team_color, team_away_color, team_logo_url,
             league_id, league_name, avg_overall, player_count
@@ -125,55 +118,49 @@ export async function getAllTeams() {
 }
 
 export async function getPlayersForTeams(teamIds) {
-  await ensure();
   const ids = (teamIds || []).map((x) => parseInt(x, 10)).filter((x) => Number.isFinite(x));
   if (!ids.length) return [];
   // Aged for the career (worldPlayers.js): the retired left out, best first again;
   // after the world's transfers (worldMarket.js): who left gone, who joined in
-  return clubRows(queryAll(`SELECT * FROM players WHERE team_id IN (${ids.join(",")}) ORDER BY overall DESC`), ids);
+  return clubRows(await queryAll(`SELECT * FROM players WHERE team_id IN (${ids.join(",")}) ORDER BY overall DESC`), ids);
 }
 
-function clubRows(rows, ids) {
+async function clubRows(rows, ids) {
   const extra = movedInto(ids).map((x) => parseInt(x, 10)).filter((x) => Number.isFinite(x));
-  const all = extra.length ? rows.concat(queryAll(`SELECT * FROM players WHERE player_id IN (${extra.join(",")})`)) : rows;
+  const all = extra.length ? rows.concat(await queryAll(`SELECT * FROM players WHERE player_id IN (${extra.join(",")})`)) : rows;
   return atClubs(worldRows(all, { sort: true }), ids);
 }
 
 /** Players of the given nationalities (see database.js). */
 export async function getPlayersByNationalities(nationalities, perPosition = 0) {
-  await ensure();
   const sql = nationalityPlayersSql(nationalities, perPosition);
-  return sql ? worldRows(queryAll(sql), { sort: true }) : [];
+  return sql ? worldRows(await queryAll(sql), { sort: true }) : [];
 }
 
 export async function getPlayersForTeam(teamId) {
-  await ensure();
-  return clubRows(queryAll(`SELECT * FROM players WHERE team_id = ? ORDER BY overall DESC`, [teamId]), [teamId]);
+  return clubRows(await queryAll(`SELECT * FROM players WHERE team_id = ? ORDER BY overall DESC`, [teamId]), [teamId]);
 }
 
 export async function getPlayerById(playerId) {
-  await ensure();
-  return worldRow(queryFirst(`SELECT * FROM players WHERE player_id = ?`, [playerId]));
+  return worldRow(await queryFirst(`SELECT * FROM players WHERE player_id = ?`, [playerId]));
 }
 
 /** Name, nationality and face of the given players (Settings → real names). */
 export async function getPlayerNamesByIds(playerIds) {
-  await ensure();
   const ids = [...new Set((playerIds || []).map((x) => parseInt(x, 10)).filter((x) => Number.isFinite(x)))];
   const out = [];
   for (let i = 0; i < ids.length; i += 500) {
     const chunk = ids.slice(i, i + 500);
-    out.push(...queryAll(`SELECT player_id, short_name, long_name, nationality, player_face_url, team_id FROM players WHERE player_id IN (${chunk.join(",")})`));
+    out.push(...await queryAll(`SELECT player_id, short_name, long_name, nationality, player_face_url, team_id FROM players WHERE player_id IN (${chunk.join(",")})`));
   }
   return out;
 }
 
 export async function getDatabaseStats() {
-  await ensure();
   return {
-    leagues: queryFirst("SELECT COUNT(*) as count FROM leagues")?.count || 0,
-    teams: queryFirst("SELECT COUNT(*) as count FROM teams")?.count || 0,
-    players: queryFirst("SELECT COUNT(*) as count FROM players")?.count || 0,
+    leagues: (await queryFirst("SELECT COUNT(*) as count FROM leagues"))?.count || 0,
+    teams: (await queryFirst("SELECT COUNT(*) as count FROM teams"))?.count || 0,
+    players: (await queryFirst("SELECT COUNT(*) as count FROM players"))?.count || 0,
   };
 }
 
@@ -186,7 +173,6 @@ export async function searchPlayers({
   maxOverall = 99,
   excludeTeamId = null,
 } = {}) {
-  await ensure();
   let sql = `SELECT * FROM players WHERE overall BETWEEN ? AND ?`;
   const params = [minOverall, maxOverall];
   if (query) {
@@ -213,7 +199,7 @@ export async function searchPlayers({
   };
   sql += ` ORDER BY ${sortMap[sortBy] || "overall DESC"} LIMIT ?`;
   params.push(limit);
-  return worldRows(queryAll(sql, params));
+  return worldRows(await queryAll(sql, params));
 }
 
 export async function getTransferMarketPlayers({
@@ -223,7 +209,6 @@ export async function getTransferMarketPlayers({
   excludeTeamId = null,
   keepRetired = false,
 } = {}) {
-  await ensure();
   let sql = `SELECT * FROM players WHERE overall BETWEEN ? AND ?`;
   const params = [minOverall, maxOverall];
   if (excludeTeamId) {
@@ -233,58 +218,48 @@ export async function getTransferMarketPlayers({
   sql += ` ORDER BY RANDOM() LIMIT ?`;
   params.push(count);
   // keepRetired: the market turns the world's retirees into regens (worldPlayers.worldRegens)
-  return worldRows(queryAll(sql, params), { keepRetired });
+  return worldRows(await queryAll(sql, params), { keepRetired });
 }
 
 /** Every club player, light (see database.js). */
 export async function getWorldPoolRows() {
-  await ensure();
-  return queryAll(`SELECT player_id, short_name, long_name, position, overall, potential, age, team_id, team_name, nationality, pace, shooting, passing, defending, dribbling, physic, value_eur, wage_eur, preferred_foot, height_cm FROM players WHERE team_id IS NOT NULL`);
+  return await queryAll(`SELECT player_id, short_name, long_name, position, overall, potential, age, team_id, team_name, nationality, pace, shooting, passing, defending, dribbling, physic, value_eur, wage_eur, preferred_foot, height_cm FROM players WHERE team_id IS NOT NULL`);
 }
 
 /** Full rows of the given players (see database.js). */
 export async function getPlayersByIds(playerIds) {
-  await ensure();
   const ids = [...new Set((playerIds || []).map((x) => parseInt(x, 10)).filter((x) => Number.isFinite(x)))];
   if (!ids.length) return [];
-  return worldRows(queryAll(`SELECT * FROM players WHERE player_id IN (${ids.join(",")})`), { keepRetired: true });
+  return worldRows(await queryAll(`SELECT * FROM players WHERE player_id IN (${ids.join(",")})`), { keepRetired: true });
 }
 
 export async function getLeagueDestinations(leagueId) {
-  await ensure();
-  return queryAll(
+  return await queryAll(
     `SELECT * FROM league_destinations WHERE league_id = ? ORDER BY position_start ASC`,
     [leagueId],
   );
 }
 
 export async function getTeamDetails(teamId) {
-  await ensure();
-  return queryFirst(`SELECT * FROM teams WHERE team_id = ?`, [teamId]);
+  return await queryFirst(`SELECT * FROM teams WHERE team_id = ?`, [teamId]);
 }
 
 export async function getTeamBrandingRows() {
-  await ensure();
-  return queryAll(
+  return await queryAll(
     "SELECT team_id, team_logo_url, team_name, team_color FROM teams WHERE team_logo_url IS NOT NULL AND team_logo_url != ''",
   );
 }
 
 export async function closeDatabase() {
-  if (db) {
-    db.close();
-    db = null;
-    dbReady = false;
-    initPromise = null;
+  for (const ed of Object.keys(handles)) {
+    handles[ed].close();
+    delete handles[ed];
   }
 }
 
-export function isDatabaseReady() {
-  return dbReady;
-}
+export const isDatabaseReady = () => !!handles[activeEdition()];
 
-/** Lightweight rows for the Ultimate Team card pool. */
+/** Lightweight rows for the Ultimate Team card pool (always the newest database). */
 export async function getCardPool(minOverall = 50) {
-  await ensure();
-  return queryAll(`SELECT player_id, short_name, overall, potential, position, original_positions, nationality, team_id, team_name, league_id, league_name, pace, shooting, passing, defending, dribbling, physic, player_face_url, age, height_cm, skill_moves, goalkeeping_diving, goalkeeping_handling, goalkeeping_kicking, goalkeeping_reflexes, goalkeeping_positioning, movement_sprint_speed FROM players WHERE overall >= ? AND team_id IS NOT NULL`, [minOverall]);
+  return await queryAll(`SELECT player_id, short_name, overall, potential, position, original_positions, nationality, team_id, team_name, league_id, league_name, pace, shooting, passing, defending, dribbling, physic, player_face_url, age, height_cm, skill_moves, goalkeeping_diving, goalkeeping_handling, goalkeeping_kicking, goalkeeping_reflexes, goalkeeping_positioning, movement_sprint_speed FROM players WHERE overall >= ? AND team_id IS NOT NULL`, [minOverall], LATEST_EDITION);
 }

@@ -1599,12 +1599,13 @@
   // ═══════════════════════════════════════════════════════════════════════════
   const STREAM_SPORT = "nba";
 
-  async function findMatchStreams(homeTeamName, awayTeamName) {
+  async function findMatchStreams(homeTeamName, awayTeamName, gameInfo = {}) {
     try {
       return await StreamService.findMatchStreams({
         homeTeamName,
         awayTeamName,
         sport: STREAM_SPORT,
+        ...gameInfo,
       });
     } catch (error) {
       console.error("Error in findMatchStreams:", error);
@@ -1665,7 +1666,11 @@
     $("#sbStreamFrame").style.display = "none";
     $("#sbStreamLoading").hidden = false;
 
-    const { sources } = await findMatchStreams(homeName, awayName);
+    const { sources } = await findMatchStreams(homeName, awayName, {
+      gameDate: getCompetition()?.date,
+      homeAbbr: getTeamAbbr(home?.team),
+      awayAbbr: getTeamAbbr(away?.team),
+    });
     availableStreams = sources || {};
     const keys = Object.keys(availableStreams);
     if (keys.length) {

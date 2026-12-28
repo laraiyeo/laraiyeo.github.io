@@ -10,22 +10,20 @@
  * The manager's own league is NOT simulated here – it is the fully played
  * league in `state.teams` / `state.league`; the world only mirrors it.
  */
-import { ALL_TIERS, TIER_BY_KEY, SWAP, countryTiers, fictionalLeagueName, fictionalLeagueShort } from "../data/worldLeagues";
+import { LEAGUE_CUP_RULES } from "../data/cupRules";
+import { ALL_TIERS, TIER_BY_KEY, RESERVE_CLUBS, isSecondTeam, countryTiers, tierInEdition, fictionalLeagueName, fictionalLeagueShort } from "../data/worldLeagues";
 import { poolFor } from "../data/namePools";
 import { compareStandings } from "./standings";
 import { uniqueTeamName, fakeShortName, hashStr } from "./fictional";
 import { seeded, simulateScore, simulatePens, doubleRoundRobin } from "./sim";
 import { buildEurope, advanceEurope, buildNationsCups, advanceNationsCups, euroDestinations, cupAdjustedDestinations, nationCupName } from "./competitions";
+import { rulesFor, RULES_VERSION } from "../data/leagueRules";
+import { fieldSize, simulateTree, projectedTree, simulateTreeTie } from "./playoffTree";
+import { seasonFormat, splitRounds } from "./leagueFormat";
+import { activeEdition } from "./edition";
 import { buildSuperCups, advanceSuperCups, superCupRecord, cupFinalists } from "./superCups";
 
 export { seeded, simulateScore, doubleRoundRobin };
-
-// ── Promotion rules ──────────────────────────────────────────────────────────
-// Below the top flight: the top AUTO_UP clubs go up automatically and the next
-// PLAYOFF_SIZE (3rd–6th) play semi-finals + a final for the last place. The
-// bottom SWAP clubs of the division above come down.
-export const AUTO_UP = 2;
-export const PLAYOFF_SIZE = 4;
 
 // ── Tier rosters ─────────────────────────────────────────────────────────────
 const abbr = (name) => {
@@ -46,7 +44,9 @@ export const generatedTeamId = (tierKey, i) => `g_${tierKey}_${i}`;
  * capped to the division size, strongest first.
  */
 export function resolveTierRows(tier, dbTeams) {
-  const t = typeof tier === "string" ? TIER_BY_KEY[tier] : tier;
+  const base = typeof tier === "string" ? TIER_BY_KEY[tier] : tier;
+  if (!base) return [];
+  const t = tierInEdition(base, activeEdition());
   if (!t) return [];
   const byId = new Map((dbTeams || []).map((r) => [String(r.team_id), r]));
   const exclude = new Set((t.exclude || []).map(String));
@@ -76,16 +76,17 @@ export function resolveTierRows(tier, dbTeams) {
     team_id: generatedTeamId(t.key, i),
     team_name: g.name,
     display_name: g.name,
-    short_name: abbr(g.name),
-    symbolic_name: "",
+    short_name: g.short || abbr(g.name),
+    symbolic_name: g.short || "",
     team_color: g.color || "#3A6EA5",
-    team_away_color: "#FFFFFF",
-    team_logo_url: "",
+    team_away_color: g.away || "#FFFFFF",
+    team_logo_url: g.logo || "",
     league_id: t.key,
     league_name: t.name,
     avg_overall: g.rating,
     player_count: 25,
     generated: true,
+    ...(g.reserve ? { reserve: true } : {}),
     nationality: t.nationality,
   }));
   const room = Math.max(0, (t.size || 20) - rows.length);
@@ -174,6 +175,9 @@ export function generatedSquadRows(team, nationality) {
 // ── Fixtures for simulated leagues ───────────────────────────────────────────
 export const totalRounds = (n) => 2 * ((n % 2 ? n + 1 : n) - 1);
 
+/** Rounds in a league's season: its own format's (leagueFormat.js), else a double round robin. */
+export const leagueRounds = (league) => league?.rounds || (Array.isArray(league?.fx) ? league.fx.length : totalRounds((league?.teams || []).length));
+
 /**
  * Double round robin: [homeIdx, awayIdx] pairs of round r. Balanced
  * home/away (never more than two in a row) — see sim.doubleRoundRobin.
@@ -216,8 +220,25 @@ export const worldMatchSeed = (season, key, round, i) => hashStr(`${season}|${ke
 
 const emptyRow = () => ({ p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0, form: "" });
 
-function playRound(league, teams, season) {
-  const n = league.teams.length;
+/** The split is due: the table's halves are fixed and the last rounds drawn. */
+function drawSplit(league) {
+  const ids = league.teams;
+  const rows = ids.map((id) => ({ id, ...(league.table[id] || emptyRow()) })).sort(compareStandings);
+  const index = new Map(ids.map((id, i) => [id, i]));
+  const met = new Map();
+  league.fx.slice(0, league.splitAt).flat().forEach(([h, a]) => met.set(`${h}|${a}`, (met.get(`${h}|${a}`) || 0) + 1));
+  const more = splitRounds(rows.map((r) => index.get(r.id)), (h, a) => met.get(`${h}|${a}`) || 0, (league.rounds || 0) - league.splitAt);
+  const top = new Set(rows.slice(0, rows.length / 2).map((r) => r.id));
+  return {
+    ...league,
+    fx: [...league.fx.slice(0, league.splitAt), ...more],
+    table: Object.fromEntries(ids.map((id) => [id, { ...(league.table[id] || emptyRow()), split: top.has(id) ? 0 : 1 }])),
+  };
+}
+
+function playRound(league0, teams, season) {
+  let league = league0;
+  if (league.splitAt && league.played === league.splitAt && league.teams.length && league.table[league.teams[0]]?.split == null) league = drawSplit(league);
   const round = league.played;
   const results = [];
   const table = { ...league.table };
@@ -256,7 +277,7 @@ function playRound(league, teams, season) {
 export function replayLeague(league, teams, season, upto = league?.played || 0) {
   let l = { ...league, played: 0, results: [], table: Object.fromEntries((league?.teams || []).map((id) => [id, emptyRow()])) };
   const rounds = [];
-  const max = Math.min(upto, totalRounds((league?.teams || []).length));
+  const max = Math.min(upto, leagueRounds(league));
   while (l.played < max) {
     l = playRound(l, teams, season);
     rounds.push(l.results);
@@ -267,7 +288,7 @@ export function replayLeague(league, teams, season, upto = league?.played || 0) 
 /** Bring a simulated league up to `targetRound` rounds played. */
 export function simulateLeagueTo(league, teams, targetRound, season) {
   let l = league;
-  const max = totalRounds(l.teams.length);
+  const max = leagueRounds(l);
   const target = Math.min(max, targetRound);
   while (l.played < target) l = playRound(l, teams, season);
   return l;
@@ -290,6 +311,7 @@ export function userLeagueRows(state) {
       gf: e.goalsFor || 0,
       ga: e.goalsAgainst || 0,
       pts: e.points || 0,
+      ...(e.split != null ? { split: e.split } : {}),
     })),
   );
 }
@@ -320,6 +342,7 @@ function compactTeam(row, tier, realNames, taken) {
     dbId: row.generated ? null : Number(row.team_id),
     generated: !!row.generated,
     nationality: row.nationality || tier.nationality,
+    ...(row.reserve || RESERVE_CLUBS.has(String(row.team_id)) ? { reserve: true } : {}),
   };
 }
 
@@ -329,8 +352,18 @@ export function squadRating(team) {
   return top.length ? Math.round((top.reduce((s, p) => s + p.overall, 0) / top.length) * 10) / 10 : 62;
 }
 
-function newLeague(key, ids) {
-  return { key, teams: ids, table: Object.fromEntries(ids.map((id) => [id, emptyRow()])), played: 0, results: [], rr: 2 };
+function newLeague(key, ids, world = null) {
+  const fmt = world ? seasonFormat(rulesFor(world, key), ids.map((id) => world.teams?.[id]?.dbId ?? id)) : null;
+  return {
+    key,
+    teams: ids,
+    table: Object.fromEntries(ids.map((id) => [id, emptyRow()])),
+    played: 0,
+    results: [],
+    rr: 2,
+    // A format of its own (leagueFormat.js): the rounds, how many there are, where the table splits
+    ...(fmt ? { fx: fmt.fx, rounds: fmt.rounds, ...(fmt.splitAt ? { splitAt: fmt.splitAt } : {}) } : {}),
+  };
 }
 
 /** Find the division that best matches a list of team ids. */
@@ -356,7 +389,8 @@ export function buildWorld({ dbTeams, userTeams, userTier, realNames, season = 1
   const meta = {};
   const userIds = new Set(userTeams.map((t) => String(t.id)));
   const taken = new Set(userTeams.map((t) => t.name));
-  const tiers = [...ALL_TIERS];
+  const edition = activeEdition();
+  const tiers = ALL_TIERS.filter((t) => tierInEdition(t, edition));
   let userKey = typeof userTier === "string" ? userTier : null;
   if (!userKey || !TIER_BY_KEY[userKey]) {
     userKey = `X_${leagueData?.leagueId || "custom"}`;
@@ -381,7 +415,8 @@ export function buildWorld({ dbTeams, userTeams, userTier, realNames, season = 1
       country: t.country,
       flag: t.flag,
       level: t.level,
-      lowest: t.lowest,
+      // (the lowest division this world has: some are only in the newer database)
+      lowest: t.custom || !tiers.some((x) => x.country === t.country && x.level === t.level + 1),
       custom: !!t.custom,
     };
     let ids;
@@ -398,6 +433,7 @@ export function buildWorld({ dbTeams, userTeams, userTier, realNames, season = 1
           rating: squadRating(x),
           // A custom club sits on the id of the club it replaced: never reload that club's database squad for it
           dbId: !x.isCustom && /^\d+$/.test(String(x.id)) ? Number(x.id) : null,
+          ...(x.isCustom ? { custom: true } : {}),
           generated: !!x.isCustom || !/^\d+$/.test(String(x.id)),
           nationality: t.nationality,
         };
@@ -407,10 +443,47 @@ export function buildWorld({ dbTeams, userTeams, userTier, realNames, season = 1
       rows.forEach((r) => (teams[String(r.team_id)] = compactTeam(r, t, realNames, taken)));
       ids = rows.map((r) => String(r.team_id));
     }
-    leagues[t.key] = newLeague(t.key, ids);
+    leagues[t.key] = ids;
   }
-  const world = { season, userLeague: userKey, realNames: !!realNames, teams, leagues, meta, history: [] };
+  const rules = { rules: RULES_VERSION, meta, teams };
+  for (const key of Object.keys(leagues)) leagues[key] = newLeague(key, leagues[key], rules);
+  const world = { season, rules: RULES_VERSION, userLeague: userKey, realNames: !!realNames, teams, leagues, meta, history: [] };
   return withCompetitions(world, { dbTeams, userDest: leagueData?.destinations });
+}
+
+/** Divisions of this edition's world a save doesn't have yet (the rest of FC 27's leagues came later). */
+export const missingTiers = (world, edition = activeEdition()) =>
+  !world?.leagues || edition < 27 ? [] : ALL_TIERS.filter((t) => t.level === 1 && t.lowest && tierInEdition(t, edition) && !world.leagues[t.key] && !Object.values(world.meta || {}).some((m) => m.country === t.country));
+
+/**
+ * A running career gets the leagues its world is missing: the clubs and their
+ * season so far. They enter their cups and Europe from next season on.
+ */
+export function extendWorld(world, dbTeams, week, seasonLength, own = []) {
+  const add = missingTiers(world);
+  if (!add.length || !dbTeams?.length) return world;
+  const teams = { ...world.teams };
+  const meta = { ...world.meta };
+  const leagues = { ...world.leagues };
+  const realNames = world.realNames !== false;
+  const placed = new Set([...own.map(String), ...Object.values(leagues).flatMap((l) => l.teams.map(String))]);
+  const taken = new Set(Object.values(teams).map((t) => t.name));
+  for (const t of add) {
+    const ids = [];
+    for (const r of resolveTierRows(t, dbTeams)) {
+      const id = String(r.team_id);
+      if (placed.has(id)) continue;
+      // (already known from Europe: keeps its name and strength)
+      const { euroFill, ...known } = teams[id] || {};
+      teams[id] = euroFill ? { ...known, nationality: t.nationality } : compactTeam(r, t, realNames, taken);
+      ids.push(id);
+    }
+    if (ids.length < 4) continue;
+    meta[t.key] = { key: t.key, name: realNames ? t.name : fictionalLeagueName(t), short: realNames ? t.short : fictionalLeagueShort(t), country: t.country, flag: t.flag, level: t.level, lowest: true, custom: false };
+    const lg = newLeague(t.key, ids, { ...world, meta, teams });
+    leagues[t.key] = simulateLeagueTo(lg, teams, Math.floor((week * leagueRounds(lg)) / Math.max(1, seasonLength)), world.season);
+  }
+  return { ...world, teams, meta, leagues };
 }
 
 const ratingOrder = (world, key) => [...(world.leagues[key]?.teams || [])].sort((a, b) => (world.teams[b]?.rating || 0) - (world.teams[a]?.rating || 0));
@@ -428,15 +501,15 @@ export function withCompetitions(world, { tables, userDest, dbTeams, destOverrid
           .filter((k) => world.meta?.[k]?.level === 1)
           .map((k) => [k, ratingOrder(world, k)]),
       );
-    const destOf = (key, n) => destOverride?.[key] || tierDestinations(key, key === world.userLeague ? userDest : [], n);
+    const destOf = (key, n) => destOverride?.[key] || tierDestinations(key, key === world.userLeague ? userDest : [], n, world);
     // Last season's domestic cup winners earn a Europa League place (competitions.applyCupPlace)
     const last = world.history?.[0];
     const cupWinners = last && Number(last.season) === Number(world.season) - 1 ? last.cups || {} : {};
-    const { europe, teams } = buildEurope(world, { tables: order, destOf, dbTeams, realNames: world.realNames !== false, cupWinners });
+    const { europe, teams } = buildEurope(world, { tables: order, destOf, dbTeams, realNames: world.realNames !== false, cupWinners, leagueCupWinners: last && cupWinners === last.cups ? last.leagueCups || {} : {} });
     const w = { ...world, teams, europe };
-    const withCups = { ...w, cups: buildNationsCups(w, world.meta?.[world.userLeague]?.country) };
-    // Super cups between last season's winners (superCups.js)
-    return { ...withCups, superCups: buildSuperCups(withCups) };
+    // Super cups between last season's winners (superCups.js), then the cups (Spain's super cup clubs come in late)
+    const withSupers = { ...w, superCups: buildSuperCups(w) };
+    return { ...withSupers, cups: buildNationsCups(withSupers, world.meta?.[world.userLeague]?.country) };
   } catch (e) {
     console.warn("Competitions build failed:", e);
     return world;
@@ -466,7 +539,7 @@ export function advanceWorld(world, week, seasonLength) {
   for (const key of Object.keys(leagues)) {
     if (key === world.userLeague) continue;
     const lg = leagues[key];
-    const target = Math.floor((week * totalRounds(lg.teams.length)) / Math.max(1, seasonLength));
+    const target = Math.floor((week * leagueRounds(lg)) / Math.max(1, seasonLength));
     if (target > lg.played) leagues[key] = simulateLeagueTo(lg, world.teams, target, world.season);
   }
   return advanceCompetitions({ ...world, leagues }, Math.min(1, Math.max(0, week / Math.max(1, seasonLength))));
@@ -476,83 +549,210 @@ const finishAll = (world) => {
   const leagues = { ...world.leagues };
   for (const key of Object.keys(leagues)) {
     if (key === world.userLeague) continue;
-    leagues[key] = simulateLeagueTo(leagues[key], world.teams, totalRounds(leagues[key].teams.length), world.season);
+    leagues[key] = simulateLeagueTo(leagues[key], world.teams, leagueRounds(leagues[key]), world.season);
   }
   return advanceCompetitions({ ...world, leagues }, 1);
 };
 
-// ── Promotion play-offs ──────────────────────────────────────────────────────
-/** Divisions below a top flight promote AUTO_UP clubs + one play-off winner. */
-export const hasPlayoffs = (key) => (TIER_BY_KEY[key]?.level || 1) > 1;
+// ── Promotion, relegation and title play-offs (data/leagueRules.js) ─────────
+/** The rules a division of this save is played under. */
+export const leagueRules = (state, key) => rulesFor(state?.world, key);
+
+/** Its promotion (or title) play-offs, or null. */
+export const playoffSpec = (state, key) => {
+  const r = leagueRules(state, key);
+  return r.po || r.title || null;
+};
 
 /** The manager's club when its ground failed the inspection for the level above. */
 export function gradingFailedClub(state, key) {
   return key === state.world?.userLeague && state.grading?.season === state.currentSeason && state.grading?.passedUp === false ? String(state.playerTeam) : null;
 }
 
-/** Automatic promotion places and play-off seeds (3rd–6th, skipping a club that can't go up). */
-export function promotionPlaces(rows, failed = null) {
-  const eligible = rows.map((r) => String(r.id)).filter((id) => id !== failed);
-  const auto = eligible.slice(0, AUTO_UP);
-  const seeds = eligible.length >= AUTO_UP + PLAYOFF_SIZE ? eligible.slice(AUTO_UP, AUTO_UP + PLAYOFF_SIZE) : [];
-  return { auto, seeds };
+/** Clubs that can't leave this division upwards: a failed ground, reserve sides below the top flight. */
+export function barredFrom(state, key) {
+  const failed = gradingFailedClub(state, key);
+  // (Germany keeps its second teams out of the second division as well)
+  const top = state.world?.meta?.[key]?.level === 2 || key === "GER3";
+  // The manager's own club is never barred: running a second team would be a dead end
+  const founded = (id) => id === String(state.playerTeam) || state.world.teams?.[id]?.custom || (state.teams || []).some((t) => t.isCustom && String(t.id) === id);
+  const reserves = top ? (state.world?.leagues?.[key]?.teams || []).map(String).filter((id) => !founded(id) && (state.world.teams?.[id]?.reserve || RESERVE_CLUBS.has(id) || isSecondTeam(id, activeEdition()))) : [];
+  return failed ? [failed, ...reserves] : reserves;
 }
-
-/** Semi-finals 3rd v 6th and 4th v 5th (higher seed at home), final at a neutral ground. */
-export function simulatePlayoff(seeds, ratingOf, seedStr) {
-  const r = seeded(hashStr(seedStr));
-  const tie = (h, a, neutral) => {
-    const [hg, ag] = simulateScore(ratingOf(h), ratingOf(a), r, neutral);
-    const pens = hg === ag ? simulatePens(ratingOf(h), ratingOf(a), r) : null;
-    return { h, a, hg, ag, pens, w: hg > ag || (pens && pens[0] > pens[1]) ? h : a, played: true };
-  };
-  const semis = [tie(seeds[0], seeds[3]), tie(seeds[1], seeds[2])];
-  const final = tie(semis[0].w, semis[1].w, true);
-  return { seeds, semis, final, winner: final.w };
-}
-
-const userLeagueComplete = (state) => {
-  const ms = (state.matches || []).filter((m) => !m.isCup);
-  return ms.length > 0 && ms.every((m) => m.played);
-};
-
-const tieFromMatch = (m) => {
-  if (!m) return null;
-  const pens = m.shootout ? [m.shootout.home, m.shootout.away] : null;
-  const w = !m.played ? null : m.homeScore > m.awayScore ? m.homeTeam : m.awayScore > m.homeScore ? m.awayTeam : pens && pens[1] > pens[0] ? m.awayTeam : m.homeTeam;
-  return { h: String(m.homeTeam), a: String(m.awayTeam), hg: m.played ? m.homeScore : null, ag: m.played ? m.awayScore : null, pens, w: w != null ? String(w) : null, played: !!m.played, matchId: m.id };
-};
 
 /**
- * A division's promotion play-off for the UI and the season rollover.
- * status: "projected" (season running: current 3rd–6th), "pending"/"live"
- * (the manager's club is in it and plays it through the match flow), "done".
+ * Automatic promotion places and play-off seeds, skipping the clubs that can't
+ * go up (`barred`: one id or a list). `challenger`: the club that goes straight into the play-off against
+ * one from the division above (Germany's third place).
+ */
+export function promotionPlaces(rows, barred = null, rules = {}) {
+  const out = new Set([].concat(barred || []).map(String));
+  const eligible = rows.map((r) => String(r.id)).filter((id) => !out.has(id));
+  const auto = eligible.slice(0, rules.auto || 0);
+  const spec = rules.po;
+  const seeds = spec && eligible.length >= spec.to ? eligible.slice(spec.from - 1, spec.to) : [];
+  return { auto, seeds, challenger: rules.challenger ? eligible[rules.challenger - 1] || null : null };
+}
+
+/** Every league game of the manager's season is played (the ones after a split included). */
+export const leagueOver = (state) => {
+  const ms = (state.matches || []).filter((m) => !m.isCup && !m.isFriendly);
+  const planned = state.leagueFormat?.season === state.currentSeason && state.leagueFormat.splitAt && !state.leagueFormat.splitDone;
+  return ms.length > 0 && !planned && ms.every((m) => m.played);
+};
+
+const ratingFor = (state) => (id) => state.world?.teams?.[id]?.rating ?? squadRating((state.teams || []).find((t) => String(t.id) === String(id)) || {});
+
+/** The manager's own play-offs of this season (playoffs.js), if they are this division's. */
+const playedPlayoff = (state, key) => {
+  const po = state.playoff;
+  return po?.season === state.currentSeason && po.league === key && Array.isArray(po.stages) ? po : null;
+};
+
+/** A tie of the manager's play-offs from its matches, in playoffTree.js shape. */
+export function tieFromMatches(state, tie) {
+  const ms = (tie.ids || []).map((id) => (state.matches || []).find((m) => m.id === id));
+  const h = String(tie.h);
+  const legs = ms.map((m) => (m?.played ? (String(m.homeTeam) === h ? [m.homeScore, m.awayScore] : [m.awayScore, m.homeScore]) : null));
+  const done = legs.length > 0 && legs.every(Boolean) && ms.length === (tie.legs || 1);
+  const got = legs.filter(Boolean);
+  const last = ms[ms.length - 1];
+  const pens = done && last?.shootout ? (String(last.homeTeam) === h ? [last.shootout.home, last.shootout.away] : [last.shootout.away, last.shootout.home]) : null;
+  return {
+    h,
+    a: String(tie.a),
+    hg: got.length ? got.reduce((n, l) => n + l[0], 0) : null,
+    ag: got.length ? got.reduce((n, l) => n + l[1], 0) : null,
+    pens,
+    ...(done && last?.aet ? { aet: true } : {}),
+    w: tie.w != null ? String(tie.w) : null,
+    legs: (tie.legs || 1) === 2 ? got : null,
+    matchId: (ms.find((m) => m && !m.played) || last)?.id,
+    played: done && tie.w != null,
+  };
+}
+
+/**
+ * A division's play-offs for the UI and the season rollover:
+ * { kind: "promotion" | "title", auto, seeds, stages, winners, winner, status }
+ * status: "projected" (season running: the places as they stand), "pending" /
+ * "live" (the manager's club is in them, played through the match flow), "done".
  */
 export function leaguePlayoff(state, key) {
   const world = state.world;
-  if (!world || !hasPlayoffs(key) || !world.leagues?.[key]) return null;
+  const lg = world?.leagues?.[key];
+  if (!lg) return null;
+  const rules = leagueRules(state, key);
+  const spec = rules.po || rules.title;
+  if (!spec) return null;
+  const kind = rules.po ? "promotion" : "title";
   const rows = leagueTable(state, key);
-  const { auto, seeds } = promotionPlaces(rows, gradingFailedClub(state, key));
-  if (seeds.length < PLAYOFF_SIZE) return null;
+  let { auto, seeds } = promotionPlaces(rows, kind === "promotion" ? barredFrom(state, key) : null, { auto: rules.auto, po: spec });
+  if (seeds.length < fieldSize(spec)) return null;
+  const base = { key, kind, spec, name: spec.name || "Play-offs", auto, need: rules.winners || 1 };
   const isUser = key === world.userLeague;
-  const po = isUser && state.playoff?.season === state.currentSeason && state.playoff?.league === key ? state.playoff : null;
-  const byId = (id) => (state.matches || []).find((m) => m.id === id);
-  if (po) {
-    const semis = (po.semis || []).map((id) => tieFromMatch(byId(id)));
-    const final = po.final ? tieFromMatch(byId(po.final)) : null;
-    const winner = final?.w || null;
-    return { auto, seeds: po.seeds.map(String), semis, final, winner, status: winner ? "done" : "live" };
+  const po = isUser ? playedPlayoff(state, key) : null;
+  if (po && po.kind === kind) {
+    const winners = (po.winners || []).map(String);
+    return {
+      ...base,
+      seeds: po.seeds.map(String),
+      stages: spec.stages.map((st, i) => ({ name: st.name, legs: st.legs, neutral: !!st.neutral, ties: (po.stages[i]?.ties || []).map((t) => tieFromMatches(state, t)) })),
+      winners,
+      winner: winners[0] || null,
+      status: winners.length ? "done" : "live",
+    };
   }
-  const lg = world.leagues[key];
-  const complete = isUser ? userLeagueComplete(state) : (lg?.played || 0) >= totalRounds(lg.teams.length);
-  const pairs = [
-    { h: seeds[0], a: seeds[3] },
-    { h: seeds[1], a: seeds[2] },
-  ];
-  if (!complete) return { auto, seeds, semis: pairs, final: null, winner: null, status: "projected" };
-  if (isUser && seeds.includes(String(state.playerTeam))) return { auto, seeds, semis: pairs, final: null, winner: null, status: "pending" };
-  const rating = (id) => world.teams[id]?.rating ?? squadRating(state.teams?.find((t) => String(t.id) === String(id)) || {});
-  return { auto, ...simulatePlayoff(seeds, rating, `${world.season}|${key}|playoff`), status: "done" };
+  const complete = isUser ? leagueOver(state) : (lg.played || 0) >= leagueRounds(lg);
+  if (!complete || (isUser && seeds.includes(String(state.playerTeam)))) return { ...base, ...projectedTree(spec, seeds), winner: null, status: complete ? "pending" : "projected" };
+  const tree = simulateTree(spec, seeds, ratingFor(state), `${world.season}|${key}|playoff`);
+  return { ...base, ...tree, winner: tree.winners[0], status: "done" };
+}
+
+/** Played out whatever the save says (a rollover while the manager's own play-offs are unfinished). */
+function playoffWinners(state, key, po) {
+  if (po.winners.length) return po.winners;
+  return simulateTree(po.spec, po.seeds, ratingFor(state), `${state.world.season}|${key}|playoff`).winners;
+}
+
+/**
+ * What the end of the season does between two neighbouring divisions. The
+ * tables have to be final.
+ * { down, up, auto, po, playout: tie|null, relegation: { tie, upper, lower }|null, failed }
+ */
+export function boundaryResult(state, upper, lower) {
+  const world = state.world;
+  const ru = leagueRules(state, upper);
+  const rl = leagueRules(state, lower);
+  const uTable = leagueTable(state, upper).map((r) => String(r.id));
+  const lTable = leagueTable(state, lower).map((r) => String(r.id));
+  const failed = gradingFailedClub(state, lower);
+  const barred = barredFrom(state, lower);
+  const rating = ratingFor(state);
+  const down = uTable.slice(uTable.length - (ru.down || 0));
+  const { auto, challenger } = promotionPlaces(lTable.map((id) => ({ id })), barred, rl);
+  const up = [...auto];
+  const po = rl.po ? leaguePlayoff(state, lower) : null;
+  const poWinners = po ? playoffWinners(state, lower, po).map(String) : [];
+  // The manager's own two-legged fight against the drop (playoffs.js)
+  // — only at the boundary it was played over: up from the lower division, or to stay in the upper one
+  const mine = playedPlayoff(state, upper) || playedPlayoff(state, lower);
+  const across = mine?.relegation && mine.league === (mine.kind === "survival" ? upper : lower);
+  let playout = null;
+  if (ru.playout) {
+    const [h, a] = ru.playout.map((p) => uTable[p - 1]);
+    const ours = mine?.kind === "playout" && mine.league === upper ? mine.stages[0]?.ties[0] : null;
+    playout = ours?.w != null ? tieFromMatches(state, ours) : simulateTreeTie(h, a, { legs: 2, level: "seed" }, rating, seeded(hashStr(`${world.season}|${upper}|playout`)));
+    down.unshift(playout.w === playout.h ? playout.a : playout.h);
+  }
+  let relegation = null;
+  const own = across ? mine.relegation : null;
+  const candidate = own ? String(own.a) : poWinners[0] || challenger;
+  if (ru.relPo && candidate) {
+    const club = own ? String(own.h) : uTable[ru.relPo - 1];
+    const tie = own?.w != null ? tieFromMatches(state, own) : simulateTreeTie(club, candidate, { legs: 2 }, rating, seeded(hashStr(`${world.season}|${upper}|relegation`)));
+    relegation = { tie, upper: club, lower: candidate };
+    if (tie.w === candidate) {
+      down.unshift(club);
+      up.push(candidate);
+    }
+  } else up.push(...poWinners);
+  // Whatever the rules, as many go up as come down (a failed ground, a short division)
+  for (const id of lTable) if (up.length < down.length && !barred.includes(id) && !up.includes(id)) up.push(id);
+  while (up.length > down.length) up.pop();
+  return { down, up, auto, po, winners: poWinners, playout, relegation, failed };
+}
+
+/** The world with every other league, cup and European competition played out. */
+export const finishedWorld = (state) => finishAll(state.world);
+
+/**
+ * The manager's league at its split: the table order and the rounds each half
+ * plays, as club ids.
+ */
+export function splitUserLeague(state) {
+  const rows = userLeagueRows(state);
+  const met = new Map();
+  (state.matches || []).filter((m) => !m.isCup && !m.isFriendly).forEach((m) => {
+    const k = `${m.homeTeam}|${m.awayTeam}`;
+    met.set(k, (met.get(k) || 0) + 1);
+  });
+  const fmt = state.leagueFormat;
+  return { rows, rounds: splitRounds(rows.map((r) => String(r.id)), (h, a) => met.get(`${h}|${a}`) || 0, fmt?.splitAt ? fmt.rounds - fmt.splitAt : 0) };
+}
+
+/** The last round's result of a play-off for the season's record. */
+const lastTie = (tree) => {
+  const t = tree?.stages?.[tree.stages.length - 1]?.ties?.[0];
+  return t?.played ? { h: t.h, a: t.a, hg: t.hg, ag: t.ag, pens: t.pens || null } : null;
+};
+
+/** The champions of a finished division: its title play-offs' winner, else the top of the table. */
+export function leagueChampion(state, key) {
+  const top = leagueTable(state, key)[0];
+  if (!leagueRules(state, key).title) return top ? String(top.id) : null;
+  const po = leaguePlayoff(state, key);
+  return po?.winner || (po ? null : top ? String(top.id) : null);
 }
 
 /**
@@ -561,43 +761,45 @@ export function leaguePlayoff(state, key) {
  */
 export function planRollover(state) {
   const world = finishAll(state.world);
-  const tableOf = (key) => (key === world.userLeague ? userLeagueRows(state) : leagueTable({ ...state, world }, key));
+  const finished = { ...state, world };
+  const tableOf = (key) => leagueTable(finished, key);
   const lists = Object.fromEntries(Object.keys(world.leagues).map((k) => [k, [...world.leagues[k].teams]]));
   const champions = {};
-  Object.keys(world.leagues).forEach((k) => {
-    const top = tableOf(k)[0];
-    if (top) champions[k] = top.id;
-  });
   const moves = [];
   const blocked = [];
   const playoffs = {};
-  const finished = { ...state, world };
+  Object.keys(world.leagues).forEach((k) => {
+    if (!world.leagues[k].teams.length) return;
+    if (leagueRules(finished, k).title) {
+      const po = leaguePlayoff(finished, k);
+      if (po) {
+        champions[k] = playoffWinners(finished, k, po)[0];
+        playoffs[k] = { kind: "title", name: po.name, winner: champions[k], seeds: po.seeds, final: lastTie(po) };
+        return;
+      }
+    }
+    const top = tableOf(k)[0];
+    if (top) champions[k] = String(top.id);
+  });
   const countries = [...new Set(ALL_TIERS.map((t) => t.country))];
   for (const c of countries) {
     const tiers = countryTiers(c);
     for (let i = 0; i < tiers.length - 1; i++) {
       const upper = tiers[i].key;
       const lower = tiers[i + 1].key;
-      if (!world.leagues[upper] || !world.leagues[lower]) continue;
-      const down = tableOf(upper).slice(-SWAP).map((r) => String(r.id));
-      // Ground grading: a club whose ground failed the inspection can't go up
-      // (automatically or through the play-offs) — the next club takes its place
-      const failed = gradingFailedClub(state, lower);
-      const lowerTable = tableOf(lower);
-      let up;
-      const po = leaguePlayoff(finished, lower);
-      if (po && po.status !== "projected") {
-        let winner = po.winner;
-        if (!winner) winner = simulatePlayoff(po.seeds, (id) => world.teams[id]?.rating ?? 65, `${world.season}|${lower}|playoff`).winner;
-        up = [...po.auto, String(winner)];
-        playoffs[lower] = { winner: String(winner), seeds: po.seeds, final: po.final ? { h: po.final.h, a: po.final.a, hg: po.final.hg, ag: po.final.ag, pens: po.final.pens || null } : null };
-      } else {
-        up = promotionPlaces(lowerTable, failed).auto.concat(lowerTable.map((r) => String(r.id)).filter((id) => id !== failed).slice(AUTO_UP, SWAP));
+      if (!world.leagues[upper]?.teams.length || !world.leagues[lower]?.teams.length) continue;
+      const b = boundaryResult(finished, upper, lower);
+      if (b.po) {
+        const pw = b.winners;
+        playoffs[lower] = { winner: pw[0], winners: pw, seeds: b.po.seeds, final: lastTie(b.po) };
       }
-      if (failed && lowerTable.slice(0, AUTO_UP + PLAYOFF_SIZE).some((r) => String(r.id) === failed)) blocked.push({ league: lower, id: failed });
-      lists[upper] = lists[upper].filter((id) => !down.includes(String(id))).concat(up);
-      lists[lower] = lists[lower].filter((id) => !up.includes(String(id))).concat(down);
-      moves.push({ from: upper, to: lower, ids: down, dir: "down" }, { from: lower, to: upper, ids: up, dir: "up" });
+      if (b.relegation) playoffs[`${upper}|${lower}`] = { kind: "relegation", winner: b.relegation.tie.w, final: { h: b.relegation.tie.h, a: b.relegation.tie.a, hg: b.relegation.tie.hg, ag: b.relegation.tie.ag, pens: b.relegation.tie.pens || null } };
+      const rl = leagueRules(finished, lower);
+      const reach = rl.po ? rl.po.to : rl.challenger || rl.auto || 0;
+      if (b.failed && tableOf(lower).slice(0, reach).some((r) => String(r.id) === b.failed)) blocked.push({ league: lower, id: b.failed });
+      lists[upper] = lists[upper].filter((id) => !b.down.includes(String(id))).concat(b.up);
+      lists[lower] = lists[lower].filter((id) => !b.up.includes(String(id))).concat(b.down);
+      moves.push({ from: upper, to: lower, ids: b.down, dir: "down" }, { from: lower, to: upper, ids: b.up, dir: "up" });
     }
   }
   // Finishing order of every top flight → next season's European places
@@ -607,7 +809,7 @@ export function planRollover(state) {
     if (world.meta?.[k]?.level !== 1) return;
     const rows = tableOf(k);
     finalOrder[k] = rows.map((r) => String(r.id));
-    euroDest[k] = tierDestinations(k, k === world.userLeague ? state.leagueData?.destinations : [], rows.length);
+    euroDest[k] = tierDestinations(k, k === world.userLeague ? state.leagueData?.destinations : [], rows.length, world);
   });
   const me = String(state.playerTeam);
   const newUserLeague = Object.keys(lists).find((k) => lists[k].includes(me)) || world.userLeague;
@@ -619,7 +821,10 @@ export function planRollover(state) {
   const uc = state.cup;
   const userCountry = world.meta?.[world.userLeague]?.country;
   const userCup = uc && uc.season === state.currentSeason && uc.winner != null && userCountry ? { country: userCountry, winner: String(uc.winner), runnerUp: uc.runnerUp != null ? String(uc.runnerUp) : null } : null;
-  return { world, lists, champions, moves, newUserLeague, incoming, outgoing, userMove, blocked, playoffs, finalOrder, euroDest, userCup };
+  // The country's second cup earns a Conference League place where the rules say so (cupRules.js)
+  const lc = state.leagueCup;
+  const leagueCup = lc && lc.season === state.currentSeason && lc.winner != null && LEAGUE_CUP_RULES[userCountry]?.euro ? { country: userCountry, winner: String(lc.winner) } : null;
+  return { world, lists, champions, moves, newUserLeague, incoming, outgoing, userMove, blocked, playoffs, finalOrder, euroDest, userCup, leagueCup };
 }
 
 /** Apply a rollover plan: new rosters, reset tables, small strength drift. */
@@ -635,7 +840,9 @@ export function applyRollover(plan, updatedRatings = {}) {
   for (const m of plan.moves) {
     for (const id of m.ids) if (teams[id] && updatedRatings[id] == null) teams[id] = { ...teams[id], rating: Math.round((teams[id].rating + (m.dir === "up" ? 0.8 : -0.8)) * 10) / 10 };
   }
-  const leagues = Object.fromEntries(Object.entries(plan.lists).map(([k, ids]) => [k, newLeague(k, ids)]));
+  // (a career from before the real formats plays them from this summer on)
+  const rules = { rules: RULES_VERSION, meta: w.meta, teams };
+  const leagues = Object.fromEntries(Object.entries(plan.lists).map(([k, ids]) => [k, newLeague(k, ids, rules)]));
   const europe = Object.fromEntries(Object.entries(w.europe?.comps || {}).map(([k, c]) => [k, c.winner || null]));
   const cups = Object.fromEntries(Object.entries(w.cups?.list || {}).map(([k, c]) => [k, c.winner || null]));
   const cupRunnersUp = Object.fromEntries(Object.entries(w.cups?.list || {}).map(([k, c]) => [k, cupFinalists(c).runnerUp]));
@@ -654,45 +861,82 @@ export function applyRollover(plan, updatedRatings = {}) {
       europe,
       cups,
       cupRunnersUp,
+      ...(plan.leagueCup ? { leagueCups: { [plan.leagueCup.country]: plan.leagueCup.winner } } : {}),
       top,
       superCups: superCupRecord(w.superCups),
     },
     ...(w.history || []),
   ].slice(0, 15);
-  const next = { ...w, season, teams, leagues, userLeague: plan.newUserLeague, history };
+  const next = { ...w, season, rules: RULES_VERSION, teams, leagues, userLeague: plan.newUserLeague, history };
   const dest = plan.euroDest || {};
   return withCompetitions(next, { tables: plan.finalOrder, userDest: null, dbTeams: null, destOverride: dest });
 }
 
-/** League-table colours/labels for a division (promotion, relegation, Europe). */
-export function tierDestinations(key, dbDestinations = [], teamCount = 20) {
+/** League-table colours/labels for a division (promotion, play-offs, relegation, Europe). */
+export function tierDestinations(key, dbDestinations = [], teamCount = 20, world = null) {
   const t = TIER_BY_KEY[key];
+  const w = world || { rules: RULES_VERSION };
+  const modern = (w.rules || 0) >= RULES_VERSION;
+  const rules = rulesFor(w, key);
+  const lowest = world?.meta?.[key] ? !!world.meta[key].lowest : t ? !tierInEdition(countryTiers(t.country)[t.level], activeEdition()) : true;
   const out = [];
+  const zone = (name, from, to, color) => out.push({ destination: name, destination_name: name, position_start: from, position_end: to, color });
   if (!t || t.level === 1) {
-    const euro = (dbDestinations || []).filter((d) => !/relegat|promot/i.test(d.destination_name || d.destination || ""));
-    if (euro.length) out.push(...euro.map((d) => ({ ...d, destination: d.destination_name || d.destination })));
-    else if (t && euroDestinations(t.country)) out.push(...euroDestinations(t.country));
-    else if (!t) out.push(...euroDestinations("England"));
-    else {
-      out.push({ destination: "Continental Champions Cup", destination_name: "Continental Champions Cup", position_start: 1, position_end: 4, color: "#F5CB25" });
-    }
-  } else if (teamCount >= AUTO_UP + PLAYOFF_SIZE + SWAP) {
-    out.push(
-      { destination: "Promotion", destination_name: "Promotion", position_start: 1, position_end: AUTO_UP, color: "#22C55E" },
-      { destination: "Play-offs", destination_name: "Play-offs", position_start: AUTO_UP + 1, position_end: AUTO_UP + PLAYOFF_SIZE, color: "#3B82F6" },
-    );
+    const euro = (dbDestinations || []).filter((d) => !/relegat|promot|play-?out/i.test(d.destination_name || d.destination || ""));
+    // Careers on the older rules keep the places their database listed
+    if (euro.length && !modern) out.push(...euro.map((d) => ({ ...d, destination: d.destination_name || d.destination })));
+    else if (t && euroDestinations(t.country, modern)) out.push(...euroDestinations(t.country, modern));
+    else if (!t) out.push(...euroDestinations("England", modern));
+    else if (rules.title) zone(rules.title.name === "MLS Cup" ? "MLS Cup play-offs" : rules.title.name, rules.title.from, rules.title.to, "#07C98B");
+    else zone("Continental Champions Cup", 1, 4, "#F5CB25");
   } else {
-    out.push({ destination: "Promotion", destination_name: "Promotion", position_start: 1, position_end: SWAP, color: "#22C55E" });
+    if (rules.auto) zone("Promotion", 1, rules.auto, "#22C55E");
+    if (rules.po && teamCount >= rules.po.to + (rules.down || 0)) zone("Play-offs", rules.po.from, rules.po.to, "#3B82F6");
+    else if (rules.challenger) zone("Promotion play-off", rules.challenger, rules.challenger, "#3B82F6");
   }
-  if (t && !t.lowest) out.push({ destination: "Relegation", destination_name: "Relegation", position_start: teamCount - SWAP + 1, position_end: teamCount, color: "#E61034" });
+  if (!lowest) {
+    if (rules.relPo) zone("Relegation play-off", rules.relPo, rules.relPo, "#FF6B35");
+    if (rules.playout) zone("Relegation play-out", rules.playout[0], rules.playout[1], "#FF6B35");
+    if (rules.down) zone("Relegation", teamCount - rules.down + 1, teamCount, "#E61034");
+  }
   return out;
+}
+
+const NTH = (n) => `${n}${["th", "st", "nd", "rd"][(n % 100 > 10 && n % 100 < 14) || n % 10 > 3 ? 0 : n % 10]}`;
+const COUNT = ["no", "one", "two", "three", "four", "five", "six"];
+
+/** One sentence on how the division works: "Top 2 promoted, 3rd–8th play off for one more place. Bottom 3 relegated." */
+export function leagueRulesText(state, key, teamCount) {
+  const r = leagueRules(state, key);
+  const meta = state?.world?.meta?.[key];
+  const level = meta?.level || TIER_BY_KEY[key]?.level || 1;
+  const parts = [];
+  if (r.meetings) parts.push(`Every club meets ${["", "", "twice", "three times", "four times"][r.meetings]}${r.split ? `, then the table splits in two for the last ${r.splitRounds} games` : ""}.`);
+  if (r.once) parts.push(key === "USA1" ? "Every club meets once, division rivals twice." : "Every club meets once, the derby is played twice.");
+  if (r.title) parts.push(`The top ${r.title.to} play off for the title.`);
+  if (level > 1) {
+    const auto = r.auto === 1 ? "The champions go up" : `The top ${r.auto} go up`;
+    if (r.po) parts.push(`${auto}, ${NTH(r.po.from)}–${NTH(r.po.to)} play off for ${COUNT[r.winners || 1]} more ${(r.winners || 1) === 1 ? "place" : "places"}.`);
+    else if (r.challenger) parts.push(`${auto}, ${NTH(r.challenger)} plays off against a club from the division above.`);
+    else parts.push(`${auto}.`);
+  }
+  if (meta?.custom) return parts.join(" ");
+  if (meta ? meta.lowest : TIER_BY_KEY[key]?.lowest) parts.push(level === 1 ? "No relegation from this league." : "Lowest division: no relegation.");
+  else {
+    const bits = [];
+    if (r.down) bits.push(`The bottom ${r.down === 1 ? "club goes" : `${r.down} go`} down`);
+    if (r.relPo) bits.push(`${NTH(r.relPo)} has to win a play-off to stay up`);
+    if (r.playout) bits.push(`${NTH(r.playout[0])} and ${NTH(r.playout[1])} play off to stay up`);
+    if (bits.length) parts.push(`${bits.join(", ")}.`);
+  }
+  return parts.join(" ");
 }
 
 /** Zones for the manager's own table (older saves stored the pre-play-off rule). */
 export function userDestinations(state) {
   const key = state.world?.userLeague;
   const n = (state.league || []).length || 20;
-  if (key && TIER_BY_KEY[key]) return tierDestinations(key, state.leagueData?.destinations, n);
+  if (key && TIER_BY_KEY[key]) return tierDestinations(key, state.leagueData?.destinations, n, state.world);
   return state.leagueData?.destinations || [];
 }
 
@@ -717,13 +961,15 @@ export function leagueDestinations(state, key) {
   const world = state?.world;
   const isUser = key === world?.userLeague;
   const rows = leagueTable(state, key);
-  const base = isUser ? userDestinations(state) : tierDestinations(key, [], rows.length);
+  const base = isUser ? userDestinations(state) : tierDestinations(key, [], rows.length, world);
   const meta = world?.meta?.[key];
   if (!meta || meta.level !== 1 || meta.custom) return base;
   const winner = domesticCupWinner(state, meta.country);
-  if (!winner) return base;
+  const mine = meta.country === world.meta?.[world.userLeague]?.country;
+  const lc = mine && LEAGUE_CUP_RULES[meta.country]?.euro && state.leagueCup?.season === state.currentSeason && state.leagueCup.winner != null ? { winner: state.leagueCup.winner, name: state.leagueCup.name } : undefined;
+  if (!winner && !lc) return base;
   try {
-    return cupAdjustedDestinations(base, rows.map((r) => String(r.id)), winner, nationCupName(meta.country, world.realNames !== false && state.realNames !== false));
+    return cupAdjustedDestinations(base, rows.map((r) => String(r.id)), winner, nationCupName(meta.country, world.realNames !== false && state.realNames !== false), lc);
   } catch (e) {
     return base;
   }

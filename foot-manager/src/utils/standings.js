@@ -2,7 +2,8 @@
  * standings.js — the one league-table order used everywhere.
  *
  * Points, then goal difference, then goals scored, then club name (A→Z) and
- * finally the id, so two clubs level on everything always come out in the
+ * finally the id (after a mid-season split, the top half stays on top:
+ * `split` 0 / 1 on the rows), so two clubs level on everything always come out in the
  * same order whichever screen sorts them. Works on both row shapes in the
  * game: the manager's league entries (`points`, `goalsFor`, `goalsAgainst`,
  * `teamId`) and world-table rows (`pts`, `gf`, `ga`, `id`).
@@ -19,6 +20,7 @@ const idOf = (r) => String(r?.teamId ?? r?.id ?? "");
 
 export function compareStandings(a, b) {
   return (
+    (a?.split != null && b?.split != null ? a.split - b.split : 0) ||
     pts(b) - pts(a) ||
     gf(b) - ga(b) - (gf(a) - ga(a)) ||
     gf(b) - gf(a) ||

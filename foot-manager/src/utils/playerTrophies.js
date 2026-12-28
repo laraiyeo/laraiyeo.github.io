@@ -16,6 +16,7 @@
  * week, and before the season rolls over (gameState.js).
  * (World Cups and continental tournaments: tournaments.js, tournamentHonours.)
  */
+import { leagueRules, leagueOver, leagueChampion } from "./world";
 import { EURO_COMPS } from "./competitions";
 import { sortStandings } from "./standings";
 
@@ -45,13 +46,18 @@ export function seasonClubWins(state) {
   };
   // The league: once every league game of the season is played
   const lm = (state.matches || []).filter((m) => !m.isCup && !m.isEuro && !m.isFriendly && !m.isPlayoff && (m.season ?? season) === season);
-  if (lm.length && lm.every((m) => m.played)) {
+  const titleCup = state.world?.userLeague ? leagueRules(state, state.world.userLeague).title : null;
+  if (titleCup) {
+    // Decided by play-offs (MLS Cup): the winner's players, once it is
+    const champion = leagueOver(state) ? leagueChampion(state, state.world.userLeague) : null;
+    if (champion) add(champion, titleCup.name, "cup");
+  } else if (lm.length && lm.every((m) => m.played) && leagueOver(state)) {
     const top = sortStandings((state.league || []).filter(Boolean))[0];
     const leagueName = state.world?.meta?.[state.world?.userLeague]?.name || state.leagueData?.leagueName || "League";
     if (top) add(top.teamId, `${leagueName}`, "league");
   }
-  // The domestic cup
-  if (state.cup?.season === season && state.cup.winner != null) add(state.cup.winner, state.cup.name || "Cup", "cup");
+  // The domestic cups
+  for (const c of [state.cup, state.leagueCup]) if (c?.season === season && c.winner != null) add(c.winner, c.name || "Cup", "cup");
   // European trophies won by a club of the career's league
   const ids = new Set((state.teams || []).map((t) => str(t.id)));
   if (state.world?.europe?.season === season)

@@ -187,6 +187,7 @@ export function mapUTCards(state, fn) {
   const market = state.market?.listings ? { ...state.market, listings: state.market.listings.map((l) => (l?.card ? { ...l, card: fn(l.card) } : l)) } : state.market;
   const next = { ...state, cards, market };
   if (Array.isArray(state.transferList)) next.transferList = state.transferList.map((l) => (l?.card ? { ...l, card: fn(l.card) } : l));
+  if (state.draft?.run?.picks) next.draft = { ...state.draft, run: { ...state.draft.run, picks: Object.fromEntries(Object.entries(state.draft.run.picks).map(([k, c]) => [k, fn(c)])) } };
   if (Array.isArray(state.unassigned)) next.unassigned = state.unassigned.map((c) => (c ? fn(c) : c));
   if (state.stats?.best?.card) {
     const card = fn(state.stats.best.card);
@@ -375,11 +376,12 @@ export function indexPool(rows) {
 }
 
 // ── Packs ────────────────────────────────────────────────────────────────────
+// `ink`: text colour on the light banners (white otherwise)
 export const PACKS = [
-  { id: "bronze", name: "Bronze Pack", price: 750, items: 6, tiers: { bronze: 1 }, rare: 1, color: ["#D9A066", "#6E3E14"], desc: "6 bronze players, 1 rare" },
-  { id: "silver", name: "Silver Pack", price: 2500, items: 6, tiers: { silver: 1 }, rare: 1, color: ["#E3E8EE", "#7F8B99"], desc: "6 silver players, 1 rare" },
-  { id: "gold", name: "Gold Pack", price: 7500, items: 6, tiers: { gold: 0.85, silver: 0.15 }, rare: 1, color: ["#F4DC8C", "#A97A12"], desc: "6 players, mostly gold" },
-  { id: "premium_gold", name: "Premium Gold", price: 15000, items: 9, tiers: { gold: 1 }, rare: 3, inform: 0.04, color: ["#FFE27A", "#8C6510"], desc: "9 gold players, 3 rare" },
+  { id: "bronze", name: "Bronze Pack", ink: "#1E0F04", price: 750, items: 6, tiers: { bronze: 1 }, rare: 1, color: ["#D9A066", "#6E3E14"], desc: "6 bronze players, 1 rare" },
+  { id: "silver", name: "Silver Pack", ink: "#141A21", price: 2500, items: 6, tiers: { silver: 1 }, rare: 1, color: ["#E3E8EE", "#7F8B99"], desc: "6 silver players, 1 rare" },
+  { id: "gold", name: "Gold Pack", ink: "#241A02", price: 7500, items: 6, tiers: { gold: 0.85, silver: 0.15 }, rare: 1, color: ["#F4DC8C", "#A97A12"], desc: "6 players, mostly gold" },
+  { id: "premium_gold", name: "Premium Gold", ink: "#241A02", price: 15000, items: 9, tiers: { gold: 1 }, rare: 3, inform: 0.04, color: ["#FFE27A", "#8C6510"], desc: "9 gold players, 3 rare" },
   { id: "rare_players", name: "Rare Players", price: 32000, items: 9, tiers: { gold: 1 }, rare: 9, guarantee: 82, inform: 0.07, color: ["#2B2B2B", "#C9A227"], desc: "9 rare golds, one 82+" },
   { id: "mega", name: "Mega Pack", price: 60000, items: 15, tiers: { gold: 1 }, rare: 8, guarantee: 84, guarantees: 2, inform: 0.1, color: ["#6B2BD9", "#1C0B45"], desc: "15 players, two 84+" },
 ];
@@ -469,11 +471,11 @@ export const walkoutCards = (cards) => revealOrder(cards).filter(isWalkoutCard);
  * club crest → the player walks out of the tunnel → the card lands beside him.
  */
 export const WALKOUT_STEPS = [
-  { key: "intro", ms: 1500 },
-  { key: "nation", ms: 1600 },
-  { key: "position", ms: 1300 },
-  { key: "club", ms: 1600 },
-  { key: "walk", ms: 2200 },
+  { key: "intro", ms: 1900 },
+  { key: "nation", ms: 1800 },
+  { key: "position", ms: 1600 },
+  { key: "club", ms: 1800 },
+  { key: "walk", ms: 3000 },
   { key: "card", ms: null },
 ];
 

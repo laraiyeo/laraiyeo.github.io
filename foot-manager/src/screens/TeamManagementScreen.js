@@ -58,6 +58,7 @@ import {
   saleWorth,
   isNewArrival,
 } from "../utils/sales";
+import { REQUEST_SETTLED } from "../utils/dynamics";
 import {
   activePlayers,
   squadOverview,
@@ -546,7 +547,7 @@ export default function TeamManagementScreen({ navigation, route }) {
               testID={`sale-listed-${player.id}`}
             >
               <Ionicons name="pricetag-outline" size={14} color="#FF3B30" />
-              <Text style={[styles.actionBtnText, { color: "#FF3B30", fontSize: 10 }]}>{saleLeft > 0 ? `For sale · ${saleLeft}w` : "For sale · last wk"}</Text>
+              <Text style={[styles.actionBtnText, { color: "#FF3B30", fontSize: 10 }]}>{sale.kind === "request" ? "Wants out" : "For sale"}{saleLeft > 0 ? ` · ${saleLeft}w` : " · last wk"}</Text>
             </TouchableOpacity>
           ) : (
             <TouchableOpacity
@@ -1017,11 +1018,15 @@ export default function TeamManagementScreen({ navigation, route }) {
       <TouchableOpacity style={styles.modalClose} onPress={() => setSellPlayer(null)}>
         <Ionicons name="close" size={22} color={theme.colors.textSecondary} />
       </TouchableOpacity>
-      <Text style={styles.modalTitle}>{sellListing.kind === "approach" ? "An offer to keep him" : sellOffers.length ? "Transfer offers" : "On the transfer list"}</Text>
+      <Text style={styles.modalTitle}>{sellListing.kind === "approach" ? "An offer to keep him" : sellListing.kind === "request" ? "He wants to leave" : sellOffers.length ? "Transfer offers" : "On the transfer list"}</Text>
       <Text style={styles.modalSubtitle}>
         {sellPlayer.name} • {sellPlayer.position} • {sellPlayer.overall} OVR • worth about {money(saleWorth(sellPlayer))} • {sellWeeksText}
       </Text>
-      {sellListing.terms ? (
+      {sellListing.kind === "request" ? (
+        <Text style={[styles.offerTerms, { marginBottom: 8 }]} testID="sale-sheet-request">
+          He handed in a transfer request, so clubs can have him for a quick-sale price of {money(sellListing.terms?.price)}. Get his morale from {Math.round(sellPlayer.morale ?? 75)} to {REQUEST_SETTLED} in time and he stays. If not, he goes to the best offer.
+        </Text>
+      ) : sellListing.terms ? (
         <Text style={[styles.offerTerms, { marginBottom: 8 }]} testID="sale-sheet-terms">
           Your terms: {saleTermsText(sellListing.terms)}
         </Text>
@@ -1066,7 +1071,19 @@ export default function TeamManagementScreen({ navigation, route }) {
           </Text>
         </View>
       )}
-      {sellListing.kind !== "approach" ? (
+      {sellListing.kind === "request" ? (
+        <TouchableOpacity
+          style={[styles.modalBtn, { backgroundColor: theme.colors.accent, marginTop: 12 }]}
+          onPress={() => {
+            const id = sellPlayer.id;
+            setSellPlayer(null);
+            navigation.navigate("Dynamics", { playerId: id });
+          }}
+          testID="sale-talk"
+        >
+          <Text style={[styles.modalBtnText, { color: "#FFFFFF" }]}>Talk to him</Text>
+        </TouchableOpacity>
+      ) : sellListing.kind !== "approach" ? (
         <TouchableOpacity
           style={[styles.modalBtn, { backgroundColor: "transparent", borderWidth: 1, borderColor: theme.colors.cardBorder, marginTop: 12 }]}
           onPress={withdrawSale}

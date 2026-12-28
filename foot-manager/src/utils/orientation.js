@@ -70,6 +70,15 @@ export const edgeBorders = (edge) => {
   return edge.left ? { borderLeftWidth: edge.left, borderLeftColor: "transparent" } : { borderRightWidth: edge.right, borderRightColor: "transparent" };
 };
 
+/**
+ * The same space for a bar painted with a gradient. A gradient isn't drawn under
+ * a border, so there it is padding: `pad` is the bar's own side padding.
+ */
+export const gradientEdge = (border, pad = 0) => {
+  if (!border) return null;
+  return border.borderLeftWidth ? { paddingLeft: pad + border.borderLeftWidth } : { paddingRight: pad + border.borderRightWidth };
+};
+
 /** Width a screen can lay out in: the window less the side insets the root pads. */
 export const contentWidth = (win, insets, notch = null, os = null) => {
   const s = sideInsets(insets, notch, os);

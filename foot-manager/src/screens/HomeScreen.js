@@ -266,12 +266,12 @@ function StandingsTracker({ matches, playerTeamId, league, teamColor }) {
         <LinearGradient id="posGrad" x1="0%" y1="0%" x2="0%" y2="100%">
           <Stop
             offset="0%"
-            stopColor={teamColor || theme.colors.accent}
+            stopColor={theme.legible(teamColor || theme.colors.accent)}
             stopOpacity="0.25"
           />
           <Stop
             offset="100%"
-            stopColor={teamColor || theme.colors.accent}
+            stopColor={theme.legible(teamColor || theme.colors.accent)}
             stopOpacity="0.02"
           />
         </LinearGradient>
@@ -305,7 +305,7 @@ function StandingsTracker({ matches, playerTeamId, league, teamColor }) {
       <Path
         d={pathD}
         fill="none"
-        stroke={teamColor || theme.colors.accent}
+        stroke={theme.legible(teamColor || theme.colors.accent)}
         strokeWidth="2"
       />
       {positions.map((p, i) => {
@@ -317,7 +317,7 @@ function StandingsTracker({ matches, playerTeamId, league, teamColor }) {
             cx={x}
             cy={y}
             r="3"
-            fill={teamColor || theme.colors.accent}
+            fill={theme.legible(teamColor || theme.colors.accent)}
           />
         );
       })}

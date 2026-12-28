@@ -140,7 +140,7 @@ export default function FriendliesScreen({ navigation, route }) {
     return sortBy(out, sort, sortDir, OPP_SORTS);
   }, [opponents, searchQuery, sort, sortDir, scope, myCountry]);
 
-  const dates = useMemo(() => (pick ? friendlyDates(state, pick.id) : []), [pick, state.matches, state.currentWeek, state.world, state.cup, state.euro]);
+  const dates = useMemo(() => (pick ? friendlyDates(state, pick.id) : []), [pick, state.matches, state.currentWeek, state.world, state.cup, state.leagueCup, state.euro]);
   const dateMonths = useMemo(() => {
     const out = [];
     dates.forEach((d) => {
@@ -428,8 +428,8 @@ const styles = trackStyles({
   titleCompact: { fontSize: 17 },
   // The picked club's dates docked in the right pane
   docked: { padding: 12, borderRadius: 14, backgroundColor: theme.colors.secondary, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.accent },
-  budget: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: theme.colors.accentSoft, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.accent },
-  budgetText: { fontSize: 12, fontWeight: "900", color: theme.colors.accent },
+  budget: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: theme.alpha(theme.colors.success, 0.12), borderWidth: StyleSheet.hairlineWidth, borderColor: theme.alpha(theme.colors.success, 0.5) },
+  budgetText: { fontSize: 12, fontWeight: "900", color: theme.colors.success },
   hero: { flexDirection: "row", alignItems: "flex-start", gap: 12, padding: 14, borderRadius: 14, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   heroText: { fontSize: 16, fontWeight: "900", color: theme.colors.textPrimary },
   dim: { fontSize: 11, color: theme.colors.textTertiary, marginTop: 2 },

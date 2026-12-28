@@ -52,7 +52,10 @@ function secondaryPool(state, wealth) {
   const len = getSeasonLength(state);
   const games = Math.max(1, Math.round((len * 2) / Math.max(2, n)) * Math.round(n / 2)) || len;
   const userGames = state.matches.filter((m) => !m.isCup && (m.homeTeam === state.playerTeam || m.awayTeam === state.playerTeam)).length || games;
-  const quality = 1 - (rank - 1) / Math.max(1, n - 1); // 1 = strongest squad
+  // 1 = strongest squad. A club founded for this career is asked to survive its first
+  // season (getBoardObjective), so its other targets are a struggling side's too.
+  const founded = state.teams.find((t) => t.id === state.playerTeam)?.isCustom && (state.currentSeason || 1) <= 1;
+  const quality = Math.min(founded ? 0.3 : 1, 1 - (rank - 1) / Math.max(1, n - 1));
   const rival = ranked[rank - 2] || ranked[rank]; // the club just above (or below)
   const pool = [];
   // Bonuses are a few weeks of the league's average wage bill at most: a
@@ -223,7 +226,7 @@ export function evaluateObjective(state, obj, facts = seasonFacts(state)) {
         return { current: f.pos, display: `${f.seasonOver ? "Finished" : "Currently"} ${ord(f.pos)}, but the ground failed the inspection for ${up}`, pct: 0, achieved: false, failed: true, settled: true, payout: 0, groundBlocked: true };
       }
       const achieved = f.played > 0 && f.pos > 0 && f.pos <= obj.target;
-      return { current: f.pos, display: f.played ? `${f.seasonOver ? "Finished" : "Currently"} ${ord(f.pos)}` : "Season not started", pct: f.pos ? pctOf(obj.target, f.pos) : 0, achieved, failed: f.seasonOver && !achieved, settled: f.seasonOver, payout: achieved ? obj.bonus : 0 };
+      return { current: f.pos, display: f.played ? `${f.seasonOver ? "Finished" : "Currently"} ${ord(f.pos)}` : "Season not started", pct: f.played && f.pos ? pctOf(obj.target, f.pos) : 0, achieved, failed: f.seasonOver && !achieved, settled: f.seasonOver, payout: achieved ? obj.bonus : 0 };
     }
     case "per_goal":
       return { current: f.goals, display: `${count(f.goals, "goal")} → ${money(f.goals * obj.rate)}`, pct: 1, achieved: f.goals > 0, payout: f.goals * obj.rate };
@@ -257,7 +260,7 @@ export function evaluateObjective(state, obj, facts = seasonFacts(state)) {
     case "finish_above": {
       const rp = f.sorted.findIndex((e) => e.teamId === obj.rivalId) + 1;
       const achieved = f.played > 0 && rp > 0 && f.pos < rp;
-      return { current: f.pos, display: f.played ? `You ${ord(f.pos)} · ${obj.rivalName} ${ord(rp)}` : "Season not started", pct: achieved ? 1 : 0.4, achieved, failed: f.seasonOver && !achieved, settled: f.seasonOver, payout: achieved ? obj.bonus : 0 };
+      return { current: f.pos, display: f.played ? `You ${ord(f.pos)} · ${obj.rivalName} ${ord(rp)}` : "Season not started", pct: achieved ? 1 : f.played ? 0.4 : 0, achieved, failed: f.seasonOver && !achieved, settled: f.seasonOver, payout: achieved ? obj.bonus : 0 };
     }
     default:
       return { current: 0, display: "", pct: 0, achieved: false, payout: 0 };

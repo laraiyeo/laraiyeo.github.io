@@ -30,7 +30,13 @@
  * date first, then kick-off time.
  */
 
-export const BASE_YEAR = 2025;
+import { editionInfo, onEdition } from "./edition";
+
+/** The year season 1 starts in: 2025 on the FC 26 database, 2026 on FC 27 (edition.js). */
+export let BASE_YEAR = editionInfo().baseYear;
+onEdition((e) => {
+  BASE_YEAR = e.baseYear;
+});
 export const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 /** Short / long weekday names by schedule day (0 Saturday … 6 Friday). */
 export const DAY_SHORT = ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"];

@@ -112,7 +112,7 @@ export default function TournamentHistoryScreen({ navigation, route }) {
     <View style={styles.summary}>
       <Text style={styles.summaryTitle}>{tournamentName(key, 0, rn).replace(/\s*0$/, "")}</Text>
       <Text style={styles.summarySub}>
-        {TOURNAMENTS[key].field} {clubs ? "clubs" : "nations"} · most titles: {titles.map(([n, c]) => `${n} ${c}`).join(", ") || "—"}
+        {TOURNAMENTS[key].field} {clubs ? "clubs" : "nations"} · most titles{roll.length ? ` since ${roll[roll.length - 1].year}` : ""}: {titles.map(([n, c]) => `${n} ${c}`).join(", ") || "—"}
       </Text>
     </View>
   );

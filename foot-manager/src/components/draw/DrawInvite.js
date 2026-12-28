@@ -64,10 +64,10 @@ export function DrawInviteCard({ mail, state, dispatch, nav, available }) {
       <Text style={s.body}>{mail?.body}</Text>
       {ref ? (
         <TouchableOpacity style={[s.btn, s.btnPrimary]} onPress={attend} activeOpacity={0.85} testID="draw-attend">
-          <Ionicons name="videocam" size={16} color={C.primary} />
+          <Ionicons name="videocam" size={16} color="#FFFFFF" />
           <View style={{ flex: 1 }}>
-            <Text style={[s.btnText, { color: C.primary }]}>Attend the draw</Text>
-            <Text style={[s.btnHint, { color: "#0B1220AA" }]}>Watch the balls come out, live</Text>
+            <Text style={[s.btnText, { color: "#FFFFFF" }]}>Attend the draw</Text>
+            <Text style={[s.btnHint, { color: "rgba(255,255,255,0.8)" }]}>Watch the balls come out, live</Text>
           </View>
         </TouchableOpacity>
       ) : null}
@@ -135,7 +135,7 @@ export function DrawSettingsCard({ state, dispatch }) {
             onPress={() => dispatch && dispatch({ type: drawActions.UPDATE_DRAW_SETTINGS, payload: { mode: m.key } })}
             testID={`settings-draws-${m.key}`}
           >
-            <Text style={[s.segText, mode === m.key && { color: C.primary }]}>{m.label}</Text>
+            <Text style={[s.segText, mode === m.key && { color: "#FFFFFF" }]}>{m.label}</Text>
           </TouchableOpacity>
         ))}
       </View>

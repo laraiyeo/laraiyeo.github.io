@@ -1,18 +1,22 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from "react-native";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles } from "../styles/theme";
+import { stageTies } from "../utils/playoffTree";
+import { getSeasonLength } from "../utils/weekFlow";
+import CompetitionLogo from "./CompetitionLogo";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "./UI";
 import BracketView from "./BracketView";
 import useDeferred from "./useDeferred";
-import { leagueTable, totalRounds, userLeagueRows, leagueDestinations, leaguePlayoff, hasPlayoffs, AUTO_UP, PLAYOFF_SIZE, tierName } from "../utils/world";
+import { leagueTable, leagueRounds, userLeagueRows, leagueDestinations, leaguePlayoff, leagueRulesText, tierName } from "../utils/world";
 import { EURO_COMPS, euroTable, euroBracketRounds, euroProjectedRounds, euroStatus, nationsCupBracketRounds, euroCompName, compDisplayName, competitionPlayerStats } from "../utils/competitions";
 import { teamById } from "../utils/teamLookup";
 import { cupBracketRounds } from "../utils/cup";
 import SuperCupCard from "./SuperCupCard";
-import { WORLD_COUNTRIES, SWAP } from "../data/worldLeagues";
+import { WORLD_COUNTRIES } from "../data/worldLeagues";
+import { COUNTRY_CONFED } from "../data/tournamentData";
 import { leagueLeaders, worldPoolVersion, onWorldPool } from "../utils/worldSim";
 import { fakePlayerName } from "../utils/fictional";
 import { competitionMatches, simTeamOf } from "../utils/cupSim";
@@ -71,6 +75,65 @@ export default function WorldLeaguesView({ state, initialKey, initialSection }) 
   );
 }
 
+/** A row of chips that fills the width, scrolls when it doesn't fit, and starts at the picked one (`at` = its key). */
+function ChipScroll({ at, style, children }) {
+  const ref = useRef(null);
+  return (
+    <ScrollView ref={ref} horizontal showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} style={[{ flexGrow: 0, marginBottom: 8 }, style]} contentContainerStyle={styles.divRow}>
+      {React.Children.map(children, (c) => (
+        <View style={{ flexGrow: 1 }} onLayout={c?.key === at ? (e) => ref.current?.scrollTo({ x: Math.max(0, e.nativeEvent.layout.x - 60), animated: false }) : undefined}>
+          {c}
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
+
+// ── Countries ───────────────────────────────────────────────────────────────
+const REGIONS = [
+  { key: "all", label: "All", confeds: null },
+  { key: "europe", label: "Europe", confeds: ["UEFA"] },
+  { key: "americas", label: "Americas", confeds: ["CONMEBOL", "CONCACAF"] },
+  { key: "asia", label: "Asia & Oceania", confeds: ["AFC", "OFC"] },
+];
+/** The manager's country first, the others in the world's order. */
+const mineFirst = (list, mine) => [...list.filter((c) => c.country === mine), ...list.filter((c) => c.country !== mine)];
+
+/** A row of countries to pick from; with this many, the regions to narrow it down. */
+function CountryChips({ countries, country, onPick, prefix }) {
+  const [region, setRegion] = useState("all");
+  const confeds = REGIONS.find((r) => r.key === region)?.confeds;
+  const shown = confeds ? countries.filter((c) => confeds.includes(COUNTRY_CONFED[c.country])) : countries;
+  return (
+    <>
+      {countries.length > 20 && (
+        <View style={styles.regionRow}>
+          {REGIONS.map((r) => (
+            <TouchableOpacity
+              key={r.key}
+              testID={`${prefix}-region-${r.key}`}
+              style={[styles.region, region === r.key && styles.regionOn]}
+              onPress={() => setRegion(r.key)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: region === r.key }}
+            >
+              <Text style={[styles.chipText, region === r.key && styles.chipTextOn]} numberOfLines={1}>{r.label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
+      <ScrollView key={region} showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+        {shown.map((c) => (
+          <TouchableOpacity key={c.country} testID={`${prefix}-country-${c.country}`} style={[styles.chip, c.country === country && styles.chipOn]} onPress={() => onPick(c)}>
+            <Text style={{ fontSize: 14 }}>{c.flag}</Text>
+            <Text style={[styles.chipText, c.country === country && styles.chipTextOn]}>{c.country}</Text>
+          </TouchableOpacity>
+        ))}
+      </ScrollView>
+    </>
+  );
+}
+
 // ── Leagues ─────────────────────────────────────────────────────────────────
 function LeaguesSection({ state, initialKey, teamOf }) {
   const world = state.world;
@@ -79,7 +142,11 @@ function LeaguesSection({ state, initialKey, teamOf }) {
   const country = meta?.country;
   const realNames = world.realNames !== false && state.realNames !== false;
   const countries = useMemo(() => {
-    const list = WORLD_COUNTRIES.map((c) => ({ country: c.country, flag: c.flag, keys: c.tiers.map((t) => t.key) }));
+    // (only what this career's world has: the FC 26 one is smaller)
+    const list = mineFirst(
+      WORLD_COUNTRIES.map((c) => ({ country: c.country, flag: c.flag, keys: c.tiers.map((t) => t.key).filter((k) => world.leagues[k]) })).filter((c) => c.keys.length),
+      world.meta?.[world.userLeague]?.country,
+    );
     if (world.meta?.[world.userLeague]?.custom) list.unshift({ country: world.meta[world.userLeague].country, flag: "\u{1F30D}", keys: [world.userLeague] });
     return list;
   }, [world]);
@@ -91,43 +158,36 @@ function LeaguesSection({ state, initialKey, teamOf }) {
   const dest = leagueDestinations(state, key);
   const lg = world.leagues[key];
   const played = isUser ? Math.max(0, ...rows.map((r) => r.p)) : lg?.played || 0;
-  const rounds = totalRounds(n);
+  const rounds = isUser ? getSeasonLength(state) : leagueRounds(lg);
   const results = isUser ? [] : lg?.results || [];
   const last = world.history?.[0];
   const countryKeys = countries.find((c) => c.country === country)?.keys || [key];
-  const playoff = hasPlayoffs(key) ? leaguePlayoff(state, key) : null;
+  const playoff = leaguePlayoff(state, key);
+  const lastUp = last?.playoffs?.[key];
+  const lastDown = last?.playoffs && Object.entries(last.playoffs).find(([k, x]) => x?.kind === "relegation" && k.split("|").includes(key))?.[1];
 
   return (
     <>
-      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-        {countries.map((c) => (
-          <TouchableOpacity
-            key={c.country}
-            testID={`world-country-${c.country}`}
-            style={[styles.chip, c.country === country && styles.chipOn]}
-            onPress={() => setKey(c.keys.includes(world.userLeague) ? world.userLeague : c.keys[0])}
-          >
-            <Text style={{ fontSize: 14 }}>{c.flag}</Text>
-            <Text style={[styles.chipText, c.country === country && styles.chipTextOn]}>{c.country}</Text>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
+      <CountryChips prefix="world" countries={countries} country={country} onPick={(c) => setKey(c.keys.includes(world.userLeague) ? world.userLeague : c.keys[0])} />
       {countryKeys.length > 1 && (
-        <View style={styles.divRow}>
+        <ChipScroll at={key}>
           {countryKeys.map((k) => (
             <TouchableOpacity key={k} testID={`world-div-${k}`} style={[styles.divChip, k === key && styles.chipOn]} onPress={() => setKey(k)}>
-              {/* The name shrinks (with an ellipsis) so the "your league" star always stays inside the button */}
-              <Text style={[styles.chipText, styles.chipTextFit, k === key && styles.chipTextOn]} numberOfLines={1}>
+              <CompetitionLogo name={tierName(world, k)} size={18} fallback={null} />
+              <Text style={[styles.chipText, k === key && styles.chipTextOn]} numberOfLines={1}>
                 {tierName(world, k)}
               </Text>
               {k === world.userLeague && <Ionicons name="star" size={10} color={theme.colors.gold} style={styles.chipStar} />}
             </TouchableOpacity>
           ))}
-        </View>
+        </ChipScroll>
       )}
 
       <View style={styles.headCard}>
-        <Text style={styles.title}>{tierName(world, key)}</Text>
+        <View style={styles.headLogoRow}>
+          <CompetitionLogo name={tierName(world, key)} size={34} fallback={null} />
+          <Text style={[styles.title, { flex: 1 }]}>{tierName(world, key)}</Text>
+        </View>
         <Text style={styles.dim}>
           {meta?.flag} {country} · Division {meta?.level} · {n} clubs · Round {Math.min(played, rounds)}/{rounds}
         </Text>
@@ -136,8 +196,7 @@ function LeaguesSection({ state, initialKey, teamOf }) {
       <LeagueTable state={state} rows={rows} dest={dest} teamOf={teamOf} isUser={isUser} realNames={realNames} />
       {meta && !meta.custom && (
         <Text style={[styles.dim, { marginTop: 6 }]}>
-          {meta.level > 1 ? (playoff ? `Top ${AUTO_UP} promoted, ${AUTO_UP + 1}${ordSuffix(AUTO_UP + 1)}–${AUTO_UP + PLAYOFF_SIZE}${ordSuffix(AUTO_UP + PLAYOFF_SIZE)} play off for the last place. ` : `Top ${SWAP} promoted. `) : ""}
-          {!meta.lowest ? `Bottom ${SWAP} relegated.` : meta.level === 1 ? "No relegation from this league." : "Lowest division — no relegation."}
+          {leagueRulesText(state, key, n)}
         </Text>
       )}
 
@@ -165,7 +224,13 @@ function LeaguesSection({ state, initialKey, teamOf }) {
                 <Ionicons name="trophy" size={12} color={theme.colors.gold} /> Champions: {teamOf(last.champions[key]).name}
               </Text>
             )}
-            {last.playoffs?.[key] && <Text style={styles.histLine}>🎟 Play-off winners: {teamOf(last.playoffs[key].winner).name}</Text>}
+            {lastUp && lastUp.kind !== "title" && <Text style={styles.histLine}>🎟 Play-off winners: {(lastUp.winners || [lastUp.winner]).map((id) => teamOf(id).name).join(", ")}</Text>}
+            {lastDown?.final && (
+              <Text style={styles.histLine}>
+                ⚔ Relegation play-off: {teamOf(lastDown.final.h).name} {lastDown.final.hg}-{lastDown.final.ag} {teamOf(lastDown.final.a).name}
+                {lastDown.final.pens ? ` (${lastDown.final.pens[0]}-${lastDown.final.pens[1]} pens)` : lastDown.final.aet ? " a.e.t." : ""}
+              </Text>
+            )}
             {(last.moves || [])
               .filter((m) => m.to === key)
               .map((m) => (
@@ -240,8 +305,6 @@ function WorldLeaders({ state, leagueKey, teamOf, realNames }) {
     </View>
   );
 }
-
-const ordSuffix = (n) => (n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th");
 
 function formOf(state, id) {
   return (state.matches || [])
@@ -364,23 +427,27 @@ function ResultLine({ h, a, hg, ag, note, teamOf }) {
 
 function PlayoffCard({ po, teamOf, me }) {
   const side = (id, score, win) => ({ id, score: score ?? null, win: !!win });
-  const t = (x) => ({ top: side(x?.h, x?.hg, x?.w && x.w === x.h), bottom: side(x?.a, x?.ag, x?.w && x.w === x.a), note: x?.pens ? `${x.pens[0]}-${x.pens[1]} pens` : "" });
-  const rounds = [
-    { name: "Semi-finals", ties: po.semis.map(t) },
-    { name: "Final", ties: [po.final ? t(po.final) : { top: { id: null }, bottom: { id: null }, note: "" }] },
-  ];
+  const t = (x) => ({ top: side(x.h, x.hg, x.w && x.w === x.h), bottom: side(x.a, x.ag, x.w && x.w === x.a), note: [x.legs && x.hg != null ? "agg" : "", x.pens ? `${x.pens[0]}-${x.pens[1]} pens` : x.aet ? "a.e.t." : ""].filter(Boolean).join(" · ") });
+  const blank = () => ({ top: { id: null }, bottom: { id: null }, note: "" });
+  const rounds = po.stages.map((st, i) => ({
+    name: st.legs === 2 ? `${st.name} (two legs)` : st.name,
+    ties: st.ties.length ? st.ties.map(t) : Array.from({ length: stageTies(po.spec, i) }, blank),
+  }));
+  const title = po.kind === "title";
+  const names = po.winners.map((id) => teamOf(id).name).join(" and ");
   const status = {
     projected: "If the season ended today",
-    pending: "The league is over — the play-offs are next",
+    pending: "The league is over: the play-offs are next",
     live: "Play-offs under way",
-    done: `${teamOf(po.winner).name} win promotion through the play-offs`,
+    done: title ? `${names} are the champions` : `${names} came through the play-offs`,
   }[po.status];
   return (
     <>
-      <Text style={styles.section}>Promotion play-offs</Text>
+      <Text style={styles.section}>{title ? po.name : "Promotion play-offs"}</Text>
       <View style={styles.card} testID="playoff-card">
         <Text style={[styles.dim, { marginBottom: 6 }]}>
-          {status} · Automatic: {po.auto.map((id) => teamOf(id).name).join(", ")}
+          {status}
+          {po.auto.length ? ` · Automatic: ${po.auto.map((id) => teamOf(id).name).join(", ")}` : ""}
         </Text>
         <BracketView rounds={rounds} team={teamOf} highlightId={me} />
       </View>
@@ -401,17 +468,17 @@ function EuropeSection({ state, teamOf }) {
   const winners = (world.history || []).filter((h) => h.europe?.[key]).slice(0, 6);
   const def = EURO_COMPS.find((c) => c.key === key);
   const chips = (
-    <View style={styles.compRow}>
+    <ChipScroll at={key} style={{ marginVertical: 8 }}>
       {EURO_COMPS.map((c) => (
         <TouchableOpacity key={c.key} testID={`euro-${c.key}`} style={[styles.compChip, key === c.key && { borderColor: c.color, backgroundColor: c.color + "22" }]} onPress={() => setKey(c.key)}>
-          <View style={[styles.dot, { backgroundColor: c.color }]} />
-          <Text style={[styles.chipText, styles.chipTextFit, key === c.key && { color: theme.colors.textPrimary }]} numberOfLines={1}>
+          <CompetitionLogo name={euroCompName(c, realNames)} size={18} fallback={<View style={[styles.dot, { backgroundColor: c.color }]} />} />
+          <Text style={[styles.chipText, key === c.key && { color: theme.colors.textPrimary }]} numberOfLines={1}>
             {euroCompName(c, realNames)}
           </Text>
           {mineKey === c.key && <Ionicons name="star" size={10} color={theme.colors.gold} style={styles.chipStar} />}
         </TouchableOpacity>
       ))}
-    </View>
+    </ChipScroll>
   );
   if (!comp)
     return (
@@ -467,7 +534,10 @@ function EuropeSection({ state, teamOf }) {
     <>
       {chips}
       <View style={styles.headCard}>
-        <Text style={styles.title}>{euroCompName(def, realNames, true)}</Text>
+        <View style={styles.headLogoRow}>
+          <CompetitionLogo name={euroCompName(def, realNames, true)} size={34} fallback={null} />
+          <Text style={[styles.title, { flex: 1 }]}>{euroCompName(def, realNames, true)}</Text>
+        </View>
         <Text style={styles.dim}>
           Season {comp.season} · {stage} · {comp.qualified} league qualifiers, {comp.order.length - comp.qualified} from across Europe
         </Text>
@@ -575,7 +645,7 @@ export function CompStats({ state, matches, source, teamOf, emptyText, testID })
       const { matches: all, squads } = competitionMatches(state, source);
       return competitionPlayerStats(all, simTeamOf(state, squads, (id) => teamById(state, id)));
     },
-    [source?.kind, source?.key, source?.country, state.matches, state.teams, state.euroTeams, state.world, state.realNames, poolV],
+    [source?.kind, source?.key, source?.country, source?.slot, state.matches, state.teams, state.euroTeams, state.world, state.realNames, poolV],
     NO_STATS,
   );
   const stats = direct || simmed;
@@ -636,30 +706,37 @@ export function CompStats({ state, matches, source, teamOf, emptyText, testID })
 
 // ── Nations cups ────────────────────────────────────────────────────────────
 const DOMESTIC = { kind: "domestic" };
+const DOMESTIC_LEAGUE = { kind: "domestic", slot: "leagueCup" };
 function CupsSection({ state, teamOf }) {
   const world = state.world;
   const myCountry = world.meta?.[world.userLeague]?.country;
   const list = world.cups?.list || {};
-  const countries = WORLD_COUNTRIES.filter((c) => c.country === myCountry || list[c.country]);
+  const countries = mineFirst(WORLD_COUNTRIES.filter((c) => c.country === myCountry || list[c.country]), myCountry);
   const [country, setCountry] = useState(myCountry && countries.some((c) => c.country === myCountry) ? myCountry : countries[0]?.country);
   const [view, setView] = useState("overview");
+  const [slotPick, setSlotPick] = useState("cup");
   const mine = country === myCountry;
-  const cup = mine ? state.cup : list[country];
-  const rounds = mine ? cupBracketRounds(state) : nationsCupBracketRounds(cup);
+  // The manager's country can have a second cup (EFL Cup, …)
+  const second = mine && state.leagueCup?.season === state.currentSeason ? state.leagueCup : null;
+  const slot = second && slotPick === "leagueCup" ? "leagueCup" : "cup";
+  const cup = mine ? state[slot] : list[country];
+  const rounds = mine ? cupBracketRounds(state, slot) : nationsCupBracketRounds(cup);
   const name = cup?.name || "Cup";
   const current = mine ? cup?.rounds?.find((r) => r.drawn && !r.done)?.name : cup?.rounds?.find((r) => !r.done)?.name;
   const winners = (world.history || []).filter((h) => h.cups?.[country]).slice(0, 6);
   const entrants = mine ? cup?.entrants || cup?.alive?.length : cup?.entrants;
   return (
     <>
-      <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-        {countries.map((c) => (
-          <TouchableOpacity key={c.country} testID={`cup-country-${c.country}`} style={[styles.chip, c.country === country && styles.chipOn]} onPress={() => setCountry(c.country)}>
-            <Text style={{ fontSize: 14 }}>{c.flag}</Text>
-            <Text style={[styles.chipText, c.country === country && styles.chipTextOn]}>{c.country}</Text>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
+      <CountryChips prefix="cup" countries={countries} country={country} onPick={(c) => setCountry(c.country)} />
+      {!!second && (
+        <View style={[styles.chipRow, { flexDirection: "row" }]}>
+          {[["cup", state.cup?.name], ["leagueCup", second.name]].map(([k, label]) => (
+            <TouchableOpacity key={k} testID={`cup-slot-${k}`} style={[styles.chip, slot === k && styles.chipOn]} onPress={() => setSlotPick(k)}>
+              <Text style={[styles.chipText, slot === k && styles.chipTextOn]}>{label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
       {!cup ? (
         <Text style={[styles.dim, { padding: 16 }]}>The draw for this cup hasn't been made yet.</Text>
       ) : (
@@ -668,13 +745,13 @@ function CupsSection({ state, teamOf }) {
             <Text style={styles.title}>{name}</Text>
             <Text style={styles.dim}>
               Season {cup.season} · {cup.winner ? `Winners: ${teamOf(cup.winner).name}` : current || "Draw made"}
-              {mine ? " · your domestic cup" : ""}
+              {mine ? ` · your ${slot === "leagueCup" ? "league" : "domestic"} cup` : ""}
               {entrants ? ` · ${entrants} clubs` : ""}
             </Text>
           </View>
           <ViewToggle value={view} onChange={setView} testID="cup-view" />
           {view === "stats" ? (
-            <CompStats key={country} state={state} source={mine ? DOMESTIC : { kind: "nations", country }} teamOf={teamOf} testID="cup-stats" emptyText="No ties played yet." />
+            <CompStats key={`${country}|${slot}`} state={state} source={mine ? (slot === "leagueCup" ? DOMESTIC_LEAGUE : DOMESTIC) : { kind: "nations", country }} teamOf={teamOf} testID="cup-stats" emptyText="No ties played yet." />
           ) : (
             <>
               <View style={[styles.card, { marginTop: 8 }]} testID="nations-cup-bracket">
@@ -710,16 +787,17 @@ const styles = trackStyles({
   segText: { fontSize: 12, fontWeight: "800", color: theme.colors.textTertiary },
   chipRow: { gap: 6, paddingVertical: 8 },
   chip: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.cardBorder },
+  regionRow: { flexDirection: "row", gap: 4, padding: 3, marginTop: 6, borderRadius: 10, backgroundColor: theme.colors.surfaceSecondary },
+  region: { flexGrow: 1, alignItems: "center", paddingVertical: 6, paddingHorizontal: 6, borderRadius: 8 },
+  regionOn: { backgroundColor: theme.colors.accentSoft },
   chipOn: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accentSoft },
   chipText: { fontSize: 11, fontWeight: "800", color: theme.colors.textSecondary },
   chipTextOn: { color: theme.colors.accent },
-  divRow: { flexDirection: "row", gap: 6, marginBottom: 8 },
-  // minWidth 0 + overflow hidden: a long division name can never push the chip (or its star) past its share of the row
-  chipTextFit: { flexShrink: 1, minWidth: 0 },
+  divRow: { flexDirection: "row", flexGrow: 1, gap: 6 },
   chipStar: { flexShrink: 0 },
-  divChip: { flex: 1, minWidth: 0, overflow: "hidden", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingVertical: 7, paddingHorizontal: 6, borderRadius: 10, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.cardBorder },
-  compRow: { flexDirection: "row", gap: 6, marginVertical: 8 },
-  compChip: { flex: 1, minWidth: 0, overflow: "hidden", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingVertical: 8, paddingHorizontal: 6, borderRadius: 10, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.cardBorder },
+  divChip: { flexGrow: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingVertical: 7, paddingHorizontal: 10, borderRadius: 10, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.cardBorder },
+  compChip: { flexGrow: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 10, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.cardBorder },
+  headLogoRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   headCard: { marginBottom: 8, marginTop: 2 },
   title: { fontSize: 17, fontWeight: "900", color: theme.colors.textPrimary },
   dim: { fontSize: 11, color: theme.colors.textTertiary, marginTop: 2, lineHeight: 16 },

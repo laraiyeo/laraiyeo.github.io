@@ -450,7 +450,7 @@ const ProspectCard = React.memo(function ProspectCard({ p, season, hoy, onPress,
           </View>
           <Text style={styles.cardMeta}>
             {p.position} • Age {p.age}
-            {dev.seasons != null ? ` • ${dev.seasons ? `${dev.seasons} season${dev.seasons === 1 ? "" : "s"} in` : "new this season"}` : ""}
+            {dev.seasons != null ? ` • ${dev.seasons ? `${dev.seasons} season${dev.seasons === 1 ? "" : "s"} in` : "new"}` : ""}
           </Text>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginTop: 3 }}>
             <Stars value={potentialStars(p, hoy)} size={10} />

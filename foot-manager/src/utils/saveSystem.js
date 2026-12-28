@@ -12,12 +12,52 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import LZString from "lz-string";
 
+// Three save slots. The first keeps the storage keys from before there were
+// slots, so an existing career simply is slot 1.
+export const SAVE_SLOT_COUNT = 3;
+export const SAVE_SLOT_IDS = Array.from({ length: SAVE_SLOT_COUNT }, (_, i) => i + 1);
 const SAVE_KEY = "football_manager_save";
-const SAVE_SLOTS_KEY = "football_manager_slots";
+const slotKey = (slot) => (slot === 1 ? SAVE_KEY : `football_manager_career_${slot}`);
+const SAVE_SLOTS_KEY = "football_manager_slots"; // (one line about the save, from before the slots)
+// Which save the app opens on: a slot's number, or "menu" (the manager left to the home menu)
+const ACTIVE_KEY = "football_manager_active_slot";
 const SEGMENT_CHARS = 60000; // JSON characters per compression segment
 const SAVE_VERSION = "5.0";
 
-const chunkKey = (i) => `${SAVE_KEY}_chunk_${i}`;
+const chunkKey = (i, slot) => `${slotKey(slot)}_chunk_${i}`;
+
+let activeSlot = 1;
+/** The slot the running career is saved in. */
+export const getActiveSlot = () => activeSlot;
+/** Saves and loads go to this slot from now on (nothing is written by this). */
+export const setActiveSlot = (slot) => {
+  const next = SAVE_SLOT_IDS.includes(slot) ? slot : 1;
+  if (next !== activeSlot) {
+    activeSlot = next;
+    previousChunkCount = 0;
+    resetSaveCache();
+  }
+  return activeSlot;
+};
+/** Which save to open next time the app starts (null: the home menu). */
+export const rememberSlot = async (slot) => {
+  try {
+    await AsyncStorage.setItem(ACTIVE_KEY, slot == null ? "menu" : String(slot));
+  } catch (e) {
+    // it only decides what opens first
+  }
+};
+/** The slot to open at launch: a number, or null for the home menu. */
+export const rememberedSlot = async () => {
+  try {
+    const raw = await AsyncStorage.getItem(ACTIVE_KEY);
+    if (raw === "menu") return null;
+    const n = Number(raw);
+    return SAVE_SLOT_IDS.includes(n) ? n : 1;
+  } catch {
+    return 1;
+  }
+};
 
 // Runtime-only fields that must never be persisted
 const TRANSIENT_KEYS = ["liveMatch"];
@@ -56,6 +96,8 @@ export const holdSaves = () => {
     }
   };
 };
+/** A live match (or anything else that may not be interrupted) is on. */
+export const savesHeld = () => holds > 0;
 let flushing = false;
 /** App going to the background: held saves must run now (and until active again). */
 export const setSavesUrgent = (urgent) => {
@@ -274,12 +316,30 @@ let previousChunkCount = 0;
 // not written again.
 let lastWritten = [];
 
+/** What the save card on the home menu shows, without opening the save. */
+const saveInfo = (state) => {
+  const club = (state.teams || []).find((t) => t.id === state.playerTeam);
+  const table = [...(state.league || [])].sort((a, b) => b.points - a.points || b.goalDifference - a.goalDifference || b.goalsFor - a.goalsFor);
+  return {
+    teamName: club?.displayName || club?.name || "Unknown",
+    teamColor: club?.teamColor || null,
+    logoUrl: club?.teamLogoUrl || null,
+    league: state.leagueData?.leagueName || null,
+    season: state.currentSeason,
+    week: state.currentWeek,
+    position: table.findIndex((e) => e.teamId === state.playerTeam) + 1 || null,
+    played: table.find((e) => e.teamId === state.playerTeam)?.played || 0,
+    sacked: !!state.sacked,
+  };
+};
+
 export const saveGame = async (state, slotName = "Auto Save") => {
+  const slot = activeSlot;
   try {
     const chunks = await serializeStateAsync(state);
     const pairs = [];
     chunks.forEach((c, i) => {
-      if (lastWritten[i] !== c) pairs.push([chunkKey(i), c]);
+      if (lastWritten[i] !== c) pairs.push([chunkKey(i, slot), c]);
     });
     const manifest = {
       version: SAVE_VERSION,
@@ -288,9 +348,10 @@ export const saveGame = async (state, slotName = "Auto Save") => {
       chunks: chunks.length,
       savedAt: new Date().toISOString(),
       slotName,
+      info: saveInfo(state),
     };
     try {
-      await AsyncStorage.multiSet([...pairs, [SAVE_KEY, JSON.stringify(manifest)]]);
+      await AsyncStorage.multiSet([...pairs, [slotKey(slot), JSON.stringify(manifest)], [ACTIVE_KEY, String(slot)]]);
     } catch (e) {
       // Unknown what landed: write every row next time
       lastWritten = [];
@@ -300,23 +361,10 @@ export const saveGame = async (state, slotName = "Auto Save") => {
     // Remove stale chunks from a previously larger save
     const stale = [];
     for (let i = chunks.length; i < Math.max(previousChunkCount, chunks.length + 4); i++) {
-      stale.push(chunkKey(i));
+      stale.push(chunkKey(i, slot));
     }
     if (stale.length) await AsyncStorage.multiRemove(stale).catch(() => {});
     previousChunkCount = chunks.length;
-
-    const slots = await getSaveSlots();
-    const slotInfo = {
-      name: slotName,
-      season: state.currentSeason,
-      week: state.currentWeek,
-      savedAt: manifest.savedAt,
-      teamName: state.teams.find((t) => t.id === state.playerTeam)?.name || "Unknown",
-    };
-    const idx = slots.findIndex((s) => s.name === slotName);
-    if (idx >= 0) slots[idx] = slotInfo;
-    else slots.push(slotInfo);
-    await AsyncStorage.setItem(SAVE_SLOTS_KEY, JSON.stringify(slots));
     return true;
   } catch (error) {
     console.error("Failed to save game:", error);
@@ -324,13 +372,14 @@ export const saveGame = async (state, slotName = "Auto Save") => {
   }
 };
 
-export const loadGame = async () => {
+export const loadGame = async (slot = activeSlot) => {
   try {
-    const raw = await AsyncStorage.getItem(SAVE_KEY);
+    setActiveSlot(slot);
+    const raw = await AsyncStorage.getItem(slotKey(slot));
     if (!raw) return null;
     const head = JSON.parse(raw);
     if (!head?.compressed) return head; // legacy uncompressed save
-    const keys = Array.from({ length: head.chunks }, (_, i) => chunkKey(i));
+    const keys = Array.from({ length: head.chunks }, (_, i) => chunkKey(i, slot));
     const values = await AsyncStorage.multiGet(keys);
     if (values.some(([, v]) => v == null)) {
       console.error("Save is missing chunks — ignoring corrupt save");
@@ -346,22 +395,47 @@ export const loadGame = async () => {
   }
 };
 
-export const getSaveSlots = async () => {
-  try {
-    const slots = await AsyncStorage.getItem(SAVE_SLOTS_KEY);
-    return slots ? JSON.parse(slots) : [];
-  } catch {
-    return [];
+/**
+ * The save slots for the home menu: [{ slot, empty, savedAt, teamName, … }].
+ * Reads only each save's first row, never the career itself.
+ */
+export const listSaves = async () => {
+  const out = [];
+  for (const slot of SAVE_SLOT_IDS) {
+    try {
+      const raw = await AsyncStorage.getItem(slotKey(slot));
+      if (!raw) {
+        out.push({ slot, empty: true });
+        continue;
+      }
+      const head = JSON.parse(raw);
+      let info = head.info;
+      if (!info && !head.compressed) info = saveInfo(head); // a save from the first versions: the career itself
+      if (!info) {
+        // Saved before there were slots: the one line kept about it
+        const old = JSON.parse((await AsyncStorage.getItem(SAVE_SLOTS_KEY)) || "[]");
+        const line = old[old.length - 1] || {};
+        info = { teamName: line.teamName || "Your career", season: line.season, week: line.week };
+      }
+      out.push({ slot, empty: false, savedAt: head.savedAt || null, ...info });
+    } catch (e) {
+      out.push({ slot, empty: false, broken: true, teamName: "This save can't be read" });
+    }
   }
+  return out;
 };
 
-export const deleteSave = async () => {
+/** Delete one slot's career; the other slots are left alone. */
+export const deleteSave = async (slot = activeSlot) => {
   try {
+    const base = slotKey(slot);
     const keys = await AsyncStorage.getAllKeys();
-    const ours = keys.filter((k) => k.startsWith(SAVE_KEY) || k === SAVE_SLOTS_KEY);
+    const ours = keys.filter((k) => k === base || k.startsWith(`${base}_chunk_`) || (slot === 1 && k === SAVE_SLOTS_KEY));
     await AsyncStorage.multiRemove(ours);
-    previousChunkCount = 0;
-    resetSaveCache();
+    if (slot === activeSlot) {
+      previousChunkCount = 0;
+      resetSaveCache();
+    }
     return true;
   } catch (error) {
     console.error("Failed to delete save:", error);
@@ -369,9 +443,9 @@ export const deleteSave = async () => {
   }
 };
 
-export const hasSave = async () => {
+export const hasSave = async (slot = activeSlot) => {
   try {
-    return (await AsyncStorage.getItem(SAVE_KEY)) !== null;
+    return (await AsyncStorage.getItem(slotKey(slot))) !== null;
   } catch {
     return false;
   }

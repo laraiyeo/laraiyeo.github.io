@@ -14,6 +14,7 @@ import { theme, commonStyles } from "../styles/theme";
 import {
   getCachedFaceUri,
   getCachedFaceUriSync,
+  logoKey,
   prefetchFaces,
 } from "../utils/imageCache";
 import GeneratedFace from "./GeneratedFace";
@@ -360,7 +361,7 @@ export const TeamBadge = memo(function TeamBadge({
   // Initialize from memory cache so already-cached logos render immediately (no initials flash)
   const [localUri, setLocalUri] = useState(() => {
     if (!logoUrl || !teamName) return null;
-    const key = `team_${teamName.replace(/\s+/g, "_")}`;
+    const key = logoKey(teamName, logoUrl);
     return getCachedFaceUriSync(logoUrl, key) || null;
   });
 
@@ -370,7 +371,7 @@ export const TeamBadge = memo(function TeamBadge({
       setLocalUri(null);
       return;
     }
-    const key = `team_${(teamName || "").replace(/\s+/g, "_")}`;
+    const key = logoKey(teamName, logoUrl);
     let live = true;
     const cached = getCachedFaceUri(logoUrl, key, (uri) => live && setLocalUri(uri));
     setLocalUri(cached || null);

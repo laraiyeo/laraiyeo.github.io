@@ -2610,12 +2610,17 @@ const GameDetailsScreen = ({ route }) => {
   const normalizeNFLTeamName = (teamName) =>
     StreamService.normalizeTeamName(teamName);
 
-  const findNFLMatchStreams = async (homeTeamName, awayTeamName) => {
+  const findNFLMatchStreams = async (
+    homeTeamName,
+    awayTeamName,
+    gameInfo = {},
+  ) => {
     try {
       return await StreamService.findMatchStreams({
         homeTeamName,
         awayTeamName,
         sport: STREAM_SPORT,
+        ...gameInfo,
       });
     } catch (error) {
       console.error("Error in findNFLMatchStreams:", error);
@@ -2714,7 +2719,11 @@ const GameDetailsScreen = ({ route }) => {
         awayTeam.abbreviation ||
         "";
 
-      const { sources } = await findNFLMatchStreams(homeName, awayName);
+      const { sources } = await findNFLMatchStreams(homeName, awayName, {
+        gameDate: competition.date,
+        homeAbbr: getNFLTeamAbbreviation(homeTeam),
+        awayAbbr: getNFLTeamAbbreviation(awayTeam),
+      });
       setAvailableStreams(sources || {});
 
       const streamKeys = Object.keys(sources || {});
@@ -11107,6 +11116,7 @@ const GameDetailsScreen = ({ route }) => {
                                     ).map((stat, idx) => {
                                       const parsed = parseStatItem(stat);
                                       return (
+                                        parsed.value != "—" && (
                                         <View
                                           key={`${stat}-${idx}`}
                                           style={{
@@ -11135,9 +11145,10 @@ const GameDetailsScreen = ({ route }) => {
                                               textAlign: "center",
                                             }}
                                           >
-                                            {parsed.label || "STAT"}
+                                            {parsed.label || ""}
                                           </Text>
                                         </View>
+                                          )
                                       );
                                     })}
                                   </View>

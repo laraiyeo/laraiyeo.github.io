@@ -519,10 +519,10 @@ export function generatedCrestSpec(name, color) {
   const base = crestBaseColor(name, color);
   const light = shadeHex(base, 1.45);
   const dark = shadeHex(base, 0.55);
-  const second = (h >> 3) % 3 === 0 ? "#FFFFFF" : (h >> 3) % 3 === 1 ? light : "#F4D03F";
-  const shape = ["peaked", "shield", "crowned", "round"][(h >> 5) % 4];
-  const pattern = ["stripes", "halves", "hoops", "diagonal", "chief"][(h >> 7) % 5];
-  const emblem = (h >> 10) % 4;
+  const second = (h >>> 3) % 3 === 0 ? "#FFFFFF" : (h >>> 3) % 3 === 1 ? light : "#F4D03F";
+  const shape = ["peaked", "shield", "crowned", "round"][(h >>> 5) % 4];
+  const pattern = ["stripes", "halves", "hoops", "diagonal", "chief"][(h >>> 7) % 5];
+  const emblem = (h >>> 10) % 4;
   const cy = emblem === 0 ? 58 : emblem === 3 ? 50 : 54;
   const ini = initialsOf(name).slice(0, initialsOf(name).length >= 3 && /\s/.test(String(name || "").trim()) ? 2 : 3);
   const emblems = [E("disc", dark, 50, cy, 1.38), E("ring", light, 50, cy, 1.2)];

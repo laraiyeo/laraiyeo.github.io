@@ -26,6 +26,7 @@ import {
   FontAwesome6,
 } from "@expo/vector-icons";
 import { conditionsLabel } from "../utils/matchConditions";
+import { isNeutral, neutralVenue } from "../utils/venues";
 import Svg, {
   Defs,
   LinearGradient,
@@ -45,18 +46,20 @@ import {
   generateTOTW,
 } from "../utils/matchSimulation";
 import { theme } from "../styles/theme";
+import CompetitionLogo from "../components/CompetitionLogo";
 import { PlayerFace, TeamBadge } from "../components/UI";
 import MatchPitchView from "../components/MatchPitchView";
 import { updatePlayerBadges } from "../utils/badgeSystem";
 import { getMatchLineup } from "../engine/liveMatchEngine";
 import { goalMinuteText, penaltyTag, isPenaltyGoal } from "../engine/matchEvents";
 import { buildMomentum } from "../engine/momentum";
-import { getFormationSlots } from "../utils/formations";
+import { getFormationSlots, positionRating } from "../utils/formations";
 
 import { teamById } from "../utils/teamLookup";
 import { resolveMatchKits } from "../utils/kits";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import ModalSides from "../components/ModalSides";
+import { lastName } from "../utils/playerName";
 const TABS = ["Main", "Commentary", "Stats"];
 
 // ─── Formations (shared with TeamScreen) ──────────────────────────────────────
@@ -691,6 +694,7 @@ function getSubMinute(playerId, playerName, events) {
 
 // ─── Player Tile (Top5-style pitch display) ───────────────────────────────────
 const PlayerTile = React.memo(function PlayerTile({
+  onCard = false, // on the bench card rather than the pitch
   player,
   teamColor,
   onPress,
@@ -704,7 +708,7 @@ const PlayerTile = React.memo(function PlayerTile({
     .join("")
     .toUpperCase()
     .slice(0, 2);
-  const lastName = player.name.split(" ").pop();
+  const surname = lastName(player.name);
 
   // Robust event matching: match by ID, name, or sub-out fields
   const playerEvents = events.filter(
@@ -955,10 +959,8 @@ const PlayerTile = React.memo(function PlayerTile({
         {isSubbedIn && subMinute != null && (
           <View style={[styles.pitchIconBubble, styles.pitchIconTopLeft]}>
             <Text
-              style={[
-                styles.pitchSubMinuteText,
-                { color: theme.colors.textPrimary },
-              ]}
+              asWritten
+              style={[styles.pitchSubMinuteText, { color: onCard ? theme.colors.textPrimary : "#FFFFFF" }]}
             >
               {subMinute}'
             </Text>
@@ -974,10 +976,8 @@ const PlayerTile = React.memo(function PlayerTile({
         {isSubbedOut && subOutMinute != null && (
           <View style={[styles.pitchIconBubble, styles.pitchIconTopLeft]}>
             <Text
-              style={[
-                styles.pitchSubMinuteText,
-                { color: theme.colors.textPrimary },
-              ]}
+              asWritten
+              style={[styles.pitchSubMinuteText, { color: onCard ? theme.colors.textPrimary : "#FFFFFF" }]}
             >
               {subOutMinute}'
             </Text>
@@ -992,13 +992,14 @@ const PlayerTile = React.memo(function PlayerTile({
 
       <View style={styles.playerTileMetaRow}>
         <Text
+          asWritten
           style={[
             styles.playerTileLastName,
-            { color: "#FFFFFF" }, // (on the pitch: white in both modes)
+            { color: onCard ? theme.colors.textPrimary : "#FFFFFF" }, // (on the pitch: white in both modes)
           ]}
           numberOfLines={1}
         >
-          {lastName}
+          {surname}
         </Text>
       </View>
 
@@ -1017,6 +1018,51 @@ const PlayerTile = React.memo(function PlayerTile({
  */
 // Cached per (team, match) object: re-rendering the report (switching tabs,
 // opening a player) no longer re-runs the line-up picker for both sides
+// A computer match keeps no team sheet, but it does keep a rating for everyone
+// who played: those are the eleven (and the substitutes) that the report shows.
+// Picking today's best eleven instead put players on the pitch who never played
+// that day, and so had no rating.
+function ratedLineup(match, team, byId) {
+  const same = (e) => String(e.teamId ?? e.team) === String(team.id);
+  const ratings = (match?.events || []).filter((e) => e.type === "match_rating" && e.rating != null && e.playerId && same(e));
+  if (ratings.length < 7) return null;
+  const cameOn = new Set((match.events || []).filter((e) => e.type === "substitution" && e.playerInId).map((e) => e.playerInId));
+  // Somebody who has left the club since still played in this match
+  const seen = new Set();
+  const people = ratings
+    .filter((e) => !seen.has(e.playerId) && seen.add(e.playerId))
+    .map((e) => byId.get(e.playerId) || { id: e.playerId, name: e.player || "Unknown player", position: e.position || null, overall: 60, left: true });
+  const started = people.filter((p) => !cameOn.has(p.id)).slice(0, 11);
+  const formation = match.formations?.[team.id] || team.savedLineup?.formation || team.formation || "4-4-2";
+  const open = getFormationSlots(formation).slice();
+  const entries = [];
+  const place = (p, slot) => {
+    open.splice(open.indexOf(slot), 1);
+    entries.push({ slot, player: p });
+  };
+  const lineOf = (slot) => slot.group;
+  // Everyone in his own line first, best fitting role first; then the gaps
+  let left = [];
+  ["GK", "DEF", "MID", "FWD"].forEach((line) => {
+    started
+      .filter((p) => p.position === line)
+      .forEach((p) => {
+        const fit = open.filter((s) => lineOf(s) === line).sort((a, b) => positionRating(p, b.role) - positionRating(p, a.role))[0];
+        if (fit) place(p, fit);
+        else left.push(p);
+      });
+  });
+  left = [...left, ...started.filter((p) => !["GK", "DEF", "MID", "FWD"].includes(p.position))];
+  left.forEach((p) => {
+    const slot = open.slice().sort((a, b) => Number(lineOf(a) === "GK") - Number(lineOf(b) === "GK"))[0];
+    if (slot) place(p, slot);
+  });
+  const on = new Set(started.map((p) => p.id));
+  const subs = people.filter((p) => !on.has(p.id));
+  const rest = getMatchLineup(team).bench.filter((p) => !on.has(p.id) && !subs.some((s) => s.id === p.id));
+  return { formation, entries, bench: [...subs, ...rest.map((p) => byId.get(p.id) || p)].slice(0, Math.max(9, subs.length)) };
+}
+
 const reportLineups = new WeakMap();
 const NO_MATCH = {};
 function getReportLineup(match, team) {
@@ -1070,6 +1116,8 @@ function computeReportLineup(match, team) {
     }
     return { formation, entries: entries.filter((e) => e.player), bench: bench.filter((p) => !placed.has(p.id)) };
   }
+  const rated = ratedLineup(match, team, byId);
+  if (rated) return rated;
   const { starters, bench, formation } = getMatchLineup(team);
   const slots = getFormationSlots(formation);
   const entries = starters.map((p, i) => ({
@@ -1089,8 +1137,8 @@ function PitchDisplay({
 }) {
   if (!lineup || !lineup.entries?.length) return null;
 
-  // One row per line of the formation: goalkeeper at the top, attack at the bottom,
-  // each line ordered left → right exactly as it was set up on the tactics board
+  // One row per line of the formation, the way the tactics board shows it: attack
+  // at the top, goalkeeper at the bottom, each line ordered left → right
   const rowMap = new Map();
   lineup.entries.forEach((e) => {
     const key = Math.round(e.slot.y ?? 50);
@@ -1098,7 +1146,7 @@ function PitchDisplay({
     rowMap.get(key).push(e);
   });
   const rows = [...rowMap.entries()]
-    .sort((a, b) => a[0] - b[0])
+    .sort((a, b) => b[0] - a[0])
     .map(([key, list]) => [key, list.sort((a, b) => (a.slot.x ?? 50) - (b.slot.x ?? 50))]);
 
   return (
@@ -1121,7 +1169,7 @@ function PitchDisplay({
                   player={e.player}
                   teamColor={teamColor}
                   events={events}
-                  onPress={onPlayerPress}
+                  onPress={e.player.left ? null : onPlayerPress}
                   matchEnergyPercent={matchEnergy?.[e.player.id] ?? null}
                 />
               </View>
@@ -1177,6 +1225,7 @@ function MomentumChart({ events, homeId, awayId, possession, homeColor, awayColo
     { label: "60'", x: slotX(60) },
     { label: "75'", x: slotX(75) },
     { label: "90'", x: slotX(90) },
+    ...(mom.extraIndex != null ? [{ label: "105'", x: slotX(105) }, { label: "120'", x: slotX(120) }] : []),
   ];
   const htX = x(mom.halfIndex - 0.5);
 
@@ -1312,7 +1361,8 @@ function heatMinutes(player, match, matchEvents) {
   const started = lineups.length ? lineups.some((l) => (l?.starters || []).includes(id)) : !on;
   if (!started && !on) return null;
   const from = started ? 0 : on?.minute || 60;
-  const to = Math.min(off?.minute || 90, red?.minute || 90);
+  const full = match?.aet ? 120 : 90;
+  const to = Math.min(off?.minute || full, red?.minute || full);
   return Math.max(4, to - from);
 }
 
@@ -1954,7 +2004,8 @@ function EventsSection({
     (a, b) => (a.minute || 0) * 100 - (b.minute || 0) * 100,
   );
   const firstHalf = sorted.filter((e) => (e.minute || 0) <= 45);
-  const secondHalf = sorted.filter((e) => (e.minute || 0) > 45);
+  const secondHalf = sorted.filter((e) => (e.minute || 0) > 45 && (e.minute || 0) <= 90);
+  const extraTime = sorted.filter((e) => (e.minute || 0) > 90);
 
   const renderEvent = (ev, idx) => {
     const isHome = ev.team === homeId || ev.teamId === homeId;
@@ -2320,7 +2371,13 @@ function EventsSection({
             )}
           </>
         )}
-        {firstHalf.length === 0 && secondHalf.length === 0 && (
+        {extraTime.length > 0 && (
+          <>
+            {renderPeriodDivider("EXTRA TIME")}
+            {extraTime.map((ev, idx) => renderEvent(ev, idx + firstHalf.length + secondHalf.length))}
+          </>
+        )}
+        {sorted.length === 0 && (
           <Text
             style={{
               color: theme.colors.textTertiary,
@@ -2363,7 +2420,7 @@ function StatsSection({ stats, homeTeam, awayTeam, homeColor, awayColor }) {
           <View
             style={[
               styles.posFillLeft,
-              { width: `${hP}%`, backgroundColor: homeColor },
+              { width: `${hP}%`, backgroundColor: theme.legible(homeColor) },
             ]}
           >
             {hP >= 20 && (
@@ -2380,7 +2437,7 @@ function StatsSection({ stats, homeTeam, awayTeam, homeColor, awayColor }) {
           <View
             style={[
               styles.posFillRight,
-              { width: `${aP}%`, backgroundColor: awayColor },
+              { width: `${aP}%`, backgroundColor: theme.legible(awayColor) },
             ]}
           >
             {aP >= 20 && (
@@ -2449,7 +2506,7 @@ function StatsSection({ stats, homeTeam, awayTeam, homeColor, awayColor }) {
                         styles.shotsFillLeft,
                         {
                           width: `${homeSOTPct}%`,
-                          backgroundColor: homeColor + "88",
+                          backgroundColor: theme.legible(homeColor) + "88",
                         },
                       ]}
                     />
@@ -2458,7 +2515,7 @@ function StatsSection({ stats, homeTeam, awayTeam, homeColor, awayColor }) {
                         styles.shotsFillRight,
                         {
                           width: `${awaySOTPct}%`,
-                          backgroundColor: awayColor + "88",
+                          backgroundColor: theme.legible(awayColor) + "88",
                         },
                       ]}
                     />
@@ -2478,7 +2535,7 @@ function StatsSection({ stats, homeTeam, awayTeam, homeColor, awayColor }) {
                   style={{
                     fontSize: 9,
                     fontWeight: "600",
-                    color: theme.colors.textTertiary,
+                    color: theme.colors.textPrimary,
                     textTransform: "uppercase",
                   }}
                 >
@@ -2543,13 +2600,13 @@ function StatsSection({ stats, homeTeam, awayTeam, homeColor, awayColor }) {
           <View
             style={[
               styles.statBarHome,
-              { width: `${homeP}%`, backgroundColor: homeColor },
+              { width: `${homeP}%`, backgroundColor: theme.legible(homeColor) },
             ]}
           />
           <View
             style={[
               styles.statBarAway,
-              { width: `${100 - homeP}%`, backgroundColor: awayColor },
+              { width: `${100 - homeP}%`, backgroundColor: theme.legible(awayColor) },
             ]}
           />
         </View>
@@ -2786,7 +2843,7 @@ function CommentarySection({
       }
 
       const minute = ev.minute || 0;
-      const half = minute <= 45 ? 1 : 2;
+      const half = minute <= 45 ? 1 : minute <= 90 ? 2 : 3;
       const type = getCommentType(ev);
       const comment = getCommentText(ev);
 
@@ -2985,7 +3042,7 @@ function CommentarySection({
                         { color: theme.colors.textTertiary },
                       ]}
                     >
-                      {entry.half === 1 ? "1H" : "2H"}
+                      {["1H", "2H", "ET"][entry.half - 1]}
                     </Text>
                   </>
                 ) : null}
@@ -5204,7 +5261,7 @@ const MatchDetailBody = ({ route, navigation }) => {
   const groupGoals = (goals) => {
     const grouped = {};
     goals.forEach((ev) => {
-      const name = ev.player?.split(" ").pop() || "Unknown";
+      const name = lastName(ev.player) || "Unknown";
       const minute = goalMinuteText(ev);
       if (!grouped[name]) grouped[name] = [];
       grouped[name].push(minute);
@@ -5360,6 +5417,7 @@ const MatchDetailBody = ({ route, navigation }) => {
         Week {match.week || "-"} {"\u00B7"} Season{" "}
         {match.season || state.currentSeason}
         {match.conditions ? ` \u00B7 ${conditionsLabel(match.conditions)}` : ""}
+        {isNeutral(match) ? `\n${neutralVenue(state, match).label}` : ""}
       </Text>
       <View style={styles.teamsRow}>
         <TeamSide
@@ -5392,7 +5450,17 @@ const MatchDetailBody = ({ route, navigation }) => {
           scoreOpacity={gameScoreOpacity}
         />
       </View>
-      {match.shootout && displayIsFinished ? (
+      {match.aet && displayIsFinished ? (
+        <Text testID="detail-aet" style={{ color: theme.colors.textSecondary, fontSize: 11, fontWeight: "700", textAlign: "center", marginBottom: 4 }}>
+          After extra time
+        </Text>
+      ) : null}
+      {match.forfeit != null && displayIsFinished ? (
+        <Text testID="detail-forfeit" style={{ color: "#F0526B", fontSize: 11, fontWeight: "800", textAlign: "center", marginBottom: 4 }}>
+          Forfeited: {(String(match.forfeit) === String(match.homeTeam) ? homeTeam : awayTeam)?.name || "One side"} couldn't field a team
+        </Text>
+      ) : null}
+      {match.shootout && !match.shootout.forfeit && displayIsFinished ? (
         // Decided on penalties: the same shootout the live view played (engine/shootout.js)
         <View testID="detail-pens" style={{ alignItems: "center", marginTop: -2, marginBottom: 6 }}>
           <Text style={{ color: "#FFB020", fontSize: 12, fontWeight: "900", letterSpacing: 0.5 }}>
@@ -5527,6 +5595,7 @@ const MatchDetailBody = ({ route, navigation }) => {
                   {row.map((p) => (
                     <View key={p.id} style={{ alignItems: "center" }}>
                       <PlayerTile
+                        onCard
                         player={p}
                         teamColor={tColor}
                         events={sortedEvents}
@@ -5776,10 +5845,10 @@ const MatchDetailBody = ({ route, navigation }) => {
               <View
                 style={{ flexDirection: "row", alignItems: "center", gap: 8 }}
               >
-                <Ionicons
-                  name="trophy-outline"
-                  size={16}
-                  color={theme.colors.textTertiary}
+                <CompetitionLogo
+                  name={match.competition}
+                  size={18}
+                  fallback={<Ionicons name="trophy-outline" size={16} color={theme.colors.textTertiary} />}
                 />
                 <Text
                   style={{ fontSize: 13, color: theme.colors.textSecondary }}
@@ -6416,7 +6485,7 @@ const styles = trackStyles({
   },
   opponentToggleText: { fontSize: 13, fontWeight: "600" },
 
-  eventMinute: { fontSize: 13, fontWeight: "700", width: 32 },
+  eventMinute: { fontSize: 13, fontWeight: "700", width: 46 },
   eventDesc: { fontSize: 13, fontWeight: "500", flexShrink: 1 },
   eventDetail: { fontSize: 12, fontWeight: "400", marginTop: 1 },
 

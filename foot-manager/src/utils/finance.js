@@ -243,7 +243,7 @@ const COST_LINE = { "Player Wages": "wages", "Staff Wages": "staff" };
  */
 const ONE_OFF_TYPES = new Set([
   "construction", "facility", "transfer", "transfer_in", "transfer_out", "loan_income",
-  "grant", "prize", "cup", "objective", "award", "event", "staff", "academy",
+  "grant", "prize", "cup", "objective", "award", "event", "staff", "academy", "coins", "fine",
 ]);
 const ONE_OFF_SPONSOR = /paid up front|signing bonus|deal early/i;
 const isWeeklyLump = (f) => f.type === "income" && /^Weekly income/i.test(f.description || "");

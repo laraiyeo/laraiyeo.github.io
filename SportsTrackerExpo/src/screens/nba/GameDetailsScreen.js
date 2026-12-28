@@ -5554,12 +5554,17 @@ const NBAGameDetailsScreen = ({ route }) => {
   const normalizeNBATeamName = (teamName) =>
     StreamService.normalizeTeamName(teamName);
 
-  const findNBAMatchStreams = async (homeTeamName, awayTeamName) => {
+  const findNBAMatchStreams = async (
+    homeTeamName,
+    awayTeamName,
+    gameInfo = {},
+  ) => {
     try {
       return await StreamService.findMatchStreams({
         homeTeamName,
         awayTeamName,
         sport: STREAM_SPORT,
+        ...gameInfo,
       });
     } catch (error) {
       console.error("Error in findNBAMatchStreams:", error);
@@ -5652,7 +5657,12 @@ const NBAGameDetailsScreen = ({ route }) => {
         awayTeam.abbreviation ||
         "";
 
-      const { sources } = await findNBAMatchStreams(homeName, awayName);
+      const { sources } = await findNBAMatchStreams(homeName, awayName, {
+        gameDate:
+          competition.date || details?.game?.date || details?.date,
+        homeAbbr: homeTeam.abbreviation,
+        awayAbbr: awayTeam.abbreviation,
+      });
       setAvailableStreams(sources || {});
 
       const streamKeys = Object.keys(sources || {});
@@ -9905,7 +9915,6 @@ const NBAGameDetailsScreen = ({ route }) => {
                   contentContainerStyle={styles.streamButtonsContent}
                 >
                   {Object.keys(availableStreams)
-                    .slice(0, 5)
                     .map((source) => {
                       const entry = availableStreams[source] || {};
                       const label = entry.label || source;

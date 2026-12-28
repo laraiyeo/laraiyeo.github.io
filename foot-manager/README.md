@@ -1,6 +1,6 @@
 # ⚽ Football Manager - React Native Expo Game
 
-An arcade-flavoured, Football Manager–style career game built with React Native and Expo. Pick a real club from the bundled FIFA database, drive the season forward with the **Continue** button, watch every match play out live on a 2.5D pitch, and grow your stadium, training ground and academy on an interactive club campus.
+An arcade-flavoured, Football Manager–style career game built with React Native and Expo. Pick a real club from the bundled FIFA database, drive the season forward with the **Continue** button, watch every match play out live in 3D, and grow your stadium, training ground and academy on an interactive club campus.
 
 ## 🎮 Features
 
@@ -25,7 +25,7 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   limit, won't add a player who breaks it, won't confirm a squad over it, and
   auto-fill stays inside it
 
-### ⚽ Match Day (live 2.5D match engine)
+### ⚽ Match Day (live 3D match)
 
 - **Incremental live engine** (`src/engine/liveMatchEngine.js`) simulates the
   match minute by minute from real player attributes, fitness, mentality,
@@ -37,12 +37,18 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   (incl. red-card walk-offs), penalties, offsides (flag), injuries (medic),
   substitutions (fourth-official board), goals + celebrations, half time and
   full time
-- **2.5D stadium renderer** (`src/components/match/MatchPitch.js`): perspective
-  pitch inside your own stadium (stand heights, seat colours/pattern, roof,
-  floodlights and pitch type mirror the Stadium builder), crowd, ad boards,
-  ball height/shadow, referee, banners and captions
+- **3D match** (`src/components/match/Match3DView.js`, `src/components/world3d/`): the
+  players run, turn, kick, slide, head, dive and celebrate as jointed figures in
+  their real kits, with their own skin, hair, beard and build. The match is played inside
+  your own stadium as you built it (away games are at a ground made for that
+  club), with a moving crowd, dugouts, officials, ad boards, nets and shadows
+- **Running with the ball** (`engine/choreographer.js` writes the runs, `engine/playback.js` plays them): players
+  carry the ball into space, take opponents on and get jockeyed; the ball stays at the feet of the man who has it and
+  a pass leaves the boot quickly and slows. A match has about 120 runs of 5 m or more and 40 take-ons (`_tests/dribbling.js`)
+- **Falls back** to the drawn 2.5D pitch (`MatchPitch.js`) where the device or
+  build has no WebGL 2
 - Controls: pause, 1× / 2× / 4×, **Key** highlights or **Full** match,
-  wide or broadcast (ball-following zoom) camera, skip to end
+  five cameras (Wide, TV, Goal, Free to look round yourself, 2D from above), skip to end
 - Live tabs: commentary, match stats, squad (substitutions with fitness
   bars + optional assistant fatigue subs) and tactics (mentality)
 - Half-time team talk (praise / demand more / stay calm) that affects the
@@ -50,19 +56,31 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
 - Pre-match: odds, form, danger men, assistant advice, starting XI;
   post-match: player of the match, ratings, stats, other results, board reaction
 - **Instant Result** for a quick sim with the exact same engine
-- **2D top-down camera** (Wide → TV → 2D) and Key / Extended / Full highlights
+- Key / Extended / Full highlights
+- **Match scenes** (`src/engine/scenes.js`, all skippable): the teams walk out of
+  the tunnel (or up off the benches where there is none) and warm up for twelve
+  seconds; every goal gets a six-second celebration with the camera on the
+  scorer; a final won, or the league won on its last day, ends with the captain
+  lifting the trophy (`src/utils/trophyDay.js` decides when)
+- **Fans who react** (`src/utils/crowdMood.js`): only the scoring side's fans
+  celebrate, wherever they sit, and a side that is losing badly sees its fans
+  leave, a few at a time
 - **Touchline shouts** (Encourage, Demand more, Fire up, Calm down, Focus):
   a 10-minute lift or slump depending on the scoreline and the clock
 - **Pre-match press conferences** (about every third game, every other cup
   tie): answers move squad morale, board confidence, fan mood and the
   team's edge in the next match
 - Kick-offs restart only once every player is back in position
-- **Penalty shootouts you can watch**: a knockout tie level at full time (on aggregate for a second leg) goes to penalties live — the teams come back out of the tunnel and line up on halfway, each taker walks up while the keepers swap between the goal and the side of the net, a scoreboard over the pitch shows who's taking and every kick so far, and the winners celebrate together in a corner. The result screens, match detail and tournaments keep that same shootout, kick by kick.
+- **Extra time** (`src/utils/extraTime.js`): a level knockout tie plays two 15-minute halves where its competition does, with a team talk before it and one more substitution. Cups that go straight to penalties still do
+- **Penalty shootouts you can watch**: a knockout tie still level (on aggregate for a second leg) goes to penalties live — the teams come back out of the tunnel and line up on halfway, each taker walks up while the keepers swap between the goal and the side of the net, a scoreboard over the pitch shows who's taking and every kick so far, and the winners celebrate together in a corner. The result screens, match detail and tournaments keep that same shootout, kick by kick.
 
 ### 🏆 Domestic Cup (FA Cup, Copa del Rey, Coppa Italia, DFB-Pokal, …)
 
-- Every league club enters; the strongest sides get byes past the first round
-- Single-match knock-out ties as midweek fixtures, straight to penalties if level
+- Each country's cup is played its own way (`src/data/cupRules.js`): who comes in
+  at which round, two-leg rounds, neutral grounds, lower-division clubs at home,
+  extra time or straight to penalties
+- England, Scotland, Portugal and Japan have their second cup too
+- Second teams (Benfica B, Jong Ajax, Castilla…) don't enter the cups
 - Live draws posted to the inbox, one tie per round picked for live TV
   (broadcast fee), prize money for every round won and a winners' bonus
 - Cup screen with every round, results, shoot-outs and a roll of honour
@@ -117,6 +135,9 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
 ### 🗣️ Dressing Room (dynamics)
 
 - Squad status (Star Player → Hot Prospect) with playing-time expectations
+- **Transfer requests**: a player who hands one in goes on the market at his
+  quick-sale price for five weeks. Get his morale back up in time and he takes
+  it back; otherwise he is sold to the best offer
 - Weekly morale driven by results, minutes, promises and team leaders;
   morale feeds the match engine
 - Hierarchy (Team Leaders / Highly Influential / Influential) and personalities
@@ -207,6 +228,8 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
 
 ### 🃏 Ultimate Team (offline minigame)
 
+- Your club has its own name, badge and colours, set when you start and
+  changeable at any time (`src/ultimate/ClubIdentity.js`)
 - Packs of real players, chemistry, squad builder, SBCs, transfer market,
   daily objectives and Division Rivals from Division 10 to Elite
 - Full division standings with promotion and relegation zones (top 3 up,
@@ -215,8 +238,11 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   rating band for that pack (bronze 50–54/55–59/60–64, silver, gold bands),
   worked out exactly from the opening logic and always adding up to 100%
 - **Walkout reveal** for rare cards and in-forms: lights and flare, then
-  nation → position → club, the player walking out of the tunnel (head drawn
-  as part of the body), and the card landing beside him; Skip at any time
+  nation → position → club, then the player walks out of the tunnel with moving
+  joints, plays to the crowd in one of several celebrations, and the card lands
+  beside him with flames, confetti and the rating counting up. Better cards get
+  a bigger show. Skip at any time; "reduce motion" on the phone is respected
+  (`ultimate/Walkout.js`, `ultimate/walkout/`)
 - A 1st–3rd finish (or promotion) in a Division Rivals season also pays a
   bonus into your career club's budget
 - Pack opening lays the cards out centred, with the action buttons clear of the
@@ -224,6 +250,13 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   500 coins and rises by 500 per refresh (this is shown on screen)
 - **Real names in walkouts**: with real names on, the walkout and the pack
   reveal show the real player names and club crests, like the Club tab
+- **Modes** (`src/ultimate/utModes.js`, tiles on Home and in the Modes tab):
+  - *Ultimate Cup*: a sixteen-club knockout with your own squad
+  - *Draft*: pick a team from five cards per position, then up to four matches
+  - *Penalty Shootout*: aim, stop the power bar, and choose which way to dive; three a day
+  - *3v3 Ladder* and *My Player*
+  - *Evolutions*: tasks that make a card better for good, two at a time
+  - *Season track*: XP from everything you play, thirty rewards a month
 - **Listing odds**: every list option (quick, fair, premium) shows its chance to
   sell — quick about 75–85%, fair 45–75%, premium 30–45% — by the card's demand
 
@@ -272,9 +305,16 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   (Leagues / Europe / Cups), with Teams, Stats and Team of the Week tabs.
 - Fixtures alternate home and away (never more than two in a row) and the
   calendar changes every season.
-- **Promotion**: below the top flight, 1st and 2nd go up and 3rd–6th play off
-  (semi-finals, then a final) for the last place. If your club is in the
-  play-offs you play them; a ground that failed its grading can't go up.
+- **Every league plays its real 2027-28 format** (`src/data/leagueRules.js`):
+  places up and down, promotion, title and relegation play-offs with their own
+  brackets, and mid-season splits. Where a change isn't decided yet, the
+  2026-27 format is used. If your club is in the play-offs you play them; a
+  ground that failed its grading can't go up, nor can a second team into a
+  division it isn't allowed in. Careers started before this change over at
+  their next season. Simplified: leagues whose table splits into unequal groups
+  (Greece, Czechia, Cyprus, Romania) or that crown two champions a year (most
+  of South America) are one table, home and away; Mexico and Colombia end
+  theirs with a play-off for the title.
 - **European competitions**: Champions League, Europa League and Conference
   League in the current 36-club format (league phase, knockout play-offs,
   two-legged rounds, one-off final), with no same-country pairings in the
@@ -298,7 +338,8 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   The Golden Ball still weighs every competition.
 - **Golden Ball** is a European top-flight award: the first divisions of
   England, Spain, Italy, Germany, France, the Netherlands, Portugal, Belgium,
-  Turkey and Scotland. Second tiers and below don't count.
+  Turkey and Scotland, plus your own league when it is another European top
+  flight. Second tiers and below don't count.
 - **Every league plays real matches**: each other league's results are played
   out over the clubs' real squads (aged, after transfers) — who starts, who
   scores and assists, cards, ratings, clean sheets, man of the match — so every
@@ -339,6 +380,12 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   current cash trend takes to get there. After six weeks they leave: the site
   stays as it is, and they come back (after two weeks setting up) once
   everything still owed is paid up front from Stadium → Works.
+
+### 🚫 Forfeits (`utils/forfeit.js`)
+
+With fewer than 13 fit players (not injured, not suspended) there is no kick-off: the match is lost 3-0, the club is
+fined, the board loses confidence and the squad's morale drops. The match day screen says how many are missing and
+links to the academy and the transfer market. A forfeited friendly only costs morale and the result.
 
 ### 🏥 Injury System
 
@@ -392,19 +439,40 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
 
 ### 🏟️ The Ground (Local Hero–style chairman systems)
 
-- **2.5D ground map** (`src/components/ground/`): your whole ground on a 9×9 plot grid — drag to move
-  around, pinch / mouse-wheel / +− to zoom, rotate a quarter-turn at a time, day/night (floodlight glow),
-  crowd view, Plan overlay (owned plots, land for sale with prices) and a **Sandbox** mode (unlimited money,
-  instant builders, nothing touches the career). Stands are drawn from their real data: type, tiers, rows,
-  rake, roof cover/support/colours, seat colours & patterns, extras, corners, scaffolding and cranes on jobs
+- **3D ground** (`src/components/ground/Ground3D.js`, drawn by `src/components/world3d/`): your whole ground on a
+  9×9 plot grid, with terraced streets, shops, a church, a river, fields, woods and hills round it, cars, a bus,
+  people walking and cranes turning over building work. Drag to move around, pinch / mouse-wheel / +− to zoom, twist
+  two fingers to turn, slide them to tilt. Buttons change day/night (floodlights and lit windows), the crowd, the
+  **weather** (clear, rain, snow lying on roofs and roads), the Plots overlay (owned plots, land for sale with prices) and
+  a **Sandbox** mode (unlimited money, instant builders, nothing touches the career). New work rises out of the ground.
+  Needs a build that contains `expo-gl`; without it the drawn 2.5D map (`GroundMap.js`) is shown
 - **Build anything on the map**: bars, kiosks, toilets, ticket offices, car parks, fan zone, museum, hotel,
   clubhouse (renovations unlock events), changing rooms, first aid, police control, media centre, statues,
-  memorial gates, five-a-side pitches, plus the football facilities. Buy out the houses round the edge for land
-- **Stand editor**: start from a style (rail, kop, Victorian, 70s concrete, 90s steel box, pylon, modern,
-  continental bowl) or copy another stand, then set type (seats / terrace / rail), tiers and rows, roof cover,
-  support (pillared, cantilever, truss, barrel, goalpost, pylons, shell), roof & fascia colours, seats and
-  extras (away end, press box, TV gantry, roof floodlights, boxes, safe standing, printed/LED boards…). The
-  footer shows places, cost, weeks and the grading check before → after
+  memorial gates, five-a-side pitches, plus the football facilities. Another 23 kinds fill a big ground: restaurant,
+  coffee house, fitness club, stage, games arena, offices, apartments, bus and tram stop, cycle park, sports hall,
+  playground, park, supporters' hall, indoor dome, science lab, players' lodge, second stadium, college, energy
+  centre, grounds yard, memorial garden, fountain square and walk of fame. Together there are more buildings than
+  plots. Some trade all week, energy centres cut the stadium's running costs (`weeklyTrade`, `groundEffects`)
+- **House prices** (`src/utils/housePrices.js`): the houses round the ground cost more as the club's reputation,
+  division and squad improve, and never less than at the start
+- **Build towards a design** (`src/utils/groundPlan.js`, `PlanPanel.js`): the sandbox shows what it would cost to turn
+  your real ground into the one on screen. Pick a saved design under the **Plan** tab and the career lists every job
+  left, in an order that works, with its price, a button to start it and a progress bar
+- **Stand editor** (six tabs, with a live 3D preview that looks at the part you're changing): start from a preset or
+  copy another stand, then set
+  - *Stand*: seats / terrace / rail, tiers, rows, rake, length and how far the stand curves round its ends
+  - *Roof*: ten structures (pillared, cantilever, steel truss, barrel, goalpost, pylons, pitched, arch girders,
+    canopy, shell), four shapes, eight coverings (sheet, ribbed, clear front edge, all clear, fabric, scales, air
+    cushions, open lattice), colours, and "Roof the whole ground like this"
+  - *Outside*: wall material, how the back is shaped (upright, stepped, leaning out, curved), an outer skin
+    (colonnade, steel lattice, scales, air cushions), entrance (turnstiles, hall, glass atrium), the way up (inside
+    stairs, open steps, stair towers, spiral ramps), club name, crest and light strip
+  - seats, seat colours & patterns, and extras (one players' tunnel per ground, away end, press box, TV gantry, boxes, safe standing, LED boards,
+    lights in the roof, flags…)
+
+  The footer shows places, cost, weeks and the grading check before → after
+- **Style the whole ground** (`GroundStyles.js`): eight complete looks for all four stands at once, with a preview and
+  one quote. Keep the sizes you have, or take the style's sizes too
 - **Builders, quotes & stage payments**: three firms quote for every job (cheap & slow & unreliable, fair, dear
   & quick); 20% deposit, 40% at frame-up, 40% on completion. Unpaid stages stop the work, the date slips and
   the crew leaves after six weeks. Stands partly close while the builders are in. A finished job whose
@@ -572,7 +640,9 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   warm-up (4 s), so background work never holds up a tap (`utils/idle.js`)
 - Saves are LZ-compressed and chunked so long careers fit within
   AsyncStorage / localStorage limits; older uncompressed saves still load
-- Manual save slots and persistent state across sessions
+- **Three save slots** (`components/SaveSlots.js`, `utils/saveSystem.js`): the title screen lists the careers, and each
+  can be opened or deleted. **Settings → Home Menu** saves and goes back there. A save from before the slots is slot 1
+- Ultimate Team and coins are shared by all three careers
 
 ### 🎯 Manager Trust System
 
@@ -773,14 +843,26 @@ then each club's intake.
 (60+ to 80+) next to position, age, potential and price. A trip with an overall floor
 ranks its finds on current ability first, so it brings back players who are ready now.
 
+### 🏟️ Neutral Venues
+
+Some matches aren't at either club's ground (`src/utils/venues.js`, grounds in `src/data/venues.js`):
+
+- **UEFA:** the Champions League, Europa League and Conference League finals and the Super Cup. Seasons whose host is already known use it (Madrid 2027, Munich 2028, Barcelona 2029…); later ones go round a list of big European grounds. A UEFA final is never in a finalist's own town.
+- **Domestic:** cup finals, and semi-finals where the real cup plays them on neutral ground, at that country's usual ground (Wembley, Hampden, the Olympiastadion…), play-off finals, and super cups, including the ones abroad (Jeddah, Riyadh…).
+- **Tournaments:** matches of the summer tournaments in their host cities.
+
+On neutral ground there is **no home advantage** for anyone, live or simulated, the crowd is split half and half in the stands, and the weather is that city's. Your own ground isn't used: no gate, no pitch wear. Instead you get a share of the gate, whichever side of the draw you are on. Without the licence the grounds have plain names ("London National Stadium").
+
 ### 🌦️ Weather & Time of Day
 
-Every match has fixed **weather** and **light**, based on its real date, its kick-off time and the home club's climate:
+Every match has fixed **weather** and **light**, based on its real date, its kick-off time and the town it is played in:
 
-- **Weather:** clear, overcast, rain, heavy rain, snow, fog or wind. Snow only falls in a cold winter, fog comes in autumn and winter, and hot countries are mostly dry. The weather matches what the crowd model already uses, so a wet day that kept fans away is the wet day on the pitch.
-- **Time of day:** day, afternoon, evening or night, from the kick-off against the month's sunset. The light changes during the game: a 3 PM kick-off in November ends under the floodlights.
+- **Weather:** clear, overcast, rain, heavy rain, snow, fog or wind, from the climate of the place on that date. `src/data/climates.js` has about 230 local climates (temperature, rainy days, fog and wind through the year), and every club's town and every neutral ground's city maps to one. Seville is hot and dry in August while Bilbao is mild, Bergen is wet all autumn, Milan has winter fog, Mumbai has its monsoon, and southern countries have their summer in January. The crowd model reads the same weather, so a wet day that kept fans away is the wet day on the pitch. The next match on the portal shows the forecast.
+- **Time of day:** day, afternoon, evening or night, from the kick-off against that day's sunset in that town (an early dark in Tromsø, a late one in Madrid). The light changes during the game: a 3 PM kick-off in November ends under the floodlights.
 - **Temperature** comes from the month, the climate, the hour and the weather.
-- **A retractable roof** at your ground closes in rain, snow and fog. The pitch then plays like a dry day.
+- **A retractable roof** at your ground (or at a neutral one that has it) closes in rain, snow and fog. The pitch then plays like a dry day.
+
+**In 3D.** Rain wets the grass, leaves puddles that reflect the sky and splashes where it lands. Snow settles on the pitch, the seats and the roofs, and every player leaves a trail of footprints through it, which falling snow slowly fills in again. The ground view has the same weather.
 
 **What you see.** The sky, the light, the floodlight glow and the grass follow the conditions: snow lies on the pitch and the wet grass is darker. Rain, snow and fog fall over the pitch, 2D and stands views. These layers run on the native animation driver, so they cost the match renderer nothing. The pre-match screen shows a conditions card with your assistant's notes, the live scoreboard shows the weather and temperature, and the match report keeps them.
 
@@ -798,7 +880,7 @@ Every match has fixed **weather** and **light**, based on its real date, its kic
 
 Players also move slower off the ball in snow, standing water and heat.
 
-**Stands view.** Players now wear their real kits, as in the pitch view: shirt pattern, sleeves, shorts with trim, socks with tops, and numbers on near players. The view also runs at the pitch view's frame rate. Each player is a memoised figure moved by a transform and kept in a fixed order (depth comes from zIndex), so a frame only updates the players who moved.
+**Stands view.** The same 3D match seen from a seat in your stand (or the drawn stands view where WebGL 2 is missing). Players wear their real kits.
 
 ### 🔁 Resign & Change Club
 
@@ -814,15 +896,45 @@ You confirm the club before you resign. A club in another league or country move
 The app uses SportsHeart's red palette (`#DC2626` accent on `#121212` / `#1E1E1E` in dark mode, `#F5F5F5` / white in light mode). Colours that mean something stay as they are: results, positions, rarity tiers, kits, weather and the pitch.
 
 - **Settings → Appearance** switches between **Dark** and **Light** straight away. You stay on the same screen and your choice is saved (`fm.themeMode`).
-- **App icon:** the home-screen icon follows the mode, as in SportsHeart. Dark mode uses `assets/appicons/icon-dark.png` (also the default icon) and light mode uses `icon-light.png`, through `nixa-expo-dynamic-app-icon` in `app.json` (icons `icon_dark` / `icon_light`: underscores, as the names become Android resources). Settings shows each mode's icon in its bubble. This needs a development or store build; Expo Go and the web keep the default icon. iOS shows its own "icon changed" alert.
+- **App icon:** the home-screen icon follows the mode, as in SportsHeart. Dark mode uses `assets/appicons/icon-dark.png` (also the default icon) and light mode uses `icon-light.png`, through `nixa-expo-dynamic-app-icon` in `app.json` (icons `icon_dark` / `icon_light`: underscores, as the names become Android resources). The library could only switch once, so it is patched: `patches/` is applied by `patch-package` after `npm install`. Settings shows each mode's icon in its bubble. This needs a development or store build; Expo Go and the web keep the default icon. iOS shows its own "icon changed" alert.
 - **How it works** (`styles/theme.js`):
   - `src/context/ThemeContext.js` holds the mode as React state, like SportsHeart: `useTheme()` gives `isDarkMode`, `theme`, `colors`, `toggleTheme` and `setMode`. App.js re-mounts every screen on a switch, on the same screen.
   - Every screen builds its styles with `trackStyles({...})` from `styles/theme.js` (not `StyleSheet.create`), so each value remembers which theme colour it came from. On a switch, `applyThemeMode()` rewrites those values, along with `theme.colors` and gradients, in place, and the screens re-mount in the new colours straight away. New screens should do the same; `_tests/theme_mode.js` fails on a module-level `StyleSheet.create`.
   - Game colours get deeper shades on light surfaces (`tone()`).
-  - `theme.legible()` keeps team colours readable when used as text.
+  - `theme.legible()` keeps team colours readable as text and in bars (a black kit on a dark card).
   - `styles/lightText.js` deepens bright text and icon colours in light mode.
   - To keep a colour the same in both modes, write it as a value that isn't a theme colour (e.g. `#C8C8C8` over the pitch).
 - **Checks:** `_tests/theme_mode.js` covers the tokens, switching, the saved choice, the icon and Settings. To audit readability, run `SWEEP_CONTRAST=1 SWEEP_THEME=light node _tests/crash_sweep.js` (or `dark`). It lists low-contrast text and leftover navy backgrounds.
+
+### 🧑 Player Faces
+
+Players without a photo get a drawn face (`src/components/face/`, `GeneratedFace.js`): 30 haircuts, 7 hair and 6 skin tones, 8 kinds of facial hair, 7 face shapes, 6 eye shapes, 7 brows, 7 noses and 8 expressions, plus freckles, scars and headbands. A player's look comes from their id, so it is the same on every screen and matches their figure in the 3D match. Players you create yourself can be given a look with the picker.
+
+### 🪙 Coins, Store & Ads
+
+- **Coins** are one balance for all careers and Ultimate Team. Careers earn them once per achievement
+  (`utils/coinRewards.js`): finishing 1st in the top division, cups, promotion, owning a 90+ player and more.
+  **Club → Coins** (`screens/CoinsScreen.js`) lists the rewards and exchanges coins for transfer budget
+- **Ads** (`services/ads.js`): a full-screen ad after every 3 finished games, career and Ultimate Team together, never
+  during a match. The **Remove ads** purchase turns them off
+- **Bonus code** (Settings → Enter a code; `BONUS_CODE` in `config/monetization.js`): switches ads off and pays 50,000 coins, once per device
+- **Purchases** (`services/purchases.js`): RevenueCat, for Remove ads and coin packs, with Restore purchases
+- **Before release**, fill in `src/config/monetization.js` (its comment lists the steps) and put your two AdMob app ids
+  in `app.json`. `react-native-google-mobile-ads` stays at 16.3.4: later versions need a newer Kotlin than Expo 55 has, and
+  the Android build fails. Until your ids are in, Google's *test* ads show, in release builds too, and the store says it isn't available
+
+### 📘 How to Play guide
+
+**Club → How to Play**, **Settings → How to Play**, or the card on the portal in a new career (`screens/GuideScreen.js`, text in
+`data/guide.js`). Update the text when a feature changes.
+
+### 🔄 Updates (Expo Updates)
+
+- The app looks for an update when it opens, and **Settings** has a button to check (`services/UpdateService.js`)
+- `eas.json` has a channel per build profile. Send JavaScript and image changes with
+  `eas update --channel production --message "…"`
+- The runtime version is the app version: **raise `version` in `app.json` whenever a native package, plugin or patch
+  changes**, and make a new build. An update only reaches builds with the same version
 
 ## 📱 Screens
 
@@ -929,13 +1041,47 @@ Stack screens:
 - **Season Overview**: a single-page summary of the campaign (record, form
   chart, squad leaders, board progress, off-pitch money and past seasons)
 - **Facilities**: Upgrade the club's 8 facilities with a live grounds illustration
-- **Stadium ("The Ground")**: 2.5D build map, stand editor, works, grading and pitch
+- **Stadium ("The Ground")**: 3D build map, stand editor, works, grading and pitch
 - **Clubhouse**: fans, matchday breakdowns, prices and the events calendar
 - **Club Office**: staff & hiring by interview, budgets, loans, grants and the books
 - **Sponsors**: sponsor spaces, offers from three firms, deal structures
 - **Manager Career** (from Settings): the career season by season
 - **Head to Head**: every opponent, filtered by the club you managed then
   (current club first) or all clubs; club records; rivals
+
+## 🗄️ Player & Club Data
+
+- New careers use **FC 27** data (`assets/data/football27.db`, season one is
+  2026/27). Careers started on FC 26 (`football.db`) stay on it, since player
+  and club ids belong to it. `src/utils/edition.js` decides which is open.
+- To rebuild the FC 27 database:
+  1. `node scripts/convertFC27.js <folder>` turns the downloaded files (listed in the script) into `assets/FC27_*.csv`
+  2. `node scripts/fetchLeagues.js` updates `assets/league_teams_27.csv` and
+     `league_destinations_27.csv` from SportsAPI Pro. It caches every answer, asks
+     for at most 45 a run and stops at the daily limit. The key comes from
+     `SPORTSAPI_KEY` or the git-ignored `../scripts/fetchStandings.js`
+  3. `node scripts/buildDatabase.js 27` writes the database and its stamp
+     (`src/data/dbStamps.js`), so phones pick up the new copy
+- Divisions the player database doesn't have (`src/data/lineups27.js`) use the
+  real clubs with estimated ratings and generated squads.
+- **Every men's league in the FC 27 data is in the game**: 52 leagues, each with
+  its table in `league_teams_27.csv`, plus Japan's J1. New careers have 45
+  countries, 66 divisions and about 1,150 clubs. 29 of the countries have one
+  league (Greece, Czechia, Denmark, Norway, Austria, Switzerland, Poland,
+  Sweden, Croatia, Ukraine, Cyprus, Hungary, Romania, Azerbaijan, Finland,
+  Ireland, Mexico, Colombia, Chile, Uruguay, Paraguay, Ecuador, Peru, Bolivia,
+  Venezuela, China, Australia, the UAE and India), so nobody goes down there.
+  - FC 27 has only one to four clubs of 17 of them. The other clubs come from
+    the real tables with their names, colours and badges
+    (`src/data/lineupBadges27.js`, written by `buildDatabase.js`), estimated
+    ratings and generated players.
+  - Careers already running on FC 27 data get the new leagues when they are
+    loaded (`world.extendWorld`). FC 26 careers stay as they were.
+  - Adding a country: `worldLeagues.js`, `leagueRules.js`, `cupRules.js`,
+    `competitions.js` (European places, cup name), `competitionLogos.js` and
+    `COUNTRY_CONFED` in `tournamentData.js`. `_tests/all_leagues.js` says what is
+    missing.
+- Competition logos: `src/data/competitionLogos.js`.
 
 ## 🚀 Installation & Setup
 
@@ -948,7 +1094,7 @@ Stack screens:
 ### Step 1: Install Dependencies
 
 ```bash
-cd "foot manager"
+cd foot-manager
 npm install
 ```
 
@@ -964,17 +1110,23 @@ npx expo start
 - **For Android**: Press `a` in the terminal or scan QR code with Expo Go app
 - **For Web**: Press `w` in the terminal
 
+The changing app icon, the 3D ground and match, ads, purchases and updates are native code: make a new
+development or store build to get them. Everything else runs in an older build too.
+
 ### Step 4: Tests (optional)
 
 ```bash
-cd "foot manager"
+cd foot-manager
 npm test
 ```
 
 Runs the Node harness in `_tests/`: compile/import checks, club systems over a
 full season, mailbox gating, Local Hero systems, play-offs and European
 competitions, man-of-the-match counting, loans and transfers, Ultimate Team
-card/SBC/pack-odds edge cases and the rare-card walkout. Individual suites run
+card/SBC/pack-odds edge cases and the rare-card walkout.
+`ground3d.js`, `ground_builder.js`, `match3d.js` and `faces.js` check the 3D ground,
+the stand options and their prices, a match played by the 3D figures, and the
+generated faces, all without a screen. Individual suites run
 the same way, e.g. `node _tests/club.js`; longer runs include
 `_tests/season.js`, `world1.js`, `world2.js`, `cup.js`, `cup2.js`, `save.js`
 and `ut_league.js`.
@@ -983,7 +1135,9 @@ and `ut_league.js`.
 
 ### Getting Started
 
-1. **Choose Your Team**: Select from 20 Premier League teams
+The full guide is in the app: **Club → How to Play**.
+
+1. **Choose Your Team**: Pick a save slot, then a league and club
 2. **Explore Your Squad**: Review your players' attributes and overall ratings
 3. **Set Your Formation**: Choose from 9 different tactical formations
 4. **Manage Finances**: Start with a budget to buy/sell players
@@ -1029,14 +1183,15 @@ Each player has six key attributes (rated 20-99):
 - **React Navigation 6**: Navigation between screens
 - **React Context + useReducer**: Global state management
 - **AsyncStorage + lz-string**: Compressed persistent save/load system
-- **expo-sqlite (native) / sql.js (web)**: bundled FIFA player database
+- **expo-sqlite (native) / sql.js (web)**: bundled FC 26 and FC 27 player databases
+- **expo-gl** (WebGL 2, no other 3D library): the 3D ground and match
 
 ### Key Systems
 
 - **Game State Management**: Central reducer-based state with 20+ action types
 - **Match Simulation Engine**: Real-time football match simulation with stamina, cards, and detailed stats
 - **Player Generation**: Dynamic player creation with position-based attributes
-- **League System**: Full 38-week season with proper round-robin fixtures
+- **League System**: every division's real format, with its own fixture list
 - **Badge System**: Achievement-based stat boosts with 4-tier progression
 - **Injury System**: Realistic injury generation and recovery tracking
 - **Player Development**: Age-based attribute growth and decline
@@ -1055,7 +1210,9 @@ foot manager/
 │   │   └── matchdayFinalizer.js # Single post-match state transition
 │   ├── components/
 │   │   ├── UI.js            # Enhanced themed UI components
-│   │   ├── match/MatchPitch.js # 2.5D stadium + match renderer
+│   │   ├── match/MatchPitch.js # Match view: 3D, or the drawn 2.5D pitch
+│   │   ├── world3d/         # The 3D engine: ground, town, stands, players, weather
+│   │   ├── face/            # What a generated player looks like
 │   │   ├── FMTabBar.js      # Continue dock + bottom tabs
 │   │   ├── BackButton.js    # Floating back button for stack screens
 │   │   ├── GeneratedFace.js # Procedural player faces (fallback)
@@ -1134,6 +1291,9 @@ foot manager/
 │   ├── localhero.js         # Grading, contractors, events & PA, loans, grants, hiring, letters
 │   ├── mail.js              # Read-all, must-read gating, reply effects
 │   ├── ut_core.js           # Card pricing, SBC and pack-odds edge cases
+│   ├── scenes.js            # Walkout, celebrations, trophy, leaving fans, the tunnel
+│   ├── ut_new_modes.js      # Cup, draft, shootout, evolutions, season track
+│   ├── transfer_requests.js # Requests: listed, talked round, or sold
 │   ├── walkout.js           # Rare-card walkout timing data
 │   └── …                    # season, save, world, tactics, badges …
 └── assets/

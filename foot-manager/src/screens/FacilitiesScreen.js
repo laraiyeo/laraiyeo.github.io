@@ -382,7 +382,7 @@ const styles = trackStyles({
   heroFooterValue: {
     fontSize: 15,
     fontWeight: "800",
-    color: theme.colors.accent,
+    color: theme.colors.success,
   },
   card: {
     backgroundColor: theme.colors.cardBackground,

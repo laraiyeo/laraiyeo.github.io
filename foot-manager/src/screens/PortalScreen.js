@@ -1,10 +1,12 @@
 import React, { useMemo, useRef, useState, useCallback } from "react";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
-import { View, Text, StyleSheet, TouchableOpacity, Animated } from "react-native";
+import { View, Text, StyleSheet, TouchableOpacity, Animated, Image, ScrollView } from "react-native";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles } from "../styles/theme";
+import CompetitionLogo from "../components/CompetitionLogo";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
+import { gradientEdge } from "../utils/orientation";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useGame } from "../context/GameContext";
 import { theme } from "../styles/theme";
@@ -15,11 +17,16 @@ import { formatMoney } from "../utils/clubSystems";
 import { fundsStyle } from "../utils/money";
 import { evaluateAllObjectives, formatBonus } from "../utils/objectives";
 import { ObjectiveRow } from "./ObjectivesScreen";
-import { cupOverview } from "../utils/cup";
+import { cupOverview, entryRound } from "../utils/cup";
 import { moraleLabel } from "../utils/dynamics";
 import LineChart from "../components/Charts";
+import SaveSlots from "../components/SaveSlots";
+import GuideCard from "../components/GuideCard";
+import Coin from "../ultimate/Coin";
 
 import { teamById } from "../utils/teamLookup";
+import { isNeutral, neutralVenue } from "../utils/venues";
+import { matchConditions, weatherBadge, WEATHERS } from "../utils/matchConditions";
 import { competitionStanding, competitionTag } from "../utils/matchContext";
 import { byMatchOrder, matchWhen, matchDateOf, dateLabel } from "../utils/schedule";
 import { sortStandings } from "../utils/standings";
@@ -147,7 +154,8 @@ function SeasonProgressCard({ state, team, navigation, width }) {
       });
       const sorted = sortStandings(table);
       const pos = sorted.findIndex((e) => e.teamId === state.playerTeam) + 1;
-      if (pos > 0) out.push({ label: `W${wk}`, value: pos });
+      // (from our first game: others can have kicked off before us)
+      if (pos > 0 && sorted[pos - 1].played > 0) out.push({ label: `W${wk}`, value: pos });
     });
     return out;
   }, [state.matches, state.league, state.playerTeam]);
@@ -188,46 +196,59 @@ function SeasonProgressCard({ state, team, navigation, width }) {
           for (let v = step; v < n; v += step) t.push(v);
           return [...t, n];
         })()}
-        color={team?.teamColor || theme.colors.accent}
+        color={theme.legible(team?.teamColor || theme.colors.accent)}
         testID="season-progress-chart"
         emptyLabel="Play a match to start the tracker"
       />
     </TouchableOpacity>
   );
 }
+const TITLE_ICON = { dark: require("../../assets/appicons/title-dark.png"), light: require("../../assets/appicons/title-light.png") };
+
 function TitleScreen({ navigation }) {
   const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const insets = useSafeAreaInsets();
-  return (
-    <LinearGradient colors={[theme.alpha(theme.colors.accent, theme.mode === "light" ? 0.1 : 0.16), theme.colors.primary]} style={[styles.title, { paddingTop: insets.top + 40 }, headerEdge]}>
-      <View style={styles.logoRing}>
-        <Ionicons name="football" size={54} color={theme.colors.accent} />
-      </View>
+  const { compact, split } = useScreenSize();
+  const brandEl = (
+    <View style={styles.titleBrand}>
+      <Image source={theme.mode === "light" ? TITLE_ICON.light : TITLE_ICON.dark} style={[styles.titleIcon, compact && styles.titleIconSmall]} />
+      <Text style={styles.titleBig}>SportsHeart</Text>
       <Text style={styles.titleKicker}>FOOTBALL MANAGER</Text>
-      <Text style={styles.titleBig}>27</Text>
-      <Text style={styles.titleSub}>
-        Real squads. Live 2.5D match day. Build a stadium, develop youth and take your club to the top of Europe.
-      </Text>
-      <TouchableOpacity testID="new-career" style={styles.titleBtn} onPress={() => navigation.navigate("LeagueSelect")}>
-        <Ionicons name="add-circle" size={20} color="#FFFFFF" />
-        <Text style={styles.titleBtnText}>New Career</Text>
-      </TouchableOpacity>
+      <Text style={styles.titleSub}>Real squads. Live 3D match day. Build a stadium, develop youth and take your club to the top of Europe.</Text>
+    </View>
+  );
+  const menuEl = (
+    <View style={styles.titleMenu}>
+      <Text style={styles.titleHead}>Your careers</Text>
+      <SaveSlots navigation={navigation} />
       <TouchableOpacity testID="title-ultimate" style={styles.titleBtnAlt} onPress={() => navigation.navigate("UltimateTeam")}>
         <Ionicons name="albums" size={18} color={theme.colors.textPrimary} />
         <Text style={styles.titleBtnAltText}>Ultimate Team</Text>
       </TouchableOpacity>
       <View style={styles.featureRow}>
         {[
-          ["videocam", "Live match engine"],
-          ["business", "Stadium builder"],
-          ["school", "Youth academy"],
-        ].map(([icon, label]) => (
-          <View key={label} style={styles.feature}>
-            <Ionicons name={icon} size={18} color={theme.colors.accent} />
+          ["title-guide", "book-outline", "How to play", "Guide"],
+          ["title-coins", null, "Coins", "Coins"],
+          ["title-settings", "settings-outline", "Settings", "Settings"],
+        ].map(([id, icon, label, route]) => (
+          <TouchableOpacity key={id} testID={id} style={styles.feature} onPress={() => navigation.navigate(route)}>
+            {route === "Coins" ? <Coin size={19} /> : <Ionicons name={icon} size={19} color={theme.colors.accent} />}
             <Text style={styles.featureText}>{label}</Text>
-          </View>
+          </TouchableOpacity>
         ))}
       </View>
+    </View>
+  );
+  return (
+    <LinearGradient colors={[theme.alpha(theme.colors.accent, theme.mode === "light" ? 0.1 : 0.16), theme.colors.primary]} style={{ flex: 1 }}>
+      <ScrollView
+        testID="title-screen"
+        contentContainerStyle={[styles.title, split && styles.titleWide, { paddingTop: insets.top + (compact ? 16 : 36), paddingBottom: insets.bottom + 24 }, gradientEdge(headerEdge, 24)]}
+        showsVerticalScrollIndicator={false}
+      >
+        {brandEl}
+        {menuEl}
+      </ScrollView>
     </LinearGradient>
   );
 }
@@ -312,6 +333,9 @@ export default function PortalScreen({ navigation }) {
   const { next, objective, objectives, pos, entry, form, injured, suspended, avgFit, avgMorale, scorers, unread, window, last, toPlay } = data;
   const opp = next ? teamById(state, (next.homeTeam === team.id ? next.awayTeam : next.homeTeam)) : null;
   const isHome = next?.homeTeam === team.id;
+  // A neutral ground (a cup final): where it is; and the forecast wherever the match is played
+  const venue = next ? neutralVenue(state, next) : null;
+  const forecast = next ? matchConditions(state, next, teamById(state, next.homeTeam)) : null;
   // Records in the next match's competition (league table, European league phase or the cup run)
   const standMe = next ? competitionStanding(state, next, team.id) : null;
   const standOpp = next && opp ? competitionStanding(state, next, opp.id) : null;
@@ -340,7 +364,7 @@ export default function PortalScreen({ navigation }) {
       onScroll={onScroll}
       scrollEventThrottle={16}
     >
-      <LinearGradient onLayout={onHeroLayout} colors={[theme.alpha(team.teamColor || theme.colors.accent, theme.mode === "light" ? 0.16 : 0.35), theme.colors.primary]} style={[styles.hero, { paddingTop: insets.top + 14 }, headerEdge]}>
+      <LinearGradient onLayout={onHeroLayout} colors={[theme.alpha(team.teamColor || theme.colors.accent, theme.mode === "light" ? 0.16 : 0.35), theme.colors.primary]} style={[styles.hero, { paddingTop: insets.top + 14 }, gradientEdge(headerEdge, 16)]}>
         <View style={styles.heroRow}>
           <TeamBadge teamName={team.name} teamColor={team.teamColor} logoUrl={team.teamLogoUrl} size={56} />
           <View style={{ flex: 1 }}>
@@ -359,6 +383,7 @@ export default function PortalScreen({ navigation }) {
       <View style={[styles.body, split && styles.bodySplit]}>
         {/* Wide landscape (split): the cards in two columns */}
         <View style={split ? [styles.col, { width: colW }] : styles.stack} testID={split ? "portal-col-left" : undefined}>
+        <GuideCard state={state} navigation={navigation} />
         <GroundRiskBanner state={state} navigation={navigation} />
         {next && opp && (
           <TouchableOpacity testID="next-match-card" style={[styles.nextCard, next.isCup && { borderColor: theme.alpha(theme.colors.amber, 0.6) }]} activeOpacity={0.85} onPress={() => navigation.navigate("MatchDay", { matchId: next.id })}>
@@ -367,13 +392,13 @@ export default function PortalScreen({ navigation }) {
                 <Text style={styles.kicker} numberOfLines={1} testID="next-match-when">NEXT MATCH · {matchWhen(next, state.currentSeason).toUpperCase()}</Text>
                 {next.isCup ? (
                   <View style={styles.compRow}>
-                    <Ionicons name="trophy" size={11} color={theme.colors.amber} />
+                    <CompetitionLogo name={next.competition} size={18} icon={next.isFriendly ? "football-outline" : "trophy"} color={theme.colors.amber} />
                     <Text style={styles.compText} numberOfLines={1}>{next.competition || "Cup"}{next.round ? ` · ${next.round}` : ""}</Text>
                   </View>
                 ) : null}
               </View>
               <View style={[styles.haPill, { backgroundColor: isHome ? theme.colors.accentSoft : theme.colors.skySoft }]}>
-                <Text style={[styles.haText, { color: isHome ? theme.colors.accent : theme.colors.sky }]}>{isHome ? "HOME" : "AWAY"}</Text>
+                <Text style={[styles.haText, { color: isHome ? theme.colors.accent : theme.colors.sky }]}>{venue ? "NEUTRAL" : isHome ? "HOME" : "AWAY"}</Text>
               </View>
             </View>
             {/* Opponent name sits on the badges' centre line; the standings go in the strip below */}
@@ -384,6 +409,12 @@ export default function PortalScreen({ navigation }) {
               <Text style={[styles.nextOpp, { flex: 1, marginLeft: 4 }]} numberOfLines={1} testID="next-opp-name">{opp.name}</Text>
               <Ionicons name="chevron-forward" size={18} color={theme.colors.textTertiary} />
             </View>
+            {forecast ? (
+              <View style={styles.nextWeather} testID="next-weather">
+                <Ionicons name={weatherBadge(forecast).icon} size={13} color={theme.colors.textSecondary} />
+                <Text style={[styles.dim, { flex: 1 }]} numberOfLines={1}>{venue ? `${venue.label} · ` : ""}{WEATHERS[forecast.weather].name}, {forecast.temp}°C at kick-off</Text>
+              </View>
+            ) : null}
             {standMe && standOpp && (
               <View style={styles.nextStrip} testID="next-standings">
                 <View style={{ flex: 1 }}>
@@ -512,9 +543,10 @@ export default function PortalScreen({ navigation }) {
           </TouchableOpacity>
         )}
 
-        {(() => {
-          const cup = cupOverview(state);
+        {["cup", "leagueCup"].map((slot) => {
+          const cup = state[slot]?.season === state.currentSeason ? cupOverview(state, slot) : null;
           if (!cup) return null;
+          const comesIn = entryRound(cup, team.id);
           const nextTie = nextCupTie(state, team.id, cup.name);
           const nextOpp = nextTie && teamById(state, (nextTie.homeTeam === team.id ? nextTie.awayTeam : nextTie.homeTeam));
           const live = cup.rounds.find((r) => r.drawn && !r.done);
@@ -523,23 +555,23 @@ export default function PortalScreen({ navigation }) {
               ? "Champions! 🏆"
               : `Won by ${teamById(state, cup.winner)?.name}`
             : nextTie
-              ? `${nextTie.round}: ${nextTie.homeTeam === team.id ? "vs" : "@"} ${nextOpp?.name} · week ${nextTie.week}`
+              ? `${nextTie.round}: ${nextTie.homeTeam === team.id || isNeutral(nextTie) ? "vs" : "@"} ${nextOpp?.name} · week ${nextTie.week}`
               : cup.userExitRound
                 ? `Out in the ${cup.userExitRound}`
                 : live
-                  ? `Bye — waiting for the ${cup.rounds[live.index + 1]?.name || "next round"} draw`
+                  ? `We come in at the ${(live.index < (comesIn?.index ?? 0) ? comesIn : cup.rounds[live.index + 1])?.name || "next round"}`
                   : "In the next round";
           return (
-            <TouchableOpacity style={styles.card} testID="cup-card" onPress={() => navigation.navigate("Cup")}>
+            <TouchableOpacity key={slot} style={styles.card} testID={slot === "cup" ? "cup-card" : "league-cup-card"} onPress={() => navigation.navigate("Cup", { slot })}>
               <View style={styles.cardHead}>
-                <Ionicons name="trophy-outline" size={14} color={theme.colors.amber} />
+                <CompetitionLogo name={cup.name} size={22} color={theme.colors.amber} />
                 <Text style={styles.cardTitle}>{cup.name}</Text>
                 <Ionicons name="chevron-forward" size={14} color={theme.colors.textTertiary} />
               </View>
               <Text style={styles.statusText}>{text}</Text>
             </TouchableOpacity>
           );
-        })()}
+        })}
 
         <View style={styles.row2}>
           <TouchableOpacity style={[styles.card, { flex: 1 }]} onPress={() => navigation.navigate("Squad")}>
@@ -643,7 +675,7 @@ export default function PortalScreen({ navigation }) {
         <View style={{ flex: 1 }}>
           <Text style={styles.stickyName} numberOfLines={1}>{team.name}</Text>
           <Text style={[styles.stickyMeta, cupDay && { color: theme.colors.gold }]} numberOfLines={1}>
-            {cupDay ? `${heroKicker} · ` : ""}{heroLine}{next && opp ? ` · Next: ${isHome ? "vs" : "@"} ${opp.shortName || opp.name}` : ""}
+            {cupDay ? `${heroKicker} · ` : ""}{heroLine}{next && opp ? ` · Next: ${isHome || venue ? "vs" : "@"} ${opp.shortName || opp.name}` : ""}
           </Text>
         </View>
         <TouchableOpacity style={styles.stickyBtn} onPress={() => navigation.navigate("Settings")}>
@@ -656,18 +688,21 @@ export default function PortalScreen({ navigation }) {
 
 const styles = trackStyles({
   container: { flex: 1, backgroundColor: theme.colors.primary },
-  title: { flex: 1, alignItems: "center", paddingHorizontal: 28 },
-  logoRing: { width: 110, height: 110, borderRadius: 55, borderWidth: 3, borderColor: theme.colors.accent, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.accentSoft },
-  titleKicker: { marginTop: 24, fontSize: 13, fontWeight: "900", letterSpacing: 4, color: theme.colors.textSecondary },
-  titleBig: { fontSize: 72, fontWeight: "900", color: theme.colors.textPrimary, letterSpacing: -2, lineHeight: 80 },
+  title: { flexGrow: 1, alignItems: "center", justifyContent: "center", gap: 22, paddingHorizontal: 24 },
+  titleWide: { flexDirection: "row", gap: 36 },
+  titleBrand: { alignItems: "center", flexShrink: 1, maxWidth: 420 },
+  titleMenu: { alignSelf: "stretch", flexShrink: 1, flexGrow: 1, maxWidth: 520, width: "100%" },
+  titleHead: { fontSize: 12, fontWeight: "800", letterSpacing: 0.8, textTransform: "uppercase", color: theme.colors.textTertiary, marginBottom: 8 },
+  titleIcon: { width: 96, height: 96, borderRadius: 23 },
+  titleIconSmall: { width: 72, height: 72, borderRadius: 17 },
+  titleKicker: { fontSize: 13, fontWeight: "900", letterSpacing: 4, color: theme.colors.textSecondary },
+  titleBig: { marginTop: 12, fontSize: 34, fontWeight: "900", color: theme.colors.textPrimary, letterSpacing: -1 },
   titleSub: { fontSize: 14, color: theme.colors.textSecondary, textAlign: "center", lineHeight: 21, marginTop: 6 },
-  titleBtn: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 30, paddingHorizontal: 30, paddingVertical: 16, borderRadius: 14, backgroundColor: theme.colors.accent },
-  titleBtnAlt: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 12, paddingHorizontal: 26, paddingVertical: 13, borderRadius: 14, borderWidth: 1, borderColor: theme.colors.cardBorder, backgroundColor: "rgba(255,255,255,0.06)" },
+  titleBtnAlt: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, marginTop: 14, paddingHorizontal: 26, paddingVertical: 13, borderRadius: 14, borderWidth: 1, borderColor: theme.colors.cardBorder, backgroundColor: "rgba(255,255,255,0.06)" },
   titleBtnAltText: { fontSize: 14, fontWeight: "800", color: theme.colors.textPrimary },
-  titleBtnText: { fontSize: 16, fontWeight: "900", color: "#FFFFFF" },
-  featureRow: { flexDirection: "row", gap: 10, marginTop: 36 },
+  featureRow: { flexDirection: "row", gap: 10, marginTop: 10 },
   feature: { flex: 1, alignItems: "center", gap: 6, padding: 12, borderRadius: 12, backgroundColor: theme.colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
-  featureText: { fontSize: 10, fontWeight: "700", color: theme.colors.textSecondary, textAlign: "center" },
+  featureText: { fontSize: 11, fontWeight: "700", color: theme.colors.textSecondary, textAlign: "center" },
   hero: { paddingHorizontal: 16, paddingBottom: 18 },
   heroRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   kicker: { fontSize: 10, fontWeight: "800", letterSpacing: 1.2, color: theme.colors.textTertiary },
@@ -704,6 +739,7 @@ const styles = trackStyles({
   nextOpp: { fontSize: 16, fontWeight: "800", color: theme.colors.textPrimary },
   compRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 3 },
   compText: { flexShrink: 1, fontSize: 11, fontWeight: "800", color: theme.colors.amber },
+  nextWeather: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 8 },
   nextStrip: { flexDirection: "row", alignItems: "center", marginTop: 12, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.cardBorder },
   stripLabel: { fontSize: 9, fontWeight: "800", letterSpacing: 0.8, color: theme.colors.textTertiary, textTransform: "uppercase" },
   stripMain: { fontSize: 13, fontWeight: "900", color: theme.colors.textPrimary, marginTop: 2 },

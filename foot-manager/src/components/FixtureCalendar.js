@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "./UI";
 import { teamById } from "../utils/teamLookup";
+import { isNeutral } from "../utils/venues";
 import { seasonCalendar, monthGrid, dateKey, MONTHS } from "../utils/matchContext";
 import { kickoffLabel } from "../utils/schedule";
 
@@ -53,12 +54,12 @@ function DayCell({ date, entries, isNext, onPress, cellH }) {
               <Text style={styles.resText}>{e.result}</Text>
             </View>
             <Text style={styles.cellScore} numberOfLines={1}>{e.my}-{e.th}</Text>
-            <Text style={styles.cellOpp} numberOfLines={1}>{e.home ? "v" : "@"} {abbr(e.opp)}</Text>
+            <Text style={styles.cellOpp} numberOfLines={1}>{e.home || isNeutral(e.match) ? "v" : "@"} {abbr(e.opp)}</Text>
           </View>
         ) : (
           <View style={styles.cellBody}>
             <TeamBadge teamName={e.opp?.name} teamColor={e.opp?.teamColor} logoUrl={e.opp?.teamLogoUrl} size={22} />
-            <Text style={[styles.cellOpp, { color: theme.colors.textPrimary }]} numberOfLines={1}>{e.home ? "v" : "@"} {abbr(e.opp)}</Text>
+            <Text style={[styles.cellOpp, { color: theme.colors.textPrimary }]} numberOfLines={1}>{e.home || isNeutral(e.match) ? "v" : "@"} {abbr(e.opp)}</Text>
           </View>
         )
       ) : null}
@@ -188,7 +189,7 @@ export default function FixtureCalendar({ visible, onClose, state, onOpenMatch, 
                       </View>
                       <TeamBadge teamName={e.opp?.name} teamColor={e.opp?.teamColor} logoUrl={e.opp?.teamLogoUrl} size={26} />
                       <View style={{ flex: 1 }}>
-                        <Text style={styles.listOpp} numberOfLines={1}>{e.home ? "vs" : "@"} {e.opp?.name || "TBD"}</Text>
+                        <Text style={styles.listOpp} numberOfLines={1}>{e.home || isNeutral(e.match) ? "vs" : "@"} {e.opp?.name || "TBD"}</Text>
                         <Text style={[styles.dim, e.match.isCup && { color: e.match.isFriendly ? theme.colors.sky : theme.colors.amber }]} numberOfLines={1}>
                           {e.match.isFriendly ? `Friendly · Week ${e.match.week}` : e.match.isCup ? `${e.tag}${e.match.round ? ` · ${e.match.round}` : ""}` : `${e.tag} · Week ${e.match.week}`}
                         </Text>

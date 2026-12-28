@@ -25,20 +25,26 @@ import { worldPoolReady, worldPool, clubSeason, agedPoolRow } from "./worldSim";
 import { competitionMatches } from "./cupSim";
 import { fakePlayerName } from "./fictional";
 import { EURO_COMPS } from "./competitions";
-import { leagueTable, totalRounds } from "./world";
+import { leagueChampion, leagueOver, leagueRounds } from "./world";
 import { sortStandings } from "./standings";
 import { playedForWin } from "./playerTrophies";
 import { BASE_YEAR } from "./schedule";
+import { leagueLevel } from "./clubScale";
 
 /** Places awarded (and prize money paid) per award: the podium only. */
 export const AWARD_PLACES = 3;
 
-/** Countries of the game's world that play in Europe (UEFA). */
-export const EUROPEAN_COUNTRIES = ["England", "Spain", "Germany", "France", "Italy", "Netherlands", "Portugal", "Belgium", "Turkey", "Scotland"];
+/** The leagues the Golden Ball's jury follows: the ten biggest in Europe… */
+export const GOLDEN_BALL_COUNTRIES = ["England", "Spain", "Germany", "France", "Italy", "Netherlands", "Portugal", "Belgium", "Turkey", "Scotland"];
+/** …and every other country of the game's world that plays in Europe (UEFA): in the pool while the manager works there. */
+export const EUROPEAN_COUNTRIES = [
+  ...GOLDEN_BALL_COUNTRIES,
+  "Greece", "Czechia", "Denmark", "Norway", "Austria", "Switzerland", "Poland", "Sweden", "Croatia", "Ukraine", "Cyprus", "Hungary", "Romania", "Azerbaijan", "Finland", "Ireland",
+];
 
 /**
- * The Golden Ball is a European award: its pool is the top flight of every
- * European country in the game (Premier League, LaLiga, Serie A, Bundesliga,
+ * The Golden Ball is a European award: its pool is the top flights of the ten
+ * biggest European countries (Premier League, LaLiga, Serie A, Bundesliga,
  * Ligue 1, Eredivisie, Primeira Liga, Pro League, Süper Lig, Premiership).
  * Second tiers and below are out, so a manager in a lower division only has
  * candidates for spells at top-flight clubs. Clubs in the manager's league use their
@@ -46,7 +52,7 @@ export const EUROPEAN_COUNTRIES = ["England", "Spain", "Germany", "France", "Ita
  * `world.stars`, or generated squads as a fallback) get season lines derived
  * from their quality and their club's results in the world table.
  */
-export const GOLDEN_BALL_LEAGUES = ALL_TIERS.filter((t) => EUROPEAN_COUNTRIES.includes(t.country) && (t.level || 1) === 1).map((t) => t.key);
+export const GOLDEN_BALL_LEAGUES = ALL_TIERS.filter((t) => GOLDEN_BALL_COUNTRIES.includes(t.country) && (t.level || 1) === 1).map((t) => t.key);
 
 /** Stars tracked per club: the top flights' four best, two from lower divisions. */
 export const starsPerClub = (key) => ((TIER_BY_KEY[key]?.level || 1) > 1 ? 2 : 4);
@@ -64,7 +70,7 @@ export const awardStarsStale = (world) => !!world && (world.stars?.season !== wo
 /** Golden Ball leagues of this world (a custom top flight counts when its country is European). */
 export function goldenBallLeagues(world) {
   if (!world?.leagues) return [];
-  return Object.keys(world.leagues).filter((k) => GOLDEN_BALL_LEAGUES.includes(k) || (world.meta?.[k]?.custom && EUROPEAN_COUNTRIES.includes(world.meta[k].country) && (world.meta[k].level || 1) === 1));
+  return Object.keys(world.leagues).filter((k) => GOLDEN_BALL_LEAGUES.includes(k) || ((world.meta?.[k]?.custom || k === world.userLeague) && EUROPEAN_COUNTRIES.includes(world.meta[k].country) && (world.meta[k].level || 1) === 1));
 }
 
 export const AWARD_DEFS = {
@@ -389,13 +395,15 @@ function simWorldRows(state, keys, comp) {
 /**
  * Golden Ball candidates: club spells in every European top flight of the world.
  * The manager's players are in the pool only when his league is European (or
- * for a spell they had at a European club before joining). Falls back to the
- * manager's league for saves without those leagues.
+ * for a spell they had at a European club before joining): a League One career's
+ * list stays empty until the top flights' players have played enough. Only a
+ * top-division save without those leagues falls back to the manager's league.
  */
 function goldenBallPool(state, regular) {
   const world = state.world;
   const keys = goldenBallLeagues(world);
-  if (!keys.length) return regular;
+  const eligible = world?.userLeague ? keys.includes(world.userLeague) || (!keys.length && leagueLevel(state) === 1) : leagueLevel(state) === 1;
+  if (!keys.length) return eligible ? regular : [];
   // With the world's players loaded, everyone's season is played out (league,
   // cups, Europe); before that, the stars' estimated lines stand in
   const simmed = worldPoolReady();
@@ -406,7 +414,8 @@ function goldenBallPool(state, regular) {
   };
   const mine = keys.includes(world.userLeague) ? regular.map((r) => ({ ...withComps(r), lk: world.userLeague, league: world.meta?.[world.userLeague]?.name || state.leagueData?.leagueName })) : [];
   const others = (simmed ? simWorldRows(state, keys, comp) : [...worldStarRows(state, keys), ...frozenWorldRows(state, keys)]).filter((r) => r.apps >= Math.max(GOLDEN_BALL_RULES.minApps, r.minApps));
-  return mine.length || others.length ? [...mine, ...others] : regular.map((r) => addComp(r, realCompTotals(r.p, state.currentSeason, r.team.id)));
+  if (mine.length || others.length) return [...mine, ...others];
+  return eligible ? regular.map((r) => addComp(r, realCompTotals(r.p, state.currentSeason, r.team.id))) : [];
 }
 
 /**
@@ -425,20 +434,21 @@ export function seasonWinners(state) {
   const euroDone = new Set();
   // The manager's league: decided once every league game is played
   const lm = (state.matches || []).filter((m) => !m.isCup && !m.isFriendly && !m.isPlayoff && (m.season ?? season) === season);
-  if (lm.length && lm.every((m) => m.played)) {
-    const top = sortStandings((state.league || []).filter(Boolean))[0];
-    if (top) champions.set(world?.userLeague || "user", String(top.teamId));
+  if (lm.length && lm.every((m) => m.played) && leagueOver(state)) {
+    // (a league with title play-offs: their winner, once they are played)
+    const top = world?.userLeague ? leagueChampion(state, world.userLeague) : sortStandings((state.league || []).filter(Boolean))[0]?.teamId;
+    if (top != null) champions.set(world?.userLeague || "user", String(top));
     leaguesDone.add(world?.userLeague || "user");
   }
   for (const [key, lg] of Object.entries(world?.leagues || {})) {
     if (key === world.userLeague || !(lg?.teams?.length > 1)) continue;
-    if ((lg.played || 0) < totalRounds(lg.teams.length)) continue;
+    if ((lg.played || 0) < leagueRounds(lg)) continue;
     leaguesDone.add(key);
-    const top = leagueTable(state, key)[0];
-    if (top) champions.set(key, String(top.id));
+    const top = leagueChampion(state, key);
+    if (top) champions.set(key, String(top));
   }
   // Domestic cups: the career's and the world's
-  if (state.cup?.season === season && state.cup.winner != null) cups.add(String(state.cup.winner));
+  for (const c of [state.cup, state.leagueCup]) if (c?.season === season && c.winner != null) cups.add(String(c.winner));
   if (world?.cups?.season === season) for (const c of Object.values(world.cups.list || {})) if (c?.winner != null) cups.add(String(c.winner));
   // European trophies (the manager's own win is in the club's cabinet too)
   if (world?.europe?.season === season)

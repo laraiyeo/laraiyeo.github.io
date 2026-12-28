@@ -15,9 +15,11 @@
  * full simulations) are left alone; a side with known scorers but no ratings
  * (a quick-simmed cup tie) keeps its scorers and gets the rest.
  */
+import { onCareerSwitch } from "./careerSwitch";
 import { playMatch, squadAt, seasonLengthOf, worldPoolReady, worldPoolVersion, leagueAt as worldLeagueAt, worldClubsThisSeason, worldGameLog } from "./worldSim";
 import { leagueAt, EURO_KO, leaguePhaseRounds, cupAt } from "./competitions";
 import { seeded, simulateScore } from "./sim";
+import { isDomesticCupMatch } from "./cup";
 import { hashStr, fakePlayerName } from "./fictional";
 
 const str = (v) => (v == null ? "" : String(v));
@@ -122,12 +124,12 @@ const weekAt = (frac, sl) => clamp(Math.round(frac * sl), 1, sl);
 
 // ── The sources ─────────────────────────────────────────────────────────────
 
-/** The manager's own domestic cup: every played tie, sides without players filled in. */
-function domesticCup(state, memo, club = null) {
-  const season = state.cup?.season ?? state.currentSeason;
+/** One of the manager's own domestic cups: every played tie, sides without players filled in. */
+function domesticCup(state, memo, club = null, slot = "cup") {
+  const season = state[slot]?.season ?? state.currentSeason;
   const out = [];
   for (const m of state.matches || []) {
-    if (!m.played || !m.isCup || m.isEuro || m.isFriendly || m.isSuperCup || m.season !== season) continue;
+    if (!m.played || m.season !== season || !isDomesticCupMatch(m, slot)) continue;
     if (club && str(m.homeTeam) !== club && str(m.awayTeam) !== club) continue;
     const v = virtualMatch(state, memo, { id: m.id, home: m.homeTeam, away: m.awayTeam, hg: m.homeScore, ag: m.awayScore, season, week: m.week || 1, seed: `dc|${m.id}`, base: m });
     out.push(v || m);
@@ -147,6 +149,15 @@ function nationsCup(state, country, memo, club = null) {
     round.ties.forEach((t, k) => {
       if (!t.w || t.hg == null) return;
       if (club && str(t.h) !== club && str(t.a) !== club) return;
+      if (t.g) {
+        // Two legs: h at home in the first
+        t.g.forEach(([hg, ag], li) => {
+          const [home, away, x, y] = li ? [t.a, t.h, ag, hg] : [t.h, t.a, hg, ag];
+          const v = virtualMatch(state, memo, { id: `nc${cup.season}|${country}|${ri}|${k}|${li}`, home, away, hg: x, ag: y, season: cup.season, week: Math.min(sl, week + li), seed: `${cup.season}|${country}|r${ri}|${k}|${li}`, round: `${round.name} · ${li ? "2nd" : "1st"} leg` });
+          if (v) out.push(v);
+        });
+        return;
+      }
       const v = virtualMatch(state, memo, { id: `nc${cup.season}|${country}|${ri}|${k}`, home: t.h, away: t.a, hg: t.hg, ag: t.ag, season: cup.season, week, seed: `${cup.season}|${country}|r${ri}|${k}`, round: round.name });
       if (v) out.push(v);
     });
@@ -203,6 +214,7 @@ function europeComp(state, key, memo, club = null) {
 }
 
 const CACHE = new Map();
+onCareerSwitch(() => CACHE.clear());
 
 /** What a source's played ties depend on (so the same board isn't rebuilt). */
 function sourceSig(state, source) {
@@ -221,16 +233,16 @@ function sourceSig(state, source) {
 /**
  * Every played tie of a competition with player data:
  * { matches, squads: Map(clubId → players) }.
- * @param source  { kind: "domestic" } | { kind: "nations", country } | { kind: "euro", key }
+ * @param source  { kind: "domestic", slot? ("leagueCup": the second cup) } | { kind: "nations", country } | { kind: "euro", key }
  */
 export function competitionMatches(state, source) {
   if (!state || !source) return { matches: [], squads: new Map() };
   const club = source.club != null ? str(source.club) : null;
-  const ck = `${source.kind}|${source.country || source.key || ""}|${club || ""}|${sourceSig(state, source)}`;
+  const ck = `${source.kind}|${source.country || source.key || source.slot || ""}|${club || ""}|${sourceSig(state, source)}`;
   const hit = CACHE.get(ck);
   if (hit) return hit.out;
   const memo = new Map([["sl", seasonLengthOf(state)]]);
-  const matches = source.kind === "domestic" ? domesticCup(state, memo, club) : source.kind === "nations" ? nationsCup(state, source.country, memo, club) : europeComp(state, source.key, memo, club);
+  const matches = source.kind === "domestic" ? domesticCup(state, memo, club, source.slot || "cup") : source.kind === "nations" ? nationsCup(state, source.country, memo, club) : europeComp(state, source.key, memo, club);
   const squads = new Map();
   for (const [k, v] of memo) if (typeof k === "string" && k.startsWith("team|")) squads.set(k.slice(5), v);
   const out = { matches, squads };
@@ -269,7 +281,10 @@ export function clubCompSources(state, clubId) {
   const key = career ? w.userLeague : worldLeagueAt(state, c, season)?.key;
   const country = w.meta?.[key]?.country;
   const myCountry = w.meta?.[w.userLeague]?.country;
-  if (country && country === myCountry) out.push({ kind: "domestic" });
+  if (country && country === myCountry) {
+    out.push({ kind: "domestic" });
+    if (state.leagueCup?.season === season) out.push({ kind: "domestic", slot: "leagueCup" });
+  }
   else if (country && w.cups?.list?.[country]) out.push({ kind: "nations", country });
   if (w.europe?.season === season) {
     for (const [k, comp] of Object.entries(w.europe.comps || {})) {
@@ -301,7 +316,7 @@ export function playerCompGames(state, player, clubIds) {
       } catch (e) {
         continue;
       }
-      const comp = src.kind === "euro" ? w.europe.comps[src.key] : src.kind === "nations" ? w.cups.list[src.country] : state.cup;
+      const comp = src.kind === "euro" ? w.europe.comps[src.key] : src.kind === "nations" ? w.cups.list[src.country] : state[src.slot || "cup"];
       const name = comp?.name || (src.kind === "euro" ? src.key : "Cup");
       for (const m of res.matches) {
         if (str(m.homeTeam) !== c && str(m.awayTeam) !== c) continue;

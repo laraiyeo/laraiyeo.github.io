@@ -45,6 +45,7 @@ import { penaltyTaker, penaltyConversion } from "./matchEvents";
 import { minutePressure } from "./momentum";
 import { playShootout, shootoutOrder, kickLine } from "./shootout";
 import { effectsOf, WEATHERS } from "../utils/matchConditions";
+import { isNeutral } from "../utils/venues";
 
 // ── RNG ──────────────────────────────────────────────────────────────────────
 export function makeRng(seed) {
@@ -256,11 +257,14 @@ export function createLiveMatch({
     week: match.week,
     // Level at full time → penalties (cup ties, tournament knockouts, a second leg level on aggregate)
     knockout: !!(match?.isCup && !match?.noShootout && !match?.isFriendly),
+    // Extra time first, where the competition has it (utils/extraTime.js)
+    extraTime: !!(match?.isCup && match?.extraTime && !match?.isFriendly),
+    aet: false,
     firstLeg: match?.firstLeg || null,
     shootout: null,
     rng,
     minute: 0,
-    period: "PRE", // PRE | 1H | HT | 2H | FT
+    period: "PRE", // PRE | 1H | HT | 2H | (ETB | ET1 | ET2) | FT
     stoppage: {
       first: 1 + Math.floor(rng() * 4),
       second: 2 + Math.floor(rng() * 5),
@@ -269,9 +273,10 @@ export function createLiveMatch({
     home,
     away,
     // Weather and light (utils/matchConditions.js): null = a neutral day
-    conditions: conditions ? { weather: conditions.weather, phase: conditions.phase, temp: conditions.temp, kickoff: conditions.kickoff, roofClosed: !!conditions.roofClosed } : null,
+    conditions: conditions ? { weather: conditions.weather, phase: conditions.phase, temp: conditions.temp, kickoff: conditions.kickoff, roofClosed: !!conditions.roofClosed, ...(conditions.neutral ? { neutral: true } : {}), ...(conditions.place ? { place: conditions.place } : {}) } : null,
     wx: effectsOf(conditions),
-    homeEdge: 1.5 + homeEdge + (conditions ? effectsOf(conditions).homeEdge : 0),
+    // (on neutral ground nobody is at home)
+    homeEdge: isNeutral(match) ? 0 : 1.5 + homeEdge + (conditions ? effectsOf(conditions).homeEdge : 0),
     possession: { home: 0, away: 0 },
     stats: {
       shots: [0, 0],
@@ -416,9 +421,11 @@ export function mentalityOddsNote(m, side) {
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
+/** The minute each period ends on, before stoppage time. */
+export const PERIOD_CAP = { "1H": 45, HT: 45, "2H": 90, ETB: 90, ET1: 105, ET2: 120 };
 // Stoppage time is recorded as 45+N / 90+N so timelines sort correctly.
 function stamp(m) {
-  const cap = m.period === "1H" || m.period === "HT" ? 45 : 90;
+  const cap = PERIOD_CAP[m.period] || 90;
   return m.minute > cap ? { minute: cap, added: m.minute - cap } : { minute: m.minute };
 }
 
@@ -438,6 +445,7 @@ function pushMoment(m, moment) {
     id: m.moments.length,
     minute: m.minute,
     period: m.period,
+    score: { ...m.score },
     ...moment,
   });
 }
@@ -640,7 +648,7 @@ export function changeFormation(m, side, formation) {
 function autoSubs(m, side) {
   const s = m[side];
   if (!s.autoSub || s.subsUsed >= s.maxSubs || !s.bench.length) return;
-  const windows = [60, 68, 75, 82];
+  const windows = [60, 68, 75, 82, 92, 106];
   if (!windows.includes(m.minute)) return;
   const count = s.isUser ? 1 : m.rng() < 0.7 ? (m.minute < 70 ? 2 : 1) : 0;
   for (let i = 0; i < count && s.subsUsed < s.maxSubs; i++) {
@@ -662,6 +670,8 @@ function autoSubs(m, side) {
 }
 
 // ── Discipline ───────────────────────────────────────────────────────────────
+const STRAIGHT_RED = 0.0022; // a foul
+const SECOND_YELLOW = 0.4; // how much less likely a booked man's foul is to be booked again
 function sendOff(m, side, player) {
   const s = m[side];
   s.onPitch = s.onPitch.filter((p) => p.id !== player.id);
@@ -718,6 +728,14 @@ export function stepMinute(m) {
     return m;
   }
 
+  if (m.period === "ETB") {
+    m.period = "ET1";
+    m.minute = 91;
+    say(m, `Extra time is under way.`, "whistle");
+    pushMoment(m, { kind: "kickoff", side: "home" });
+    return m;
+  }
+
   const firstHalfEnd = 45 + m.stoppage.first;
   const secondHalfEnd = 90 + m.stoppage.second;
 
@@ -734,10 +752,10 @@ export function stepMinute(m) {
     }
   }
 
-  if (m.period === "2H") {
+  if (m.period === "2H" || m.aet) {
     autoSubs(m, "home");
     autoSubs(m, "away");
-    if ([60, 70, 78, 85].includes(m.minute)) {
+    if ([60, 70, 78, 85, 92, 106, 113].includes(m.minute)) {
       for (const side of ["home", "away"]) {
         const s = m[side];
         if (s.isUser) continue;
@@ -820,15 +838,35 @@ export function stepMinute(m) {
     m.minute = 45;
     return m;
   }
-  if (m.period === "2H" && m.minute >= secondHalfEnd) {
+  if (m.period === "2H" && m.minute >= secondHalfEnd && needsExtraTime(m)) {
+    say(m, `It's level after 90 minutes: ${m.home.name} ${m.score.home} - ${m.score.away} ${m.away.name}. We go to extra time.`, "whistle");
+    pushMoment(m, { kind: "extratime" });
+    m.period = "ETB";
+    m.minute = 90;
+    m.aet = true;
+    m.stoppage = { ...m.stoppage, et1: Math.floor(rng() * 2), et2: 1 + Math.floor(rng() * 2) };
+    // One more change each in extra time
+    m.home.maxSubs++;
+    m.away.maxSubs++;
+    return m;
+  }
+  if (m.period === "ET1" && m.minute >= 105 + m.stoppage.et1) {
+    say(m, `The teams change ends: ${m.home.name} ${m.score.home} - ${m.score.away} ${m.away.name}.`, "whistle");
+    pushMoment(m, { kind: "etbreak" });
+    m.period = "ET2";
+    m.minute = 106;
+    pushMoment(m, { kind: "kickoff", side: "away" });
+    return m;
+  }
+  if (m.period === "ET2" ? m.minute >= 120 + m.stoppage.et2 : m.period === "2H" && m.minute >= secondHalfEnd) {
     m.period = "FT";
     say(
       m,
-      `Full time! ${m.home.name} ${m.score.home} - ${m.score.away} ${m.away.name}.`,
+      `${m.aet ? "Full time after extra time!" : "Full time!"} ${m.home.name} ${m.score.home} - ${m.score.away} ${m.away.name}.`,
       "whistle",
     );
     pushMoment(m, { kind: "fulltime" });
-    m.minute = 90;
+    m.minute = m.aet ? 120 : 90;
     if (needsShootout(m)) runShootout(m);
     return m;
   }
@@ -838,14 +876,19 @@ export function stepMinute(m) {
 }
 
 // ── Penalty shootout ─────────────────────────────────────────────────────────
-/** Level at the final whistle in a tie that must have a winner (aggregate for a second leg). */
-export function needsShootout(m) {
-  if (!m?.knockout || m.shootout) return false;
+/** Level on the night, or on aggregate in a second leg. */
+function levelTie(m) {
   const leg = m.firstLeg || {};
   const h = m.score.home + (leg[String(m.home.teamId)] || 0);
   const a = m.score.away + (leg[String(m.away.teamId)] || 0);
   return h === a;
 }
+
+/** Level after 90 minutes in a competition with extra time. */
+export const needsExtraTime = (m) => !!m?.extraTime && !m.aet && levelTie(m);
+
+/** Level at the final whistle in a tie that must have a winner. */
+export const needsShootout = (m) => !!m?.knockout && !m.shootout && levelTie(m);
 
 /**
  * Decide the shootout with the players on the pitch at the end and queue it
@@ -871,7 +914,7 @@ export function runShootout(m) {
   const so = playShootout(sides, m.rng);
   const kicks = so.kicks.map((k, i) => ({ ...k, n: i }));
   m.shootout = { home: so.home, away: so.away, first: so.first, kicks };
-  const say2 = (text, kind = "info", side = null) => m.commentary.push({ minute: 90, period: "PENS", text, kind, side });
+  const say2 = (text, kind = "info", side = null) => m.commentary.push({ minute: m.aet ? 120 : 90, period: "PENS", text, kind, side });
   say2(`It's going to penalties! ${m[so.first].name} will kick first.`, "whistle");
   const order = { home: sides.home.order.map((p) => p.id), away: sides.away.order.map((p) => p.id) };
   const gks = { home: sides.home.gk?.id ?? null, away: sides.away.gk?.id ?? null };
@@ -1171,6 +1214,7 @@ function resolveCorner(m, side, fromSave) {
   } else if (r < 0.72) {
     outcome = "saved";
     m.stats.shots[idx]++;
+    m.stats.xg[idx] += 0.08;
     m.stats.shotsOnTarget[idx]++;
     m.stats.saves[idxOf(opp)]++;
     pushEvent(m, side, "shot_on_target", { player: target?.name, playerId: target?.id });
@@ -1179,6 +1223,7 @@ function resolveCorner(m, side, fromSave) {
   } else {
     outcome = "wide";
     m.stats.shots[idx]++;
+    m.stats.xg[idx] += 0.08;
     pushEvent(m, side, "shot_off_target", { player: target?.name, playerId: target?.id });
     say(m, `${target?.name} gets his head to the corner but it loops over.`, "chance", side);
   }
@@ -1197,7 +1242,9 @@ function resolveFoul(m, victimSide) {
   const rng = m.rng;
   const foulSide = other(victimSide);
   if (!outfield(m, foulSide).length || !outfield(m, victimSide).length) return;
-  const fouler = weighted(rng, outfield(m, foulSide), defW);
+  // (a man on a yellow keeps out of the next tackle)
+  const onYellow = m[foulSide].yellows;
+  const fouler = weighted(rng, outfield(m, foulSide), (p) => defW(p) * (onYellow[p.id] ? 0.45 : 1));
   const victim = weighted(
     rng,
     outfield(m, victimSide),
@@ -1211,8 +1258,10 @@ function resolveFoul(m, victimSide) {
   let card = null;
   const cr = rng();
   const yellowMult = sideEffects(m, foulSide).yellow;
-  if (cr < 0.004) card = bookPlayer(m, foulSide, fouler, true);
-  else if (cr < 0.15 * yellowMult) card = bookPlayer(m, foulSide, fouler, false);
+  // About 0.15 red cards a match, as in the real game: a straight red is rare, and
+  // a man already booked usually gets a last word before he gets a second yellow
+  if (cr < STRAIGHT_RED) card = bookPlayer(m, foulSide, fouler, true);
+  else if (cr < 0.16 * yellowMult * (onYellow[fouler.id] ? SECOND_YELLOW : 1)) card = bookPlayer(m, foulSide, fouler, false);
 
   if (card === "yellow")
     say(m, `${fouler.name} is booked for a cynical foul on ${victim.name}.`, "card", foulSide);
@@ -1266,6 +1315,7 @@ function resolveFreeKick(m, side, loc, foul = {}) {
   } else if (r < 0.3) {
     outcome = "saved";
     m.stats.shots[idx]++;
+    m.stats.xg[idx] += 0.06;
     m.stats.shotsOnTarget[idx]++;
     m.stats.saves[idxOf(opp)]++;
     pushEvent(m, side, "shot_on_target", { player: taker?.name, playerId: taker?.id });
@@ -1274,10 +1324,12 @@ function resolveFreeKick(m, side, loc, foul = {}) {
   } else if (r < 0.62) {
     outcome = "wall";
     m.stats.shots[idx]++;
+    m.stats.xg[idx] += 0.06;
     say(m, `${taker?.name}'s free kick smashes into the wall.`, "set", side);
   } else {
     outcome = "wide";
     m.stats.shots[idx]++;
+    m.stats.xg[idx] += 0.06;
     pushEvent(m, side, "shot_off_target", { player: taker?.name, playerId: taker?.id });
     say(m, `${taker?.name} curls the free kick just wide of the post.`, "chance", side);
   }
@@ -1307,7 +1359,7 @@ function resolvePenalty(m, side) {
   pushEvent(m, side, "foul_won", { player: victim.name, playerId: victim.id });
   pushEvent(m, side, "penalty", { player: taker?.name, playerId: taker?.id });
   let card = null;
-  if (rng() < 0.3) card = bookPlayer(m, opp, fouler, rng() < 0.08);
+  if (rng() < (m[opp].yellows[fouler.id] ? 0.12 : 0.3)) card = bookPlayer(m, opp, fouler, rng() < 0.06);
   say(m, `PENALTY! ${fouler.name} brings down ${victim.name} in the box!`, "penalty", side);
   const r = rng();
   let outcome;
@@ -1468,6 +1520,7 @@ export function buildMatchResult(m) {
     matchId: m.matchId,
     homeScore: m.score.home,
     awayScore: m.score.away,
+    ...(m.aet ? { aet: true } : {}),
     ...(m.shootout ? { shootout: m.shootout } : {}),
     events: m.events,
     commentary: m.commentary,

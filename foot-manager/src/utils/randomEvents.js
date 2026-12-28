@@ -5,23 +5,24 @@
 // The roll fills in the specifics. A named star player is attached for the
 // injury and transfer-rumour events, and the actual 14-year-old for the
 // academy prodigy. Money is scaled to the league, so a non-league club isn't
-// handed a £1.5m grant. resolveClubEvent then applies every effect key and
+// handed a $1.5M grant. resolveClubEvent then applies every effect key and
 // returns plain-English outcome lines for the follow-up card.
 
 import { rollRandomEvent, FACILITY_DEFS } from "./clubSystems";
 import { generateAcademyPlayers, academyCapacity, academyCountry } from "./academy";
 import { moneyScale } from "./clubScale";
 import { choiceBlocks } from "./money";
+import { lastName } from "./playerName";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const fmt = (n) => {
   const a = Math.abs(n);
-  const s = a >= 1e6 ? `£${(a / 1e6).toFixed(a % 1e6 ? 1 : 0)}m` : a >= 1e3 ? `£${Math.round(a / 1e3)}k` : `£${a}`;
+  const s = a >= 1e6 ? `$${(a / 1e6).toFixed(a % 1e6 ? 1 : 0)}M` : a >= 1e3 ? `$${Math.round(a / 1e3)}K` : `$${a}`;
   return n < 0 ? `-${s}` : s;
 };
 const POS_WORD = { GK: "goalkeeper", DEF: "defender", MID: "midfielder", FWD: "forward" };
 const myTeam = (s) => (s.teams || []).find((t) => t.id === s.playerTeam);
-/** Two significant figures: £600k, £1.2m, £80k (event amounts read as round numbers). */
+/** Two significant figures: $600K, $1.2M, $80K (event amounts read as round numbers). */
 const round2 = (v) => {
   if (!v) return 0;
   const m = 10 ** (Math.floor(Math.log10(Math.abs(v))) - 1);
@@ -98,7 +99,7 @@ export function personaliseEvent(state, event) {
       subject: { id: star.id, name: star.name },
       body: `Media reports link ${star.name} with a move away. The dressing room is waiting to see how you react.`,
       choices: ev.choices.map((c) =>
-        c.effect.playerMorale ? { ...c, hint: `${star.name.split(" ").slice(-1)[0]}'s morale ${c.effect.playerMorale > 0 ? "+" : ""}${c.effect.playerMorale}` } : c,
+        c.effect.playerMorale ? { ...c, hint: `${lastName(star.name)}'s morale ${c.effect.playerMorale > 0 ? "+" : ""}${c.effect.playerMorale}` } : c,
       ),
     };
   }

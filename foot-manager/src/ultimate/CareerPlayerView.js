@@ -8,13 +8,13 @@ import { theme } from "../styles/theme";
 import { useUT } from "./UTContext";
 import UTCard from "./UTCard";
 import { PlayerFace } from "../components/UI";
-import { faceTraits, SKIN, HAIR } from "../components/GeneratedFace";
+import { lookDetail, lookSeed } from "../components/face/traits";
+import FacePicker from "../components/face/LookPicker";
 import { divisionLabel, ordinal, clubRoom, CLUB_LIMIT } from "./utCore";
 import {
   MP_POSITIONS,
   MP_STYLES,
   MP_NATIONS,
-  MP_HAIR_STYLES,
   MP_START_OVR,
   MP_MAX_OVR,
   STAR_BANDS,
@@ -23,7 +23,6 @@ import {
   starCost,
   starsForFinish,
   buildMyPlayerCard,
-  findLookSeed,
   myPlayerStats,
   myPlayerTotals,
   normMyPlayer,
@@ -39,38 +38,15 @@ const STAT_KEYS = [
   ["def", "DEF"],
   ["phy", "PHY"],
 ];
-const DEFAULT_LOOK = { skin: 2, hair: 0, hairStyle: 1, beard: false };
+const DEFAULT_LOOK = lookDetail(lookSeed({ skin: 2, hair: 0, hairStyle: 1, beard: false }, "mp"));
 
-/** Skin / hair colour / hair style / beard picker with a live face preview. */
+/** The look picker with a live face preview. */
 function LookPicker({ look, onChange, seed }) {
-  const set = (patch) => onChange({ ...look, ...patch });
   return (
-    <View style={styles.lookWrap}>
+    <View style={[styles.lookWrap, { flexWrap: "wrap" }]}>
       <PlayerFace name="Preview" playerId={seed} size={76} />
-      <View style={{ flex: 1, gap: 8 }}>
-        <View style={styles.swatchRow}>
-          <Text style={styles.lookLabel}>SKIN</Text>
-          {SKIN.map((c, i) => (
-            <TouchableOpacity key={c} testID={`mp-skin-${i}`} onPress={() => set({ skin: i })} style={[styles.swatch, { backgroundColor: c }, look.skin === i && styles.swatchOn]} />
-          ))}
-        </View>
-        <View style={styles.swatchRow}>
-          <Text style={styles.lookLabel}>HAIR</Text>
-          {HAIR.map((c, i) => (
-            <TouchableOpacity key={c} testID={`mp-hair-${i}`} onPress={() => set({ hair: i })} style={[styles.swatch, { backgroundColor: c }, look.hair === i && styles.swatchOn]} />
-          ))}
-        </View>
-        <View style={[styles.swatchRow, { flexWrap: "wrap" }]}>
-          <Text style={styles.lookLabel}>STYLE</Text>
-          {MP_HAIR_STYLES.map((h, i) => (
-            <TouchableOpacity key={h} onPress={() => set({ hairStyle: i })} style={[styles.miniChip, look.hairStyle === i && styles.chipOn]}>
-              <Text style={[styles.miniChipText, look.hairStyle === i && { color: theme.colors.accent }]}>{h}</Text>
-            </TouchableOpacity>
-          ))}
-          <TouchableOpacity onPress={() => set({ beard: !look.beard })} style={[styles.miniChip, look.beard && styles.chipOn]} testID="mp-beard">
-            <Text style={[styles.miniChipText, look.beard && { color: theme.colors.accent }]}>Beard</Text>
-          </TouchableOpacity>
-        </View>
+      <View style={{ flex: 1, minWidth: 230 }}>
+        <FacePicker look={look} onChange={onChange} salt="mp" prefix="mp" />
       </View>
     </View>
   );
@@ -89,7 +65,7 @@ function Chips({ items, value, onPick, testPrefix }) {
   );
 }
 
-const useLookSeed = (look, salt) => useMemo(() => findLookSeed(look, faceTraits, { SKIN, HAIR }, salt), [look.skin, look.hair, look.hairStyle, look.beard, salt]); // eslint-disable-line react-hooks/exhaustive-deps
+const useLookSeed = (look, salt) => useMemo(() => lookSeed(look, salt), [look, salt]);
 
 /** First visit: name, position, play style, nation and look. */
 function CreatePlayer() {
@@ -179,7 +155,7 @@ function EditPlayer({ mp, onDone }) {
   const { dispatch } = useUT();
   const [name, setName] = useState(mp.name);
   const [nat, setNat] = useState(mp.nat || "England");
-  const [look, setLook] = useState(mp.look || DEFAULT_LOOK);
+  const [look, setLook] = useState(() => (mp.faceSeed ? lookDetail(mp.faceSeed) : DEFAULT_LOOK));
   const faceSeed = useLookSeed(look, "mp");
   return (
     <View style={styles.card} testID="mp-edit">
@@ -421,13 +397,8 @@ const styles = trackStyles({
   chipOn: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accentSoft },
   chipText: { fontSize: 12, fontWeight: "900", color: theme.colors.textPrimary },
   chipSub: { fontSize: 9, fontWeight: "700", color: theme.colors.textTertiary, marginTop: 1 },
-  miniChip: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.cardBorder },
-  miniChipText: { fontSize: 10.5, fontWeight: "800", color: theme.colors.textPrimary },
   lookWrap: { flexDirection: "row", gap: 12, alignItems: "center", marginTop: 6 },
   lookLabel: { fontSize: 9.5, fontWeight: "900", letterSpacing: 1, color: theme.colors.textTertiary, minWidth: 38 },
-  swatchRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  swatch: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: "transparent" },
-  swatchOn: { borderColor: theme.colors.accent, transform: [{ scale: 1.12 }] },
   bigBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginTop: 14, paddingVertical: 13, borderRadius: 12, backgroundColor: theme.colors.accent },
   bigBtnText: { fontSize: 14, fontWeight: "900", color: "#FFFFFF" },
   ghostBtn: { paddingHorizontal: 16, justifyContent: "center", borderRadius: 12, backgroundColor: theme.colors.surfaceSecondary },

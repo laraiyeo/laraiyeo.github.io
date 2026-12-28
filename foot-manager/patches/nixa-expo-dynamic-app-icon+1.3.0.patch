@@ -1,0 +1,266 @@
+diff --git a/node_modules/nixa-expo-dynamic-app-icon/android/src/main/java/expo/modules/dynamicappicon/ExpoDynamicAppIconModule.kt b/node_modules/nixa-expo-dynamic-app-icon/android/src/main/java/expo/modules/dynamicappicon/ExpoDynamicAppIconModule.kt
+index 634b38f..f41df21 100644
+--- a/node_modules/nixa-expo-dynamic-app-icon/android/src/main/java/expo/modules/dynamicappicon/ExpoDynamicAppIconModule.kt
++++ b/node_modules/nixa-expo-dynamic-app-icon/android/src/main/java/expo/modules/dynamicappicon/ExpoDynamicAppIconModule.kt
+@@ -27,6 +27,9 @@ class ExpoDynamicAppIconModule : Module() {
+ 
+                 if (newIcon == currentIcon) {
+                     Log.d(TAG, "Icon is already set. No change needed.")
++                    // Drop a change still waiting for the background
++                    SharedObject.icon = ""
++                    SharedObject.classesToKill.clear()
+                     return@Function "Icon is already set"
+                 }
+ 
+diff --git a/node_modules/nixa-expo-dynamic-app-icon/android/src/main/java/expo/modules/dynamicappicon/ExpoDynamicAppIconReactActivityLifecycleListener.kt b/node_modules/nixa-expo-dynamic-app-icon/android/src/main/java/expo/modules/dynamicappicon/ExpoDynamicAppIconReactActivityLifecycleListener.kt
+index 6c02784..cf5ea5b 100644
+--- a/node_modules/nixa-expo-dynamic-app-icon/android/src/main/java/expo/modules/dynamicappicon/ExpoDynamicAppIconReactActivityLifecycleListener.kt
++++ b/node_modules/nixa-expo-dynamic-app-icon/android/src/main/java/expo/modules/dynamicappicon/ExpoDynamicAppIconReactActivityLifecycleListener.kt
+@@ -3,7 +3,6 @@ package expo.modules.dynamicappicon
+ import android.app.Activity
+ import android.app.ActivityManager
+ import android.content.ComponentName
+-import android.content.Context
+ import android.content.pm.PackageManager
+ import android.os.Handler
+ import android.os.Looper
+@@ -20,128 +19,67 @@ object SharedObject {
+ class ExpoDynamicAppIconReactActivityLifecycleListener : ReactActivityLifecycleListener {
+     companion object {
+         private const val TAG = "NixaDynamicAppIcon"
+-        private const val BACKGROUND_CHECK_DELAY = 500L
++        // Android can take a few seconds to count the app as backgrounded: keep looking
++        private val BACKGROUND_CHECKS = longArrayOf(500L, 1500L, 3000L, 6000L, 9000L)
+     }
+ 
+     private val handler = Handler(Looper.getMainLooper())
+-    private var isChangingIcon = false
+     private var isPaused = false
+ 
+     override fun onPause(activity: Activity) {
+-        Log.d(TAG, "onPause triggered for ${activity.localClassName}")
+         isPaused = true
+-
+-        handler.postDelayed({
+-            if (isPaused && isAppInBackground(activity)) {
+-                Log.d(TAG, "App is in the background; applying icon change Hi!!!!")
+-                applyIconChange()
+-            } else {
+-                Log.d(TAG, "App did not transition to background; skipping icon change")
+-            }
+-        }, BACKGROUND_CHECK_DELAY)
++        handler.removeCallbacksAndMessages(null)
++        if (SharedObject.icon.isEmpty()) return
++        for (delay in BACKGROUND_CHECKS) {
++            handler.postDelayed({
++                if (isPaused && SharedObject.icon.isNotEmpty() && isAppInBackground()) applyIconChange()
++            }, delay)
++        }
+     }
+ 
+     override fun onResume(activity: Activity) {
+-        Log.d(TAG, "onResume triggered for ${activity.localClassName}")
+         isPaused = false
++        handler.removeCallbacksAndMessages(null)
+     }
+ 
+-    private fun isAppInBackground(activity: Activity): Boolean {
+-        val activityManager = activity.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+-        val runningAppProcesses = activityManager.runningAppProcesses
+-
+-        runningAppProcesses?.forEach {
+-            Log.d(TAG, "Process name: ${it.processName}, Importance: ${it.importance}")
+-        }
+-
+-        // Get the correct importance level for "background" based on the API level
+-        val backgroundImportance = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+-            ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED
+-        } else {
+-            ActivityManager.RunningAppProcessInfo.IMPORTANCE_BACKGROUND
+-        }
+-
+-        val isProcessInBackground = runningAppProcesses?.any { process ->
+-            process.processName == activity.packageName &&
+-                    process.importance >= backgroundImportance
+-        } ?: false
+-
+-        Log.d(TAG, "isProcessInBackground: $isProcessInBackground")
+-        return isProcessInBackground
++    /** Nothing of the app is on screen any more. */
++    private fun isAppInBackground(): Boolean {
++        val info = ActivityManager.RunningAppProcessInfo()
++        ActivityManager.getMyMemoryState(info)
++        return info.importance > ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+     }
+ 
+-
++    /** Turn the waiting icon on and every other icon off. */
+     private fun applyIconChange() {
+-        Log.d(TAG, "Attempting to change the app icon")
+-        if (isChangingIcon) {
+-            Log.d(TAG, "Icon change already in progress; skipping")
+-            return
+-        }
+-
+-        isChangingIcon = true
+-
+-        SharedObject.icon.takeIf { it.isNotEmpty() }?.let { icon ->
+-            val newComponent = ComponentName(SharedObject.packageName, icon)
+-
+-            // Check if the new component exists in the manifest
+-            if (!doesComponentExist(newComponent)) {
++        val icon = SharedObject.icon
++        val pm = SharedObject.pm ?: return
++        val pkg = SharedObject.packageName
++        try {
++            val names = pm.getPackageInfo(
++                pkg,
++                PackageManager.GET_ACTIVITIES or PackageManager.GET_DISABLED_COMPONENTS
++            ).activities?.map { it.name } ?: emptyList()
++            if (icon !in names) {
+                 Log.e(TAG, "Component not found in the manifest: $icon. Skipping icon change.")
+-                isChangingIcon = false
++                SharedObject.icon = ""
+                 return
+             }
+-
+-            // Proceed to disable other components if the new component exists
+-            SharedObject.classesToKill.forEach { cls ->
+-                if (cls != icon) {
+-                    try {
+-                        Log.d(TAG, "Disabling component: $cls")
+-                        SharedObject.pm?.setComponentEnabledSetting(
+-                            ComponentName(SharedObject.packageName, cls),
+-                            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+-                            PackageManager.DONT_KILL_APP
+-                        )
+-                    } catch (e: Exception) {
+-                        Log.e(TAG, "Error disabling component: $cls", e)
+-                    }
+-                }
+-            }
+-
++            // The new one first, so the launcher always has an entry
++            setEnabled(pm, pkg, icon, true)
++            names.filter { it != icon && it.startsWith("$pkg.MainActivity") }.forEach { setEnabled(pm, pkg, it, false) }
++            SharedObject.icon = ""
+             SharedObject.classesToKill.clear()
+-
+-            // Enable the new component
+-            try {
+-                Log.d(TAG, "Enabling new component: $icon")
+-                SharedObject.pm?.setComponentEnabledSetting(
+-                    newComponent,
+-                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+-                    PackageManager.DONT_KILL_APP
+-                )
+-                Log.d(TAG, "Successfully changed app icon to: $icon")
+-            } catch (e: Exception) {
+-                Log.e(TAG, "Error enabling component: $icon", e)
+-            } finally {
+-                isChangingIcon = false
+-            }
++            Log.d(TAG, "Changed app icon to: $icon")
++        } catch (e: Exception) {
++            Log.e(TAG, "Error changing the app icon to $icon", e)
+         }
+     }
+ 
+-    /**
+-     * Check if a component exists in the manifest (including disabled ones).
+-     */
+-    private fun doesComponentExist(componentName: ComponentName): Boolean {
+-        return try {
+-            val packageInfo = SharedObject.pm?.getPackageInfo(
+-                SharedObject.packageName,
+-                PackageManager.GET_ACTIVITIES or PackageManager.GET_DISABLED_COMPONENTS
+-            )
+-
+-            val activityExists = packageInfo?.activities?.any { it.name == componentName.className } == true
+-            Log.d(TAG, "Component exists: ${componentName.className} -> $activityExists")
+-            activityExists
+-        } catch (e: Exception) {
+-            Log.e(TAG, "Error checking component existence", e)
+-            false
++    private fun setEnabled(pm: PackageManager, pkg: String, cls: String, on: Boolean) {
++        val state = if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
++        val component = ComponentName(pkg, cls)
++        if (pm.getComponentEnabledSetting(component) != state) {
++            pm.setComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
+         }
+     }
+-
+ }
+diff --git a/node_modules/nixa-expo-dynamic-app-icon/ios/ExpoDynamicAppIconModule.swift b/node_modules/nixa-expo-dynamic-app-icon/ios/ExpoDynamicAppIconModule.swift
+index 62d00ef..6a63585 100644
+--- a/node_modules/nixa-expo-dynamic-app-icon/ios/ExpoDynamicAppIconModule.swift
++++ b/node_modules/nixa-expo-dynamic-app-icon/ios/ExpoDynamicAppIconModule.swift
+@@ -1,12 +1,23 @@
+ import ExpoModulesCore
++import UIKit
+ 
+ public class ExpoDynamicAppIconModule: Module {
++  // Waits between tries: iOS refuses a change while it is busy or the app isn't active yet
++  private let retryDelays: [Double] = [0.4, 1.0, 2.0, 4.0, 8.0]
++  // Only the icon asked for last is applied: a newer request ends an older one's retries
++  private var latestRequest = 0
++
+   public func definition() -> ModuleDefinition {
+     
+     Name("ExpoDynamicAppIcon")
+ 
+     Function("setAppIcon") { (name: String, defaultIcon: String) -> String in
+-        self.setAppIconWithoutAlert(name)
++        let icon: String? = (name.isEmpty || name == "DEFAULT") ? nil : name
++        // JS functions run off the main thread; icon changes must be made on it
++        DispatchQueue.main.async {
++          self.latestRequest += 1
++          self.applyIcon(icon, request: self.latestRequest, attempt: 0)
++        }
+         return name
+     }
+ 
+@@ -15,16 +26,33 @@ public class ExpoDynamicAppIconModule: Module {
+     }
+   }
+ 
+-  private func setAppIconWithoutAlert(_ iconName: String?) {
+-    if UIApplication.shared.responds(to: #selector(getter: UIApplication.supportsAlternateIcons)) && UIApplication.shared.supportsAlternateIcons {
+-      typealias setAlternateIconName = @convention(c) (NSObject, Selector, NSString?, @escaping (NSError) -> ()) -> ()
+-      
+-      let selectorString = "_setAlternateIconName:completionHandler:"
+-      
+-      let selector = NSSelectorFromString(selectorString)
+-      let imp = UIApplication.shared.method(for: selector)
+-      let method = unsafeBitCast(imp, to: setAlternateIconName.self)
+-      method(UIApplication.shared, selector, iconName as NSString?, { _ in })
++  private func applyIcon(_ iconName: String?, request: Int, attempt: Int) {
++    if request != latestRequest { return }
++    if !UIApplication.shared.supportsAlternateIcons { return }
++    if UIApplication.shared.applicationState != .active {
++      retryIcon(iconName, request: request, attempt: attempt)
++      return
++    }
++
++    // (without the system's "You have changed the icon" alert)
++    let selector = NSSelectorFromString("_setAlternateIconName:completionHandler:")
++    if !UIApplication.shared.responds(to: selector) { return }
++    typealias SetAlternateIconName = @convention(c) (NSObject, Selector, NSString?, @escaping @convention(block) (NSError?) -> Void) -> Void
++    let imp = UIApplication.shared.method(for: selector)
++    let method = unsafeBitCast(imp, to: SetAlternateIconName.self)
++    let completion: @convention(block) (NSError?) -> Void = { error in
++      if error == nil { return }
++      DispatchQueue.main.async {
++        self.retryIcon(iconName, request: request, attempt: attempt)
++      }
++    }
++    method(UIApplication.shared, selector, iconName as NSString?, completion)
++  }
++
++  private func retryIcon(_ iconName: String?, request: Int, attempt: Int) {
++    if attempt >= retryDelays.count { return }
++    DispatchQueue.main.asyncAfter(deadline: .now() + retryDelays[attempt]) {
++      self.applyIcon(iconName, request: request, attempt: attempt + 1)
+     }
+   }
+ 

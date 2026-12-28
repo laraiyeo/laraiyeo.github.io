@@ -18,6 +18,13 @@
  *   wait  — if the receiver is still short when the ball stops, the ball sits
  *           until he arrives; only then does possession change hands.
  *
+ * Whoever has the ball keeps it at his feet: it goes where he goes, a touch
+ * ahead of him when he runs (atFeet). Frames with `carry` are played by the
+ * man on the ball running with it — to the frame's spot, or `run: { ahead,
+ * drift }` metres from wherever he got it — weaving a little, and with
+ * `takeOn` going past the defender who comes out to him (runWithBall).
+ * A struck ball leaves the boot at its quickest and slows down on the grass.
+ *
  * Frames that move the ball without a kick: `place` (the referee carries it
  * to the spot), `deflect` (off the post / a parry). Kick-off and the first
  * frame of a set piece put the ball on its spot directly, as before.
@@ -35,10 +42,15 @@
  * back into shape. Scripted runs keep their timing (the script is built for
  * them), so the play itself is never held up.
  *
+ * Frames with a `scene` (engine/scenes.js: the walk out, a celebration, the
+ * trophy) are not football: everyone goes where the scene has them, and what
+ * it says of the moment is left in stageRef for whoever draws it.
+ *
  * State lives in ref-like boxes ({ current }) so MatchPitch can share them
  * with its renderer; tests use plain boxes (see createPitchRefs).
  */
 import { PITCH_L, PITCH_W, buildSlotTable, shapeTarget } from "./choreographer";
+import { PLAYBACK_PACE, sceneAt } from "./scenes";
 
 /**
  * Pitch time runs this much faster than the clock on the wall at the 1x
@@ -47,15 +59,17 @@ import { PITCH_L, PITCH_W, buildSlotTable, shapeTarget } from "./choreographer";
  * highlights are, so a match at the default highlight level fits in a few
  * minutes without players or the ball moving at impossible speeds.
  */
-export const PLAYBACK_PACE = 1.25;
+export { PLAYBACK_PACE };
 export const KICK_R = 0.9; // the kicker's feet must be this close to the ball
 export const RECV_R = 1.2; // a receiver controls the ball within this
 const NEAR_R = 3.2; // "standing over the ball" for set-piece set-up
 const SPRINT = 8.4; // m/s, top speed of a scripted run
 const PLAN_SPEED = 7.2; // m/s, what a pass is timed against
 const DIVE = 11.5; // m/s, a keeper's dive / a sliding block
-const DRIBBLE = 6.2; // m/s, running with the ball
-const BALL_PACE = 28; // m/s, the fastest a pass travels (shots are not capped)
+const DRIBBLE = 6.9; // m/s, running with the ball
+const BALL_PACE = 21; // m/s, the fastest a pass travels on average
+const SHOT_PACE = 31; // m/s, … and a shot
+const TOUCH_MS = 560; // between two touches of a man running with the ball
 const CARRY_MAX_MS = 4500;
 const SETTLE_MS = 380; // a set piece's taker stands over the ball this long
 const QUICK_SETTLE_MS = 180; // …a quick free kick / restart in open play
@@ -71,7 +85,8 @@ const CY = PITCH_W / 2;
 // MatchPitch builds its own state object; boxes added since are created lazily
 const boxOf = (S, k, v) => S[k] || (S[k] = { current: v });
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-const easeInOut = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+/** How far a struck ball has got after `u` of its time: quick off the boot, slowed by the grass (`k`) or barely by the air. */
+const flight = (u, k) => u * (1 + k * (1 - u));
 
 /** Fresh state boxes for headless use (MatchPitch passes its own useRefs). */
 export function createPitchRefs() {
@@ -92,6 +107,7 @@ export function createPitchRefs() {
     onCueRef: box(null), // frame `cue`s for the screen (the shootout scoreboard)
     logRef: box(null), // set to [] to record every touch (tests)
     clockRef: box(0), // ms of pitch time, drives the off-ball movement
+    stageRef: box(null), // what scenes.js says of this moment, while a scene is on
     idleRef: box(true), // false after the teams have walked off (HT / FT)
   };
 }
@@ -130,6 +146,7 @@ export function resetPitch(S, ctx) {
   S.holderRef.current = null;
   S.anchorRef.current = { x: PITCH_L / 2, y: PITCH_W / 2 };
   boxOf(S, "idleRef", true).current = true;
+  boxOf(S, "stageRef", null).current = null;
   placeAll(S, { ball: S.ballRef.current, mode: "kickoff", poss: "home", over: {} });
 }
 
@@ -169,7 +186,7 @@ export function resumePitch(S, ctx, { side = null, ax = 45 } = {}) {
   return true;
 }
 
-const NO_IDLE = new Set(["halftime", "fulltime", "shootout_start", "shootout_kick", "shootout_end"]);
+const NO_IDLE = new Set(["trophy", "halftime", "extratime", "etbreak", "fulltime", "shootout_start", "shootout_kick", "shootout_end"]);
 
 /** Begin a script; `resolve` is called when it has finished playing. */
 export function startScript(S, script, ctx, resolve) {
@@ -281,6 +298,7 @@ function planRun(S, f, kicker, pre = {}) {
   const inPitch = b1.x > 0.5 && b1.x < PITCH_L - 0.5 && b1.y > 0.5 && b1.y < PITCH_W - 0.5;
   const pos = (id) => S.posRef.current[id] || { x: PITCH_L / 2, y: PITCH_W / 2 };
   const ballFree = !f.shot && !f.place && !f.deflect;
+  if (f.carry && kicker) return planCarry(S, f, kicker, plan);
   let receiver = null;
   const preIds = Object.keys(pre);
   if (f.to !== undefined) {
@@ -306,7 +324,8 @@ function planRun(S, f, kicker, pre = {}) {
       }
     }
   }
-  const dribble = !!(receiver && receiver === kicker && travel < 9 && !(f.arc > 1));
+  // (nobody passes to himself: a man who is on the ball and is to have it further on runs with it)
+  const dribble = !!(receiver && receiver === kicker && !(f.arc > 1));
   let dur = Math.max(10, f.d);
   // `adapt` passes are played into the receiver's path: if the scripted spot
   // is beyond what he can reach in the pass's time, the ball is aimed short
@@ -324,12 +343,19 @@ function planRun(S, f, kicker, pre = {}) {
       };
     }
   }
+  if (dribble) return planCarry(S, f, kicker, plan);
+  // Played along the ground to a man who is still some way off: rolled to where
+  // he can meet it, not slowly on to a spot he reaches seconds later
+  if (receiver && (f.adapt || f.flex) && !(f.arc > 1) && !f.over?.[receiver]?.down) {
+    const rp = pos(receiver);
+    const full = dest;
+    for (let s = 0; s <= 1; s += 0.1) {
+      dest = { x: full.x + (rp.x - full.x) * s, y: full.y + (rp.y - full.y) * s, z: full.z };
+      if (dist(rp, dest) / PLAN_SPEED <= Math.max(f.d / 1000, dist(b0, dest) / 13) + 0.1) break;
+    }
+  }
   plan.dest = dest;
-  if (dribble) {
-    plan.dribbler = kicker;
-    plan.over[kicker] = { x: dest.x, y: dest.y };
-    dur = Math.max(dur, (travel / DRIBBLE) * 1000);
-  } else if (receiver) {
+  if (receiver) {
     const want = f.over?.[receiver];
     const target = { x: dest.x, y: dest.y, down: !!want?.down };
     plan.over[receiver] = target;
@@ -338,7 +364,7 @@ function planRun(S, f, kicker, pre = {}) {
   }
   plan.receiver = receiver;
   // A 40 m pass is not played in 0.7 s
-  plan.ballMs = ballFree && !dribble ? (dist(b0, dest) / BALL_PACE) * 1000 : 0;
+  plan.ballMs = f.place ? 0 : (dist(b0, dest) / (f.shot ? SHOT_PACE : BALL_PACE)) * 1000;
   dur = Math.max(dur, plan.ballMs);
   // One defender steps out to press the ball in open play
   const live = !f.mode || f.mode === "play";
@@ -361,6 +387,79 @@ function planRun(S, f, kicker, pre = {}) {
     }
   }
   return { plan, dur };
+}
+
+/**
+ * The man on the ball runs with it: where to, how long it takes, and — asked
+ * to take his man on — who comes out to him and which side he goes past.
+ */
+function planCarry(S, f, kicker, plan) {
+  const ctx = S.ctxRef.current;
+  const side = sideOf(ctx, kicker);
+  const dir = ctx.dirs[side] || 1;
+  const a = { ...(S.posRef.current[kicker] || S.ballRef.current) };
+  const to = f.run ? { x: a.x + dir * (f.run.ahead ?? 8), y: a.y + (f.run.drift || 0) } : f.ball;
+  const dest = { x: clamp(to.x, 2, PITCH_L - 2), y: clamp(to.y, 2, PITCH_W - 2), z: 0 };
+  const far = dist(a, dest);
+  const u = { x: (dest.x - a.x) / (far || 1), y: (dest.y - a.y) / (far || 1) };
+  const sd = seedOf(kicker) + Math.round(a.x * 7 + a.y * 13);
+  let dur = Math.max(f.run ? 350 : Math.max(10, f.d), (far / DRIBBLE) * 1000);
+  plan.dribbler = kicker;
+  plan.receiver = kicker;
+  plan.dest = dest;
+  plan.ballMs = 0;
+  plan.over[kicker] = { x: dest.x, y: dest.y };
+  // Never quite a straight line
+  plan.path = { a, u, far, weave: far > 4 ? 0.35 + (sd % 5) * 0.12 : 0, waves: Math.max(1, Math.round(far / 7)), sg: sd % 2 ? 1 : -1, past: null };
+  if (f.takeOn && far > 6) {
+    const mid = { x: a.x + u.x * far * 0.55, y: a.y + u.y * far * 0.55 };
+    const opp = side === "home" ? "away" : "home";
+    const p = nearestOf(S, f, (ctx.onPitch[opp] || []).filter((x) => x.position !== "GK" && !f.over?.[x.id]), mid);
+    const q = p && S.posRef.current[p.id];
+    dur = Math.max(dur, (far / (DRIBBLE - 0.9)) * 1000);
+    // He has to be able to get across; with nobody near it is a free run
+    if (q && dist(q, mid) < 7 * (dur / 1000) * 0.5) {
+      // Past him on the side with more room
+      const sg = (PITCH_W / 2 - mid.y) * u.x > 0 ? 1 : -1;
+      plan.path.sg = sg;
+      plan.path.past = p.id;
+      plan.takeOn = { id: p.id, at: { x: mid.x + u.x * 0.5, y: mid.y + u.y * 0.5 } };
+      plan.over[p.id] = { ...plan.takeOn.at };
+    }
+  }
+  return { plan, dur };
+}
+
+/** Where the runner is after `t` (0–1) of his run. */
+function alongPath(path, t) {
+  const { a, u, far, weave, waves, sg, past } = path;
+  // Up to his man at a jog, then away from him
+  const s = past ? t - 0.055 * Math.sin(TAU * t) : t;
+  let side = weave * Math.sin(Math.PI * waves * s) * Math.sin(Math.PI * Math.min(1, s * 1.15 > 1 ? 1 : s));
+  if (past) {
+    // A feint one way, then past him on the other
+    side = -0.55 * Math.exp(-(((s - 0.36) / 0.09) ** 2)) + 1.55 * Math.exp(-(((s - 0.56) / 0.13) ** 2));
+  }
+  const d = far * s;
+  return { x: clamp(a.x + u.x * d - u.y * side * sg, 0.5, PITCH_L - 0.5), y: clamp(a.y + u.y * d + u.x * side * sg, 0.5, PITCH_W - 0.5) };
+}
+
+/**
+ * The ball at the feet of the man who has it: close when he stands, pushed
+ * ahead and caught up with again, touch by touch, when he runs.
+ */
+function atFeet(S, pid, hx, hy, speed, dt) {
+  const q = S.posRef.current[pid];
+  if (!q) return;
+  const b = S.ballRef.current;
+  const m = Math.hypot(hx, hy) || 1;
+  const run = clamp((speed - 2) / 4, 0, 1);
+  const t = (boxOf(S, "clockRef", 0).current % TOUCH_MS) / TOUCH_MS;
+  const lead = 0.42 + run * 0.62 * Math.sin(Math.PI * t);
+  const k = Math.min(1, dt * 13);
+  const x = q.x + (hx / m) * lead;
+  const y = q.y + (hy / m) * lead;
+  S.ballRef.current = { x: b.x + (x - b.x) * k, y: b.y + (y - b.y) * k, z: Math.max(0, (b.z || 0) - 7 * dt) };
 }
 
 function logTouch(S, type, pid, extra = {}) {
@@ -395,21 +494,31 @@ function enterFrame(S, pl) {
     S.ballRef.current = { ...f.ball };
   }
   pl.segBall = { ...S.ballRef.current };
-  if (f.snap) {
+  // (after a scene that was skipped everyone is put straight in place)
+  if (f.snap || (pl.skipped && !f.scene)) {
     placeAll(S, f);
+    if (f.mode === "kickoff") S.ballRef.current = { ...f.ball };
     S.anchorRef.current = { x: f.ball.x, y: f.ball.y };
+    pl.skipped = false;
   }
+  if (f.scene) {
+    if (f.scene.refFrom) S.refPos.current = { ...f.scene.refFrom };
+    S.holderRef.current = null;
+  }
+  boxOf(S, "stageRef", null).current = f.scene ? sceneAt(f.scene, 0) : null;
   if (f.spawn) Object.entries(f.spawn).forEach(([pid, p]) => (S.posRef.current[pid] = { x: p.x, y: p.y, down: false }));
   if (f.hide) f.hide.forEach((id) => S.hiddenRef.current.add(id));
 
   const priorHolder = S.holderRef.current;
   // Under 0.8 m the ball counts as held where it is (it does not creep)
-  const moving = !!f.ball && dist(S.ballRef.current, f.ball) > 0.8;
+  const moving = !f.scene && !!f.run || (!f.scene && !!f.ball && dist(S.ballRef.current, f.ball) > 0.8);
   pl.moving = moving;
   pl.kicker = moving && !f.place && !f.deflect ? chooseKicker(S, f, priorHolder, pl) : null;
   pl.pre = lookahead(S, pl);
   if (!moving) {
-    if (f.mode && f.mode !== "play") S.holderRef.current = f.carrier || null;
+    // (a substitution: the man with the ball waits with his foot on it)
+    const waits = f.sub && priorHolder && usable(S, f, priorHolder) && !f.over?.[priorHolder];
+    if (f.mode && f.mode !== "play") S.holderRef.current = f.carrier || (waits ? priorHolder : null);
     else if (f.carrier) S.holderRef.current = f.carrier;
   }
   pl.plan = { over: {} };
@@ -445,7 +554,7 @@ function beginRun(S, pl, f, released = false) {
     const k = pl.kicker;
     const kq = k && S.posRef.current[k];
     const ballMs = Math.max(f.d, plan.ballMs || 0);
-    if (!released && plan.receiver && !plan.dribbler && k && plan.receiver !== k && !f.shot && !f.setPiece && dur > ballMs + 450 && kq && dist(kq, S.ballRef.current) <= KICK_R) {
+    if (!released && plan.receiver && !plan.dribbler && k && plan.receiver !== k && !f.shot && !f.setPiece && dur > ballMs + 180 && kq && dist(kq, S.ballRef.current) <= KICK_R) {
       pl.plan = plan;
       pl.phase = "carry";
       pl.carryMs = 0;
@@ -458,14 +567,18 @@ function beginRun(S, pl, f, released = false) {
     // A held ball stays at the holder's feet
     const h = S.holderRef.current;
     pl.plan = { over: {} };
-    if (h && usable(S, f, h) && !f.over?.[h] && f.mode !== "celebrate" && f.mode !== "walkoff") {
+    if (h && usable(S, f, h) && !f.over?.[h] && f.mode !== "celebrate" && (f.mode !== "walkoff" || f.sub)) {
       const b = S.ballRef.current;
       pl.plan.over[h] = { x: b.x, y: b.y };
       pl.plan.holdAt = h;
     }
+    // …also when he is on the move himself
+    const hq = h && S.posRef.current[h];
+    pl.plan.keeps = hq && f.over?.[h] && !f.over[h].down && (!f.mode || f.mode === "play") && dist(hq, S.ballRef.current) < 1.6 && (S.ballRef.current.z || 0) < 0.3 ? h : null;
     pl.dur = Math.max(10, f.d);
   }
-  if (pl.kicker) logTouch(S, "kick", pl.kicker, { setPiece: !!f.setPiece, frameKind: f.shot ? "shot" : "pass" });
+  // (a run is not a kick)
+  if (pl.kicker && !pl.plan.dribbler) logTouch(S, "kick", pl.kicker, { setPiece: !!f.setPiece, frameKind: f.shot ? "shot" : "pass" });
   pl.segBall = { ...S.ballRef.current };
   pl.t = 0;
   pl.phase = "run";
@@ -740,7 +853,8 @@ function movePlayers(S, pl, f, plan, remaining, dt) {
     const dy = tg.y - cur.y;
     const d = Math.hypot(dx, dy);
     let v;
-    if (tg.approach) v = d > 2 ? SPRINT : Math.max(1.6, d * 3);
+    if (tg.v) v = tg.v;
+    else if (tg.approach) v = d > 2 ? SPRINT : Math.max(1.6, d * 3);
     else if (pid === plan.receiver || pid === plan.dribbler || pid === plan.holdAt) v = Math.min(tg.down ? DIVE : SPRINT, Math.max(2.5, d / remaining));
     else if (planned || scripted) v = Math.min(pid === plan.presser ? 7.5 : tg.down ? DIVE : SPRINT, Math.max(2.5, d / remaining));
     else if (early) {
@@ -787,6 +901,7 @@ function trackNear(S, pl, f, dtMs) {
 
 function finish(S, pl) {
   S.playRef.current = null;
+  boxOf(S, "stageRef", null).current = null;
   S.ghostRef.current = [];
   const ov = S.ovRef.current;
   ov.banner = null;
@@ -797,6 +912,47 @@ function finish(S, pl) {
   ov.flag = null;
   ov.carrier = null;
   if (pl.resolve) pl.resolve();
+}
+
+/** The scene on now, if there is one that can be skipped. */
+export const sceneOn = (S) => {
+  const pl = S.playRef.current, f = pl && pl.script.frames[pl.idx];
+  return f?.scene || null;
+};
+/** On to what comes after the scene that is on. */
+export function skipScene(S) {
+  if (!sceneOn(S)) return false;
+  const pl = S.playRef.current;
+  pl.skipped = true;
+  pl.phase = "enter";
+  return true;
+}
+
+/** One step of a scene: everyone towards where it has them, the balls and the referee too. */
+function stepScene(S, pl, f, dtMs) {
+  const dt = dtMs / 1000;
+  pl.t += dtMs;
+  const st = sceneAt(f.scene, pl.t / 1000 / PLAYBACK_PACE);
+  S.stageRef.current = st;
+  // Left behind (the ball was a long way off): he hurries
+  for (const id in st.over) {
+    const q = S.posRef.current[id], to = st.over[id];
+    if (q && st.kind !== "trophy" && st.t > 4 && dist(q, to) > 4 && to.v < 5) to.v = 6;
+  }
+  movePlayers(S, pl, { ...f, over: st.over }, { over: {} }, 1, dt);
+  if (st.held != null && S.posRef.current[st.held]) {
+    const q = S.posRef.current[st.held], b = S.ballRef.current, k = Math.min(1, dt * 12);
+    S.ballRef.current = { x: b.x + (q.x - b.x) * k, y: b.y + (q.y - b.y) * k, z: (b.z || 0) + (1 - (b.z || 0)) * k };
+  } else {
+    // (a ball in the net drops)
+    const b = S.ballRef.current;
+    if (b.z > 0) S.ballRef.current = { ...b, z: Math.max(0, b.z - 5 * dt) };
+  }
+  if (st.ref) {
+    const r = S.refPos.current, d = dist(r, st.ref), step = Math.min(d, (st.ref.v || 3) * dt);
+    if (d > 0.01) S.refPos.current = { x: r.x + ((st.ref.x - r.x) / d) * step, y: r.y + ((st.ref.y - r.y) / d) * step };
+  }
+  if (pl.t >= pl.dur) afterFrame(S, pl, f);
 }
 
 /**
@@ -821,6 +977,10 @@ export function stepPlayback(S, dtMs) {
     finish(S, pl);
     return false;
   }
+  if (f.scene) {
+    stepScene(S, pl, f, dtMs);
+    return true;
+  }
   trackNear(S, pl, f, dtMs);
 
   // Shape follows a lagged ball so the block shifts smoothly instead of
@@ -833,6 +993,23 @@ export function stepPlayback(S, dtMs) {
   if (pl.phase === "gate") {
     pl.gateMs += dtMs;
     const plan = { over: gateTargets(S, pl, f) };
+    // Somebody else is still on it: he keeps it moving until he is tackled
+    const h = S.holderRef.current;
+    const hq = h && h !== pl.kicker && (!f.mode || f.mode === "play") && !f.setPiece && usable(S, f, h) && S.posRef.current[h];
+    const kq = S.posRef.current[pl.kicker];
+    const onIt = hq && kq && dist(hq, S.ballRef.current) < 1.5 && dist(kq, S.ballRef.current) > KICK_R;
+    if (onIt) {
+      const hx = kq.x - hq.x;
+      const hy = kq.y - hq.y;
+      const hd = Math.hypot(hx, hy) || 1;
+      plan.over[h] = { x: hq.x + (hx / hd) * 1.2, y: hq.y + (hy / hd) * 1.2 };
+      plan.holdAt = h;
+      movePlayers(S, pl, f, plan, 0.4, dt);
+      atFeet(S, h, hx, hy, 3, dt);
+      if (gateOpen(S, pl, f)) beginRun(S, pl, f);
+      moveReferee(S, f, dt);
+      return true;
+    }
     movePlayers(S, pl, f, plan, Math.max(0.3, f.d / 1000), dt);
     if (gateOpen(S, pl, f)) beginRun(S, pl, f);
     moveReferee(S, f, dt);
@@ -855,11 +1032,15 @@ export function stepPlayback(S, dtMs) {
     const hx = dest.x - kq.x;
     const hy = dest.y - kq.y;
     const hd = Math.hypot(hx, hy) || 1;
-    const ahead = hd > 9 ? 1.2 : 0;
-    const over = { ...plan.over, [k]: { x: kq.x + (hx / hd) * ahead, y: kq.y + (hy / hd) * ahead } };
+    // (close to where it is going: across the pitch, looking for the pass)
+    const far = hd > 9;
+    const sg = kq.y > PITCH_W / 2 ? -1 : 1;
+    const gx = far ? hx / hd : 0.35 * Math.sign(hx || 1);
+    const gy = far ? hy / hd : sg;
+    const ahead = far ? 1.9 : 1.1;
+    const over = { ...plan.over, [k]: { x: clamp(kq.x + gx * ahead, 1.5, PITCH_L - 1.5), y: clamp(kq.y + gy * ahead, 1.5, PITCH_W - 1.5) } };
     movePlayers(S, pl, f, { ...plan, over, dribbler: k }, 0.4, dt);
-    const nq = S.posRef.current[k];
-    S.ballRef.current = { x: nq.x + (hx / hd) * 0.5, y: nq.y + (hy / hd) * 0.5, z: 0 };
+    atFeet(S, k, gx, gy, far ? 4.8 : 2.8, dt);
     const need = (dist(rq, dest) / PLAN_SPEED) * 1000;
     const ballMs = Math.max(f.d, (dist(S.ballRef.current, dest) / BALL_PACE) * 1000);
     if (need <= ballMs + 150 || pl.carryMs > CARRY_MAX_MS) beginRun(S, pl, f, true);
@@ -913,23 +1094,26 @@ export function stepPlayback(S, dtMs) {
   pl.t += dtMs;
   const u = clamp(pl.t / pl.dur, 0, 1);
   const remaining = Math.max(0.06, ((1 - u) * pl.dur) / 1000);
+  if (pl.plan.takeOn) jockey(S, pl, u);
   movePlayers(S, pl, f, pl.plan, remaining, dt);
   const b0 = pl.segBall;
   const b1 = pl.plan.dest || f.ball || b0;
   const dribbler = pl.plan.dribbler && S.posRef.current[pl.plan.dribbler];
   if (dribbler) {
-    const hx = b1.x - dribbler.x;
-    const hy = b1.y - dribbler.y;
-    const hd = Math.hypot(hx, hy) || 1;
-    const lead = Math.min(0.6, hd);
-    S.ballRef.current = { x: dribbler.x + (hx / hd) * lead, y: dribbler.y + (hy / hd) * lead, z: 0 };
+    runWithBall(S, pl, u, dt);
   } else if (pl.moving) {
-    const e = easeInOut(u);
+    const e = flight(u, f.place ? 0 : f.shot || f.arc > 1 ? 0.12 : 0.42);
     S.ballRef.current = {
       x: b0.x + (b1.x - b0.x) * e,
       y: b0.y + (b1.y - b0.y) * e,
       z: Math.max(0, (b0.z || 0) + ((b1.z || 0) - (b0.z || 0)) * u + (f.arc || 0) * 4 * u * (1 - u)),
     };
+  } else if (pl.plan.keeps) {
+    const h = pl.plan.keeps;
+    const to = f.over[h];
+    const q = S.posRef.current[h];
+    const d = dist(q, to);
+    if (d > 0.3) atFeet(S, h, to.x - q.x, to.y - q.y, 3, dt);
   } else if (f.ball) {
     // A held ball: only its height changes (a throw-in raised overhead), and
     // only once somebody is there to hold it
@@ -941,6 +1125,34 @@ export function stepPlayback(S, dtMs) {
   moveReferee(S, f, dt);
   if (u >= 1) endRun(S, pl, f);
   return true;
+}
+
+/** The man on the ball a step further on his run, and the ball with him. */
+function runWithBall(S, pl, u, dt) {
+  const id = pl.plan.dribbler;
+  const path = pl.plan.path;
+  const was = S.posRef.current[id];
+  const at = path.far > 0.3 ? alongPath(path, u) : was;
+  const ahead = path.far > 0.3 ? alongPath(path, Math.min(1, u + 0.06)) : null;
+  S.posRef.current[id] = { x: at.x, y: at.y, down: false };
+  const speed = path.far / Math.max(0.2, pl.dur / 1000);
+  const hx = ahead && u < 0.98 ? ahead.x - at.x : path.u.x;
+  const hy = ahead && u < 0.98 ? ahead.y - at.y : path.u.y;
+  atFeet(S, id, hx, hy, speed, dt);
+}
+
+/** The defender being taken on: comes out, holds him up, goes the wrong way and is left behind. */
+function jockey(S, pl, u) {
+  const { id, at } = pl.plan.takeOn;
+  const { u: w, sg, far } = pl.plan.path;
+  const q = S.posRef.current[id];
+  if (!q) return;
+  const left = Math.max(0.12, ((0.5 - u) * pl.dur) / 1000);
+  let to;
+  if (u < 0.46) to = { ...at, v: clamp(dist(q, at) / left, 1.4, 7.6) };
+  else if (u < 0.68) to = { x: at.x + w.y * sg * 1.5, y: at.y - w.x * sg * 1.5, v: 4.2 }; // sold the feint
+  else to = { x: at.x + w.x * far * 0.4, y: at.y + w.y * far * 0.4, v: 3.4 }; // turning to chase
+  pl.plan.over[id] = to;
 }
 
 /**
@@ -958,14 +1170,21 @@ export function idleStep(S, dtMs) {
   const poss = (h && sideOf(ctx, h)) || null;
   const f = { mode: "play", poss, ball: b, over: {} };
   const plan = { over: {} };
-  if (h && usable(S, f, h) && dist(S.posRef.current[h] || b, b) < 4) {
-    plan.over[h] = { x: b.x, y: b.y };
+  const hq = h && S.posRef.current[h];
+  const has = hq && usable(S, f, h) && dist(hq, b) < 4;
+  // He strolls on with it, upfield and towards the middle
+  const dir = (poss && ctx.dirs[poss]) || 1;
+  const gk = has && S.slotsRef.current[poss]?.[h]?.role === "GK";
+  const walks = has && !gk && dist(hq, b) < 1.5 && (dir > 0 ? hq.x < 88 : hq.x > PITCH_L - 88);
+  if (has) {
+    plan.over[h] = walks ? { x: hq.x + dir * 1.1, y: hq.y + clamp((CY - hq.y) * 0.05, -0.6, 0.6) } : { x: b.x, y: b.y };
     plan.holdAt = h;
   }
   const an = S.anchorRef.current;
   const ka = Math.min(1, dt * 2);
   S.anchorRef.current = { x: an.x + (b.x - an.x) * ka, y: an.y + (b.y - an.y) * ka };
   movePlayers(S, null, f, plan, 0.5, dt);
+  if (walks) atFeet(S, h, dir, 0, 2.4, dt);
   moveReferee(S, f, dt);
   return true;
 }

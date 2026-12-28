@@ -20,10 +20,11 @@
  *     its remaining matchdays or knockout legs become the manager's.
  * Pure (no database access): `deps` brings gameState's team builders.
  */
-import { leaguePairs, replayLeague, totalRounds, tierDestinations } from "./world";
+import { leaguePairs, replayLeague, leagueRounds, tierDestinations } from "./world";
 import { roundWeek, worldPlayerLines, worldPoolReady } from "./worldSim";
 import { withWorldHistory } from "./careerStats";
-import { cupAt, cupRoundName, leaguePhaseRounds, euroTable } from "./competitions";
+import { cupAt, cupRoundName, cupRoundPairs, leaguePhaseRounds, euroTable } from "./competitions";
+import { CUP_RULES } from "../data/cupRules";
 import { euroWeeks, euroMatchId } from "./europeFlow";
 import { getSeasonLength } from "./weekFlow";
 import { scheduleFixtures } from "./schedule";
@@ -99,8 +100,12 @@ function oldLeagueToWorld(state) {
     });
   }
   // A full season of fixtures or the world's own schedule (a save without them)
-  const full = fx.length === totalRounds(ids.length);
-  return full ? { ...lg, key, teams: ids, rr: 2, fx, res, played, table, results: [] } : { ...lg, key, teams: ids, played: Math.min(played, lg?.played || played), table };
+  // (a league still to split keeps the rounds drawn so far; world.playRound draws the rest)
+  const fmt = state.leagueFormat?.season === season ? state.leagueFormat : null;
+  const waiting = fmt?.splitAt && !fmt.splitDone;
+  if (fmt?.splitDone) for (const e of state.league || []) if (table[str(e.teamId)]) table[str(e.teamId)].split = e.split;
+  const full = fx.length === (waiting ? fmt.splitAt : fmt?.rounds || leagueRounds(lg));
+  return full ? { ...lg, key, teams: ids, rr: 2, fx, res, played, table, results: [], ...(fmt ? { rounds: fmt.rounds, ...(fmt.splitAt ? { splitAt: fmt.splitAt } : {}) } : {}) } : { ...lg, key, teams: ids, played: Math.min(played, lg?.played || played), table };
 }
 
 // ── Cups ─────────────────────────────────────────────────────────────────────
@@ -126,15 +131,33 @@ function careerCupToWorld(state, country, flag) {
         t.ag = m.awayScore;
         t.p = m.shootout ? [m.shootout.home, m.shootout.away] : null;
         t.w = winnerOfMatch(m);
+        if (m.aet) t.x = true;
       }
       return t;
     });
-    return { name: r.name, ties, ...(r.done ? { done: true } : {}) };
+    if (r.legs === 2)
+      ties.forEach((t, k) => {
+        // Both legs from the first home side's view; the world plays a leg still to come
+        const m1 = byId.get(r.matchIds[k]);
+        const m2 = byId.get(r.leg2Ids?.[k]);
+        ["hg", "ag", "p", "w", "x"].forEach((f) => delete t[f]);
+        t.g = [...(m1?.played ? [[m1.homeScore, m1.awayScore]] : []), ...(m1?.played && m2?.played ? [[m2.awayScore, m2.homeScore]] : [])];
+        if (t.g.length < 2) return;
+        t.hg = t.g[0][0] + t.g[1][0];
+        t.ag = t.g[0][1] + t.g[1][1];
+        if (m2.aet) t.x = true;
+        t.p = m2.shootout ? [m2.shootout.away, m2.shootout.home] : null;
+        t.w = t.hg > t.ag || (t.p && t.p[0] > t.p[1]) ? t.h : t.a;
+      });
+    return { name: r.name, ...(r.legs === 2 ? { legs: 2 } : {}), ...(r.neutral ? { neutral: true } : {}), ...(r.extra ? { extra: true } : {}), ties, ...(r.done ? { done: true } : {}) };
   });
   // The second round draw: the first round's byes and its winners ("#k")
   const r0 = cup.rounds[0];
-  const slots = r0?.byes?.length && !cup.rounds[1]?.drawn ? [...r0.byes.map(str), ...rounds[0].ties.map((_, k) => `#${k}`)] : null;
-  return { country, flag: flag || "", name: cup.name, season: cup.season, entrants: cup.entrants, slots, rounds, winner: cup.winner ? str(cup.winner) : null };
+  const waits = new Set((cup.late?.ids || []).map(str));
+  const byes = (r0?.byes || []).map(str).filter((id) => !waits.has(id));
+  const slots = byes.length && !cup.rounds[1]?.drawn ? [...byes, ...rounds[0].ties.map((_, k) => `#${k}`)] : null;
+  const low = cup.rule ? Object.fromEntries(Object.entries(cup.levels || {}).filter(([, l]) => l > 1)) : null;
+  return { country, flag: flag || "", name: cup.name, season: cup.season, entrants: cup.entrants, slots, ...(cup.late ? { late: { at: cup.late.at, ids: cup.late.ids.map(str) } } : {}), ...(low ? { low } : {}), rounds, winner: cup.winner ? str(cup.winner) : null };
 }
 
 /** A world nations' cup as the career's cup: the rounds played so far as played ties, the current round drawn. */
@@ -143,26 +166,60 @@ function worldCupToCareer(state, wc, sl, ratingOf) {
   const season = state.currentSeason;
   const R = wc.rounds.length;
   const weekOf = (ri) => clamp(Math.ceil(cupAt(ri, R) * sl), 1, sl);
+  const lateIds = (wc.late?.ids || []).map(str);
   const matches = [];
   const exitedIn = {};
   let alive = null;
   const rounds = [];
   for (let ri = 0; ri < R; ri++) {
     const wr = wc.rounds[ri];
-    const r = { index: ri, name: wr.name || cupRoundName(2 ** (R - ri)), week: weekOf(ri), matchIds: [], byes: [], drawn: false, done: false, tvMatchId: null };
+    // (a second leg the week after: the next round never comes before it)
+    const after = ri ? (rounds[ri - 1].week2 || rounds[ri - 1].week) + 1 : 1;
+    const r = { index: ri, name: wr.name || cupRoundName(2 ** (R - ri)), week: Math.min(sl, Math.max(weekOf(ri), after)), ...(wr.legs === 2 ? { legs: 2 } : {}), ...(wr.neutral ? { neutral: true } : {}), matchIds: [], byes: [], drawn: false, done: false, tvMatchId: null };
     let ties = wr.ties || [];
     if (!ties.length && ri > 0 && rounds[ri - 1]?.done && !wr.done) {
       // The round after the last one played: drawn now, as the world would
-      const prev = wc.rounds[ri - 1];
-      const entrants = ri === 1 && wc.slots ? wc.slots.map((x) => (String(x).startsWith("#") ? prev.ties[Number(String(x).slice(1))]?.w : x)) : prev.ties.map((t) => t.w);
-      ties = [];
-      for (let k = 0; k + 1 < entrants.length; k += 2) ties.push({ h: entrants[k], a: entrants[k + 1] });
+      ties = cupRoundPairs(wc, ri, wc.rounds[ri - 1]).map(([h, a]) => ({ h, a }));
     }
     if (ri === 0 && wc.slots) r.byes = wc.slots.filter((x) => !String(x).startsWith("#")).map(str);
+    if (lateIds.length && ri < wc.late.at) r.byes = [...lateIds, ...r.byes];
     if (ties.length) {
       r.drawn = true;
       r.week = Math.max(r.week, wr.done ? 1 : state.currentWeek);
+      if (r.legs === 2) {
+        r.week2 = Math.min(sl, r.week + 1);
+        r.leg2Ids = [];
+      }
       ties.forEach((t, k) => {
+        if (r.legs === 2) {
+          [0, 1].forEach((li) => {
+            const [home, away] = li ? [t.a, t.h] : [t.h, t.a];
+            const g = t.g?.[li];
+            const m = {
+              id: `cup${season}_r${ri}_${k}${li ? "_l2" : ""}`,
+              homeTeam: str(home),
+              awayTeam: str(away),
+              homeScore: g ? g[li] : 0,
+              awayScore: g ? g[1 - li] : 0,
+              played: !!g,
+              week: li ? r.week2 : r.week,
+              season,
+              events: [],
+              isCup: true,
+              competition: wc.name,
+              round: `${r.name} · ${li ? "2nd" : "1st"} leg`,
+              simRatings: [ratingOf(home), ratingOf(away)],
+              ...(li ? (wr.extra ? { extraTime: true } : {}) : { noShootout: true }),
+              ...(li && t.x ? { aet: true } : {}),
+              ...(li && t.g?.length ? { firstLeg: { [str(t.h)]: t.g[0][0], [str(t.a)]: t.g[0][1] } } : {}),
+              ...(li && t.p ? { shootout: { home: t.p[1], away: t.p[0] } } : {}),
+            };
+            matches.push(m);
+            (li ? r.leg2Ids : r.matchIds).push(m.id);
+          });
+          if (t.w) exitedIn[str(t.w) === str(t.h) ? str(t.a) : str(t.h)] = ri;
+          return;
+        }
         const m = {
           id: `cup${season}_r${ri}_${k}`,
           homeTeam: str(t.h),
@@ -177,6 +234,9 @@ function worldCupToCareer(state, wc, sl, ratingOf) {
           competition: wc.name,
           round: r.name,
           simRatings: [ratingOf(t.h), ratingOf(t.a)],
+          ...(r.neutral ? { neutral: true } : {}),
+          ...(wr.extra ? { extraTime: true } : {}),
+          ...(t.x ? { aet: true } : {}),
           ...(t.p ? { shootout: { home: t.p[0], away: t.p[1] } } : {}),
         };
         matches.push(m);
@@ -186,12 +246,13 @@ function worldCupToCareer(state, wc, sl, ratingOf) {
     }
     if (wr.done || (ties.length && ties.every((t) => t.w))) {
       r.done = true;
-      alive = [...(ri === 0 ? r.byes : []), ...ties.map((t) => str(t.w))];
+      alive = [...r.byes, ...ties.map((t) => str(t.w))];
     }
     rounds.push(r);
   }
   const ids = new Set(matches.flatMap((m) => [m.homeTeam, m.awayTeam]));
   (rounds[0]?.byes || []).forEach((id) => ids.add(id));
+  const rule = CUP_RULES[wc.country];
   const levels = {};
   const tiers = countryTiers(wc.country) || [];
   tiers.forEach((t, li) => (state.world.leagues?.[t.key]?.teams || []).forEach((id) => (levels[str(id)] = levels[str(id)] ?? li + 1)));
@@ -202,6 +263,8 @@ function worldCupToCareer(state, wc, sl, ratingOf) {
     cup: {
       season,
       name: wc.name,
+      ...(lateIds.length ? { late: { at: wc.late.at, ids: lateIds } } : {}),
+      ...(rule?.lowerHome ? { rule: { lowerHome: rule.lowerHome, lowerHomeFrom: rule.lowerHomeFrom || 0 } } : {}),
       rounds,
       alive: alive || [...ids],
       entrants: wc.entrants || ids.size,
@@ -288,10 +351,10 @@ function takeOverEurope(s, clubId) {
         const wk = weeks.ko[si] || [];
         for (let li = (t.g || []).length; li < stage.legs.length; li++) {
           const leg = final
-            ? euroMatch(`ko${si}_l0`, t.a, t.b, when(wk[0]), "Final", { euroStage: si, euroLeg: 0 })
+            ? euroMatch(`ko${si}_l0`, t.a, t.b, when(wk[0]), "Final", { euroStage: si, euroLeg: 0, extraTime: true, neutral: true })
             : li === 0
               ? euroMatch(`ko${si}_l0`, t.b, t.a, when(wk[0]), `${stage.name} · 1st leg`, { euroStage: si, euroLeg: 0, noShootout: true })
-              : euroMatch(`ko${si}_l1`, t.a, t.b, when(wk[1]), `${stage.name} · 2nd leg`, { euroStage: si, euroLeg: 1, ...(t.g?.[0] ? { firstLeg: { [str(t.a)]: t.g[0][0], [str(t.b)]: t.g[0][1] } } : {}) });
+              : euroMatch(`ko${si}_l1`, t.a, t.b, when(wk[1]), `${stage.name} · 2nd leg`, { euroStage: si, euroLeg: 1, extraTime: true, ...(t.g?.[0] ? { firstLeg: { [str(t.a)]: t.g[0][0], [str(t.b)]: t.g[0][1] } } : {}) });
           fixtures.push(leg);
         }
         break;
@@ -398,12 +461,14 @@ export function switchLeague(state, teamId, rows = [], deps = {}) {
 
   // 3. Fixtures: the old league's go, the new league's (world schedule) come in
   const n = newIds.length;
-  const R = totalRounds(n);
+  // (before a split only the rounds drawn so far: playoffs.progressSplit draws the rest)
+  const R = newLg.splitAt ? newLg.fx.length : leagueRounds(newLg);
+  const planned = leagueRounds(newLg);
   let nextNum = (s.matches || []).reduce((mx, m) => (typeof m.id === "number" ? Math.max(mx, m.id) : mx), 0) + 1000;
   const fixtures = [];
   for (let r = 0; r < R; r++) {
     const pairs = leaguePairs(newLg, r);
-    const week = clamp(roundWeek(r, n, sl), 1, sl);
+    const week = clamp(roundWeek(r, planned, sl), 1, sl);
     pairs.forEach(([hi, ai], i) => {
       const done = r < rep.rounds.length ? rep.rounds[r][i] : null;
       fixtures.push({
@@ -432,12 +497,13 @@ export function switchLeague(state, teamId, rows = [], deps = {}) {
   let matches = [...(s.matches || []).filter(keepMatch), ...fixtures];
   const table = newIds.map((cid) => {
     const r = rep.table[cid] || {};
-    return { teamId: cid, name: incoming.find((t) => str(t.id) === cid)?.name || world.teams[cid]?.name || cid, played: r.p || 0, won: r.w || 0, drawn: r.d || 0, lost: r.l || 0, goalsFor: r.gf || 0, goalsAgainst: r.ga || 0, goalDifference: (r.gf || 0) - (r.ga || 0), points: r.pts || 0 };
+    return { teamId: cid, name: incoming.find((t) => str(t.id) === cid)?.name || world.teams[cid]?.name || cid, played: r.p || 0, won: r.w || 0, drawn: r.d || 0, lost: r.l || 0, goalsFor: r.gf || 0, goalsAgainst: r.ga || 0, goalDifference: (r.gf || 0) - (r.ga || 0), points: r.pts || 0, ...(r.split != null ? { split: r.split } : {}) };
   });
 
   // 4. The domestic cup: abroad, the old one becomes the world's and the new nation's the career's
   let cup = s.cup;
   let cups = nextWorld.cups;
+  let leagueCup = s.leagueCup || null;
   if (oldMeta.country && meta.country && oldMeta.country !== meta.country) {
     const left = careerCupToWorld(s, oldMeta.country, oldMeta.flag);
     const list = { ...(cups?.list || {}) };
@@ -449,6 +515,7 @@ export function switchLeague(state, teamId, rows = [], deps = {}) {
     const rating = (x) => nextWorld.teams?.[str(x)]?.rating ?? 62;
     const conv = worldCupToCareer({ ...s, world: nextWorld }, wc, sl, rating);
     cup = conv.cup;
+    leagueCup = null; // (the new country's starts with the next season)
     matches = [...matches, ...conv.matches];
   }
 
@@ -458,7 +525,9 @@ export function switchLeague(state, teamId, rows = [], deps = {}) {
     matches,
     league: table,
     cup,
+    leagueCup,
     playoff: null,
+    leagueFormat: newLg.rounds ? { season, rounds: planned, splitAt: newLg.splitAt || null, splitDone: !!newLg.splitAt && newLg.fx.length > newLg.splitAt } : null,
     world: { ...nextWorld, cups },
     leagueData: {
       ...(s.leagueData || {}),
@@ -471,7 +540,7 @@ export function switchLeague(state, teamId, rows = [], deps = {}) {
       country: meta.country || "",
       level: meta.level || 1,
       tierKey: newKey,
-      destinations: tierDestinations(newKey, [], n),
+      destinations: tierDestinations(newKey, [], n, nextWorld),
     },
   };
   // 5. Europe: the new club's campaign from where it stands

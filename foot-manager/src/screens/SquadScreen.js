@@ -18,6 +18,7 @@ import { overallToday } from "../utils/effectiveOverall";
 import { showYearBadge, yearBadge } from "../utils/aging";
 import { worldSimPlayer, worldPoolVersion, onWorldPool } from "../utils/worldSim";
 import { careerTables, intlOf } from "../utils/intlStats";
+import { lastName } from "../utils/playerName";
 
 const FILTERS = ["ALL", "GK", "DEF", "MID", "FWD"];
 // Column sorts: tap a column for its natural order, tap again to reverse.
@@ -42,7 +43,6 @@ export const SQUAD_ROW_SORTS = {
   position: { get: (r) => POS_ORDER[r.p.position] ?? 2, dir: "asc", then: byOvr },
 };
 const POS_ORDER = { GK: 0, DEF: 1, MID: 2, FWD: 3 };
-const lastName = (n) => String(n || "").trim().split(" ").pop();
 
 /** Career (all seasons) or single-season totals for the stat bubbles. */
 function statTotals(player, season) {
@@ -374,7 +374,7 @@ export default function SquadScreen({ navigation }) {
               ) : (
                 <Text style={[styles.cell, { color: theme.getOverallColor(p.overall), fontWeight: "900" }]}>{p.overall}</Text>
               )}
-              <Text style={[styles.cell, { color: pot > p.overall ? theme.colors.accent : theme.colors.textSecondary }]}>{pot}</Text>
+              <Text style={[styles.cell, { color: pot > p.overall ? theme.colors.success : theme.colors.textSecondary }]}>{pot}</Text>
               <Text style={styles.cell}>{p.age}</Text>
               <View style={styles.colCell}>
                 <View style={styles.fitTrack}>

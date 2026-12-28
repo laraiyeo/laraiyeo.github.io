@@ -6,7 +6,7 @@
  * then within a league shows available teams with real data.
  */
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import {
   View,
@@ -19,11 +19,16 @@ import {
   Image,
   FlatList,
   Alert,
+  BackHandler,
 } from "react-native";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles } from "../styles/theme";
+import { LinearGradient } from "expo-linear-gradient";
+import { TeamBadge } from "../components/UI";
+import CompetitionLogo from "../components/CompetitionLogo";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../styles/theme";
+import { clubTint } from "../utils/clubTint";
 import { getAllTeams, getPlayersForTeams } from "../utils/database";
 import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
@@ -41,12 +46,13 @@ const LEAGUE_SORT_BY = {
   name: { get: (l) => l.league_name },
   teams: { get: (l) => l.team_count, then: (a, b) => (a.league_level ?? 0) - (b.league_level ?? 0) },
 };
-import { WORLD_COUNTRIES, countryTiers } from "../data/worldLeagues";
+import { WORLD_COUNTRIES, countryTiers, tierInEdition } from "../data/worldLeagues";
+import { LATEST_EDITION, activeEdition } from "../utils/edition";
 import { resolveTierRows, tierDestinations, generatedSquadRows } from "../utils/world";
 import { isRealDataCode, fictionalizeTeamRows, fictionalizePlayerRow } from "../utils/fictional";
 import { isLicenceRemembered, rememberLicence } from "../utils/licenceDevice";
 import { fictionalLeagueName, fictionalLeagueShort } from "../data/worldLeagues";
-import { resetWorldContext } from "../utils/worldPlayers";
+import { resetWorldContext, setWorldContext } from "../utils/worldPlayers";
 import SplitPanes from "../components/SplitPanes";
 
 
@@ -103,14 +109,17 @@ function LeagueCard({ league, isSelected, onPress }) {
       activeOpacity={0.7}
     >
       <View style={styles.leagueCardLeft}>
-        <Text
-          style={[styles.leagueName, isSelected && styles.leagueNameSelected]}
-        >
-          {league.league_name}
-        </Text>
-        <Text style={styles.leagueMeta}>
-          {levelLabel} • {league.team_count} teams
-        </Text>
+        <CompetitionLogo name={league.league_name} size={40} />
+        <View style={{ flex: 1 }}>
+          <Text
+            style={[styles.leagueName, isSelected && styles.leagueNameSelected]}
+          >
+            {league.league_name}
+          </Text>
+          <Text style={styles.leagueMeta}>
+            {levelLabel} • {league.team_count} teams
+          </Text>
+        </View>
       </View>
       <View style={styles.leagueCardRight}>
         <Ionicons
@@ -124,15 +133,8 @@ function LeagueCard({ league, isSelected, onPress }) {
 }
 
 // ── Team card ──
-function TeamCard({ team, isSelected, onPress }) {
-  const ovrColor =
-    team.avg_overall >= 80
-      ? theme.colors.accent
-      : team.avg_overall >= 70
-        ? theme.colors.win
-        : team.avg_overall >= 60
-          ? theme.colors.draw
-          : theme.colors.loss;
+function TeamCard({ team, isSelected, onPress, realNames }) {
+  const tint = /^#[0-9a-f]{6}$/i.test(team.team_color || "") ? clubTint(team.team_color, team.team_away_color) : theme.colors.textTertiary;
 
   return (
     <TouchableOpacity
@@ -140,17 +142,23 @@ function TeamCard({ team, isSelected, onPress }) {
       onPress={onPress}
       activeOpacity={0.7}
     >
+      {/* The club's colour, fading out from the right */}
+      <LinearGradient
+        testID="team-card-tint"
+        colors={[theme.alpha(tint, 0.6), theme.alpha(tint, 0.2), theme.alpha(tint, 0)]}
+        locations={[0, 0.45, 0.9]}
+        start={{ x: 1, y: 0.5 }}
+        end={{ x: 0, y: 0.5 }}
+        style={StyleSheet.absoluteFill}
+        pointerEvents="none"
+      />
       <View style={styles.teamCardLeft}>
-        <View
-          style={[
-            styles.teamBadge,
-            { backgroundColor: ovrColor + "22", borderColor: ovrColor },
-          ]}
-        >
-          <Text style={[styles.teamBadgeText, { color: ovrColor }]}>
-            {Math.round(team.avg_overall)}
-          </Text>
-        </View>
+        <TeamBadge
+          teamName={team.shown_name || team.team_name}
+          teamColor={team.team_color}
+          logoUrl={realNames ? team.team_logo_url || "" : ""}
+          size={46}
+        />
         <View style={styles.teamInfo}>
           <Text
             style={[styles.teamName, isSelected && styles.teamNameSelected]}
@@ -166,7 +174,7 @@ function TeamCard({ team, isSelected, onPress }) {
         <Ionicons
           name="checkmark-circle"
           size={22}
-          color={theme.colors.accent}
+          color={theme.colors.textPrimary}
         />
       )}
     </TouchableOpacity>
@@ -356,8 +364,8 @@ function CountryCard({ country, isSelected, onPress }) {
       activeOpacity={0.7}
     >
       <View style={styles.leagueCardLeft}>
-        <Text style={{ fontSize: 28, marginRight: 12 }}>{flag}</Text>
-        <View>
+        <Text style={{ fontSize: 28 }}>{flag}</Text>
+        <View style={{ flex: 1 }}>
           <Text style={[styles.leagueName, isSelected && styles.leagueNameSelected]}>
             {country.country}
           </Text>
@@ -392,7 +400,16 @@ export default function LeagueSelectScreen({ navigation, route }) {
   // headerTop: status bar / notch + 12 (6 on a phone on its side)
   const { headerTop, compact, split } = useScreenSize();
   const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
-  const { dispatch } = useGame();
+  const { state, dispatch } = useGame();
+  // A new career is made from the newest database (edition.js); backing out
+  // hands it back to the career that is loaded
+  const [edition] = useState(() => {
+    resetWorldContext();
+    return activeEdition();
+  });
+  const career = useRef(state);
+  career.current = state;
+  useEffect(() => () => void setWorldContext(career.current), []);
   const [step, setStep] = useState(0); // 0 = country, 1 = league, 2 = team
   const [loading, setLoading] = useState(true);
   const [allTeams, setAllTeams] = useState([]);
@@ -439,15 +456,16 @@ export default function LeagueSelectScreen({ navigation, route }) {
       WORLD_COUNTRIES.map((c) => ({
         country: c.country,
         flag: c.flag,
-        league_count: c.tiers.length,
-        total_teams: c.tiers.reduce((s, t) => s + t.size, 0),
+        // (searching "Eliteserien" finds Norway)
+        search: [c.country, ...c.tiers.map((t) => t.name)].join(" ").toLowerCase(),
+        ...((tiers) => ({ league_count: tiers.length, total_teams: tiers.reduce((s, t) => s + t.size, 0) }))(c.tiers.map((t) => tierInEdition(t, edition)).filter(Boolean)),
       })),
-    [],
+    [edition],
   );
 
   const leagues = useMemo(
-    () => (selectedCountry ? countryTiers(selectedCountry.country).map((t) => tierAsLeague(t, undefined, realNames)) : []),
-    [selectedCountry, realNames],
+    () => (selectedCountry ? countryTiers(selectedCountry.country).map((t) => tierInEdition(t, edition)).filter(Boolean).map((t) => tierAsLeague(t, undefined, realNames)) : []),
+    [selectedCountry, realNames, edition],
   );
   // The picked league follows the licence code typed afterwards
   useEffect(() => {
@@ -490,6 +508,7 @@ export default function LeagueSelectScreen({ navigation, route }) {
         worldTeams: allTeams,
         realNames,
         customTeamOverride,
+        edition: LATEST_EDITION,
       },
     });
     navigation.navigate("Main");
@@ -597,6 +616,18 @@ export default function LeagueSelectScreen({ navigation, route }) {
     }
   };
 
+  // Android's back button goes back a step, like the arrow in the header (it used to leave the app)
+  const backRef = useRef(handleBack);
+  backRef.current = handleBack;
+  useEffect(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (!navigation.isFocused()) return false;
+      backRef.current();
+      return true;
+    });
+    return () => sub.remove();
+  }, [navigation]);
+
   // ── Render ──
   if (loading) {
     return (
@@ -653,7 +684,7 @@ export default function LeagueSelectScreen({ navigation, route }) {
         showsVerticalScrollIndicator={false}
         ListFooterComponent={
           leagues.length > 1 ? (
-            <Text style={styles.codeHint}>Top 3 are promoted and the bottom 3 relegated between divisions every season.</Text>
+            <Text style={styles.codeHint}>Every division plays its real 2027/28 format: promotion places, play-offs and relegation.</Text>
           ) : null
         }
       />
@@ -671,7 +702,7 @@ export default function LeagueSelectScreen({ navigation, route }) {
         data={teams}
         keyExtractor={(item) => String(item.team_id)}
         renderItem={({ item }) => (
-          <TeamCard team={item} isSelected={selectedTeam?.team_id === item.team_id} onPress={() => setSelectedTeam(item)} />
+          <TeamCard team={item} realNames={realNames} isSelected={selectedTeam?.team_id === item.team_id} onPress={() => setSelectedTeam(item)} />
         )}
         contentContainerStyle={styles.listContent}
         showsVerticalScrollIndicator={false}
@@ -710,7 +741,7 @@ export default function LeagueSelectScreen({ navigation, route }) {
                 <>
                   <Ionicons name="chevron-forward" size={12} color={theme.colors.textTertiary} />
                   <TouchableOpacity style={[styles.crumb, { flexShrink: 1 }]} onPress={goToLeagues}>
-                    <Ionicons name="trophy" size={13} color={theme.colors.accent} />
+                    <CompetitionLogo name={selectedLeague.league_name} size={18} />
                     <Text style={[styles.selectedBannerText, { flexShrink: 1 }]} numberOfLines={1}>{selectedLeague.league_name}</Text>
                   </TouchableOpacity>
                 </>
@@ -736,7 +767,7 @@ export default function LeagueSelectScreen({ navigation, route }) {
       )}
       {!compact && step === 2 && selectedLeague && (
         <View style={styles.selectedBanner}>
-          <Ionicons name="trophy" size={16} color={theme.colors.accent} />
+          <CompetitionLogo name={selectedLeague.league_name} size={24} />
           <Text style={styles.selectedBannerText}>{selectedLeague.league_name}</Text>
           <TouchableOpacity onPress={goToLeagues}>
             <Text style={styles.changeLink}>Change</Text>
@@ -754,7 +785,7 @@ export default function LeagueSelectScreen({ navigation, route }) {
               <TextInput
                 testID="licence-code"
                 style={styles.searchInput}
-                placeholder={deviceLicence ? "Licence accepted on this device" : "Licence code (optional) – unlocks real names & logos"}
+                placeholder={deviceLicence ? "Licence accepted on this device" : "Licence code (optional)"}
                 placeholderTextColor={theme.colors.textTertiary}
                 value={code}
                 onChangeText={setCode}
@@ -768,7 +799,7 @@ export default function LeagueSelectScreen({ navigation, route }) {
               <Ionicons name="search" size={18} color={theme.colors.textTertiary} />
               <TextInput
                 style={styles.searchInput}
-                placeholder="Search countries..."
+                placeholder="Search countries or leagues..."
                 placeholderTextColor={theme.colors.textTertiary}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
@@ -786,7 +817,7 @@ export default function LeagueSelectScreen({ navigation, route }) {
             key={split ? "countries-2" : "countries-1"}
             numColumns={split ? 2 : 1}
             columnWrapperStyle={split ? { gap: 6 } : undefined}
-            data={countries.filter((c) => !searchQuery || c.country.toLowerCase().includes(searchQuery.toLowerCase()))}
+            data={countries.filter((c) => !searchQuery || c.search.includes(searchQuery.trim().toLowerCase()))}
             keyExtractor={(item) => item.country}
             renderItem={({ item }) => {
               const card = <CountryCard country={item} isSelected={selectedCountry?.country === item.country} onPress={() => handleSelectCountry(item)} />;
@@ -1057,6 +1088,9 @@ const styles = trackStyles({
   },
   leagueCardLeft: {
     flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
   },
   leagueCardRight: {},
   leagueName: {
@@ -1074,12 +1108,13 @@ const styles = trackStyles({
   },
   // Team card
   teamCard: {
+    overflow: "hidden",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     backgroundColor: theme.colors.secondary,
     paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingVertical: 12,
     borderRadius: 12,
     borderWidth: 1,
     borderColor: theme.colors.cardBorder,
@@ -1093,18 +1128,6 @@ const styles = trackStyles({
     alignItems: "center",
     flex: 1,
     gap: 12,
-  },
-  teamBadge: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    borderWidth: 2,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  teamBadgeText: {
-    fontSize: 14,
-    fontWeight: "800",
   },
   teamInfo: {
     flex: 1,

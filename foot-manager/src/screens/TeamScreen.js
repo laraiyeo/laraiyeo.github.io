@@ -25,6 +25,7 @@ import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
 import { theme, commonStyles } from "../styles/theme";
 import { PlayerFace } from "../components/UI";
+import { lastName } from "../utils/playerName";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
@@ -1377,7 +1378,7 @@ const TacticsScreen = ({ navigation }) => {
                               numberOfLines={1}
                             >
                               {assignedPlayer
-                                ? assignedPlayer.name.split(" ").pop()
+                                ? lastName(assignedPlayer.name)
                                 : ""}
                             </Text>
                           </View>
@@ -1457,7 +1458,7 @@ const TacticsScreen = ({ navigation }) => {
           <Text style={styles.tacticsCardIcon}>👑</Text>
           <Text style={styles.tacticsCardLabel}>Captain</Text>
           <Text style={styles.tacticsCardValue}>
-            {captain ? captain.name.split(" ").pop() : "Select"}
+            {captain ? lastName(captain.name) : "Select"}
           </Text>
         </TouchableOpacity>
 
@@ -1468,7 +1469,7 @@ const TacticsScreen = ({ navigation }) => {
           <Text style={styles.tacticsCardIcon}>🏃</Text>
           <Text style={styles.tacticsCardLabel}>Penalties</Text>
           <Text style={styles.tacticsCardValue}>
-            {penaltyTaker ? penaltyTaker.name.split(" ").pop() : "Select"}
+            {penaltyTaker ? lastName(penaltyTaker.name) : "Select"}
           </Text>
         </TouchableOpacity>
 
@@ -2646,7 +2647,7 @@ const TacticsScreen = ({ navigation }) => {
                   ]}
                   numberOfLines={1}
                 >
-                  {player.name.split(" ").pop()}
+                  {lastName(player.name)}
                 </Text>
                 <Text style={styles.substitutePosition}>{player.position}</Text>
                 <StaminaBar fitness={player.fitness} width={50} />
@@ -2923,7 +2924,7 @@ const TacticsScreen = ({ navigation }) => {
                     ]}
                     numberOfLines={1}
                   >
-                    {player.name.split(" ").pop()}
+                    {lastName(player.name)}
                   </Text>
                   <Text style={styles.reservePosition}>{player.position}</Text>
                   <StaminaBar fitness={player.fitness} width={40} />

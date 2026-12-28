@@ -3,12 +3,12 @@ import { View, Text, StyleSheet, Animated, TouchableOpacity, PanResponder, Platf
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles } from "../styles/theme";
 import { Ionicons } from "@expo/vector-icons";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useScreenSize } from "../utils/useScreenSize";
 
 const AUTO_DISMISS_MS = 4500;
 const HIDDEN_Y = -160;
 
-const MAIL_TYPE_ICONS = {
+export const MAIL_TYPE_ICONS = {
   suspension: { icon: "card", color: "#FF453A" },
   totw: { icon: "star", color: "#FFD60A" },
   transfer: { icon: "swap-horizontal", color: "#64A8FF" },
@@ -35,7 +35,7 @@ const MAIL_TYPE_ICONS = {
  * Swipe up (or sideways) to dismiss, tap to open the inbox.
  */
 const ToastNotification = ({ mail, onDismiss, onPress }) => {
-  const insets = useSafeAreaInsets();
+  const { insets, side } = useScreenSize();
   const translateY = useRef(new Animated.Value(HIDDEN_Y)).current;
   const translateX = useRef(new Animated.Value(0)).current;
   const opacity = useRef(new Animated.Value(0)).current;
@@ -95,7 +95,7 @@ const ToastNotification = ({ mail, onDismiss, onPress }) => {
     <Animated.View
       testID="mail-toast"
       pointerEvents="box-none"
-      style={[styles.container, { top: insets.top + 6, transform: [{ translateY }, { translateX }], opacity }]}
+      style={[styles.container, { top: insets.top + 6, left: 8 + side.left, right: 8 + side.right, transform: [{ translateY }, { translateX }], opacity }]}
       {...panResponder.panHandlers}
     >
       <TouchableOpacity
@@ -111,13 +111,13 @@ const ToastNotification = ({ mail, onDismiss, onPress }) => {
         </View>
         <View style={styles.textWrap}>
           <View style={styles.metaRow}>
-            <Text style={styles.app}>FOOTBALL MANAGER</Text>
-            <Text style={styles.time}>now</Text>
+            <Text asWritten style={styles.app}>FOOTBALL MANAGER</Text>
+            <Text asWritten style={styles.time}>now</Text>
           </View>
-          <Text style={styles.subject} numberOfLines={1}>
+          <Text asWritten style={styles.subject} numberOfLines={1}>
             {mail.subject}
           </Text>
-          <Text style={styles.body} numberOfLines={2}>
+          <Text asWritten style={styles.body} numberOfLines={2}>
             {mail.body}
           </Text>
         </View>

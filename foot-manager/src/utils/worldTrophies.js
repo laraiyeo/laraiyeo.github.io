@@ -16,7 +16,7 @@
  * worldTrophiesOf(state, playerId) gives a player's in playerTrophies' honour
  * shape, for the player screen's Honours.
  */
-import { leagueTable, totalRounds, simulateLeagueTo } from "./world";
+import { leagueChampion, leagueRounds, simulateLeagueTo } from "./world";
 import { EURO_COMPS } from "./competitions";
 import { TROPHY_KIND } from "./playerTrophies";
 import { clubSeason, worldPoolReady } from "./worldSim";
@@ -51,20 +51,19 @@ export function worldClubWins(state, { seasonEnd = false } = {}) {
   // end: the rounds left are played out, as the archive does)
   for (const [key, lg] of Object.entries(world.leagues || {})) {
     if (key === world.userLeague || !(lg?.teams?.length > 1)) continue;
-    let table = null;
-    if ((lg.played || 0) >= totalRounds(lg.teams.length)) table = leagueTable(state, key);
+    let top = null;
+    if ((lg.played || 0) >= leagueRounds(lg)) top = leagueChampion(state, key);
     else if (seasonEnd) {
       const done = simulateLeagueTo(lg, world.teams, Infinity, world.season);
-      table = leagueTable({ ...state, world: { ...world, leagues: { ...world.leagues, [key]: done } } }, key);
+      top = leagueChampion({ ...state, world: { ...world, leagues: { ...world.leagues, [key]: done } } }, key);
     }
-    const top = table?.[0];
-    if (top) add("league", world.meta?.[key]?.name || key, top.id, { kind: "league" });
+    if (top) add("league", world.meta?.[key]?.name || key, top, { kind: "league" });
   }
   // The other nations' cups
   if (world.cups?.season === season)
     for (const c of Object.values(world.cups.list || {})) if (c?.winner != null) add("cup", c.name || `${c.country} Cup`, c.winner, { kind: "nations", country: c.country });
   // The career nation's cup, won by a club from outside the league
-  if (state.cup?.season === season && state.cup.winner != null) add("cup", state.cup.name || "Cup", state.cup.winner, { kind: "domestic" });
+  for (const c of [state.cup, state.leagueCup]) if (c?.season === season && c.winner != null) add("cup", c.name || "Cup", c.winner, { kind: "domestic" });
   // European trophies
   if (world.europe?.season === season)
     for (const c of Object.values(world.europe.comps || {})) {

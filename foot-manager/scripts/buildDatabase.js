@@ -1,12 +1,19 @@
 /**
  * buildDatabase.js
  *
- * Converts the FC26 CSV (assets/FC26_20250921.csv) into a SQLite database
- * (assets/data/football.db) that the app can bundle and query at runtime.
+ * Converts a player CSV into a SQLite database the app bundles and queries at
+ * runtime — one per edition (src/utils/edition.js):
+ *   26  assets/FC26_20250921.csv → assets/data/football.db   (older careers)
+ *   27  assets/FC27_20261124.csv → assets/data/football27.db (new careers;
+ *       the CSV comes from scripts/convertFC27.js)
  *
  * Usage:
- *   npm run build-db
- *   (or) node scripts/buildDatabase.js
+ *   npm run build-db              (edition 27)
+ *   node scripts/buildDatabase.js 26
+ *
+ * Club names, colours and badges: edition 26 matches league_teams.csv by name;
+ * edition 27 takes them over from football.db by club id, then lays the
+ * current season's league_teams_27.csv (scripts/fetchLeagues.js) on top.
  *
  * Requires: sql.js  (npm install sql.js --save-dev)
  */
@@ -16,7 +23,8 @@ const fs = require("fs");
 const path = require("path");
 
 // ── Paths ──
-const CSV_PATH = path.join(__dirname, "..", "assets", "FC26_20250921.csv");
+const EDITION = Number(process.argv[2]) === 26 ? 26 : 27;
+const CSV_PATH = path.join(__dirname, "..", "assets", EDITION === 26 ? "FC26_20250921.csv" : "FC27_20261124.csv");
 const TEAMS_CSV = path.join(__dirname, "..", "assets", "league_teams.csv");
 const DEST_CSV = path.join(
   __dirname,
@@ -25,7 +33,8 @@ const DEST_CSV = path.join(
   "league_destinations.csv",
 );
 const OUT_DIR = path.join(__dirname, "..", "assets", "data");
-const DB_PATH = path.join(OUT_DIR, "football.db");
+const DB_26 = path.join(OUT_DIR, "football.db");
+const DB_PATH = EDITION === 26 ? DB_26 : path.join(OUT_DIR, "football27.db");
 
 // ── Position mapping ──
 function mapPosition(posStr) {
@@ -120,6 +129,224 @@ const leagueAliases = {
   mls: "major league soccer",
 };
 
+// ── Edition 27: club and league branding ──
+/** SportsAPI Pro competition → the database's league id. */
+const API_LEAGUE = {
+  7: 13, 1: 14, 2: 60, 3: 61, 11: 53, 12: 54, 17: 31, 18: 32, 25: 19, 26: 20, 34: 2076, 35: 16, 36: 17,
+  57: 10, 73: 308, 78: 68, 98: 4, 61: 50, 104: 39, 113: 7, 649: 350, 618: 83,
+  72: 353, 153: 66, 141: 341, 131: 41, 122: 56, 119: 1, 95: 189, 111: 80, 136: 330, 68: 65, 150: 2012, 151: 351, 6172: 2149,
+  // only a few clubs of these are in the player data
+  84: 63, 117: 319, 129: 332, 158: 317, 160: 318, 137: 64, 126: 322, 5618: 313, 549: 2013,
+  620: 336, 135: 335, 617: 338, 621: 337, 5062: 2018, 583: 2020, 634: 2019, 5055: 2017,
+};
+const LETTERS = { ø: "o", Ø: "O", ł: "l", Ł: "L", ı: "i", đ: "d", æ: "ae", ß: "ss" };
+const plainText = (n) => String(n || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[øØłŁıđæß]/g, (c) => LETTERS[c]);
+const nameWords = (n) =>
+  plainText(n).toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/)
+    .filter((w) => w && !/^(fc|afc|cf|sc|sv|ac|as|us|sk|fk|the|de|club)$/.test(w));
+/** 0–1: how much two club names share (whole words, and prefixes such as Atl. / Man). */
+function nameScore(a, b) {
+  const x = nameWords(a);
+  const y = nameWords(b);
+  if (!x.length || !y.length) return 0;
+  if (x.join("") === y.join("")) return 1;
+  let hit = 0;
+  for (const w of x) if (y.includes(w)) hit += w.length;
+  else if (w.length >= 3 && y.some((v) => v.length >= 3 && (v.startsWith(w) || w.startsWith(v)))) hit += 2;
+  return hit / Math.max(1, Math.max(x.join("").length, y.join("").length));
+}
+/** Clubs the two sources call by different names: database id → the table's name. */
+const TABLE_NAME = {
+  247: "PSV Eindhoven", 1896: "SC Braga", 819384: "Hearts", 1798: "MK Dons", 113222: "Al Hazm", 833791: "Al Faysaly",
+  271: "Aarhus", 819: "FC Copenhagen", 1756: "Ham-kam", 811580: "Aalesund", 321: "Halmstad", 305: "Bohemians", 423: "St. Patricks",
+  110078: "Petrolul Ploiesti", 871596: "Chivas", 812471: "Atlas Guadalajara", 132681: "East Bengal", 1874: "Ferencvaros", 806508: "Omonia Nicosia",
+};
+/** What the game calls some of them (the table's name isn't what people say). */
+const SHOWN_NAME = {
+  918: "Bodø/Glimt", 113459: "Kristiansund BK", 271: "AGF Aarhus", 306: "Shamrock Rovers", 1756: "HamKam", 811580: "Aalesund", 423: "St Patrick's Athletic", 871596: "Guadalajara", 812471: "Atlas", 1874: "Ferencváros",
+  111594: "GAIS", 114604: "Macarthur FC", 113888: "Qarabağ", 101047: "Dynamo Kyiv", 111328: "Palestino", 110986: "LDU Quito", 563: "Sligo Rovers", 1572: "Drogheda United",
+  114168: "Jamshedpur FC", 517: "Botafogo", 113297: "Chennaiyin FC", 113298: "FC Goa", 113257: "Odisha FC", 113040: "NorthEast United",
+};
+/** Colours of the few clubs neither the table nor clubColours.js has. */
+const BY_HAND_COLOUR = { 563: ["#D2122E", "#FFFFFF"], 1572: ["#7A1F3D", "#4DA3DB"], 114168: ["#D71920", "#1D3F8F"] };
+/** The table's spelling, with the accents of the player data's ("Gremio" → "Grêmio"). */
+function withAccents(name, full) {
+  const words = String(full).split(/[\s-]+/);
+  return String(name).split(" ").map((w) => words.find((x) => x !== w && plainText(x).toLowerCase() === w.toLowerCase()) || w).join(" ");
+}
+/**
+ * The generated clubs of src/data/lineups27.js that are in a table we have:
+ * their badge, away colour and short name (src/data/lineupBadges27.js).
+ */
+function badgeLineups(rows, at, inData) {
+  const dir = path.join(__dirname, "..", "src", "data");
+  const src = fs.readFileSync(path.join(dir, "lineups27.js"), "utf-8");
+  const lineups = new Function(src.slice(src.indexOf("export const LINEUPS_27")).replace("export const LINEUPS_27 =", "return"))();
+  const COUNTRY = { NED: "Netherlands", POR: "Portugal", BEL: "Belgium", TUR: "Turkiye", SCO: "Scotland", ESP: "Spain", FRA: "France", ITA: "Italy", BRA: "Brazil", ARG: "Argentina", JPN: "Japan", KSA: "Saudi Arabia", KOR: "South Korea",
+    GRE: "Greece", CZE: "Czechia", UKR: "Ukraine", CRO: "Croatia", CYP: "Cyprus", HUN: "Hungary", FIN: "Finland", AZE: "Azerbaijan", UAE: "UAE", COL: "Colombia", CHI: "Chile", URU: "Uruguay", PAR: "Paraguay", ECU: "Ecuador", PER: "Peru", VEN: "Venezuela", BOL: "Bolivia", IND: "India" };
+  const out = {};
+  const without = [];
+  let n = 0;
+  for (const [key, clubs] of Object.entries(lineups)) {
+    // (a lower division's club may have been promoted: only under exactly its own name)
+    const least = /1$/.test(key) ? 0.5 : 0.9;
+    const list = rows.filter((r) => !inData.has(r) && r[at.country] === COUNTRY[key.slice(0, 3)]);
+    if (!list.length) continue;
+    const pairs = [];
+    clubs.forEach(([name, , , team, alias], i) => {
+      if (team === "B") return;
+      for (const r of list) {
+        const s = Math.max(...[name, alias].filter(Boolean).flatMap((a) => [r[at.team_name], r[at.team_long_name]].filter(Boolean).map((b) => nameScore(a, b))));
+        if (s >= least) pairs.push([s, i, r]);
+      }
+    });
+    pairs.sort((a, b) => b[0] - a[0]);
+    const got = {};
+    const used = new Set();
+    for (const [, i, r] of pairs) {
+      if (got[i] || used.has(r)) continue;
+      used.add(r);
+      got[i] = [(r[at.team_image_url].match(/competitors\/(.+)$/) || [])[1] || "", r[at.team_away_color] || "#FFFFFF", r[at.team_symbolic_name] || ""];
+      n++;
+    }
+    if (Object.keys(got).length) out[key] = got;
+    if (/1$/.test(key)) clubs.forEach((c, i) => got[i] || without.push(`${c[0]} (${key})`));
+  }
+  fs.writeFileSync(
+    path.join(dir, "lineupBadges27.js"),
+    `/**
+ * lineupBadges27.js — [badge, away colour, letters] of the clubs in lineups27.js
+ * that are in a league table we have, by division and place in the line-up.
+ * Made by scripts/buildDatabase.js from assets/league_teams_27.csv.
+ */
+export const LINEUP_BADGES_27 = {
+${Object.entries(out).map(([k, g]) => `  ${k}: { ${Object.entries(g).map(([i, v]) => `${i}: ${JSON.stringify(v)}`).join(", ")} },`).join("\n")}
+};
+`,
+  );
+  console.log(`   ✅ ${n} clubs outside the player data have a badge`);
+  if (without.length) console.log(`   ⚠️  No badge (not in a table): ${without.join(", ")}`);
+}
+/** Short names that share no word with the full one. */
+const SAME_CLUB = new Set(["QPR", "Lyon", "PSG", "Wolves", "Brest", "Laval", "Rodez"]);
+function brandFrom26(db, SQL, leagueMap) {
+  const old = new SQL.Database(fs.readFileSync(DB_26));
+  const all = (sql) => {
+    const st = old.prepare(sql);
+    const out = [];
+    while (st.step()) out.push(st.getAsObject());
+    st.free();
+    return out;
+  };
+  let kept = 0;
+  const wrong = [];
+  for (const t of all("SELECT * FROM teams WHERE team_color IS NOT NULL AND team_color != ''")) {
+    if (nameScore(t.display_name, t.team_name) < 0.3 && !SAME_CLUB.has(t.display_name)) {
+      wrong.push(`${t.display_name} for ${t.team_name}`);
+      continue;
+    }
+    db.run("UPDATE teams SET display_name = ?, short_name = ?, symbolic_name = ?, team_color = ?, team_away_color = ?, team_logo_url = ? WHERE team_id = ?",
+      [t.display_name, t.short_name, t.symbolic_name, t.team_color, t.team_away_color, t.team_logo_url, t.team_id]);
+    kept += db.getRowsModified();
+  }
+  // The FC 26 name matching gave a few clubs another club's badge (Rangers got Angers'): leave those out
+  for (const w of wrong) console.log(`   ⚠️  not taken over: ${w}`);
+  for (const l of all("SELECT * FROM leagues"))
+    db.run("UPDATE leagues SET league_short_name = ?, league_color = ?, country = ?, league_logo_url = ?, league_api_id = ? WHERE league_id = ?",
+      [l.league_short_name, l.league_color, l.country, l.league_logo_url, l.league_api_id, l.league_id]);
+  // (league zones come from the game's own rules: src/data/leagueRules.js)
+  for (const d of all("SELECT * FROM league_destinations"))
+    db.run("INSERT INTO league_destinations (league_id, league_name, destination_name, position_start, position_end, color) VALUES (?, ?, ?, ?, ?, ?)",
+      [d.league_id, d.league_name, d.destination_name, d.position_start, d.position_end, d.color]);
+  old.close();
+  console.log(`   ✅ ${kept} clubs keep their FC 26 names, colours and badges`);
+
+  const csv = path.join(__dirname, "..", "assets", "league_teams_27.csv");
+  if (!fs.existsSync(csv)) return console.log("   ⚠️  No league_teams_27.csv yet (scripts/fetchLeagues.js): new clubs have no badge");
+  const [head, ...rows] = parseCSV(fs.readFileSync(csv, "utf-8"));
+  const at = Object.fromEntries(head.map((h, i) => [h.trim(), i]));
+  const byLeague = new Map();
+  for (const r of rows) {
+    const lid = API_LEAGUE[safeInt(r[at.league_id])];
+    if (!lid || !leagueMap.has(lid)) continue;
+    if (!byLeague.has(lid)) byLeague.set(lid, []);
+    byLeague.get(lid).push(r);
+  }
+  let matched = 0;
+  const missed = [];
+  const inData = new Set();
+  for (const [lid, list] of byLeague) {
+    const st = db.prepare("SELECT team_id, team_name, display_name FROM teams WHERE league_id = ?");
+    st.bind([lid]);
+    const clubs = [];
+    while (st.step()) clubs.push(st.getAsObject());
+    st.free();
+    // Best pairs first, each club once
+    const pairs = [];
+    for (const r of list)
+      for (const c of clubs) {
+        const known = TABLE_NAME[c.team_id];
+        if (known && known !== r[at.team_name]) continue;
+        const s = known ? 2 : Math.max(...[r[at.team_name], r[at.team_long_name]].filter(Boolean).flatMap((n) => [nameScore(n, c.team_name), nameScore(n, c.display_name || "")]));
+        if (s >= 0.34) pairs.push([s, r, c]);
+      }
+    pairs.sort((a, b) => b[0] - a[0]);
+    const usedR = new Set();
+    const usedC = new Set();
+    for (const [, r, c] of pairs) {
+      if (usedR.has(r) || usedC.has(c)) continue;
+      usedR.add(r);
+      inData.add(r);
+      usedC.add(c);
+      const name = SHOWN_NAME[c.team_id] || withAccents(r[at.team_name] || r[at.team_long_name], c.team_name);
+      db.run("UPDATE teams SET display_name = ?, short_name = ?, symbolic_name = ?, team_color = ?, team_away_color = ?, team_logo_url = ? WHERE team_id = ?",
+        [name, r[at.team_short_name] || name, r[at.team_symbolic_name], r[at.team_color], r[at.team_away_color], r[at.team_image_url], c.team_id]);
+      matched++;
+    }
+    for (const r of list) if (!usedR.has(r)) missed.push(`${r[at.team_name]} (${leagueMap.get(lid).name})`);
+    const r0 = list[0];
+    db.run("UPDATE leagues SET league_api_id = ?, country = ?, league_logo_url = ? WHERE league_id = ?",
+      [safeInt(r0[at.league_id]), r0[at.country], `https://api.sportsapipro.com/v1/football/images/competitions/${safeInt(r0[at.league_id])}?imageVersion=1`, lid]);
+  }
+  for (const [id, name] of Object.entries(SHOWN_NAME)) db.run("UPDATE teams SET display_name = ? WHERE team_id = ? AND (display_name IS NULL OR display_name = '')", [name, Number(id)]);
+  for (const [id, [main, away]] of Object.entries(BY_HAND_COLOUR)) db.run("UPDATE teams SET team_color = ?, team_away_color = ? WHERE team_id = ? AND (team_color IS NULL OR team_color = '')", [main, away, Number(id)]);
+  console.log(`   ✅ ${matched} clubs updated from league_teams_27.csv, ${missed.length} more in the tables only`);
+  badgeLineups(rows, at, inData);
+}
+
+/** Shirt colours and patterns (clubColours.js); the patterns go to src/data/clubPatterns.js, by team id. */
+function paintClubs(db) {
+  const { clubLook } = require("./clubColours");
+  const st = db.prepare("SELECT team_id, team_name FROM teams");
+  const clubs = [];
+  while (st.step()) clubs.push(st.getAsObject());
+  st.free();
+  const byPattern = {};
+  let painted = 0;
+  for (const c of clubs) {
+    const look = clubLook(c.team_name);
+    if (!look) continue;
+    db.run("UPDATE teams SET team_color = ?, team_away_color = ? WHERE team_id = ?", [look.main, look.second, c.team_id]);
+    painted++;
+    (byPattern[look.pattern || "plain"] ||= []).push(Number(c.team_id));
+  }
+  const lines = Object.entries(byPattern).map(([p, ids]) => `  ${p}: [${ids.sort((a, b) => a - b).join(", ")}],`);
+  fs.writeFileSync(
+    path.join(__dirname, "..", "src", "data", "clubPatterns.js"),
+    `/** clubPatterns.js — the home shirt pattern of real clubs, by team id. Made by scripts/buildDatabase.js from scripts/clubColours.js. */
+const BY_PATTERN = {
+${lines.join("\n")}
+};
+const BY_ID = {};
+Object.entries(BY_PATTERN).forEach(([p, ids]) => ids.forEach((id) => (BY_ID[id] = p)));
+
+/** "stripes", "hoops", … ("sleeves" = plain with sleeves in the second colour), or null for a club that isn't known. */
+export const clubPattern = (id) => BY_ID[id] || null;
+`,
+  );
+  console.log(`   ✅ ${painted} clubs in their own colours`);
+}
+
 // ── Main build function ──
 async function build() {
   console.log("🏆 Football Manager — Database Builder");
@@ -128,7 +355,7 @@ async function build() {
   // Check CSV exists
   if (!fs.existsSync(CSV_PATH)) {
     console.error(`❌ CSV not found at: ${CSV_PATH}`);
-    console.error("   Make sure assets/FC26_20250921.csv exists.");
+    console.error("   See the notes at the top of this script.");
     process.exit(1);
   }
 
@@ -498,7 +725,11 @@ async function build() {
     "league_destinations.csv",
   );
 
-  if (fs.existsSync(teamsCsvPath)) {
+  if (EDITION === 27) {
+    brandFrom26(db, SQL, leagueMap);
+    paintClubs(db);
+  }
+  else if (fs.existsSync(teamsCsvPath)) {
     const teamsCsv = fs.readFileSync(teamsCsvPath, "utf-8");
     const teamsRows = parseCSV(teamsCsv);
     const teamsHeader = teamsRows[0];
@@ -726,7 +957,7 @@ async function build() {
 
   // ── Ingest league_destinations.csv ──
   console.log("🏟️  Ingesting league_destinations.csv...");
-  if (fs.existsSync(destCsvPath)) {
+  if (EDITION === 26 && fs.existsSync(destCsvPath)) {
     const destCsv = fs.readFileSync(destCsvPath, "utf-8");
     const destRows = parseCSV(destCsv);
     const destHeader = destRows[0];
@@ -934,6 +1165,13 @@ async function build() {
   const data = db.export();
   const buffer = Buffer.from(data);
   fs.writeFileSync(DB_PATH, buffer);
+
+  // Devices copy the database once per stamp (database.js), so a rebuilt one reaches them with the next app update
+  const STAMPS = path.join(__dirname, "..", "src", "data", "dbStamps.js");
+  const old = fs.existsSync(STAMPS) ? Object.fromEntries([...fs.readFileSync(STAMPS, "utf-8").matchAll(/^\s*(\d+): "(\w*)"/gm)].map((m) => [m[1], m[2]])) : {};
+  const stamps = { 26: "", 27: "", ...old, [EDITION]: require("crypto").createHash("md5").update(buffer).digest("hex").slice(0, 8) };
+  if (EDITION === 26) stamps[26] = old[26] ?? ""; // (football.db keeps its name: careers on it are already out there)
+  fs.writeFileSync(STAMPS, `/** dbStamps.js — a fingerprint of each bundled database. Made by scripts/buildDatabase.js. */\nexport const DB_STAMPS = {\n${Object.entries(stamps).map(([k, v]) => `  ${k}: "${v}",`).join("\n")}\n};\n`);
 
   const fileSizeMB = (buffer.length / 1024 / 1024).toFixed(2);
 

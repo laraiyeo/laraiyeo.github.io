@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "Football Manager",
-    "slug": "football-manager-expo",
+    "name": "SportsHeart Football Manager",
+    "slug": "sportsheart-football-manager",
     "version": "1.0.0",
     "orientation": "default",
     "icon": "./assets/appicons/icon-dark.png",
@@ -16,7 +16,7 @@
     ],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.laraiyeo.footballmanagerexpo",
+      "bundleIdentifier": "com.sportsheart.footballmanager.app",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
       }
@@ -25,7 +25,8 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/appicons/icon-dark.png",
         "backgroundColor": "#000000"
-      }
+      },
+      "package": "com.sportsheart.footballmanager.app"
     },
     "web": {
       "favicon": "./assets/appicons/icon-dark.png"
@@ -60,13 +61,31 @@
             ]
           }
         }
+      ],
+      [
+        "react-native-google-mobile-ads",
+        {
+          "androidAppId": "ca-app-pub-5617473101887750~4266045349",
+          "iosAppId": "ca-app-pub-5617473101887750~6195213840",
+          "skAdNetworkItems": [
+            "cstr6suwn9.skadnetwork"
+          ]
+        }
       ]
     ],
     "extra": {
       "eas": {
-        "projectId": "c971f0ea-ddaa-4a85-869e-029c44ccc17c"
+        "projectId": "0d2f3bd0-f906-423d-91e3-933aff16daf7"
       }
     },
-    "backgroundColor": "#121212"
+    "backgroundColor": "#121212",
+    "updates": {
+      "url": "https://u.expo.dev/0d2f3bd0-f906-423d-91e3-933aff16daf7",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    }
   }
 }

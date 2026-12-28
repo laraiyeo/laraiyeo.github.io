@@ -47,6 +47,7 @@ import { hashStr } from "./fictional";
 import { agePlayerOneYear } from "./aging";
 import { playerValue } from "./customSquad";
 import { abroadFixture, fitLoanWeek, recordLoanGame } from "./loanGameLog";
+import { lastName } from "./playerName";
 
 export const loanActions = {
   LOAN_IN_PLAYER: "LOAN_IN_PLAYER",
@@ -996,7 +997,7 @@ export function loanProgress(start, p) {
 /** The sentence(s) the "back from loan" mail adds about his progress. */
 export function loanProgressText(pr, name = "He") {
   if (!pr) return "";
-  const first = String(name).split(" ").slice(-1)[0] || "He";
+  const first = lastName(name) || "He";
   const ovr =
     pr.ovrChange > 0
       ? `${first} has come back a better player: ${pr.ovrFrom} → ${pr.ovrTo} OVR (+${pr.ovrChange}).`

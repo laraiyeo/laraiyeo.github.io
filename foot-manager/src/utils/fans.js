@@ -19,6 +19,8 @@ import { pitchHomeEdge } from "./pitch";
 import { sponsorFanEffects } from "./sponsors";
 import { staffRating } from "./staffRelativity";
 import { teamById } from "./teamLookup";
+import { matchConditions, conditionsFor, crowdWeather } from "./matchConditions";
+import { isNeutral, stationAtHome } from "./venues";
 
 export const SEGMENTS = {
   ultras: { name: "Ultras", icon: "flame", color: "#FF5C7A", share: 0.06, rate: 0.95, loyal: 0.8, price: 0.5, result: 1.4, comfort: 0.2, star: 0.4, transfer: 1.2, atmosphere: 1.5, desc: "Drums, flags, every away day. Want a loud end and a winning side." },
@@ -137,12 +139,10 @@ const leagueWealth = (teams) => {
 
 const capacityOf = (stadium) => Object.values(stadium?.stands || {}).reduce((s, x) => s + (x?.seats || 0), 0);
 
-export function weatherFor(match, week = 1) {
-  const r = hash(`${match?.id}_${week}`);
-  const winter = week >= 12 && week <= 26;
-  if (winter) return r < 0.12 ? "sunny" : r < 0.4 ? "cloudy" : r < 0.72 ? "rain" : r < 0.82 ? "wind" : "cold";
-  return r < 0.4 ? "sunny" : r < 0.72 ? "cloudy" : r < 0.9 ? "rain" : "wind";
-}
+/** The weather a crowd turns out in (a key of WEATHER): that of the match on the pitch. */
+export const weatherFor = (state, match) => crowdWeather(matchConditions(state, match, teamById(state, match?.homeTeam)));
+/** The weather at the manager's ground in a week without a match (an outdoor event: a Saturday afternoon). */
+export const groundWeather = (state, key, week) => crowdWeather(conditionsFor({ id: key, week, day: 0, kickoff: 900, season: state?.currentSeason || 1 }, { station: stationAtHome(state) }));
 
 /**
  * Everything about a home match that doesn't depend on the ticket price —
@@ -228,7 +228,7 @@ export function attendanceContext(state, match) {
   const cover = roofCoverage(state.stadium);
   const comfort = getSeatTier(state.stadium?.seatTier).comfort;
   const week = match?.week || state.currentWeek;
-  const weatherKey = weatherFor(match, week);
+  const weatherKey = match ? weatherFor(state, { ...match, week }) : "cloudy";
   const weather = WEATHER[weatherKey];
   const form = clubForm(state, state.playerTeam, match?.id);
 
@@ -431,7 +431,7 @@ export const computeAttendance = (state, match, ticketing = state.ticketing) =>
 
 export function nextHomeMatch(state) {
   return (state.matches || [])
-    .filter((m) => !m.played && !m.isFriendly && m.homeTeam === state.playerTeam)
+    .filter((m) => !m.played && !m.isFriendly && m.homeTeam === state.playerTeam && !isNeutral(m))
     .sort((a, b) => a.week - b.week)[0] || null;
 }
 

@@ -68,9 +68,9 @@ function FastForwardView({ width, height, clock, homeName, awayName, homeColor, 
       <View style={[styles.possRow, { width: stripW }]}>
         <Text style={styles.possVal}>{ph}%</Text>
         <View style={styles.possTrack}>
-          <View style={{ flex: ph, backgroundColor: homeColor }} />
+          <View style={{ flex: ph, backgroundColor: theme.legible(homeColor) }} />
           <View style={{ width: 2 }} />
-          <View style={{ flex: 100 - ph, backgroundColor: awayColor }} />
+          <View style={{ flex: 100 - ph, backgroundColor: theme.legible(awayColor) }} />
         </View>
         <Text style={styles.possVal}>{100 - ph}%</Text>
       </View>

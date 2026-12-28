@@ -28,6 +28,9 @@
  *   spot      the referee puts the ball on its spot at the start of the frame
  *   place     the ball is carried to the spot (no kick)
  *   deflect   the ball comes off a post / a parry (no kick)
+ *   carry     the man on the ball runs with it: to `ball`, or run: { ahead, drift }
+ *             metres on from where he is when it starts
+ *   takeOn    … and goes past the defender who comes out to him
  *   interceptBy  side whose nearest man steps in to take the ball (a block, an interception)
  *
  * Nothing happens out of nothing: every restart is led into by the play that
@@ -40,6 +43,8 @@
 
 import { getSlots } from "../utils/matchChoreography";
 
+import { goalScene, pickCelebration, sceneEnds, sceneMs, trophyScene, walkoutScene } from "./scenes";
+
 export const PITCH_L = 105;
 export const PITCH_W = 68;
 const CX = PITCH_L / 2;
@@ -49,7 +54,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const other = (s) => (s === "home" ? "away" : "home");
 
 export function attackDir(side, period) {
-  const second = period === "2H" || period === "FT";
+  const second = period === "2H" || period === "ET2" || period === "ETB" || period === "FT";
   const homeDir = second ? -1 : 1;
   return side === "home" ? homeDir : -homeDir;
 }
@@ -127,6 +132,7 @@ function makeRng(seed) {
 class ScriptBuilder {
   constructor(ctx, moment) {
     this.ctx = ctx;
+    this.moment = moment;
     this.frames = [];
     this.ball = { ...ctx.ball };
     this.rng = makeRng((moment.id || 0) * 31 + (moment.minute || 0) + 7);
@@ -138,6 +144,14 @@ class ScriptBuilder {
     this.ball = { ...fr.ball };
     this.frames.push(fr);
     return fr;
+  }
+  /** Whoever has just got the ball runs on with it, `ahead` metres. */
+  run(side, dir, ahead, extra = {}) {
+    const ax = clamp(fromWorldX(dir, this.ball.x) + ahead, 6, 98);
+    // Away from the touchline, a little either way otherwise
+    const y0 = this.ball.y;
+    const drift = extra.drift ?? (y0 < 9 ? 2.5 : y0 > PITCH_W - 9 ? -2.5 : (this.rng() - 0.5) * 7);
+    return this.frame({ d: 400, ball: { ...toWorld(dir, ax, clamp(y0 + drift, 3, PITCH_W - 3)), z: 0 }, poss: side, carry: true, run: { ahead, drift }, ...extra });
   }
   hold(d, extra = {}) {
     return this.frame({ d, ball: { ...this.ball }, ...extra });
@@ -231,19 +245,24 @@ function addPasses(b, side, dir, count, fromAx, toAx, opts = {}) {
   const roles = [["DEF", "MID"], ["MID"], ["MID", "FWD"], ["FWD", "MID"]];
   const avoid = (opts.avoid || []).filter(Boolean);
   let lastId = opts.firstCarrier || null;
+  const runs = () => {
+    const over = {};
+    if (opts.runs) Object.entries(opts.runs).forEach(([id, pos]) => pos && (over[id] = pos));
+    return over;
+  };
   for (let i = 0; i < count; i++) {
-    const tAx = fromAx + ((toAx - fromAx) * (i + 1)) / count;
+    // Never square balls all the way: from where the last run got to, on towards the target
+    const tAx = Math.min(Math.max(toAx, 60), Math.max(fromAx + ((toAx - fromAx) * (i + 1)) / count, fromWorldX(dir, b.ball.x) + (toAx > fromAx ? 3 : -30)));
     const roleSet = roles[Math.min(roles.length - 1, Math.floor(((i + 1) / count) * 3))];
     const pick = passTarget(b, side, dir, tAx, { exclude: [lastId, ...avoid], roles: roleSet });
     let receiver = pick?.p || pickFrom(rng, outfieldOf(ctx, side), [lastId, ...avoid]);
     if (i === count - 1 && opts.lastReceiver) receiver = opts.lastReceiver;
     const p = pick?.spot || toWorld(dir, tAx, clamp(8 + rng() * 52, 4, 64));
     const long = Math.abs(tAx - fromAx) / count > 16;
-    const over = {};
-    if (opts.runs) Object.entries(opts.runs).forEach(([id, pos]) => pos && (over[id] = pos));
+    const over = runs();
     if (receiver) over[receiver.id] = p;
     b.frame({
-      d: opts.quick ? 560 + rng() * 200 : 650 + rng() * 300,
+      d: opts.quick ? 540 + rng() * 180 : 580 + rng() * 260,
       ball: { x: p.x, y: p.y, z: 0 },
       arc: long ? 4 + rng() * 3 : 0.3,
       poss: side,
@@ -253,6 +272,15 @@ function addPasses(b, side, dir, count, fromAx, toAx, opts = {}) {
       adapt: true,
     });
     lastId = receiver?.id;
+    // He doesn't just knock it on: into the space ahead, past a man if there is one
+    const ax = fromWorldX(dir, b.ball.x);
+    const room = Math.max(0, (opts.runTo || 82) - ax);
+    const go = rng();
+    if (room > 4 && go < (opts.quick ? 0.5 : 0.66) && !(i === count - 1 && opts.lastReceiver)) {
+      const takeOn = ax > 28 && rng() < 0.24;
+      const far = takeOn ? 9 + rng() * 5 : go < 0.12 ? 12 + rng() * 6 : 4.5 + rng() * 4;
+      b.run(side, dir, Math.min(far, room), { over: runs(), takeOn });
+    }
   }
   return lastId;
 }
@@ -278,18 +306,19 @@ function cornerLeadIn(b, m, top, avoid) {
   const { rng } = b;
   if (outBehind(b, dir)) return;
   const ax = fromWorldX(dir, b.ball.x);
-  let passes = ax < 68 ? (ax < 40 ? 2 : 1) : 0;
+  let passes = ax < 68 ? 1 : 0;
   // A taker coming from the far end: the attack goes on a little longer
   // (he is on his way meanwhile) rather than the delivery waiting for him
   const tp = b.ctx.positions?.[m.players?.taker];
   if (tp) {
     const need = gap(tp, toWorld(dir, PITCH_L, top ? 0 : PITCH_W)) / 8;
-    const have = passes * 0.8 + 3.7;
-    passes += clamp(Math.ceil((need - have) / 0.8), 0, 3);
+    const have = passes * 1.6 + 4.9;
+    passes += clamp(Math.ceil((need - have) / 1.6), 0, 2);
   }
   if (passes) addPasses(b, side, dir, passes, currentAx(b, dir), Math.max(72, Math.min(ax, 80)), { avoid });
   const wide = toWorld(dir, 86 + rng() * 5, top ? 7 + rng() * 5 : PITCH_W - 7 - rng() * 5);
   b.frame({ d: 800, ball: { ...wide, z: 0 }, arc: 0.4, poss: side, flex: true, adapt: true });
+  b.run(side, dir, 6 + rng() * 3, { drift: (rng() - 0.5) * 2, takeOn: true });
   const block = toWorld(dir, 97 + rng() * 2, top ? 23 + rng() * 5 : PITCH_W - 23 - rng() * 5);
   b.frame({ d: 650, ball: { ...block, z: 0.8 }, arc: 1.6, poss: side, interceptBy: opp, caption: "Cross" });
   const out = toWorld(dir, PITCH_L + 1.5, top ? 2 + rng() * 4 : PITCH_W - 2 - rng() * 4);
@@ -317,12 +346,28 @@ function foulLeadIn(b, m, spot) {
 }
 
 // A throw-in: the other side last touched it — a pass or a tackle that goes out.
-function throwLeadIn(b, m, out) {
-  if (isOut(b.ball) && gap(b.ball, out) < 12) return;
+// It goes out on the side of the pitch it is on: worked wide first if need be, then
+// a pass down the line that runs away from its man. Returns where it crossed.
+function throwLeadIn(b, m) {
+  const { rng } = b;
+  const lineY = (top) => (top ? -1.2 : PITCH_W + 1.2);
+  if (b.ball.y < 0 || b.ball.y > PITCH_W) return { x: clamp(b.ball.x, 3, PITCH_L - 3), top: b.ball.y < 0 };
   const opp = other(m.side);
   const odir = b.ctx.dirs[opp];
-  if (gap(b.ball, out) > 38) addPasses(b, opp, odir, 1, currentAx(b, odir), clamp(fromWorldX(odir, out.x), 15, 85));
-  b.frame({ d: 850, ball: { ...out, z: 0 }, arc: 0.8, poss: opp, to: null, caption: "Out of play" });
+  const top = Math.abs(b.ball.y - CY) < 7 ? m.loc.y < CY : b.ball.y < CY;
+  // Upfield (or back) towards where the game wanted it, as far as passes get it
+  const want = clamp(fromWorldX(odir, toWorld(b.ctx.dirs[m.side], m.loc.x, 0).x), 12, 88);
+  const have = currentAx(b, odir);
+  if (Math.abs(want - have) > 26) addPasses(b, opp, odir, 1, have, clamp(want, 15, 85));
+  const ax = fromWorldX(odir, b.ball.x);
+  const edge = top ? b.ball.y : PITCH_W - b.ball.y;
+  if (edge > 13) {
+    const wide = toWorld(odir, clamp(ax + clamp(want - ax, -6, 14), 10, 88), top ? 6 + rng() * 5 : PITCH_W - 6 - rng() * 5);
+    b.frame({ d: 700, ball: { ...wide, z: 0 }, arc: 0.4, poss: opp, flex: true, adapt: true });
+  }
+  const x = clamp(b.ball.x + odir * (7 + rng() * 7), 3, PITCH_L - 3);
+  b.frame({ d: 650, ball: { x, y: lineY(top), z: 0 }, arc: 0.5, poss: opp, to: null, caption: "Out of play" });
+  return { x, top };
 }
 
 // A goal kick: the attacking side's ball runs out over the goal line.
@@ -331,30 +376,38 @@ function goalKickLeadIn(b, side) {
   const adir = b.ctx.dirs[att];
   if (outBehind(b, adir)) return;
   const ax = fromWorldX(adir, b.ball.x);
-  if (ax < 50) addPasses(b, att, adir, 1, currentAx(b, adir), 64);
-  const out = toWorld(adir, PITCH_L + 2, 10 + b.rng() * 48);
+  if (ax < 62) addPasses(b, att, adir, ax < 40 ? 2 : 1, currentAx(b, adir), 74);
+  // An effort or a ball in from there that drifts wide of the near post
+  const out = toWorld(adir, PITCH_L + 2, 0);
+  out.y = CY + (b.ball.y < CY ? -1 : 1) * (6 + b.rng() * 9);
   b.frame({ d: 1100, ball: { ...out, z: 0 }, arc: 5, poss: att, to: null, caption: "Over the line" });
+}
+
+/** Roughly where everyone will be when the script so far has played. */
+function endPlaces(b) {
+  const out = { ...(b.ctx.positions || {}) };
+  const shift = b.ball && b.ctx.ball ? b.ball.x - b.ctx.ball.x : 0;
+  ["home", "away"].forEach((side) => sidePlayers(b.ctx, side).forEach((p) => {
+    const q = out[p.id] || { x: CX, y: CY };
+    const last = [...b.frames].reverse().find((f) => f.over?.[p.id]);
+    // Those the script doesn't name slide with the ball (shapeTarget)
+    out[p.id] = last ? last.over[p.id] : p.position === "GK" ? q : { x: clamp(q.x + shift * 0.6, 4, PITCH_L - 4), y: q.y };
+  }));
+  return out;
 }
 
 // Goal celebration followed by kickoff for the conceding side.
 function addCelebration(b, side, dir, scorerId, scorerName, assistName, penalty = false) {
-  const { rng, ctx } = b;
-  const cornerY = rng() < 0.5 ? 3 : PITCH_W - 3;
-  const flag = toWorld(dir, PITCH_L - 4, cornerY);
-  const over = { [scorerId]: flag };
-  outfieldOf(ctx, side)
-    .filter((p) => p.id !== scorerId)
-    .slice(0, 6)
-    .forEach((p, i) => {
-      const ang = (i / 6) * Math.PI * 2;
-      over[p.id] = {
-        x: clamp(flag.x + Math.cos(ang) * 2.2 - dir * 2, 1, PITCH_L - 1),
-        y: clamp(flag.y + Math.sin(ang) * 2.2, 1, PITCH_W - 1),
-      };
-    });
+  const { rng, ctx, moment } = b;
+  // Where he struck it from: the last place the script sent him
+  const struck = [...b.frames].reverse().find((f) => f.over?.[scorerId]);
+  const from = struck ? struck.over[scorerId] : toWorld(dir, PITCH_L - 11, CY + 2);
+  const score = moment.score || {}, mine = score[side] || 0, theirs = score[other(side)] || 0;
+  const kind = pickCelebration({ rng, scorer: scorerId, after: mine ? mine - theirs : 1, minute: moment.minute || 0, away: side === "away" });
+  const scene = goalScene({ home: sidePlayers(ctx, "home"), away: sidePlayers(ctx, "away"), side, dir, scorer: scorerId, from: { x: from.x, y: from.y }, ball: b.ball, positions: endPlaces(b), places: ctx.places, kind, rng });
   const banner = { kind: "goal", label: "GOAL!", sub: scorerName, sub2: penalty ? "Penalty" : assistName ? `Assist: ${assistName}` : null, side };
-  b.hold(400, { mode: "celebrate", over, flash: true, banner, goalFor: side });
-  b.hold(1900, { mode: "celebrate", over, banner });
+  // (the ball stays where it is until somebody fetches it)
+  b.hold(sceneMs(scene.T), { mode: "celebrate", over: sceneEnds(scene), scene, flash: true, banner, goalFor: side });
   addKickoff(b, other(side), ctx.dirs[other(side)], false);
 }
 
@@ -386,14 +439,37 @@ export function addKickoff(b, side, dir, snap) {
 
 // ── Builders per moment kind ─────────────────────────────────────────────────
 function buildKickoff(b, m) {
-  addKickoff(b, m.side, b.ctx.dirs[m.side], true);
+  const { ctx } = b;
+  if (ctx.walkout && m.period === "1H") {
+    // Out of the tunnel, a warm-up, then to their places
+    const scene = walkoutScene({ home: sidePlayers(ctx, "home"), away: sidePlayers(ctx, "away"), dirs: ctx.dirs, places: ctx.places, rng: b.rng });
+    b.frame({ d: sceneMs(scene.T), ball: { x: CX, y: CY, z: 0 }, mode: "walkout", poss: null, over: sceneEnds(scene), spawn: scene.spawn, scene, spot: true });
+    addKickoff(b, m.side, ctx.dirs[m.side], false);
+    b.frames[b.frames.length - 2].banner = { kind: "info", label: "KICK OFF" };
+    return;
+  }
+  addKickoff(b, m.side, ctx.dirs[m.side], true);
+}
+
+/**
+ * The trophy presentation after a final or on the day a league is won
+ * (utils/trophyDay.js says when): a script of its own, played after full time.
+ * o: { side, captain, name, look, colors, extras: [player] on the bench }
+ */
+export function buildTrophyScript(o, ctx) {
+  const b = new ScriptBuilder({ ...ctx, ball: { x: CX, y: CY, z: 0 } }, { id: 1, minute: 90 });
+  const on = sidePlayers(ctx, o.side), extras = (o.extras || []).filter((p) => !on.some((q) => String(q.id) === String(p.id))).slice(0, 7);
+  extras.forEach((p) => b.ghosts.push({ id: p.id, side: o.side }));
+  const scene = trophyScene({ winner: [...on, ...extras], loser: sidePlayers(ctx, other(o.side)), side: o.side, captain: o.captain, name: o.name, look: o.look, colors: o.colors, places: ctx.places, rng: b.rng });
+  b.frame({ d: sceneMs(scene.T), ball: { x: CX, y: PITCH_W + 6, z: 0 }, spot: true, mode: "trophy", poss: null, over: sceneEnds(scene), spawn: scene.spawn, scene, cue: { trophy: "start" } });
+  return b.done({ kind: "trophy", duration: b.frames[0].d, important: true });
 }
 
 function buildBuildup(b, m) {
   const dir = b.ctx.dirs[m.side];
   const from = currentAx(b, dir);
   const to = clamp(from + 12 + (m.depth || 0.5) * 30, 25, 82);
-  addPasses(b, m.side, dir, 3, from, to);
+  addPasses(b, m.side, dir, 2, from, to);
 }
 
 function buildTurnover(b, m) {
@@ -406,18 +482,18 @@ function buildTurnover(b, m) {
   // A loose pass: the winner reads it and steps in to take it
   b.frame({ d: 650, ball: { ...p, z: 0 }, poss: other(m.side), over: win ? { [win]: p } : {}, carrier: win, to: win, adapt: true });
   const odir = b.ctx.dirs[other(m.side)];
-  const outlet = toWorld(odir, clamp(fromWorldX(odir, p.x) + 12, 10, 70), clamp(p.y + (b.rng() - 0.5) * 30, 6, 62));
+  // He brings it out himself before he looks up
+  if (fromWorldX(odir, p.x) < 70) b.run(other(m.side), odir, 6 + b.rng() * 6, { takeOn: b.rng() < 0.4 });
+  const outlet = toWorld(odir, clamp(fromWorldX(odir, b.ball.x) + 12, 10, 74), clamp(b.ball.y + (b.rng() - 0.5) * 30, 6, 62));
   b.frame({ d: 700, ball: { ...outlet, z: 0 }, arc: 0.5, poss: other(m.side), flex: true, adapt: true });
 }
 
 function buildThrowIn(b, m) {
   const dir = b.ctx.dirs[m.side];
   const { rng, ctx } = b;
-  const edgeY = m.loc.y < 34 ? -0.6 : PITCH_W + 0.6;
-  const inY = m.loc.y < 34 ? 7 : PITCH_W - 7;
-  const spot = toWorld(dir, m.loc.x, edgeY);
-  const recvPos = toWorld(dir, clamp(m.loc.x + 5, 3, 100), inY);
-  throwLeadIn(b, m, { x: spot.x, y: m.loc.y < 34 ? -1.2 : PITCH_W + 1.2 });
+  const { x, top } = throwLeadIn(b, m);
+  const spot = { x, y: top ? -0.6 : PITCH_W + 0.6 };
+  const recvPos = toWorld(dir, clamp(fromWorldX(dir, x) + 5, 3, 100), top ? 7 : PITCH_W - 7);
   // The nearest full-back/midfielder takes it, to the nearest man in support
   const thrower =
     nearestTo(ctx, byRole(ctx, m.side, ["DEF", "MID"]), spot) ||
@@ -500,18 +576,40 @@ function buildAttack(b, m) {
   // Work it forward for as long as the longest of those runs takes (a pass ≈ 0.8 s)
   let farthest = 0;
   for (const [id, to] of Object.entries(runs)) if (to && pos[id]) farthest = Math.max(farthest, gap(pos[id], to));
-  const passes = clamp(Math.ceil(farthest / 7 / 0.85) - 1, from >= 50 ? 1 : 2, 3);
-  addPasses(b, side, dir, passes, from, 66, { runs, avoid: [shooter, assister] });
+  // (and as a run with the ball ≈ 1.2 s goes with most of them)
+  const passes = clamp(Math.ceil(farthest / 7 / 1.7) - 1, from >= 30 ? 1 : 2, 2);
+  addPasses(b, side, dir, passes, from, 62, { runs, avoid: [shooter, assister], runTo: 70 });
+  /** `id` runs with it to `at`; everyone else carries on with his own run. */
+  const carryTo = (id, at, takeOn, extra = {}) => {
+    const over = { ...(blocker ? { [blocker]: runs[blocker] } : {}), ...(shooter && shooter !== id ? { [shooter]: runs[shooter] } : {}), ...extra };
+    b.frame({ d: 300, ball: { ...at, z: 0 }, poss: side, over, carrier: id, to: id, kick: id, carry: true, takeOn });
+  };
 
   if (wide) {
-    b.frame({ d: 900, ball: { ...wide, z: 0 }, arc: 0.3, poss: side, over: { ...(blocker ? { [blocker]: runs[blocker] } : {}), [assister]: wide, ...(shooter ? { [shooter]: runs[shooter] } : {}) }, carrier: assister, to: assister, adapt: true });
+    // Out to the wing, down the line past the full-back, and pulled back
+    const start = toWorld(dir, 85, wide.y + (CY - wide.y) * 0.12);
+    b.frame({ d: 800, ball: { ...start, z: 0 }, arc: 0.3, poss: side, over: { ...(blocker ? { [blocker]: runs[blocker] } : {}), [assister]: start, ...(shooter ? { [shooter]: runs[shooter] } : {}) }, carrier: assister, to: assister });
+    carryTo(assister, wide, true);
     b.frame({ d: 500, ball: { ...shotSpot, z: 0 }, arc: 0.2, poss: side, over: { [shooter]: shotSpot, [assister]: wide }, carrier: shooter, kick: assister, to: shooter });
   } else if (pre || m.finish === "long" || m.finish === "edge") {
     if (pre) b.frame({ d: 650, ball: { ...pre, z: 0 }, arc: 0.3, poss: side, over: { ...(blocker ? { [blocker]: runs[blocker] } : {}), [assister]: pre, ...(shooter ? { [shooter]: runs[shooter] } : {}) }, carrier: assister, to: assister, adapt: true });
-    b.frame({ d: 650, ball: { ...shotSpot, z: 0 }, arc: 0.3, poss: side, over: { ...(blocker ? { [blocker]: blockAt } : {}), [shooter]: shotSpot }, carrier: shooter, to: shooter, ...(pre ? { kick: assister } : {}) });
+    // Picked up in front of the defence, and a run at it before he lets fly
+    const own = !assister;
+    const pick = toWorld(dir, fromWorldX(dir, shotSpot.x) - (own ? 15 : 7 + rng() * 4), clamp(shotSpot.y + (rng() - 0.5) * (own ? 14 : 8), 8, 60));
+    b.frame({ d: 650, ball: { ...pick, z: 0 }, arc: 0.3, poss: side, over: { ...(blocker ? { [blocker]: runs[blocker] } : {}), [shooter]: pick }, carrier: shooter, to: shooter, ...(pre ? { kick: assister } : {}) });
+    carryTo(shooter, shotSpot, own || rng() < 0.55, blocker ? { [blocker]: blockAt } : {});
+  } else if (!assister) {
+    // On his own: from midfield, past a man, and in on goal
+    const pick = toWorld(dir, 68 + rng() * 6, clamp(shotSpot.y + (rng() - 0.5) * 20, 10, 58));
+    b.frame({ d: 700, ball: { ...pick, z: 0 }, arc: 0.3, poss: side, over: { ...(blocker ? { [blocker]: runs[blocker] } : {}), [shooter]: pick }, carrier: shooter, to: shooter });
+    carryTo(shooter, shotSpot, true, blocker ? { [blocker]: blockAt } : {});
   } else {
-    if (assister) b.frame({ d: 650, ball: { ...passFrom, z: 0 }, arc: 0.3, poss: side, over: { ...(blocker ? { [blocker]: runs[blocker] } : {}), [assister]: passFrom, ...(shooter ? { [shooter]: runs[shooter] } : {}) }, carrier: assister, to: assister, adapt: true });
-    b.frame({ d: 750, ball: { ...shotSpot, z: 0 }, arc: 0.2, poss: side, over: { ...(blocker ? { [blocker]: blockAt } : {}), [shooter]: shotSpot }, carrier: shooter, caption: "Through ball", to: shooter, ...(assister ? { kick: assister } : {}) });
+    b.frame({ d: 650, ball: { ...passFrom, z: 0 }, arc: 0.3, poss: side, over: { ...(blocker ? { [blocker]: runs[blocker] } : {}), [assister]: passFrom, ...(shooter ? { [shooter]: runs[shooter] } : {}) }, carrier: assister, to: assister, adapt: true });
+    if (rng() < 0.7) b.run(side, dir, 4 + rng() * 4, { over: { ...(blocker ? { [blocker]: runs[blocker] } : {}), ...(shooter ? { [shooter]: runs[shooter] } : {}) }, kick: assister, takeOn: false });
+    // Slipped through: first time, or a stride or two with it before the shot
+    const through = rng() < 0.6 ? toWorld(dir, fromWorldX(dir, shotSpot.x) - 5.5, shotSpot.y + (rng() - 0.5) * 3) : null;
+    b.frame({ d: 750, ball: { ...(through || shotSpot), z: 0 }, arc: 0.2, poss: side, over: { ...(blocker ? { [blocker]: blockAt } : {}), [shooter]: through || shotSpot }, carrier: shooter, caption: "Through ball", to: shooter, kick: assister });
+    if (through) carryTo(shooter, shotSpot, false, blocker ? { [blocker]: blockAt } : {});
   }
 
   // Keeper sets himself; the shot is only struck once he (and a blocker) are set
@@ -876,13 +974,18 @@ function buildSubstitution(b, m) {
 }
 
 function buildBreak(b, m) {
-  const label = m.kind === "halftime" ? "HALF TIME" : "FULL TIME";
+  const label = { halftime: "HALF TIME", extratime: "EXTRA TIME" }[m.kind] || "FULL TIME";
   b.hold(1400, { mode: "set", poss: null, whistle: true, banner: { kind: "whistle", label } });
   const over = {};
   [...sidePlayers(b.ctx, "home"), ...sidePlayers(b.ctx, "away")].forEach((p, i) => {
     over[p.id] = { x: CX + ((i % 6) - 2.5) * 1.6, y: PITCH_W + 2 + (i % 3) };
   });
   b.hold(3200, { mode: "walkoff", over, poss: null, banner: { kind: "whistle", label } });
+}
+
+/** Half time in extra time: straight round to the other end. */
+function buildChangeEnds(b) {
+  b.hold(1500, { mode: "set", poss: null, whistle: true, banner: { kind: "whistle", label: "CHANGE ENDS" } });
 }
 
 // ── Penalty shootout ─────────────────────────────────────────────────────────
@@ -1028,6 +1131,8 @@ const IMPORTANT = new Set([
   "substitution",
   "injury",
   "halftime",
+  "extratime",
+  "etbreak",
   "fulltime",
   "offside",
 ]);
@@ -1090,7 +1195,7 @@ export function isKeyMoment(moment) {
 }
 
 /** The whistles: always shown, so the pitch is set up for each half and the breaks are seen. */
-const WHISTLES = new Set(["kickoff", "halftime", "fulltime"]);
+const WHISTLES = new Set(["kickoff", "halftime", "extratime", "etbreak", "fulltime"]);
 
 /** Should this moment play in full at this highlight mode? */
 export function shouldShowMoment(moment, level) {
@@ -1283,7 +1388,11 @@ export function buildScript(moment, ctx) {
     case "substitution":
       buildSubstitution(b, moment);
       break;
+    case "etbreak":
+      buildChangeEnds(b);
+      break;
     case "halftime":
+    case "extratime":
     case "fulltime":
       buildBreak(b, moment);
       break;

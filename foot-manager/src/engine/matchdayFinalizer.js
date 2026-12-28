@@ -14,6 +14,9 @@
  *   4. updates the league table, fitness, suspensions and injuries
  *   5. adjusts board confidence and sends inbox mail; the Team of the Week is
  *      built once the whole round has been played (here or simulateRestOfWeek)
+ *
+ * A match the manager's club can't field a side for (utils/forfeit.js) comes
+ * through here too: 3-0, nobody plays, a fine, the board and the squad unhappy.
  */
 
 import { resolveShootout } from "../utils/cup";
@@ -29,7 +32,9 @@ import { buildMatchReport, totwData, playerSnap } from "../utils/mailReport";
 import { goalMinuteText } from "./matchEvents";
 import { applyFixtureFitness } from "../utils/matchFitness";
 import { teamById } from "../utils/teamLookup";
-import { matchOrder } from "../utils/schedule";
+import { matchOrder, byMatchOrder } from "../utils/schedule";
+import { forfeitDue, forfeitResult, forfeitPenalties, awardTie, FORFEIT_TRUST, MIN_PLAYERS } from "../utils/forfeit";
+import { formatMoney } from "../utils/clubSystems";
 
 const INJURY_TYPES = [
   "Hamstring strain",
@@ -79,9 +84,12 @@ export function finalizeMatchday(state, result, helpers) {
       Object.entries(result.fitness || {}).map(([k, v]) => [k, Math.round(v)]),
     ),
     liveSimulated: true,
+    ...(result.aet ? { aet: true } : {}),
     // The shootout the live view played (engine/shootout.js): resolveShootout keeps it
     ...(result.shootout ? { shootout: result.shootout } : {}),
+    ...(result.forfeit != null ? { forfeit: result.forfeit, liveSimulated: false } : {}),
   };
+  if (result.forfeit != null) finalMatch = awardTie(finalMatch);
   if (finalMatch.isCup) finalMatch = resolveShootout(finalMatch, state.teams);
 
   let matches = state.matches.map((m) => (m.id === match.id ? finalMatch : m));
@@ -90,7 +98,10 @@ export function finalizeMatchday(state, result, helpers) {
   // kick-off; the same slot counts). Later ones stay unplayed until the
   // manager advances (simulateRestOfWeek) or plays his next match this week.
   const ko = matchOrder(match);
-  const due = matches.filter((m) => m.week === match.week && !m.played && m.id !== match.id && matchOrder(m) <= ko);
+  // The other ties of a cup round are settled with the manager's, whenever they
+  // kick off: the round's result and the next draw are in his inbox at full time
+  const sameRound = (m) => match.isCup && m.isCup && !match.isFriendly && m.competition === match.competition && m.round === match.round;
+  const due = matches.filter((m) => m.week === match.week && !m.played && m.id !== match.id && (matchOrder(m) <= ko || sameRound(m)));
   const aiMatches = simulateWeekMatches(due, state.teams, match.week, state.playerTeam);
   const simById = new Map(aiMatches.map((am) => [am.id, am]));
   if (simById.size) matches = matches.map((m) => simById.get(m.id) || m);
@@ -99,7 +110,7 @@ export function finalizeMatchday(state, result, helpers) {
   // Early kick-offs played beforehand (earlyKickoffs.js) still owe their cards and badges
   const backlog = matches.filter((m) => m.week === match.week && m.played && m.pendingDiscipline && m.id !== match.id);
   const { statActions, updatedMatches } = processAIMatchStats(
-    newlyPlayed,
+    newlyPlayed.filter((m) => m.forfeit == null), // nobody played in a forfeited match
     state.teams,
     state.currentSeason,
   );
@@ -113,7 +124,8 @@ export function finalizeMatchday(state, result, helpers) {
   });
   league = sortTable(league);
 
-  const posBefore =
+  // (before our first game there is no place to have moved from)
+  const posBefore = !((state.league || []).find((e) => e.teamId === state.playerTeam)?.played > 0) ? 0 :
     sortTable(state.league).findIndex((e) => e.teamId === state.playerTeam) + 1;
   const posAfter = league.findIndex((e) => e.teamId === state.playerTeam) + 1;
 
@@ -125,7 +137,7 @@ export function finalizeMatchday(state, result, helpers) {
     s = gameReducer(s, { type: gameActions.BATCH_UPDATE_PLAYER_STATS, payload: statActions });
   }
 
-  s = applyMatchFitness(s, newlyPlayed, helpers);
+  s = applyMatchFitness(s, newlyPlayed.filter((m) => m.forfeit == null), helpers);
   const disc = applyDiscipline(s, [...newlyPlayed, ...backlog], state.playerTeam, helpers);
   s = clearBacklog(disc.state, backlog);
   const mails = disc.mails;
@@ -177,7 +189,8 @@ export function finalizeMatchday(state, result, helpers) {
   // ── Board confidence ──
   // (a super cup is a curtain-raiser: half the weight of a competitive game)
   const rawTrust = calculateTrustChange(state.playerTeam, finalMatch, state.teams, state);
-  const trustChange = finalMatch.isSuperCup ? Math.round(rawTrust / 2) : rawTrust;
+  const forfeited = finalMatch.forfeit != null;
+  const trustChange = (finalMatch.isSuperCup ? Math.round(rawTrust / 2) : rawTrust) + (forfeited ? FORFEIT_TRUST : 0);
   if (trustChange) {
     s = gameReducer(s, {
       type: gameActions.UPDATE_TRUST,
@@ -218,7 +231,26 @@ export function finalizeMatchday(state, result, helpers) {
   const mySo = so && (isHome ? so.home : so.away);
   const theirSo = so && (isHome ? so.away : so.home);
   const cupOutcome = so ? (mySo > theirSo ? `Won ${mySo}-${theirSo} on penalties` : `Lost ${mySo}-${theirSo} on penalties`) : null;
-  mails.unshift({
+  let penalty = null;
+  if (forfeited) {
+    penalty = forfeitPenalties(s, finalMatch, require("../utils/clubReducer").pay);
+    s = penalty.state;
+  }
+  if (forfeited)
+    mails.unshift({
+      subject: `Match forfeited: ${finalMatch.isCup ? `${finalMatch.competition} ` : ""}${myGoals}-${theirGoals} vs ${opp?.name || "opponent"}`,
+      body: [
+        `We couldn't name ${MIN_PLAYERS} fit players, so the match goes down as a ${theirGoals}-${myGoals} defeat without a ball being kicked.`,
+        `The league has fined the club ${formatMoney(penalty.fine)}. Another forfeit this season costs more.`,
+        `Board confidence ${trustChange}, squad morale ${penalty.morale}.${!finalMatch.isCup && posAfter > 0 ? ` You are now ${ordinal(posAfter)} in the table.` : ""}`,
+        "Promote from the academy, sign free agents or bring players in on loan before the next game.",
+      ].join("\n\n"),
+      type: "board",
+      matchId: match.id,
+      link: { screen: "Academy" },
+    });
+  else
+    mails.unshift({
     subject: finalMatch.isCup
       ? `${finalMatch.competition}: ${cupOutcome || outcome} ${myGoals}-${theirGoals} vs ${opp?.name || "opponent"}`
       : `${outcome} ${myGoals}-${theirGoals} vs ${opp?.name || "opponent"}`,
@@ -235,7 +267,7 @@ export function finalizeMatchday(state, result, helpers) {
   s = {
     ...s,
     teams: s.teams.map((t) => {
-      if (t.id !== state.playerTeam) return t;
+      if (t.id !== state.playerTeam || forfeited) return t;
       // Tactical familiarity grows with every match played in a shape
       const formation = t.savedLineup?.formation || t.formation || "4-4-2";
       const fam = { ...(t.tacticFamiliarity || {}) };
@@ -254,6 +286,7 @@ export function finalizeMatchday(state, result, helpers) {
       trustChange,
       posBefore,
       posAfter,
+      ...(forfeited ? { forfeit: true, fine: penalty.fine, morale: penalty.morale } : {}),
     },
   };
 
@@ -445,6 +478,11 @@ export function simulateRestOfWeek(state, helpers, { skipTeam = null } = {}) {
   const { gameReducer, gameActions } = helpers;
   const week = state.currentWeek;
   const me = state.playerTeam;
+  // The manager's own game is still open and he hasn't the players for it: forfeited, not simulated
+  if (!skipTeam && helpers.calculateTrustChange) {
+    const own = state.matches.filter((m) => m.week === week && !m.played && involves(m, me)).sort(byMatchOrder)[0];
+    if (own && !own.isFriendly && forfeitDue(state, own)) return simulateRestOfWeek(finalizeMatchday(state, forfeitResult(state, own), helpers), helpers, { skipTeam });
+  }
   const aiMatches = simulateWeekMatches(state.matches, state.teams, week, skipTeam);
   if (!aiMatches.length) return state;
   // The manager's own matchday this week already moved the injury and

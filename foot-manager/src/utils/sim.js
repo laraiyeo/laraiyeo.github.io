@@ -35,6 +35,21 @@ export function simulateScore(rh, ra, r, neutral = false) {
   return [hg, ag];
 }
 
+/** Goals in 30 minutes of extra time: [home, away]. */
+export function simulateExtra(rh, ra, r, neutral = false) {
+  const diff = (rh || 65) - (ra || 65);
+  return [poisson((neutral ? 0.42 : 0.46) * Math.exp(diff * 0.075), r), poisson((neutral ? 0.42 : 0.38) * Math.exp(-diff * 0.075), r)];
+}
+
+/**
+ * Settle a level tie: extra time where the competition has it, then penalties.
+ * → { x: [h, a] goals in extra time | null, p: [h, a] | null }
+ */
+export function settleLevel(rh, ra, r, { extra = false, neutral = false } = {}) {
+  const x = extra ? simulateExtra(rh, ra, r, neutral) : null;
+  return { x, p: x && x[0] !== x[1] ? null : simulatePens(rh, ra, r) };
+}
+
 /** Penalty shoot-out between two ratings: [homePens, awayPens], never level. */
 export function simulatePens(rh, ra, r) {
   const gap = ((rh || 65) - (ra || 65)) / 100;

@@ -201,7 +201,7 @@ export const RECOVERY_FOCUS = { recovery: 1.3, load: 0, fade: 1.3 };
 export const focusSetsIntensity = (focus) => focus === "recovery";
 
 /**
- * @param opts { intensity, focus, fitnessCoachRating, medicalLevel }
+ * @param opts { intensity, focus, fitnessCoachRating, medicalLevel, rooms }
  */
 export function recoveryOptions(opts = {}) {
   const restFocus = focusSetsIntensity(opts.focus);
@@ -209,7 +209,8 @@ export function recoveryOptions(opts = {}) {
   const fitFocus = opts.focus === "fitness";
   // Staff and facilities help, but even the best set-up (fitness coach 90,
   // Medical Centre Lv 10) speeds recovery up by only ~25%.
-  const staff = 1 + clamp(opts.fitnessCoachRating || 0, 0, 100) * 0.0012 + clamp((opts.medicalLevel || 1) - 1, 0, 9) * 0.015;
+  // The science centre and the lodge add up to 12.5% (groundBuilder.recoveryRooms).
+  const staff = 1 + clamp(opts.fitnessCoachRating || 0, 0, 100) * 0.0012 + clamp((opts.medicalLevel || 1) - 1, 0, 9) * 0.015 + clamp(opts.rooms || 0, 0, 0.15);
   return {
     recovery: tr.recovery * staff,
     // fitness work adds load

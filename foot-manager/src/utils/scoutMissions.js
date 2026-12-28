@@ -120,7 +120,7 @@ Object.entries(CONTINENT_NATIONS).forEach(([cont, list]) => list.forEach((n) => 
 /** Continent key of a nationality ("Brazil" → "southAmerica"), or null. */
 export const continentOf = (nation) => (nation ? NATION_CONTINENT[String(nation).trim()] || null : null);
 
-const NATION_ALIAS = { USA: "United States", Turkey: "Türkiye", "South Korea": "Korea Republic" };
+const NATION_ALIAS = { USA: "United States", Turkey: "Türkiye", "South Korea": "Korea Republic", China: "China PR", Ireland: "Republic of Ireland", UAE: "United Arab Emirates" };
 const sameNation = (a, b) => {
   const x = NATION_ALIAS[a] || a;
   const y = NATION_ALIAS[b] || b;

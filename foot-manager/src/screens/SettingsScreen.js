@@ -32,6 +32,10 @@ import { fundsColor } from "../utils/money";
 import { THEME_MODES } from "../utils/themeMode";
 import { useTheme } from "../context/ThemeContext";
 import { ICON_PREVIEWS } from "../services/AppIconService";
+import { fetchUpdate, updatesSupported, versionText } from "../services/UpdateService";
+import { askToRestart } from "../components/AppServices";
+import { getActiveSlot } from "../utils/saveSystem";
+import { redeemCode, useStore } from "../services/purchases";
 
 const TOAST_MODES = [
   { key: "all", label: "All mail" },
@@ -307,10 +311,85 @@ function RealNamesSettings({ state, dispatch }) {
         </Text>
       ) : null}
       <Text style={styles.mailNoteText}>
-        Your own custom club, anything you renamed in Club Look, generated clubs and youth/regen players keep their names. Mail already
+        Your own custom club, anything you renamed in Club Look and youth/regen players keep their names. Mail already
         received isn't rewritten.
       </Text>
     </View>
+  );
+}
+
+/** A code that switches ads off and pays coins (config/monetization.js). */
+function BonusCode() {
+  const { code: used } = useStore();
+  const [code, setCode] = useState("");
+  const [error, setError] = useState("");
+  const redeem = async () => {
+    const r = await redeemCode(code);
+    if (!r.ok) return setError(r.message);
+    setCode("");
+    setError("");
+    return Alert.alert("Code accepted", `Ads are switched off and ${r.coins.toLocaleString("en-US")} coins are in your balance.`);
+  };
+  return (
+    <View style={styles.card} testID="settings-code">
+      <View style={styles.mailHead}>
+        <View style={styles.iconCircle}>
+          <Ionicons name={used ? "checkmark" : "gift-outline"} size={20} color={theme.colors.accent} />
+        </View>
+        <View style={styles.settingText}>
+          <Text style={styles.settingTitle}>{used ? "Code used" : "Enter a code"}</Text>
+          <Text style={styles.settingSubtitle}>{used ? "Ads are off and the coins have been paid into your balance." : "Got a code for coins or no ads? Type it here."}</Text>
+        </View>
+      </View>
+      {used ? null : (
+        <View style={styles.codeRow}>
+          <TextInput
+            testID="settings-code-input"
+            style={[styles.codeInput, !!error && { borderColor: theme.colors.error }]}
+            placeholder="Code"
+            placeholderTextColor={theme.colors.textTertiary}
+            value={code}
+            onChangeText={(t) => {
+              setCode(t);
+              if (error) setError("");
+            }}
+            autoCapitalize="none"
+            autoCorrect={false}
+            onSubmitEditing={redeem}
+            returnKeyType="done"
+          />
+          <TouchableOpacity style={[styles.unlockBtn, { marginBottom: 0 }]} onPress={redeem} activeOpacity={0.8} testID="settings-code-redeem">
+            <Text style={styles.unlockText}>Redeem</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+      {error ? <Text style={styles.codeError} testID="settings-code-error">{error}</Text> : null}
+    </View>
+  );
+}
+
+/** Look for a new version of the game (a release build; nothing elsewhere). */
+function UpdateRow({ flushSave }) {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  if (!updatesSupported()) return null;
+  const look = async () => {
+    if (busy) return;
+    setBusy(true);
+    setNote("");
+    const r = await fetchUpdate();
+    setBusy(false);
+    if (r.state === "ready") askToRestart(flushSave);
+    else setNote(r.state === "none" ? "You have the newest version." : "Couldn't look for updates. Check your connection.");
+  };
+  return (
+    <>
+      <TouchableOpacity testID="settings-update" style={[styles.unlockBtn, { marginTop: 12 }, busy && { opacity: 0.6 }]} onPress={look} disabled={busy} activeOpacity={0.8}>
+        {busy ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Ionicons name="cloud-download-outline" size={16} color="#FFFFFF" />}
+        <Text style={styles.unlockText}>{busy ? "Looking..." : "Check for updates"}</Text>
+      </TouchableOpacity>
+      {note ? <Text style={styles.mailNoteText}>{note}</Text> : null}
+    </>
   );
 }
 
@@ -318,10 +397,24 @@ const SettingsScreen = ({ navigation }) => {
   const insets = useSafeAreaInsets();
   const { compact, split, headerTop } = useScreenSize();
   const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
-  const { state, dispatch, resetGame } = useGame();
+  const { state, dispatch, resetGame, exitToMenu, flushSave } = useGame();
   const [wiping, setWiping] = useState(false);
+  const [leaving, setLeaving] = useState(false);
 
   const playerTeam = state.teams.find((t) => t.id === state.playerTeam);
+
+  // Save, close the career and show the home menu with the save slots
+  const handleHomeMenu = async () => {
+    if (leaving || wiping) return;
+    setLeaving(true);
+    try {
+      await exitToMenu();
+      navigation.reset({ index: 0, routes: [{ name: "Main", params: { screen: "Home" } }] });
+    } catch (e) {
+      setLeaving(false);
+      Alert.alert("Couldn't save", "The career is still open and nothing is lost. Free some space on the device and try again.");
+    }
+  };
 
   // Wipe the career and go straight to picking a new club: the stack is
   // rebuilt as [title screen, league select] so nothing from the old career
@@ -329,12 +422,12 @@ const SettingsScreen = ({ navigation }) => {
   const handleDeleteData = () => {
     if (wiping) return;
     Alert.alert(
-      "Delete All Data",
-      "This will permanently delete your saved career and all progress, then take you to pick a club for a new one. This cannot be undone.",
+      "Delete this career?",
+      `Everything in ${playerTeam?.displayName || playerTeam?.name || "this career"} (save slot ${getActiveSlot()}) is deleted for good, then you pick a club for a new one. Your other saves, Ultimate Team and your coins stay.`,
       [
         { text: "Cancel", style: "cancel" },
         {
-          text: "Delete Everything",
+          text: "Delete career",
           style: "destructive",
           onPress: async () => {
             setWiping(true);
@@ -424,6 +517,25 @@ const SettingsScreen = ({ navigation }) => {
   // screen (game & club | mail & licence preferences)
   const clubEl = (
     <>
+        {/* Home menu, guide, coins */}
+        <View style={[styles.sectionBubble, { marginTop: 6 }]}>
+          <Text style={styles.sectionBubbleText}>Game</Text>
+        </View>
+        {playerTeam ? (
+          <SettingRow
+            icon="home-outline"
+            title="Home Menu"
+            subtitle={leaving ? "Saving..." : "Save, close this career and go to your save slots"}
+            onPress={handleHomeMenu}
+            testID="settings-home-menu"
+          />
+        ) : null}
+        <SettingRow icon="book-outline" title="How to Play" subtitle="The guide: every part of the game explained" onPress={() => navigation.navigate("Guide")} testID="settings-guide" />
+        <SettingRow icon="server-outline" title="Coins & Store" subtitle="Your coins, transfer budget, coin packs and removing ads" onPress={() => navigation.navigate("Coins")} testID="settings-coins" />
+        <BonusCode />
+
+        {playerTeam ? (
+        <>
         {/* Game Info Section */}
         <View style={styles.sectionBubble}>
           <Text style={styles.sectionBubbleText}>Game Info</Text>
@@ -449,6 +561,8 @@ const SettingsScreen = ({ navigation }) => {
           />
           <InfoCard label="Manager Trust" value={`${state.managerTrust}%`} />
         </View>
+        </>
+        ) : null}
 
         {/* Team Info Section */}
         {playerTeam && (
@@ -517,11 +631,15 @@ const SettingsScreen = ({ navigation }) => {
         </View>
         <AppearanceSettings />
 
+        {playerTeam ? (
+        <>
         {/* Mail & notifications */}
         <View style={styles.sectionBubble}>
           <Text style={styles.sectionBubbleText}>Mail & Notifications</Text>
         </View>
         <MailSettings state={state} dispatch={dispatch} />
+        </>
+        ) : null}
 
         {/* Licence: real names & logos for this save */}
         {state.playerTeam ? (
@@ -536,6 +654,8 @@ const SettingsScreen = ({ navigation }) => {
   );
   const dangerEl = (
     <>
+        {playerTeam ? (
+        <>
         {/* Danger Zone */}
         <View
           style={[
@@ -551,6 +671,7 @@ const SettingsScreen = ({ navigation }) => {
         </View>
 
         <SettingRow
+          testID="settings-end-season"
           icon="refresh-outline"
           title="End Season Now"
           subtitle="Skip the rest of this season: the table as it stands is final"
@@ -560,11 +681,13 @@ const SettingsScreen = ({ navigation }) => {
 
         <SettingRow
           icon="trash-outline"
-          title="Delete All Data"
-          subtitle={wiping ? "Deleting..." : "Erase your career and start a new one with a fresh club"}
+          title="Delete This Career"
+          subtitle={wiping ? "Deleting..." : "Erase this save and start a new career in its slot"}
           onPress={handleDeleteData}
           danger
         />
+        </>
+        ) : null}
 
         {/* About Section */}
         <View style={styles.sectionBubble}>
@@ -572,12 +695,13 @@ const SettingsScreen = ({ navigation }) => {
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.aboutTitle}>Football Manager</Text>
-          <Text style={styles.aboutText}>Version 1.0</Text>
+          <Text style={styles.aboutTitle}>SportsHeart Football Manager</Text>
+          <Text style={styles.aboutText} testID="settings-version">Version {versionText()}</Text>
           <Text style={styles.aboutText}>
             Manage your team, set tactics, make transfers, and lead your club to
             glory!
           </Text>
+          <UpdateRow flushSave={flushSave} />
         </View>
     </>
   );
@@ -597,14 +721,14 @@ const SettingsScreen = ({ navigation }) => {
         <SplitPanes
           testID="settings-split"
           left={
-            <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
               {clubEl}
               {dangerEl}
               <View style={{ height: 40 }} />
             </ScrollView>
           }
           right={
-            <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
               {prefsEl}
               <View style={{ height: 40 }} />
             </ScrollView>
@@ -612,7 +736,7 @@ const SettingsScreen = ({ navigation }) => {
         />
       ) : (
         <ScrollView
-          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
           {clubEl}

@@ -28,7 +28,6 @@ import {
   STYLES,
   NATIONS,
   nationFlag,
-  HAIR_STYLES,
   CREATE_AGE,
   CREATE_OVR,
   DEFAULT_SPEC,
@@ -43,13 +42,14 @@ import {
   BADGE_PREMIUM_CAP,
   DISCOUNT_PCT,
 } from "../../utils/customSquad";
-import { lookSeed, lookOf, SKIN, HAIR } from "./lookSeed";
+import { lookSeed, lookDetail } from "./lookSeed";
+import LookPicker from "../../components/face/LookPicker";
 import { useHeaderEdge } from "../../utils/useScreenSize";
 
 const LEVELS = [null, "bronze", "silver", "gold", "diamond"];
 const LEVEL_COLOR = themed({ bronze: theme.colors.bronze, silver: theme.colors.silver, gold: theme.colors.gold, diamond: theme.colors.diamond });
 const POS_COLOR = themed({ GK: theme.colors.goalkeeper, DEF: theme.colors.defender, MID: theme.colors.midfielder, FWD: theme.colors.forward });
-const sameLook = (a, b) => a.skin === b.skin && a.hair === b.hair && a.hairStyle === b.hairStyle && !!a.beard === !!b.beard;
+const sameLook = (a, b) => Object.keys(a).every((k) => a[k] === b[k]);
 
 function Stepper({ label, value, onChange, min, max, steps = [1], suffix, hint }) {
   const set = (v) => onChange(Math.max(min, Math.min(max, v)));
@@ -109,14 +109,19 @@ export default function PlayerCreator({ budgetLeft = 0, squadFull = false, initi
   const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const [spec, setSpec] = useState(() => normSpec(initial?.creatorSpec || DEFAULT_SPEC));
   const [salt, setSalt] = useState(() => newCreateSalt());
+  // Every feature of the look, also for players made before there were so many
+  const look = useMemo(() => {
+    const d = lookDetail(initial?.id || lookSeed(spec.look, salt));
+    return spec.look.cut == null ? d : { ...d, ...spec.look };
+  }, [spec.look, salt, initial?.id]);
   const set = (patch) => setSpec((s) => normSpec({ ...s, ...patch }));
-  const setLook = (patch) => setSpec((s) => ({ ...s, look: { ...s.look, ...patch } }));
+  const setLook = (next) => setSpec((s) => ({ ...s, look: next }));
 
   // Faces are drawn from the id: an edit keeps its id while the look is unchanged
   const seed = useMemo(() => {
-    if (initial?.id && sameLook(lookOf(initial.id), spec.look)) return initial.id;
-    return lookSeed(spec.look, salt);
-  }, [spec.look.skin, spec.look.hair, spec.look.hairStyle, spec.look.beard, salt, initial?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (initial?.id && sameLook(lookDetail(initial.id), look)) return initial.id;
+    return lookSeed(look, salt);
+  }, [look, salt, initial?.id]);
 
   const pricing = useMemo(() => specPricing(spec), [spec]);
   const autoPot = typicalPotential(spec.overall, spec.age);
@@ -269,29 +274,7 @@ export default function PlayerCreator({ budgetLeft = 0, squadFull = false, initi
 
         <Text style={styles.section}>Look</Text>
         <View style={styles.card}>
-          <View style={styles.swatchRow}>
-            <Text style={styles.lookLabel}>SKIN</Text>
-            {SKIN.map((c, i) => (
-              <TouchableOpacity key={c} onPress={() => setLook({ skin: i })} style={[styles.swatch, { backgroundColor: c }, spec.look.skin === i && styles.swatchOn]} />
-            ))}
-          </View>
-          <View style={styles.swatchRow}>
-            <Text style={styles.lookLabel}>HAIR</Text>
-            {HAIR.map((c, i) => (
-              <TouchableOpacity key={c} onPress={() => setLook({ hair: i })} style={[styles.swatch, { backgroundColor: c }, spec.look.hair === i && styles.swatchOn]} />
-            ))}
-          </View>
-          <View style={[styles.swatchRow, { flexWrap: "wrap" }]}>
-            <Text style={styles.lookLabel}>STYLE</Text>
-            {HAIR_STYLES.map((hs, i) => (
-              <TouchableOpacity key={hs} onPress={() => setLook({ hairStyle: i })} style={[styles.miniChip, spec.look.hairStyle === i && styles.chipOn]}>
-                <Text style={[styles.miniChipText, spec.look.hairStyle === i && styles.chipTextOn]}>{hs}</Text>
-              </TouchableOpacity>
-            ))}
-            <TouchableOpacity onPress={() => setLook({ beard: !spec.look.beard })} style={[styles.miniChip, spec.look.beard && styles.chipOn]}>
-              <Text style={[styles.miniChipText, spec.look.beard && styles.chipTextOn]}>Beard</Text>
-            </TouchableOpacity>
-          </View>
+          <LookPicker look={look} onChange={setLook} salt={salt} />
         </View>
 
         <Text style={styles.section}>Badges</Text>
@@ -332,7 +315,7 @@ export default function PlayerCreator({ budgetLeft = 0, squadFull = false, initi
           </TouchableOpacity>
         ) : null}
         <TouchableOpacity style={[styles.addBtn, blocked && styles.addBtnOff]} onPress={save} disabled={!!blocked}>
-          <Ionicons name={initial ? "save" : "person-add"} size={18} color={blocked ? theme.colors.textSecondary : theme.colors.primary} />
+          <Ionicons name={initial ? "save" : "person-add"} size={18} color={blocked ? theme.colors.textSecondary : "#FFFFFF"} />
           <Text style={[styles.addText, blocked && { color: theme.colors.textSecondary }]}>{initial ? "Save" : "Add to squad"}</Text>
         </TouchableOpacity>
       </View>
@@ -392,12 +375,6 @@ const styles = trackStyles({
   stepValue: { minWidth: 34, textAlign: "center", fontSize: 17, fontWeight: "900", color: theme.colors.textPrimary },
   linkBtn: { alignSelf: "flex-end", marginTop: -4 },
   linkText: { fontSize: 11, fontWeight: "700", color: theme.colors.accent },
-  swatchRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  lookLabel: { width: 42, fontSize: 10, fontWeight: "800", color: theme.colors.textTertiary },
-  swatch: { width: 26, height: 26, borderRadius: 13, borderWidth: 2, borderColor: "transparent" },
-  swatchOn: { borderColor: theme.colors.accent },
-  miniChip: { paddingHorizontal: 9, paddingVertical: 5, borderRadius: 10, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: theme.colors.cardBorder },
-  miniChipText: { fontSize: 11, fontWeight: "700", color: theme.colors.textSecondary },
   badgeGrid: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   badge: {
     width: "48.5%",
@@ -432,7 +409,7 @@ const styles = trackStyles({
   footerWarn: { fontSize: 11, fontWeight: "700", color: theme.colors.warning },
   addBtn: { flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: theme.colors.accent, paddingHorizontal: 16, paddingVertical: 12, borderRadius: 12 },
   addBtnOff: { backgroundColor: theme.colors.disabled },
-  addText: { fontSize: 14, fontWeight: "800", color: theme.colors.primary },
+  addText: { fontSize: 14, fontWeight: "800", color: "#FFFFFF" },
   ghostBtn: { paddingHorizontal: 14, paddingVertical: 12, borderRadius: 12, borderWidth: 1, borderColor: theme.colors.cardBorder },
   ghostText: { fontSize: 14, fontWeight: "700", color: theme.colors.textSecondary },
 });

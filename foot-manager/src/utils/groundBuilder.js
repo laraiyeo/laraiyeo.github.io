@@ -144,6 +144,121 @@ export const BUILDINGS = {
     desc: "Floodlit cages hired out every night of the week. Steady money and local goodwill.",
     describe: (lv) => `Hire income all week · ${lv * 4} pitches`,
   },
+  restaurant: {
+    name: "Club Restaurant", icon: "restaurant", color: "#C08A5A", maxLevel: 4, maxCount: 2, baseCost: 1_100_000, costGrowth: 1.5, upkeep: 4_000, buildWeeks: 3, category: "Commercial",
+    desc: "Tables booked all week, and a proper lunch for the sponsors before the game.",
+    describe: (lv) => `${lv * 60} covers · weekly income · corporate mood`,
+  },
+  cafe: {
+    name: "Coffee House", icon: "cafe", color: "#A8764A", maxLevel: 3, maxCount: 2, baseCost: 280_000, costGrowth: 1.45, upkeep: 1_000, buildWeeks: 1, category: "Commercial",
+    desc: "Open from the school run to the final whistle. Takes some of the matchday queue too.",
+    describe: (lv) => `Weekly income · serves ${(lv * 1000).toLocaleString()} fans on matchdays`,
+  },
+  gym: {
+    name: "Fitness Club", icon: "barbell", color: "#5F8AA8", maxLevel: 4, maxCount: 1, baseCost: 1_400_000, costGrowth: 1.5, upkeep: 5_000, buildWeeks: 3, category: "Commercial",
+    desc: "Local people train in club colours. Memberships come in every week.",
+    describe: (lv) => `${(lv * 900).toLocaleString()} members · weekly income`,
+  },
+  eventsStage: {
+    name: "Open-air Stage", icon: "musical-notes", color: "#C2569E", maxLevel: 4, maxCount: 1, baseCost: 2_800_000, costGrowth: 1.5, upkeep: 8_000, buildWeeks: 4, category: "Commercial",
+    desc: "Concerts, comedy and film nights next to the ground. Brings in people who have never seen a match.",
+    describe: (lv) => `${(lv * 1200).toLocaleString()} seats · weekly income · casual fans`,
+  },
+  gamesArena: {
+    name: "Games Arena", icon: "game-controller", color: "#7A5CFF", maxLevel: 3, maxCount: 1, baseCost: 1_800_000, costGrowth: 1.5, upkeep: 5_000, buildWeeks: 3, category: "Commercial",
+    desc: "Video games, table tennis and karts. Young followers and steady takings.",
+    describe: (lv) => `Weekly income · +${lv * 4}% follower growth`,
+  },
+  officeBlock: {
+    name: "Office Block", icon: "business", color: "#6F8FA8", maxLevel: 5, maxCount: 2, baseCost: 5_000_000, costGrowth: 1.5, upkeep: 10_000, buildWeeks: 5, category: "Commercial",
+    desc: "Floors let to local firms. Slow to pay back, and it never has a bad season.",
+    describe: (lv) => `${3 + lv * 2} floors let · weekly rent`,
+  },
+  apartments: {
+    name: "Apartments", icon: "home", color: "#B08A68", maxLevel: 5, maxCount: 3, baseCost: 4_000_000, costGrowth: 1.5, upkeep: 7_000, buildWeeks: 5, category: "Commercial",
+    desc: "Homes round the ground: rent every week and neighbours who walk to the match.",
+    describe: (lv) => `${lv * 40} homes · weekly rent · +${(lv * 0.2).toFixed(1)}% attendance`,
+  },
+  transitStop: {
+    name: "Bus & Tram Stop", icon: "bus", color: "#3C8FB5", maxLevel: 3, maxCount: 2, baseCost: 900_000, costGrowth: 1.6, upkeep: 2_500, buildWeeks: 3, category: "Matchday",
+    desc: "Shelters first, then a station and a tram line. The easy way in and out.",
+    describe: (lv) => `+${(lv * 1.2).toFixed(1)}% attendance · families and casuals`,
+  },
+  cyclePark: {
+    name: "Cycle Park", icon: "bicycle", color: "#5BA35C", maxLevel: 2, maxCount: 2, baseCost: 120_000, costGrowth: 1.4, upkeep: 300, buildWeeks: 1, category: "Matchday",
+    desc: "Covered racks, a pump and a repair shed.",
+    describe: (lv) => `${lv * 150} bikes · +${(lv * 0.4).toFixed(1)}% attendance`,
+  },
+  sportsHall: {
+    name: "Sports Hall", icon: "basketball", color: "#D98A3D", maxLevel: 3, maxCount: 1, baseCost: 1_600_000, costGrowth: 1.5, upkeep: 5_000, buildWeeks: 3, category: "Fans",
+    desc: "Basketball, futsal and badminton for schools and clubs.",
+    describe: (lv) => `+${(lv * 0.03).toFixed(2)}% fans/week · hire income`,
+  },
+  playPark: {
+    name: "Play Park", icon: "happy", color: "#F0B93A", maxLevel: 2, maxCount: 2, baseCost: 220_000, costGrowth: 1.5, upkeep: 600, buildWeeks: 1, category: "Fans",
+    desc: "Slides, swings and a football as big as a house. Families come early and stay late.",
+    describe: (lv) => `Families happier (+${lv * 2})`,
+  },
+  clubPark: {
+    name: "Club Park", icon: "leaf", color: "#5E8F46", maxLevel: 3, maxCount: 3, baseCost: 350_000, costGrowth: 1.4, upkeep: 900, buildWeeks: 2, category: "Fans",
+    desc: "A lake, paths and big trees. Green space the whole district uses.",
+    describe: (lv) => `+${(lv * 0.02).toFixed(2)}% fans/week · families and core fans`,
+  },
+  supportersHall: {
+    name: "Supporters' Hall", icon: "megaphone", color: "#C8483D", maxLevel: 3, maxCount: 1, baseCost: 600_000, costGrowth: 1.5, upkeep: 1_800, buildWeeks: 2, category: "Fans",
+    desc: "Run by the fans: banners painted here, songs learnt here.",
+    describe: (lv) => `Ultras (+${lv * 3}) and core fans (+${lv * 1.5}) happier`,
+  },
+  indoorDome: {
+    name: "Indoor Dome", icon: "umbrella", color: "#8FB3C9", maxLevel: 3, maxCount: 1, baseCost: 3_200_000, costGrowth: 1.5, upkeep: 12_000, buildWeeks: 4, category: "Football",
+    desc: "A full-size pitch under a roof. No session is lost to the weather.",
+    describe: (lv) => `+${(lv * 4.5).toFixed(1)}% training gain`,
+  },
+  scienceLab: {
+    name: "Sports Science Centre", icon: "flask", color: "#2FA0A8", maxLevel: 4, maxCount: 1, baseCost: 2_600_000, costGrowth: 1.55, upkeep: 10_000, buildWeeks: 4, category: "Football",
+    desc: "Pools, sprint gates and people in white coats. Tired legs come back sooner.",
+    describe: (lv) => `Fitness recovers ${lv * 2}% faster · +${(lv * 1.5).toFixed(1)}% training gain`,
+  },
+  playersLodge: {
+    name: "Players' Lodge", icon: "bed-outline", color: "#8A6F52", maxLevel: 3, maxCount: 1, baseCost: 1_500_000, costGrowth: 1.5, upkeep: 4_500, buildWeeks: 3, category: "Football",
+    desc: "Somewhere to eat, sleep and play head tennis. The squad stays close.",
+    describe: (lv) => `Fitness recovers ${(lv * 1.5).toFixed(1)}% faster · low morale lifts a little each week`,
+  },
+  miniStadium: {
+    name: "Second Stadium", icon: "football-outline", color: "#4F9D69", maxLevel: 3, maxCount: 1, baseCost: 2_400_000, costGrowth: 1.55, upkeep: 7_000, buildWeeks: 4, category: "Football",
+    desc: "A small ground of their own for the women's side and the youth teams.",
+    describe: (lv) => `Academy develops ${lv * 6}% faster · gate income · new fans`,
+  },
+  clubCollege: {
+    name: "Club College", icon: "school", color: "#9A5540", maxLevel: 3, maxCount: 1, baseCost: 2_000_000, costGrowth: 1.55, upkeep: 6_000, buildWeeks: 4, category: "Football",
+    desc: "Lessons in the morning, training in the afternoon. Parents like it, and the kids settle.",
+    describe: (lv) => `Academy develops ${lv * 8}% faster · families happier`,
+  },
+  energyCentre: {
+    name: "Energy Centre", icon: "sunny", color: "#7BC96F", maxLevel: 4, maxCount: 2, baseCost: 1_800_000, costGrowth: 1.45, upkeep: 0, buildWeeks: 3, category: "Operations",
+    desc: "Solar panels, batteries and, later, wind turbines. The bills come down.",
+    describe: (lv) => `Ground and stadium upkeep -${lv * 4}%`,
+  },
+  groundsYard: {
+    name: "Groundskeeper's Yard", icon: "cut", color: "#6B8F4E", maxLevel: 3, maxCount: 1, baseCost: 400_000, costGrowth: 1.5, upkeep: 1_500, buildWeeks: 2, category: "Operations",
+    desc: "Mowers, a turf nursery and winter grow lights.",
+    describe: (lv) => `Pitch kept ${lv * 3} points better · winter dip -${lv * 2}`,
+  },
+  memorialGarden: {
+    name: "Memorial Garden", icon: "flower", color: "#B87C9A", maxLevel: 1, maxCount: 1, baseCost: 380_000, costGrowth: 1, upkeep: 250, buildWeeks: 2, category: "Heritage",
+    desc: "A wall of names, a flame and roses. Families of old fans come every week.",
+    describe: () => "+1% crowds · core fans and families happier",
+  },
+  fountainSquare: {
+    name: "Fountain Square", icon: "sparkles", color: "#5AA9C9", maxLevel: 2, maxCount: 2, baseCost: 550_000, costGrowth: 1.5, upkeep: 900, buildWeeks: 2, category: "Heritage",
+    desc: "Where everybody says they will meet before the game.",
+    describe: (lv) => `+${(lv * 0.8).toFixed(1)}% crowds · casuals and families happier`,
+  },
+  walkOfFame: {
+    name: "Walk of Fame", icon: "star", color: "#E2C27A", maxLevel: 3, maxCount: 1, baseCost: 800_000, costGrowth: 1.45, upkeep: 700, buildWeeks: 3, category: "Heritage",
+    desc: "Stars in the ground, busts and old shirts down both sides.",
+    describe: (lv) => `+${(lv * 1.2).toFixed(1)}% crowds · core fans happier`,
+  },
 };
 
 /** Display name of a building at a given level (renovation ladders). */
@@ -321,6 +436,31 @@ export function tickConstruction(ground) {
 
 export const FAN_SEGMENT_KEYS = ["ultras", "core", "families", "casuals", "corporate"];
 
+/**
+ * What one level takes in a week. `by`: "club" follows the size of the club
+ * (moneyScale); "rent" mostly follows the town, a little the club's name.
+ */
+export const WEEKLY_TRADE = {
+  restaurant: { week: 30_000, by: "club", label: "restaurant" },
+  cafe: { week: 8_000, by: "club", label: "coffee house" },
+  gym: { week: 36_000, by: "club", label: "fitness club" },
+  eventsStage: { week: 60_000, by: "club", label: "stage" },
+  gamesArena: { week: 42_000, by: "club", label: "games arena" },
+  sportsHall: { week: 24_000, by: "club", label: "sports hall" },
+  miniStadium: { week: 20_000, by: "club", label: "second stadium" },
+  officeBlock: { week: 75_000, by: "rent", label: "offices" },
+  apartments: { week: 55_000, by: "rent", label: "apartments" },
+};
+/** The week's takings of those places: [{ type, label, amount }], biggest first. */
+export function weeklyTrade(ge, { scale = 1, rep = 60 } = {}) {
+  const rent = 0.35 + 0.3 * Math.min(1, scale) + rep / 285;
+  return Object.entries(ge?.trade || {})
+    .map(([type, lv]) => ({ type, label: WEEKLY_TRADE[type].label, amount: Math.round(lv * WEEKLY_TRADE[type].week * (WEEKLY_TRADE[type].by === "rent" ? rent : scale)) }))
+    .sort((a, b) => b.amount - a.amount);
+}
+/** Quicker fitness recovery from the science centre and the lodge (0.08 = 8%). */
+export const recoveryRooms = (ground) => buildingLevel(ground, "scienceLab") * 0.02 + buildingLevel(ground, "playersLodge") * 0.015;
+
 /** Aggregate effect of everything built on the ground. */
 export function groundEffects(ground) {
   // One pass over the buildings (this runs for every staff line, matchday and
@@ -344,15 +484,22 @@ export function groundEffects(ground) {
   add("core", L("statue") * 1.5 + L("memorialGates") * 1 + L("clubhouse") * 0.6);
   add("ultras", L("statue") * 0.5);
   add("families", L("fiveASide") * 0.6);
+  add("corporate", L("restaurant") * 1.2 + L("officeBlock") * 0.6 + L("gym") * 0.3);
+  add("families", L("transitStop") * 0.8 + L("cyclePark") * 0.4 + L("playPark") * 2 + L("clubPark") * 0.8 + L("clubCollege") * 0.8 + L("sportsHall") * 0.6 + L("memorialGarden") * 1 + L("fountainSquare") * 0.6 + L("miniStadium") * 0.5);
+  add("casuals", L("transitStop") * 0.8 + L("cafe") * 0.4 + L("eventsStage") * 1 + L("gamesArena") * 0.8 + L("apartments") * 0.3 + L("fountainSquare") * 0.8);
+  add("core", L("supportersHall") * 1.5 + L("clubPark") * 0.4 + L("memorialGarden") * 2 + L("walkOfFame") * 1.2);
+  add("ultras", L("supportersHall") * 3);
   FAN_SEGMENT_KEYS.forEach((k) => (mood[k] = Math.min(22, mood[k])));
-  const upkeep = built.reduce((s, b) => s + upkeepOf(b.type, b.level), 0);
+  // The energy centres take a share off every bill
+  const upkeepCut = Math.min(0.32, L("energyCentre") * 0.04);
+  const upkeep = Math.round(built.reduce((s, b) => s + upkeepOf(b.type, b.level), 0) * (1 - upkeepCut));
   return {
-    servingCapacity: 6000 + L("foodStand") * 2500 + L("bar") * 2000,
+    servingCapacity: 6000 + L("foodStand") * 2500 + L("bar") * 2000 + L("cafe") * 1000,
     toiletCapacity: 9000 + L("toilets") * 6000,
     foodSpendMult: 1 + L("bar") * 0.04 + L("foodStand") * 0.02,
     ticketYield: 1 + L("ticketOffice") * 0.01,
     attendance: {
-      access: L("ticketOffice") * 0.008 + L("carPark") * 0.01,
+      access: L("ticketOffice") * 0.008 + L("carPark") * 0.01 + L("transitStop") * 0.012 + L("cyclePark") * 0.004 + L("apartments") * 0.002,
       fanZone: L("fanZone") * 0.012,
     },
     mood,
@@ -362,16 +509,22 @@ export function groundEffects(ground) {
     hotelLevel: L("hotel"),
     shopLevel: M("fanShop"),
     hospitalitySeats: M("hospitality") * 120,
-    trainingPitch: L("trainingPitch"),
-    fanGrowth: L("museum") * 0.0004 + L("communityHub") * 0.0006 + L("fanZone") * 0.0002 + L("fiveASide") * 0.0002,
-    heritage: L("statue") * 0.02 + L("memorialGates") * 0.01,
+    trainingPitch: L("trainingPitch") + L("indoorDome") * 1.5 + L("scienceLab") * 0.5,
+    fanGrowth: L("museum") * 0.0004 + L("communityHub") * 0.0006 + L("fanZone") * 0.0002 + L("fiveASide") * 0.0002 + L("sportsHall") * 0.0003 + L("clubPark") * 0.0002 + L("miniStadium") * 0.0002 + L("eventsStage") * 0.0001,
+    heritage: L("statue") * 0.02 + L("memorialGates") * 0.01 + L("memorialGarden") * 0.01 + L("fountainSquare") * 0.008 + L("walkOfFame") * 0.012,
     clubhouseLevel: M("clubhouse"),
     changingRooms: M("changingRooms"),
     firstAid: M("firstAid"),
     policeBox: M("policeBox"),
     mediaCentre: M("mediaCentre"),
     fiveASide: L("fiveASide"),
+    followerGrowth: L("gamesArena") * 0.04,
+    youthSpeed: L("miniStadium") * 0.06 + L("clubCollege") * 0.08,
+    lodge: M("playersLodge"),
+    // Places that take money all week, by level (weeklyTrade)
+    trade: Object.fromEntries(Object.keys(WEEKLY_TRADE).filter(L).map((t) => [t, L(t)])),
     upkeep,
+    upkeepCut,
   };
 }
 
@@ -410,14 +563,86 @@ export const ROOF_STYLES = [
   { id: "barrel", name: "Barrel", mult: 1.15, desc: "A curved roof, kop style." },
   { id: "goalpost", name: "Goalpost", mult: 1.3, desc: "One great beam on two legs. No pillars in the way." },
   { id: "pylons", name: "Pylons", mult: 1.55, desc: "Hung from masts with cables. A landmark." },
+  { id: "pitched", name: "Pitched", mult: 1.08, pillars: true, desc: "A tiled-hall ridge roof on posts, gables at the ends." },
+  { id: "girders", name: "Arch girders", mult: 1.35, desc: "Curved steel ribs rise over the roof and carry it from above." },
+  { id: "canopy", name: "Canopy", mult: 1.6, desc: "Stretched sails, a peak over every bay, held by leaning masts." },
   { id: "shell", name: "Shell", mult: 1.85, needsFull: true, desc: "A sweeping shell over the whole stand. Only on a full roof." },
 ];
+/**
+ * How a stand looks beyond its shape. Each list's first entry is what every
+ * stand had before the choice existed, and costs nothing. `cost` is for a
+ * stand of about 12,000 places (partCost sizes it).
+ */
+export const ROOF_SHAPES = [
+  { id: "flat", name: "Flat", cost: 0, weeks: 0, desc: "A clean straight line." },
+  { id: "arched", name: "Arched", cost: 700_000, weeks: 4, not: ["shell", "canopy"], desc: "The roof bows up in the middle of the stand." },
+  { id: "angled", name: "Angled", cost: 400_000, weeks: 4, not: ["shell", "canopy"], desc: "Tips up towards the pitch, so the back rows see the sky." },
+  { id: "domed", name: "Domed", cost: 1_400_000, weeks: 5, only: ["shell"], desc: "The shell carries on down the back of the stand, like an egg." },
+];
+export const ROOF_COVERINGS = [
+  { id: "sheet", name: "Metal sheet", cost: 0, weeks: 0, desc: "Profiled sheets in the roof colour." },
+  { id: "bands", name: "Ribbed", cost: 250_000, weeks: 2, desc: "Broad ribs from back to front." },
+  { id: "clearfront", name: "Clear front edge", cost: 500_000, weeks: 2, desc: "See-through panels at the front let light on to the grass." },
+  { id: "clear", name: "All clear", cost: 1_100_000, weeks: 3, desc: "See-through from end to end. Kind to the pitch." },
+  { id: "fabric", name: "Fabric", cost: 700_000, weeks: 3, desc: "A pale stretched skin that glows at night." },
+  { id: "panels", name: "Scales", cost: 1_300_000, weeks: 3, desc: "Overlapping panels that catch the light." },
+  { id: "cushions", name: "Air cushions", cost: 2_200_000, weeks: 4, desc: "Rows of see-through pillows. They light up in the club's colour." },
+  { id: "lattice", name: "Open lattice", cost: 1_600_000, weeks: 4, desc: "A web of steel you can see the sky through." },
+];
+export const BACK_SHAPES = [
+  { id: "straight", name: "Upright", cost: 0, weeks: 0, desc: "A plain wall." },
+  { id: "stepped", name: "Stepped", cost: 500_000, weeks: 3, desc: "A lower front building, the stand rising behind it." },
+  { id: "leaning", name: "Leaning out", cost: 800_000, weeks: 4, desc: "Gets wider as it goes up." },
+  { id: "curved", name: "Curved", cost: 1_200_000, weeks: 5, desc: "A round belly of a wall." },
+];
+export const OUTER_SKINS = [
+  { id: "none", name: "None", cost: 0, weeks: 0, desc: "The wall is all you see." },
+  { id: "colonnade", name: "Colonnade", cost: 1_500_000, weeks: 4, desc: "A row of tall columns along the street." },
+  { id: "lattice", name: "Steel lattice", cost: 2_400_000, weeks: 5, desc: "Crossing steel wrapped round the outside." },
+  { id: "pearl", name: "Scales", cost: 3_000_000, weeks: 6, desc: "Thousands of small panels that shimmer." },
+  { id: "cushions", name: "Air cushions", cost: 3_800_000, weeks: 6, desc: "Glowing pillows from top to bottom on match nights." },
+];
+export const ENTRANCES = [
+  { id: "none", name: "Turnstiles only", cost: 0, weeks: 0, desc: "Doors in the wall." },
+  { id: "hall", name: "Entrance hall", cost: 900_000, weeks: 3, desc: "A front with steps, pillars and the club's name over the door." },
+  { id: "atrium", name: "Glass atrium", cost: 2_600_000, weeks: 5, desc: "Several floors of glass with the way in underneath." },
+];
+export const ACCESS_WAYS = [
+  { id: "inside", name: "Inside stairs", cost: 0, weeks: 0, desc: "Nothing to see from outside." },
+  { id: "steps", name: "Open steps", cost: 120_000, weeks: 1, desc: "Flights of steps down the back." },
+  { id: "stairs", name: "Stair towers", cost: 400_000, weeks: 2, desc: "A tower at each end." },
+  { id: "ramps", name: "Spiral ramps", cost: 900_000, weeks: 4, desc: "Round concrete ramps at both ends." },
+];
+/** The bottom floor in another material: `null` keeps the wall as it is. */
+export const LOWER_WALLS = [null, "brick", "stone", "concrete", "glass"];
+export const MAX_CURVE = 12, CURVE_COST = 160_000;
+export const STAND_LENGTHS = [
+  { id: 0.5, name: "Half" },
+  { id: 0.75, name: "¾" },
+  { id: 1, name: "Full" },
+];
+/** Those choices: which field, what to call it, which list. */
+export const STYLE_PARTS = [
+  { field: "roofShape", label: "Roof shape", list: ROOF_SHAPES, roof: true },
+  { field: "covering", label: "Roof covering", list: ROOF_COVERINGS, roof: true },
+  { field: "backShape", label: "Back", list: BACK_SHAPES },
+  { field: "outerSkin", label: "Outer skin", list: OUTER_SKINS },
+  { field: "entrance", label: "Entrance", list: ENTRANCES },
+  { field: "access", label: "Ways up", list: ACCESS_WAYS },
+];
+const partOf = (p, id) => p.list.find((x) => x.id === id) || p.list[0];
+/** What a part costs on a stand of this size. */
+export const partCost = (item, places) => Math.round((item.cost * Math.max(0.35, Math.min(2.2, places / 12000))) / 10_000) * 10_000;
+/** What a stand has when nothing was chosen (and what old saves have). */
+export const PLAIN_LOOK = { roofShape: "flat", covering: "sheet", backShape: "straight", outerSkin: "none", entrance: "none", access: "inside", wallBase: null, wallColor: null, outerColor: null, curve: 0, length: 1 };
 export const ROOF_COLORS = ["#D9DEE7", "#8E99AB", "#3B4456", "#1E2533", "#B23A3A", "#1F4E8C", "#2E6B45", "#E7C35A", "#FFFFFF", "#6B3FA0"];
 export const WALL_MATERIALS = [
   { id: "brick", name: "Brick", cost: 0, color: "#8A4B38" },
   { id: "concrete", name: "Concrete", cost: 150_000, color: "#9AA0A8" },
   { id: "steel", name: "Steel cladding", cost: 350_000, color: "#5B6B80" },
+  { id: "stone", name: "Stone", cost: 700_000, color: "#C9B99A" },
   { id: "glass", name: "Glass", cost: 1_200_000, color: "#7FB8E0" },
+  { id: "fins", name: "Glass & fins", cost: 1_700_000, color: "#C4CCD6" },
 ];
 export const SEAT_PATTERNS = [
   { id: "solid", name: "Solid" },
@@ -440,6 +665,13 @@ export const STAND_EXTRAS = {
   safeStanding: { name: "Safe Standing", icon: "people", group: "In the stand", cost: 1_500_000, upkeep: 1_500, weeks: 3, seatsOnly: true, desc: "Rail seats in the lower tier: +10% tier capacity, louder end", mood: { ultras: 6, core: 2 } },
   familySection: { name: "Family Section", icon: "happy", group: "In the stand", cost: 300_000, upkeep: 500, weeks: 1, desc: "Kids' zone with stewards", mood: { families: 4 } },
   banners: { name: "Fan Banners", icon: "flag", group: "In the stand", cost: 40_000, upkeep: 0, weeks: 1, desc: "Flags and flags — the ultras' end", mood: { ultras: 4, core: 1 } },
+  ribbon: { name: "LED ribbon", icon: "remove-outline", group: "In the stand", cost: 1_400_000, upkeep: 1_200, weeks: 2, desc: "A glowing band along the front of the tiers.", mood: { casuals: 1 } },
+  litRoof: { name: "Lit roof edge", icon: "bulb", group: "Over the stand", cost: 600_000, upkeep: 500, weeks: 1, needsRoof: true, desc: "The roof's edge glows in the club's colour after dark.", mood: { casuals: 0.5 } },
+  flags: { name: "Roof flags", icon: "flag-outline", group: "Over the stand", cost: 80_000, upkeep: 0, weeks: 1, needsRoof: true, desc: "Club flags along the top.", mood: { core: 0.5 } },
+  backName: { name: "Name on the back", icon: "text-outline", group: "Outside", cost: 250_000, upkeep: 0, weeks: 1, notRail: true, desc: "The club's name in big letters, facing the street.", mood: { core: 0.5 } },
+  backCrest: { name: "Badges on the back", icon: "shield", group: "Outside", cost: 180_000, upkeep: 0, weeks: 1, notRail: true, desc: "The badge at both ends of the wall.", mood: { core: 0.5 } },
+  lightStrip: { name: "Light strips", icon: "color-wand", group: "Outside", cost: 450_000, upkeep: 400, weeks: 1, notRail: true, desc: "Lines of light round the outside after dark.", mood: { casuals: 0.5 } },
+  tunnel: { name: "Players' tunnel", icon: "enter", group: "Pitchside", cost: 350_000, upkeep: 200, weeks: 3, notRail: true, single: true, desc: "The teams walk out of this stand. A ground has one; without it they come up off the benches.", mood: { core: 1, casuals: 0.5 } },
   boards: { name: "Advertising boards", icon: "easel", group: "Pitchside", cost: 60_000, upkeep: 200, weeks: 1, spaces: 2, desc: "Printed boards on this touchline: +2 sponsor spaces.", mood: {} },
   ledBoards: { name: "LED boards", icon: "tv-outline", group: "Pitchside", cost: 1_800_000, upkeep: 2_000, weeks: 2, spaces: 3, led: true, desc: "Electronic boards: +3 spaces, each worth 2.5× a printed board.", mood: { casuals: 0.5 } },
 };
@@ -455,6 +687,25 @@ export const STAND_PRESETS = [
   { id: "pylon", name: "Pylon stand", desc: "A roof hung from masts — you'll see it for miles.", fields: { type: "seats", tiers: 2, rows: [20, 14], roof: "full", roofStyle: "pylons", wall: "steel", roofColor: "#D9DEE7" } },
   { id: "modern", name: "Modern main stand", desc: "Three tiers, glass back and boxes.", fields: { type: "seats", tiers: 3, rows: [20, 14, 10], roof: "full", roofStyle: "cantilever", wall: "glass", roofColor: "#D9DEE7", extras: { execBoxes: true } } },
   { id: "bowl", name: "Continental bowl", desc: "Steep, deep and under a shell.", fields: { type: "seats", tiers: 3, rows: [26, 18, 12], roof: "full", roofStyle: "shell", wall: "concrete", roofColor: "#FFFFFF" } },
+  { id: "gabled", name: "Gabled hall", desc: "Stone front, a ridge roof and proper steps up to the door.", fields: { type: "seats", tiers: 1, rows: [18], roof: "full", roofStyle: "pitched", wall: "stone", roofColor: "#5B4238", fasciaColor: "#F3EBDD", entrance: "hall", access: "steps", extras: { backName: true } } },
+  { id: "sails", name: "Sail stand", desc: "One bowed tier under white sails.", fields: { type: "seats", tiers: 1, rows: [24], roof: "full", roofStyle: "canopy", covering: "fabric", wall: "glass", roofColor: "#F6F4EE", curve: 6, access: "steps", extras: { flags: true } } },
+  { id: "greenhouse", name: "Glasshouse", desc: "Leaning glass outside, a clear roof inside.", fields: { type: "seats", tiers: 2, rows: [20, 14], roof: "full", roofStyle: "girders", covering: "clear", roofShape: "angled", wall: "glass", wallBase: "concrete", roofColor: "#DCE8EE", backShape: "leaning", entrance: "atrium", extras: { lightStrip: true } } },
+  { id: "drum", name: "Glowing drum", desc: "Three tiers wrapped in cushions that light up.", fields: { type: "seats", tiers: 3, rows: [24, 16, 12], roof: "full", roofStyle: "shell", covering: "cushions", roofShape: "domed", wall: "concrete", backShape: "curved", outerSkin: "cushions", roofColor: "#F3F5F7", entrance: "atrium", access: "ramps", extras: { execBoxes: true, litRoof: true, ribbon: true } } },
+];
+
+/**
+ * A look for the whole ground. `fields` go on all four stands; `main` on the
+ * north stand as well. Tiers and rows are only set with "sizes and all".
+ */
+export const GROUND_STYLES = [
+  { id: "parish", name: "Parish field", desc: "A little pavilion, a rail and the trees behind.", corners: false, fields: { type: "rail", tiers: 1, rows: [3], roof: "none", wall: "brick" }, main: { type: "seats", rows: [6], roof: "full", roofStyle: "pitched", roofColor: "#7C5240", fasciaColor: "#F3EBDD", access: "inside" } },
+  { id: "milltown", name: "Mill town", desc: "Red brick, iron pillars, terraces at both ends.", corners: false, fields: { type: "terrace", tiers: 1, rows: [18], roof: "full", roofStyle: "columns", wall: "brick", roofColor: "#59636F", fasciaColor: "#F3EBDD", access: "steps" }, main: { type: "seats", rows: [18], roofStyle: "pitched", entrance: "hall", extras: { backName: true } } },
+  { id: "cathedral", name: "Stone cathedral", desc: "Pale stone, columns and arches, like it's always been there.", corners: false, fields: { type: "seats", tiers: 2, rows: [20, 12], roof: "full", roofStyle: "pitched", wall: "stone", roofColor: "#4E5358", fasciaColor: "#E2D8C2", outerSkin: "colonnade", access: "stairs" }, main: { entrance: "hall", extras: { backName: true, backCrest: true, execBoxes: true } } },
+  { id: "foundry", name: "Foundry", desc: "Dark steel, great arch girders, stair towers.", corners: false, fields: { type: "seats", tiers: 2, rows: [20, 14], roof: "full", roofStyle: "girders", roofShape: "arched", covering: "clearfront", wall: "steel", wallColor: "#2C3440", wallBase: "brick", roofColor: "#3B4456", access: "stairs" }, main: { entrance: "atrium", extras: { execBoxes: true, backName: true } } },
+  { id: "regatta", name: "Regatta", desc: "White sails and flags all the way round.", corners: true, fields: { type: "seats", tiers: 1, rows: [24], roof: "full", roofStyle: "canopy", covering: "fabric", wall: "glass", roofColor: "#F6F4EE", access: "steps", extras: { flags: true } }, main: { entrance: "atrium" } },
+  { id: "orangery", name: "Orangery", desc: "Glass walls that lean, and a roof the sun comes through.", corners: true, fields: { type: "seats", tiers: 2, rows: [22, 16], roof: "full", roofStyle: "cantilever", covering: "clear", wall: "fins", backShape: "leaning", roofColor: "#DCE8EE", extras: { lightStrip: true } }, main: { entrance: "atrium", extras: { execBoxes: true, lightStrip: true } } },
+  { id: "basket", name: "Basket", desc: "One bowl woven in steel from the ground to the roof.", corners: true, fields: { type: "seats", tiers: 2, rows: [26, 18], roof: "full", roofStyle: "shell", covering: "lattice", wall: "concrete", backShape: "curved", outerSkin: "lattice", outerColor: "#D9DEE7", roofColor: "#D9DEE7", access: "ramps" }, main: { entrance: "atrium", extras: { execBoxes: true, ribbon: true } } },
+  { id: "lantern", name: "Lantern", desc: "Cushions in the club's colour that glow for miles at night.", corners: true, fields: { type: "seats", tiers: 3, rows: [26, 18, 12], roof: "full", roofStyle: "shell", covering: "cushions", roofShape: "domed", wall: "concrete", backShape: "curved", outerSkin: "cushions", roofColor: "#F3F5F7", access: "ramps", extras: { litRoof: true, ribbon: true } }, main: { entrance: "atrium", extras: { execBoxes: true, litRoof: true, ribbon: true } } },
 ];
 
 export const CORNER_KEYS = ["nw", "ne", "se", "sw"];
@@ -468,7 +719,7 @@ export const tierCostMult = (t) => 1 + t * 0.5;
 export function tierPlaces(key, st, t) {
   const def = STAND_DEFS[key];
   if (!def || !st || t >= (st.tiers || 1)) return 0;
-  let tier = (st.rows?.[t] || 0) * def.seatsPerRow * tierFactor(t) * getStandType(st.type).density;
+  let tier = (st.rows?.[t] || 0) * def.seatsPerRow * tierFactor(t) * getStandType(st.type).density * (st.length || 1);
   if (t === 0 && st.extras?.safeStanding && (st.type || "seats") === "seats") tier *= 1.1;
   return tier;
 }
@@ -507,6 +758,9 @@ export function recomputeStadium(stadium) {
     const seats = standSeats(k, st);
     stands[k] = { ...st, seats, level: Math.max(1, Math.min(10, Math.round(totalRows(st) / 7))) };
   });
+  // Two builders each finishing a tunnel: the first stand keeps it
+  const twice = STAND_KEYS.filter((k) => stands[k].extras?.tunnel).slice(1);
+  twice.forEach((k) => (stands[k] = { ...stands[k], extras: { ...stands[k].extras, tunnel: false } }));
   const next = { ...stadium, stands };
   next.cornerSeats = CORNER_KEYS.reduce((s, ck) => s + (next.corners?.[ck] ? cornerSeats(next, ck) : 0), 0);
   // Corner seats are folded into the adjacent long stands so getStadiumCapacity (sum of stands) stays right
@@ -594,6 +848,7 @@ export function migrateStadium(old, rep = 60, facilities = null, fresh = false, 
       stands[k] = makeStand(rows, tiers, seatColor, legacyRoof);
     });
   }
+  if (/^#[0-9a-f]{6}$/i.test(o.seatColor2 || "")) STAND_KEYS.forEach((k) => (stands[k].seatColor2 = o.seatColor2 === seatColor ? "#FFFFFF" : o.seatColor2));
   const next = {
     ...o,
     v: 2,
@@ -608,7 +863,7 @@ export function migrateStadium(old, rep = 60, facilities = null, fresh = false, 
     pattern: o.pattern || "solid",
     name: o.name || "",
   };
-  return recomputeStadium(next);
+  return withTunnel(recomputeStadium(next));
 }
 
 export const getRoof = (id) => STAND_ROOFS.find((r) => r.id === id) || STAND_ROOFS[0];
@@ -694,7 +949,7 @@ export function priceStandChange(stadium, key, change) {
 
 /** A stand with every field filled in (old saves predate types and roof colours). */
 export const normalizeStand = (st) => ({
-  type: "seats", roofColor: "#D9DEE7", fasciaColor: "#1E2533", roofStyle: "columns", wall: "brick", seatColor2: "#FFFFFF", pattern: "solid",
+  type: "seats", roofColor: "#D9DEE7", fasciaColor: "#1E2533", roofStyle: "columns", wall: "brick", seatColor2: "#FFFFFF", pattern: "solid", ...PLAIN_LOOK,
   ...(st || {}),
   rows: [...(st?.rows || [MIN_ROWS])],
   extras: { ...(st?.extras || {}) },
@@ -706,7 +961,75 @@ export function applyPreset(st, presetId) {
   if (!pr) return normalizeStand(st);
   const base = normalizeStand(st);
   const f = pr.fields;
-  return { ...base, ...f, rows: [...f.rows], extras: { ...base.extras, ...(f.extras || {}) } };
+  return { ...base, ...PLAIN_LOOK, ...f, rows: [...f.rows], extras: { ...base.extras, ...(f.extras || {}) } };
+}
+
+const LOOK_FIELDS = ["roofStyle", "roofColor", "fasciaColor", "wall", "roofShape", "covering", "backShape", "outerSkin", "entrance", "access", "wallBase", "wallColor", "outerColor"];
+const ROOF_FIELDS = ["roof", "roofStyle", "roofColor", "fasciaColor", "roofShape", "covering"];
+/**
+ * Drafts for all four stands in one of the GROUND_STYLES. `sizes` also takes
+ * its types, tiers and rows; without it every stand keeps its own and only
+ * looks different (an open stand stays open).
+ */
+export function groundStyleDrafts(stadium, styleId, sizes = false) {
+  const g = GROUND_STYLES.find((x) => x.id === styleId);
+  if (!g) return {};
+  return Object.fromEntries(STAND_KEYS.filter((k) => stadium?.stands?.[k]).map((k) => {
+    const base = normalizeStand(stadium.stands[k]), f = { ...PLAIN_LOOK, ...g.fields, ...(k === "north" ? g.main : null) };
+    const outer = !["none", "colonnade"].includes(f.outerSkin) && !f.outerColor ? { outerColor: base.seatColor } : null;
+    const extras = { ...base.extras, ...(f.extras || {}) };
+    if (sizes) return [k, fitStand({ ...base, ...f, ...outer, rows: [...f.rows], extras, length: 1 })];
+    if ((base.type || "seats") === "rail") return [k, base];
+    const look = Object.fromEntries(LOOK_FIELDS.map((q) => [q, f[q]]).filter(([, v]) => v !== undefined));
+    if (g.fields.type === "rail" && k !== "north") return [k, fitStand({ ...base, ...PLAIN_LOOK, wall: f.wall, curve: base.curve, length: base.length })];
+    if (extras.execBoxes && !base.extras.execBoxes) delete extras.execBoxes; // boxes change the places
+    return [k, fitStand({ ...base, ...look, ...outer, extras })];
+  }));
+}
+/** The other three stands with this one's roof. */
+export function roofAllDrafts(stadium, key, draft) {
+  return Object.fromEntries(STAND_KEYS.filter((k) => k !== key && stadium?.stands?.[k] && (stadium.stands[k].type || "seats") !== "rail").map((k) => [k, fitStand({ ...normalizeStand(stadium.stands[k]), ...Object.fromEntries(ROOF_FIELDS.map((f) => [f, draft[f]])) })]));
+}
+/** Several stands at once: each one's quote, and the lot added up. `busy(key)`: its builders are in. */
+export function quoteStands(stadium, drafts, busy = () => false) {
+  const list = Object.entries(drafts).map(([key, d]) => ({ key, busy: !!busy(key), ...quoteStand(stadium, key, d) }));
+  const go = list.filter((q) => !q.busy && !q.errors.length && q.changes.length);
+  const sum = (f) => go.reduce((a, q) => a + q[f], 0);
+  return { list, go, cost: sum("cost"), weeks: Math.max(0, ...go.map((q) => q.weeks)), placesBefore: sum("placesBefore"), placesAfter: sum("placesAfter"), closed: go.length ? go.reduce((a, q) => a + q.closed, 0) / go.length : 0, cosmeticOnly: go.length > 0 && go.every((q) => q.cosmeticOnly) };
+}
+
+/** Why a roof shape or covering doesn't go with the rest of a draft (null = it does). */
+export function stylePartBlock(draft, field, id) {
+  const p = STYLE_PARTS.find((x) => x.field === field), item = p?.list.find((x) => x.id === id), d = draft || {};
+  if (!item) return "Unknown choice";
+  if ((d.type || "seats") === "rail") return "A rail has nothing to put it on";
+  if (p.roof && (!d.roof || d.roof === "none")) return "Pick a roof cover first";
+  if (item.only && !item.only.includes(d.roofStyle)) return `Only on a ${item.only.map((x) => getRoofStyle(x).name.toLowerCase()).join(" or ")} roof`;
+  if (item.not?.includes(d.roofStyle)) return `Not on a ${getRoofStyle(d.roofStyle).name.toLowerCase()} roof`;
+  if (field === "covering" && d.roofStyle === "canopy" && id !== "fabric") return "A canopy is always fabric";
+  return null;
+}
+/** A draft with anything that no longer goes together put right (after its roof or type changed). */
+export function fitStand(draft) {
+  const d = { ...draft, extras: { ...(draft.extras || {}) } };
+  if ((d.type || "seats") === "rail") {
+    delete d.extras.tunnel;
+    return { ...d, ...PLAIN_LOOK, length: d.length || 1, roof: "none" };
+  }
+  if (getRoofStyle(d.roofStyle).needsFull && d.roof !== "full") d.roofStyle = "cantilever";
+  if (d.roof !== "none") {
+    if (d.roofStyle === "canopy") d.covering = "fabric";
+    if (stylePartBlock(d, "roofShape", d.roofShape)) d.roofShape = "flat";
+  } else Object.keys(d.extras).forEach((e) => STAND_EXTRAS[e]?.needsRoof && delete d.extras[e]);
+  if ((d.type || "seats") !== "seats") Object.keys(d.extras).forEach((e) => STAND_EXTRAS[e]?.seatsOnly && delete d.extras[e]);
+  return d;
+}
+/** Corner stands that need this one at full length. */
+export const cornersOn = (stadium, key) => CORNER_KEYS.filter((ck) => stadium?.corners?.[ck] && CORNER_STANDS[ck].includes(key));
+/** Why a corner can't be filled in (null = it can). */
+export function cornerBlock(stadium, ck) {
+  const short = CORNER_STANDS[ck].find((k) => (stadium?.stands?.[k]?.length || 1) < 1);
+  return short ? `The ${STAND_DEFS[short].name} has to be full length first` : null;
 }
 
 /**
@@ -723,14 +1046,33 @@ export function roofStyleBlock(draft, styleId) {
   return null;
 }
 
-/** Why an extra can't be added to a draft stand (null = it can). */
-export function extraBlock(draft, id) {
+/** The other stand that already has something a ground only has one of (or null). */
+const otherWith = (stadium, key, id) => STAND_KEYS.find((k) => k !== key && stadium?.stands?.[k]?.extras?.[id]) || null;
+/** The stand the players' tunnel is in, or null. */
+export const tunnelStand = (stadium) => otherWith(stadium, null, "tunnel");
+/**
+ * Grounds from before the tunnel could be moved had one in the south stand:
+ * they keep it (the north stand if there's only a rail on the south).
+ */
+export function withTunnel(stadium) {
+  if (!stadium?.stands || stadium.v !== 2 || stadium.tunnelSet) return stadium;
+  const k = tunnelStand(stadium) ? null : ["south", "north"].find((q) => stadium.stands[q] && (stadium.stands[q].type || "seats") !== "rail");
+  if (!k) return { ...stadium, tunnelSet: true };
+  const st = stadium.stands[k];
+  return { ...stadium, tunnelSet: true, stands: { ...stadium.stands, [k]: { ...st, extras: { ...(st.extras || {}), tunnel: true } } } };
+}
+
+/** Why an extra can't be added to a draft stand (null = it can). `stadium`, `key`: the rest of the ground, for what it can only have one of. */
+export function extraBlock(draft, id, stadium = null, key = null) {
   const e = STAND_EXTRAS[id];
   if (!e) return "Unknown extra";
   const d = draft || {};
   if (d.extras?.[id]) return null; // already on: it can always come off
   if (e.needsRoof && (!d.roof || d.roof === "none" || (d.type || "seats") === "rail")) return "Needs a roof (Roof tab)";
   if (e.seatsOnly && (d.type || "seats") !== "seats") return "Needs a seated stand (Stand tab)";
+  if (e.notRail && (d.type || "seats") === "rail") return id === "tunnel" ? "There's no stand here to walk out of" : "A rail has no back wall";
+  const has = e.single && otherWith(stadium, key, id);
+  if (has) return `The ${STAND_DEFS[has].name} has it. Take it out there first`;
   return null;
 }
 
@@ -751,6 +1093,12 @@ export function validateStand(key, draft) {
     if (STAND_EXTRAS[e].needsRoof && draft.roof === "none") errs.push(`${STAND_EXTRAS[e].name} needs a roof`);
     if (STAND_EXTRAS[e].seatsOnly && type.id !== "seats") errs.push(`${STAND_EXTRAS[e].name} needs a seated stand`);
   });
+  if (type.id !== "rail" && draft.roof !== "none") {
+    ["roofShape", "covering"].forEach((f) => {
+      const why = draft[f] && draft[f] !== PLAIN_LOOK[f] ? stylePartBlock(draft, f, draft[f]) : null;
+      if (why) errs.push(`${partOf(STYLE_PARTS.find((p) => p.field === f), draft[f]).name}: ${why.charAt(0).toLowerCase()}${why.slice(1)}`);
+    });
+  }
   if (draft.extras?.boards && draft.extras?.ledBoards) errs.push("Pick printed or LED boards for this side, not both");
   return errs;
 }
@@ -763,14 +1111,19 @@ const roofPlaces = (key, st) => standPlaces(key, { ...st, extras: { ...(st.extra
  * stand until the builders are done.
  */
 /** Fields that can be changed for free, on the spot (no builder, no closure). */
-export const COSMETIC_FIELDS = ["seatColor", "seatColor2", "pattern", "roofColor", "fasciaColor"];
+export const COSMETIC_FIELDS = ["seatColor", "seatColor2", "pattern", "roofColor", "fasciaColor", "wallColor", "outerColor"];
 /** `base` with the cosmetic fields taken from `draft`. */
 export const withCosmetics = (base, draft) => COSMETIC_FIELDS.reduce((o, f) => (draft?.[f] !== undefined ? { ...o, [f]: draft[f] } : o), { ...base });
 
 export function quoteStand(stadium, key, draftIn) {
   const cur = normalizeStand(stadium?.stands?.[key]);
   const draft = normalizeStand(draftIn);
+  if ((draft.type || "seats") === "rail") delete draft.extras.tunnel;
   const errors = validateStand(key, draft);
+  Object.keys(STAND_EXTRAS).forEach((e) => {
+    const has = STAND_EXTRAS[e].single && draft.extras[e] && !cur.extras[e] && otherWith(stadium, key, e);
+    if (has) errors.push(`${STAND_EXTRAS[e].name}: the ${STAND_DEFS[has].name} has it. Take it out there first`);
+  });
   const changes = [];
   let cost = 0;
   let weeks = 0;
@@ -801,6 +1154,12 @@ export function quoteStand(stadium, key, draftIn) {
     }
     if ((draft.rows || []).join() !== (cur.rows || []).join() || draft.tiers !== cur.tiers) changes.push("Rows & tiers");
   }
+  const L = (st) => STAND_LENGTHS.find((x) => x.id === st.length)?.name || "Full";
+  if ((draft.length || 1) !== (cur.length || 1)) {
+    changes.push(`Length: ${L(draft).toLowerCase()}`);
+    const joined = cornersOn(stadium, key);
+    if (draft.length < 1 && joined.length) errors.push(`The ${joined.map((ck) => CORNER_LABELS[ck]).join(" and ")} corner joins this stand: it has to stay full length`);
+  }
   for (let t = cur.tiers || 1; t < (draft.tiers || 1); t++) cost += 6_000_000 * t;
   if ((draft.tiers || 1) < (cur.tiers || 1)) cost += 500_000 * ((cur.tiers || 1) - (draft.tiers || 1));
   if (structural) {
@@ -824,6 +1183,27 @@ export function quoteStand(stadium, key, draftIn) {
     cost += getWall(draft.wall).cost + 50_000;
     weeks = Math.max(weeks, 2);
     changes.push(`Cladding: ${getWall(draft.wall).name}`);
+  }
+  if (newType.id !== "rail") {
+    STYLE_PARTS.forEach((p) => {
+      if ((draft[p.field] || p.list[0].id) === (cur[p.field] || p.list[0].id) || (p.roof && draft.roof === "none")) return;
+      const to = partOf(p, draft[p.field]);
+      cost += partCost(to, placesAfter) + 40_000;
+      weeks = Math.max(weeks, to.weeks || 1);
+      changes.push(`${p.label}: ${to.name}`);
+    });
+    if ((draft.wallBase || null) !== (cur.wallBase || null)) {
+      cost += partCost({ cost: draft.wallBase ? 200_000 + getWall(draft.wallBase).cost * 0.3 : 60_000 }, placesAfter);
+      weeks = Math.max(weeks, 2);
+      changes.push(draft.wallBase ? `Lower wall: ${getWall(draft.wallBase).name}` : "Lower wall as the rest");
+    }
+    if ((draft.curve || 0) !== (cur.curve || 0)) {
+      cost += Math.abs((draft.curve || 0) - (cur.curve || 0)) * CURVE_COST;
+      weeks = Math.max(weeks, 5);
+      closed = Math.max(closed, 0.3);
+      changes.push(draft.curve ? `Curve: ${draft.curve} m` : "Straightened");
+    }
+    if ((draft.wallColor || null) !== (cur.wallColor || null) || (draft.outerSkin !== "none" && (draft.outerColor || null) !== (cur.outerColor || null))) cosmetic.push("Outside colours");
   }
   const seatsLike = newType.id === "seats";
   if (draft.seatColor !== cur.seatColor || draft.seatColor2 !== cur.seatColor2 || draft.pattern !== cur.pattern) cosmetic.push(seatsLike ? "Seat colours" : "Paint");

@@ -47,7 +47,6 @@ export const MP_STYLE_BY_ID = Object.fromEntries(MP_STYLES.map((s) => [s.id, s])
 
 export const MP_NATIONS = ["England", "Spain", "France", "Germany", "Italy", "Portugal", "Netherlands", "Belgium", "Brazil", "Argentina", "Uruguay", "Colombia", "United States", "Mexico", "Nigeria", "Ghana", "Senegal", "Morocco", "Japan", "Korea Republic"];
 
-export const MP_HAIR_STYLES = ["Buzz", "Short", "Quiff", "Afro", "Bald"];
 
 const clampStat = (v) => Math.max(20, Math.min(99, Math.round(v)));
 
@@ -68,33 +67,6 @@ export function myPlayerStats(role, styleId, ovr) {
 }
 
 // ── Look ────────────────────────────────────────────────────────────────────
-/**
- * Generated faces are seeded, so a chosen look (skin / hair colour / hair
- * style / beard) is turned into a seed that draws exactly that face.
- * `traitsFn` is GeneratedFace's faceTraits, `palettes` its { SKIN, HAIR }.
- */
-export function findLookSeed(look, traitsFn, palettes, salt = "mp") {
-  const want = {
-    skin: palettes.SKIN[look.skin] ?? palettes.SKIN[0],
-    hair: palettes.HAIR[look.hair] ?? palettes.HAIR[0],
-    hairStyle: look.hairStyle ?? 1,
-    beard: !!look.beard,
-  };
-  let best = null;
-  let bestScore = -1;
-  for (let i = 0; i < 60000; i++) {
-    const seed = `${salt}_${i}`;
-    const t = traitsFn(seed);
-    const score = (t.skin === want.skin ? 4 : 0) + (t.hair === want.hair ? 2 : 0) + (t.hairStyle === want.hairStyle ? 2 : 0) + (t.beard === want.beard ? 1 : 0);
-    if (score === 9) return seed;
-    if (score > bestScore) {
-      best = seed;
-      bestScore = score;
-    }
-  }
-  return best;
-}
-
 // ── Stars ───────────────────────────────────────────────────────────────────
 /** Stars needed to go from `ovr` to ovr+1. */
 export function starCost(ovr) {

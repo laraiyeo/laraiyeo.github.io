@@ -2,6 +2,7 @@ import React from "react";
 import { View, Text, StyleSheet } from "react-native";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles } from "../styles/theme";
+import CompetitionLogo from "./CompetitionLogo";
 import { Ionicons } from "@expo/vector-icons";
 import { theme } from "../styles/theme";
 import { TeamBadge } from "./UI";
@@ -35,7 +36,7 @@ export default function SuperCupCard({ state, cupKey, teamOf, testID = "super-cu
       <Text style={styles.section}>{cup?.name || "Super Cup"}</Text>
       <View style={styles.card}>
         <View style={styles.headRow}>
-          <Ionicons name={cup?.winner ? "trophy" : "shield-outline"} size={16} color={cup?.winner ? theme.colors.gold : theme.colors.textTertiary} />
+          <CompetitionLogo name={cup?.name} size={24} icon={cup?.winner ? "trophy" : "shield-outline"} color={cup?.winner ? theme.colors.gold : theme.colors.textTertiary} />
           <Text style={[styles.status, cup?.winner && String(cup.winner) === me && { color: theme.colors.gold }]} numberOfLines={2}>
             {status}
           </Text>

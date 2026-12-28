@@ -17,6 +17,7 @@ import { trackStyles } from "../styles/theme";
 import { Ionicons, MaterialCommunityIcons, FontAwesome6 } from "@expo/vector-icons";
 import { theme } from "../styles/theme";
 import { PlayerFace } from "./UI";
+import { lastName } from "../utils/playerName";
 
 /** Dark or light text for a coloured badge background. */
 export function readableTextOn(hex) {
@@ -97,7 +98,7 @@ export default function PitchPlayerTile({
   testID,
 }) {
   const name = player?.name || "";
-  const lastName = name ? name.split(" ").pop() : "Empty";
+  const surname = name ? lastName(name) : "Empty";
   const goals = stats.goals || 0;
   const assists = stats.assists || 0;
   const yellow = stats.yellowCards || 0;
@@ -193,7 +194,7 @@ export default function PitchPlayerTile({
 
       <View style={styles.metaRow}>
         <Text style={styles.lastName} numberOfLines={1}>
-          {lastName}
+          {surname}
         </Text>
       </View>
       {subtitle ? (

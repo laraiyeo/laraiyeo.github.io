@@ -25,9 +25,11 @@ import { pay } from "./clubReducer";
 import { getSeasonLength } from "./weekFlow";
 import { teamSnap } from "./mailReport";
 import { scheduleFixtures, matchWhen } from "./schedule";
+import { venueText } from "./venues";
 import { attachDraw } from "./draws";
 import { leagueWealth, formatBonus } from "./objectives";
 import { euroWeeks } from "./europeFlow";
+import { cupWeeksOf } from "./cup";
 import { buildSuperCups, superCupDef, simulateTie, finalFromSemis, withResult, tieScore, PRE_SEMI_DAYS, PRE_SEMI_KICKOFF, MID_AT } from "./superCups";
 
 const round10k = (x) => Math.round((x || 0) / 10000) * 10000;
@@ -117,7 +119,7 @@ function euroBusyWeeks(s) {
 function midWeeks(s, cup) {
   const sL = getSeasonLength(s);
   const busy = euroBusyWeeks(s);
-  if (s.cup?.season === s.currentSeason) (s.cup.rounds || []).forEach((r) => busy.add(r.week));
+  cupWeeksOf(s, s.playerTeam).forEach((w) => busy.add(w));
   const me = String(s.playerTeam);
   (s.matches || []).forEach((m) => {
     if (m.season === s.currentSeason && m.isCup && !m.isFriendly && !m.isSuperCup && (String(m.homeTeam) === me || String(m.awayTeam) === me)) busy.add(m.week);
@@ -128,8 +130,11 @@ function midWeeks(s, cup) {
   const hi = sL - (four ? 2 : 1);
   const cands = [];
   for (let w = lo; w <= hi; w++) cands.push(w);
-  cands.sort((a, b) => Math.abs(a - target) - Math.abs(b - target) || a - b);
-  const W = cands.find((w) => !busy.has(w) && (!four || !busy.has(w + 1)));
+  // A final four's final is the Sunday after its semi-finals: a midweek game later that week
+  // still fits, but a clear week is worth a few weeks' difference
+  const cost = (w) => Math.abs(w - target) + (four && busy.has(w + 1) ? 3 : 0);
+  cands.sort((a, b) => cost(a) - cost(b) || a - b);
+  const W = cands.find((w) => !busy.has(w));
   if (W == null) return null;
   return four ? { semis: W, final: W + 1 } : { final: W };
 }
@@ -179,12 +184,12 @@ function setup(s0, cup0) {
   if (four) {
     const other = cup.semis[1 - cup.user.semi];
     body =
-      `We're in the ${cup.name} as ${why(me) || "one of the four qualifiers"}. Semi-final on ${when}: ${nameOf(s, opp)} (${why(opp)}). ` +
+      `We're in the ${cup.name} as ${why(me) || "one of the four qualifiers"}. Semi-final on ${when}${venueText(s, dated)}: ${nameOf(s, opp)} (${why(opp)}). ` +
       `The other semi-final is ${nameOf(s, other.h)} v ${nameOf(s, other.a)}; the final follows ${cup.timing === "pre" ? "on the Sunday" : "the weekend after"}.` +
       `\n\nAppearance fee: ${formatBonus(P.entry)} (paid). Reaching the final: ${formatBonus(P.final)}; winners: ${formatBonus(P.winner)}.`;
   } else {
     body =
-      `As ${why(me) || "qualifiers"}, we meet ${nameOf(s, opp)} (${why(opp)}) in the ${cup.name} on ${when}, at a neutral ground. A draw goes straight to penalties.` +
+      `As ${why(me) || "qualifiers"}, we meet ${nameOf(s, opp)} (${why(opp)}) in the ${cup.name} on ${when}${venueText(s, dated) || " on neutral ground"}. A draw goes straight to penalties.` +
       `\n\nAppearance fee: ${formatBonus(P.entry)} (paid). Winners' bonus: ${formatBonus(P.winner)}.`;
   }
   // Final fours: an invitation to the semi-final draw (draws.js), the fixture inside
@@ -203,7 +208,7 @@ function setup(s0, cup0) {
       comp: cup.name,
       superKey: cup.key,
       title: four ? "SEMI-FINAL" : "FINAL",
-      rows: [{ label: four ? "Semi" : "Final", week: dated.week, when, matchId: dated.id, home: String(dated.homeTeam) === me, opp: snap(s, opp) }],
+      rows: [{ label: four ? "Semi" : "Final", week: dated.week, when, matchId: dated.id, home: String(dated.homeTeam) === me, neutral: true, opp: snap(s, opp) }],
       draw: cup.draw || null,
     })),
   );

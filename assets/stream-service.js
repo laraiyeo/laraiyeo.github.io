@@ -16,11 +16,16 @@
  *     category: "hockey",           // or sport: "nhl"
  *   });
  *   // sources → { "Main": { url, label, quality, live }, "FHD": {...} }
+ *
+ * Pass `gameDate`, `awayAbbr` and `homeAbbr` as well (with `sport`) to also get
+ * a "Streamer" source from streamer.st, whose embed URLs are built directly:
+ *   https://streamer.st/embed/{sport}/{YYYY-MM-DD}/{awayAbbr}-{homeAbbr}
  * ────────────────────────────────────────────────────────────────────────── */
 (function (global) {
   "use strict";
 
   var API_BASE = "https://streamfree.top/api/v1";
+  var STREAMER_EMBED_BASE = "https://streamer.st/embed";
   var CACHE_TTL_MS = 90 * 1000;
   var MATCH_THRESHOLD = 0.6;
 
@@ -209,9 +214,64 @@
     return out;
   }
 
+  // ─── Streamer (streamer.st) ───────────────────────────────────────────────
+  // Games are filed under their US calendar date, so convert to Eastern time: a
+  // night game's UTC timestamp already falls on the following day.
+  function toEasternDate(value) {
+    if (!value) return "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(value))) return String(value);
+    var date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    var parts = date
+      .toLocaleDateString("en-US", {
+        timeZone: "America/New_York",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      })
+      .split("/");
+    return parts[2] + "-" + parts[0] + "-" + parts[1];
+  }
+
+  function buildStreamerUrl(options) {
+    var opts = options || {};
+    function clean(v) {
+      return String(v || "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, "");
+    }
+    var league = clean(opts.sport);
+    var date = toEasternDate(opts.gameDate);
+    var away = clean(opts.awayAbbr);
+    var home = clean(opts.homeAbbr);
+    if (!league || !date || !away || !home) return "";
+    return (
+      STREAMER_EMBED_BASE + "/" + league + "/" + date + "/" + away + "-" + home
+    );
+  }
+
   // ─── Public API ───────────────────────────────────────────────────────────
+  // StreamFree sources first, then Streamer. Streamer has no lookup API, so it
+  // is offered whenever its URL can be built, even if StreamFree has no match.
   function findMatchStreams(options) {
     var opts = options || {};
+    return findStreamFreeMatch(opts).then(function (result) {
+      var url = buildStreamerUrl(opts);
+      if (url) {
+        result.sources.Streamer = {
+          url: url,
+          embedUrl: url,
+          label: "Streamer",
+          quality: "",
+          live: true,
+          source: "streamer",
+        };
+      }
+      return result;
+    });
+  }
+
+  function findStreamFreeMatch(opts) {
     var category = opts.category || getCategoryForSport(opts.sport);
     if (!category) return Promise.resolve({ sources: {}, match: null });
 
@@ -272,6 +332,7 @@
     normalizeTeamName: normalizeTeamName,
     getCategoryForSport: getCategoryForSport,
     getStreamsForCategory: getStreamsForCategory,
+    buildStreamerUrl: buildStreamerUrl,
     findMatchStreams: findMatchStreams,
     findStreamByName: findStreamByName,
     buildSources: buildSources,

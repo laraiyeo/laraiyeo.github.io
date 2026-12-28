@@ -42,11 +42,11 @@ import {
 } from "../utils/matchPlan";
 import { getMatchLineup } from "../engine/liveMatchEngine";
 import { overallToday } from "../utils/effectiveOverall";
+import { lastName } from "../utils/playerName";
 
 const TABS = ["Lineup", "Instructions", "Conditions", "Set Pieces"];
 const BENCH_SIZE = 9;
 const LONG_PRESS_MS = 230;
-const lastName = (n) => String(n || "").trim().split(" ").pop();
 /** "84" or "84\u21931" — a rating today with its fitness drop (roleRatingToday / overallToday). */
 const fmtToday = (t) => `${t.eff}${t.drop > 0 ? `\u2193${t.drop}` : ""}`;
 

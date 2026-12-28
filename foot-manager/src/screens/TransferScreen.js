@@ -48,7 +48,7 @@ import {
 } from "../utils/scouting";
 import { loanActions, loanAsk, loanedIn, MAX_LOANS_IN, MIN_WAGE_SHARE } from "../utils/loans";
 import { recentTransferRows, rowFeeLabel, RECENT_FILTERS, RECENT_SORTS, leagueSeasonOver, seasonTransferMoves, feeText } from "../utils/recentTransfers";
-import { negotiationOf, unlockLabel, negotiationActions, NEGOTIATION_TRIES, expectedWage, wageTooLow, offerScore } from "../utils/negotiations";
+import { negotiationOf, unlockLabel, negotiationActions, NEGOTIATION_TRIES, expectedWage, askingTerms, wageTooLow, offerScore } from "../utils/negotiations";
 import { withKnown, knownMarketEntries } from "../utils/knownPlayers";
 import { useSort, SortArrow } from "../components/SortControl";
 import { sortA11yLabel } from "../utils/sorting";
@@ -547,7 +547,7 @@ const TransferMarket = ({ navigation, route }) => {
       // …and known players the database can't list (the first squad's, sold abroad)
       const missing = state.knownPlayers ? knownMarketEntries(state, new Set(base.map((p) => String(p.id)))) : [];
       setTransferMarket(missing.length ? [...base, ...missing] : base);
-      setIsLoading(false);
+      // (loaded once the list below is filtered and sorted from it: no "no players match" in between)
     });
     // (a new job: the market is rebuilt without the new club, and with the old
     // one; a New Year: the world's players a year older, worldPlayers.js)
@@ -723,6 +723,7 @@ const TransferMarket = ({ navigation, route }) => {
     filtered = sortMarket(filtered, sortBy, state, sortDir);
 
     setFilteredPlayers(filtered);
+    if (transferMarket.length) setIsLoading(false);
   }, [transferMarket, searchQuery, positionFilter, sortBy, sortDir, scoutAccuracy, state.playerTeam, state.scoutKnowledge, ranges, rangeMode]);
 
   // A signing leaves the list (and comes back on it when he leaves the club again)
@@ -776,7 +777,8 @@ const TransferMarket = ({ navigation, route }) => {
     }
     dispatch({
       type: "BUY_PLAYER",
-      payload: { playerId: player.id, player, fee: price },
+      // On the wage he asks for, not the one he left behind
+      payload: { playerId: player.id, player: { ...player, ...askingTerms(player) }, fee: price },
     });
     // Record finance entry
     dispatch({
@@ -798,7 +800,7 @@ const TransferMarket = ({ navigation, route }) => {
       payload: {
         id: `mail_transfer_${player.id}_${Date.now()}`,
         subject: `Transfer Complete: ${player.name}`,
-        body: `${player.name} (${player.position}, ${player.overall} OVR) has signed for your team at $${(price / 1000000).toFixed(1)}M. Welcome to the squad!`,
+        body: `${player.name} (${player.position}, ${player.overall} OVR) has signed for your team at $${(price / 1000000).toFixed(1)}M on ${wageLabel(askingTerms(player).wage)}, a ${askingTerms(player).contract}-year contract. Welcome to the squad!`,
         type: "transfer",
         playerId: player.id,
         read: false,
@@ -1888,7 +1890,7 @@ const TransferMarket = ({ navigation, route }) => {
             <Ionicons
               name={transferMode === "loan" ? "swap-horizontal" : "cash-outline"}
               size={17}
-              color={theme.colors.primary}
+              color="#FFFFFF"
             />
             <Text style={styles.modalActionTextPrimary}>
               {transferMode === "loan" ? "Make a loan offer" : "Make an offer"}
@@ -1908,7 +1910,7 @@ const TransferMarket = ({ navigation, route }) => {
         <Text style={[styles.headerTitle, compact && { fontSize: 18 }]}>{compact ? "Transfers" : "Transfer Market"}</Text>
         {compact ? null : <Text style={styles.headerSubtitle}>
           {transferMode === "buy"
-            ? `${filteredPlayers.length.toLocaleString("en-US")} player${filteredPlayers.length === 1 ? "" : "s"} available`
+            ? isLoading ? "Loading players…" : `${filteredPlayers.length.toLocaleString("en-US")} player${filteredPlayers.length === 1 ? "" : "s"} available`
             : transferMode === "loan"
               ? "Loan players from other teams"
               : "Every deal on record, with the contract terms"}
@@ -2109,7 +2111,7 @@ const TransferMarket = ({ navigation, route }) => {
             ${(currentTeam.budget / 1000000).toFixed(1)}M
           </Text>
           <Text style={[styles.budgetLabel, { marginLeft: "auto" }]}>
-            {isRecent ? `${recentRows.length} transfer${recentRows.length === 1 ? "" : "s"}` : `${filteredPlayers.length.toLocaleString("en-US")} player${filteredPlayers.length === 1 ? "" : "s"}`}
+            {isRecent ? `${recentRows.length} transfer${recentRows.length === 1 ? "" : "s"}` : isLoading ? "" : `${filteredPlayers.length.toLocaleString("en-US")} player${filteredPlayers.length === 1 ? "" : "s"}`}
           </Text>
           {/* Split view has no bottom bar: the page controls sit at the end of this line */}
           {marketSplit && totalPages > 1 ? (
@@ -2263,6 +2265,9 @@ const TransferMarket = ({ navigation, route }) => {
                             </View>
                             <Text style={styles.modalAskHint}>
                               Scout estimate of his value. Asking price {"$"}{(askingPrice(negotiationPlayer, state) / 1000000).toFixed(1)}M; the club may take less.
+                            </Text>
+                            <Text style={styles.modalAskHint} testID="negotiation-wage">
+                              He earns {wageLabel(negotiationPlayer.wage)} now and wants about {wageLabel(expectedWage(negotiationPlayer))} to move.
                             </Text>
                           </>
                         );
@@ -2444,6 +2449,9 @@ const TransferMarket = ({ navigation, route }) => {
                         >
                           Pay asking $
                           {(askingPrice(negotiationPlayer, state) / 1000000).toFixed(1)}M
+                        </Text>
+                        <Text style={{ color: theme.colors.accent, fontSize: 10, fontWeight: "600", marginTop: 1 }} testID="pay-asking-wage">
+                          {wageLabel(askingTerms(negotiationPlayer).wage)} · 3 yrs
                         </Text>
                       </TouchableOpacity>
                       )}
@@ -2653,7 +2661,7 @@ const styles = trackStyles({
     justifyContent: "center",
     backgroundColor: theme.colors.accent,
   },
-  rangeBadgeText: { fontSize: 10, fontWeight: "900", color: theme.colors.primary },
+  rangeBadgeText: { fontSize: 10, fontWeight: "900", color: "#FFFFFF" },
 
   // Range filter sheet
   sheetOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.65)", justifyContent: "flex-end" },
@@ -2678,7 +2686,7 @@ const styles = trackStyles({
     alignItems: "center",
     backgroundColor: theme.colors.accent,
   },
-  sheetApplyText: { fontSize: 14, fontWeight: "900", color: theme.colors.primary },
+  sheetApplyText: { fontSize: 14, fontWeight: "900", color: "#FFFFFF" },
   rangeBlock: {
     marginTop: 10,
     padding: 12,
@@ -2865,7 +2873,7 @@ const styles = trackStyles({
   signButtonText: {
     fontSize: 13,
     fontWeight: "800",
-    color: theme.colors.textPrimary,
+    color: "#FFFFFF",
   },
 
   // Grid view
@@ -3055,7 +3063,7 @@ const styles = trackStyles({
     borderRadius: 12,
   },
   modalActionBtnPrimary: { backgroundColor: theme.colors.accent },
-  modalActionTextPrimary: { fontSize: 15, fontWeight: "800", color: theme.colors.primary },
+  modalActionTextPrimary: { fontSize: 15, fontWeight: "800", color: "#FFFFFF" },
 
   // Recent transfers view
   bottomBarBtnOn: { backgroundColor: theme.colors.accentSoft, borderColor: theme.colors.accent },

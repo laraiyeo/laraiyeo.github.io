@@ -112,6 +112,7 @@ const rect = (sc, x, y, w, d, z, color, extra) => flat(sc, [[x, y], [x + w, y], 
 
 function tree(sc, x, y, s = 1, seed = 0, lod = 0) {
   const g = ["#2F7D3B", "#3B8F43", "#2A6E35", "#4A9A4A"][Math.floor(seed * 4)];
+  if (sc.gl) return sc.gl.tree(sc, x, y, s, seed);
   // Previews: one cone, no trunk
   if (lod) return pyramid(sc, x, y, 0, 1.1 * s, 4 * s, g);
   box(sc, x - 0.15 * s, y - 0.15 * s, 0, 0.3 * s, 0.3 * s, 1.1 * s, "#6B4A2B");
@@ -127,7 +128,7 @@ function tree(sc, x, y, s = 1, seed = 0, lod = 0) {
  * Stand frame: origin at the front-left of the stand, `u` runs along it,
  * `v` points away from the pitch. Returns P(along, depth, z).
  */
-function standFrame(key) {
+export function standFrame(key) {
   switch (key) {
     case "north": return { o: [PX0, PY0 - GAP], u: [1, 0], v: [0, -1], len: PX1 - PX0, max: PY0 - GAP - SY0 - 0.4 };
     case "south": return { o: [PX0, PY1 + GAP], u: [1, 0], v: [0, 1], len: PX1 - PX0, max: SY1 - 0.4 - (PY1 + GAP) };
@@ -139,7 +140,7 @@ function standFrame(key) {
 const P =(f, a, d, z) => [f.o[0] + f.u[0] * a + f.v[0] * d, f.o[1] + f.u[1] * a + f.v[1] * d, z];
 
 /** Tier profile: [{d0, d1, z0, z1, rows}] fitted into the stand's depth. */
-function tierProfile(st, f) {
+export function tierProfile(st, f) {
   const type = getStandType(st.type);
   const rise = type.id === "seats" ? 0.085 : type.id === "terrace" ? 0.055 : 0.03;
   let dr = f.max / 62;
@@ -373,7 +374,8 @@ function drawStand(sc, st0, f, opts) {
   // Crest and name are decals over the seats. The seat cells under them and
   // the decals share one painter depth (the decals' furthest corner), so the
   // decals sit on their own seats and under anything standing in front.
-  const decals = lod >= 2 ? [] : [...(lay.crests || []).map((c) => ({ ...c, kind: "crest" })), lay.name && { ...lay.name, kind: "text" }].filter(Boolean);
+  // (in 3D the crest and the name are spelled out in the seats: gl/seats.js)
+  const decals = lod >= 2 || sc.gl ? [] : [...(lay.crests || []).map((c) => ({ ...c, kind: "crest" })), lay.name && { ...lay.name, kind: "text" }].filter(Boolean);
   const groupPts = {};
   decals.forEach((r) => {
     const p = prof[r.tier];
@@ -406,7 +408,7 @@ function drawStand(sc, st0, f, opts) {
         let col = seatColorFor(st, s, b + p.t * 7, nSeg, nBand, opts.crowd, opts.teamColors);
         if (p.t === 0) col = sectionColor(col, s, b);
         const inGroup = grp.some((r) => a0 < r.a1 - 1e-6 && r.a0 < a1 - 1e-6 && t0 < r.t1 - 1e-6 && r.t0 < t1 - 1e-6);
-        sc.add(pts, works ? mix(col, "#C9B37E", 0.45) : col, { n: faceNormal(pts, toward), tag, ...(inGroup ? { sortAt: groupPts[p.t], sortMin: true } : null) });
+        if (!sc.gl) sc.add(pts, works ? mix(col, "#C9B37E", 0.45) : col, { n: faceNormal(pts, toward), tag, ...(inGroup ? { sortAt: groupPts[p.t], sortMin: true } : null) });
       }
       // Riser at the front of each band reads as rows from a distance
       if (b === 0 && p.t > 0 && lod < 2) {
@@ -795,7 +797,7 @@ function drawCorner(sc, ck, stadium, opts) {
         const [da0, za0] = at(pa, f0), [da1, za1] = at(pa, f1), [db0, zb0] = at(pb, f0), [db1, zb1] = at(pb, f1);
         const pts = [Q(A.t, da0, za0), Q(B.t, db0, zb0), Q(B.t, db1, zb1), Q(A.t, da1, za1)];
         const col = seatColorFor(st, s, b + ti * 7, nArc, nBand, opts.crowd, opts.teamColors);
-        sc.add(pts, col, { n: faceNormal(pts, toward), tag });
+        if (!sc.gl) sc.add(pts, col, { n: faceNormal(pts, toward), tag });
       }
       // Riser under the front of an upper tier
       if (ti > 0 && lod < 2) {
@@ -864,7 +866,11 @@ function scaffold(sc, a, b, h, progress = 0.5, tag) {
   sc.add([[x0, y1, 0], [x1, y1, 0], [x1, y1, net], [x0, y1, net]], "#E8893A", { n: [0, 1, 0], opacity: 0.38, tag });
   sc.add([[x1, y0, 0], [x1, y1, 0], [x1, y1, net], [x1, y0, net]], "#E8893A", { n: [1, 0, 0], opacity: 0.38, tag });
   [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].forEach(([x, y]) => box(sc, x - 0.08, y - 0.08, 0, 0.16, 0.16, net + 0.4, "#9AA0A8", { extra: { tag } }));
-  // Crane
+  // Crane (in 3D it turns: the engine draws it)
+  if (sc.gl) {
+    sc.cranes.push({ x: x0 + (x1 - x0) * 0.25, y: y0 + (y1 - y0) * 0.3, h: h + 6 });
+    return;
+  }
   const cx = x0 + (x1 - x0) * 0.25, cy = y0 + (y1 - y0) * 0.3;
   const ch = h + 6;
   box(sc, cx - 0.25, cy - 0.25, 0, 0.5, 0.5, ch, "#F2C230", { extra: { tag } });
@@ -992,6 +998,11 @@ function drawFloodlights(sc, o) {
   const masts = pylonCorners(lux).filter((ck) => !o.stadium?.corners?.[ck]).map((ck) => PYLON_SPOTS[ck]);
   const h = lux >= 3500 ? 18 : lux >= 2400 ? 16 : lux >= 1600 ? 14 : 12;
   masts.forEach(([x, y]) => {
+    if (sc.gl) {
+      sc.gl.mast(sc, x, y, h, lux);
+      sc.lights.push({ at: [x, y, h + 0.9], r: lampRadius(lux) });
+      return;
+    }
     box(sc, x - 0.18, y - 0.18, 0, 0.36, 0.36, h, "#AEB4BF", { extra: { mast: true } });
     const dx = x < 45 ? 1 : -1, dy = y < 45 ? 1 : -1;
     const hx = x - 1.1, hy = y - 0.2;
@@ -1193,6 +1204,192 @@ function drawBuilding(sc, b, x0, y0, o) {
       }
       break;
     }
+    case "restaurant": {
+      pave("#B9A88F");
+      box(sc, X + 0.8, Y + 1, 0, 6.4, 3.4, 1.6 + lv * 0.15, "#7A5638", { top: lv >= 3 ? "#C9A67C" : "#6F8A4E", extra: ex });
+      win(X + 0.8, Y + 4.4, 6.4, 0.9, 0.3, true, 5);
+      for (let i = 0; i < 3 + lv; i++) pyramid(sc, X + 1 + (i % 4) * 2, Y + 5.8 + Math.floor(i / 4) * 1.6, 0.6, 0.55, 0.5, i % 2 ? "#FFFFFF" : team, ex);
+      break;
+    }
+    case "cafe": {
+      pave("#C4B69E");
+      box(sc, X + 1.5, Y + 1.2, 0, 4, 3.6, 1.4, "#6B5F50", { top: "#4E5A52", extra: ex });
+      pyramid(sc, X + 3.5, Y + 3, 1.4, 2.3, 1.1, "#4E5A52", ex);
+      box(sc, X + 3.1, Y + 2.6, 2.3, 0.8, 0.8, 0.9, "#F6F2E9", { top: "#4B2F20", extra: ex });
+      for (let i = 0; i < 2 + lv; i++) pyramid(sc, X + 1.2 + i * 1.5, Y + 6.6, 0.6, 0.5, 0.5, i % 2 ? "#FFFFFF" : "#C9905A", ex);
+      break;
+    }
+    case "gym": {
+      pave("#8D96A3");
+      const h = 2 + lv * 0.7;
+      box(sc, X + 0.6, Y + 1, 0, 6.8, 3.8, h, "#2D343B", { top: "#D5D9DB", extra: ex });
+      for (let k = 0; k < Math.floor(h / 1.1); k++) win(X + 0.6, Y + 4.8, 6.8, 0.6, k * 1.1 + 0.3, true, 6);
+      box(sc, X + 0.6, Y + 4.8, h - 0.3, 6.8, 0.1, 0.6, team, { extra: ex });
+      if (lv >= 2) rect(sc, X + 3.4, Y + 5.8, 4, 1.9, 0.03, "#2F93B5", { tag });
+      break;
+    }
+    case "eventsStage": {
+      pave("#B9B4A8");
+      box(sc, X + 1.4, Y + 0.6, 0, 5.2, 1.8, 0.4, "#6E5238", { extra: ex });
+      sc.add([[X + 1.2, Y + 0.5, 0], [X + 1.8, Y + 0.5, 2.4], [X + 4, Y + 0.5, 3.4], [X + 6.2, Y + 0.5, 2.4], [X + 6.8, Y + 0.5, 0]], team, { two: true, n: [0, 1, 0], tag });
+      sc.add([[X + 1.8, Y + 0.5, 2.4], [X + 4, Y + 0.5, 3.4], [X + 4, Y + 2.6, 3], [X + 1.6, Y + 2.6, 2]], "#F2F1EC", { two: true, n: [-0.3, 0, 1], tag });
+      sc.add([[X + 4, Y + 0.5, 3.4], [X + 6.2, Y + 0.5, 2.4], [X + 6.4, Y + 2.6, 2], [X + 4, Y + 2.6, 3]], "#E2E1DB", { two: true, n: [0.3, 0, 1], tag });
+      for (let i = 0; i < 3 + lv; i++) box(sc, X + 1.6 - Math.min(1.4, i * 0.3), Y + 3.6 + i * 0.6, 0, 4.8 + Math.min(2.8, i * 0.6), 0.4, 0.25 + i * 0.16, "#A67B52", { extra: ex });
+      break;
+    }
+    case "gamesArena": {
+      pave("#6C6F75");
+      const h = 2.6 + lv * 0.4;
+      box(sc, X + 0.8, Y + 1, 0, 6.4, 4, h, "#23272F", { top: "#3A3F48", extra: ex });
+      box(sc, X + 2.4, Y + 5, 0.9, 3.2, 0.1, h - 1.2, "#3B2FA0", { extra: { ...ex, glow: true, screen: true } });
+      ["#7A5CFF", "#2FD3E0", team].forEach((c, i) => box(sc, X + 1.2 + i * 2.6, Y + 6.6, 0, 0.12, 0.12, 1.4, c, { extra: { ...ex, glow: true } }));
+      break;
+    }
+    case "officeBlock": {
+      pave("#8F9396");
+      const h = 4 + lv * 1.9;
+      box(sc, X + 2.6, Y + 1, 0, 4, 3.6, h, "#456078", { top: "#C9D2D8", extra: ex });
+      box(sc, X + 0.4, Y + 1, 0, 2.2, 3.2, h * 0.65, "#7C8C98", { top: "#5F7340", extra: ex });
+      for (let k = 0; k < Math.floor(h / 1.1); k++) { win(X + 2.6, Y + 4.6, 4, 0.6, k * 1.1 + 0.3, true, 5); win(X + 6.6, Y + 1, 3.6, 0.6, k * 1.1 + 0.3, false, 4); }
+      break;
+    }
+    case "apartments": {
+      pave("#A9A395");
+      const h = 3 + lv * 0.9;
+      const slab = (bx, by, w, d, hh, c) => { box(sc, bx, by, 0, w, d, hh, c, { top: "#8FA06B", extra: ex }); for (let k = 0; k < Math.floor(hh / 0.95); k++) win(bx, by + d, w, 0.45, k * 0.95 + 0.3, true, Math.max(2, Math.round(w))); };
+      slab(X + 0.4, Y + 0.6, 4.6, 2, h, "#B08A68");
+      if (lv >= 2) slab(X + 5.6, Y + 1.6, 1.9, 3.8, h * 0.85, "#9A5540");
+      rect(sc, X + 0.4, Y + 3.6, 4.6, 2.4, 0.03, "#4F9A4C", { tag });
+      tree(sc, X + 1.4, Y + 4.8, 0.45, 0.3); tree(sc, X + 3.6, Y + 4.6, 0.45, 0.7);
+      break;
+    }
+    case "transitStop": {
+      pave("#A5A49F");
+      rect(sc, x0 + 0.5, Y + 2.6, T - 1, 1.3, 0.03, "#4A4F59", { tag }); rect(sc, x0 + 0.5, Y + 5.6, T - 1, 1.3, 0.03, "#4A4F59", { tag });
+      for (let i = 0; i < 1 + lv; i++) { box(sc, X + 0.4 + i * 2, Y + 4.4, 0.9, 1.6, 0.8, 0.12, team, { extra: ex }); box(sc, X + 0.5 + i * 2, Y + 4.45, 0, 0.08, 0.08, 0.9, "#59616A", { extra: ex }); }
+      box(sc, X + 1, Y + 2.8, 0.15, 2.4, 0.8, 1, team, { top: "#FFFFFF", extra: ex });
+      if (lv >= 2) box(sc, X + 4.4, Y + 5.8, 0.15, 2.4, 0.8, 1, "#2F6FAE", { top: "#FFFFFF", extra: ex });
+      if (lv >= 2) { box(sc, X + 1, Y + 0.3, 0, 6, 1.7, 1.2 + lv * 0.4, "#456078", { top: "#C9D2D8", extra: ex }); win(X + 1, Y + 2, 6, 0.7, 0.4, true, 6); }
+      break;
+    }
+    case "cyclePark": {
+      pave("#B4B1A8");
+      rect(sc, X + 3.6, Y, 0.8, W, 0.03, "#A9473A", { tag });
+      for (let r = 0; r < 1 + lv; r++) [0, 4.6].forEach((dx) => { box(sc, X + dx, Y + 0.6 + r * 2.4, 0.8, 3.4, 1.2, 0.12, team, { extra: ex }); box(sc, X + dx + 0.1, Y + 1.1 + r * 2.4, 0, 3.2, 0.15, 0.4, "#8B949B", { extra: ex }); });
+      break;
+    }
+    case "sportsHall": {
+      pave();
+      gableHouse(sc, X + 0.4, Y + 0.6, 7.2, 3.8, 1.5 + lv * 0.15, 1.1, "#B28A5E", "#C7CDD1", true, ex);
+      win(X + 0.4, Y + 4.4, 7.2, 0.8, 0.3, true, 7);
+      rect(sc, X + 0.4, Y + 5.2, 3.4, 2.4, 0.03, "#2F5D8C", { tag });
+      if (lv >= 2) rect(sc, X + 4.2, Y + 5.2, 3.4, 2.4, 0.03, "#3F7A52", { tag });
+      break;
+    }
+    case "playPark": {
+      rect(sc, x0 + 0.5, y0 + 0.5, T - 1, T - 1, 0.02, "#5E9E4C", { tag }); rect(sc, X + 0.6, Y + 0.8, 4.6, 3.8, 0.03, "#3C8FB5", { tag }); rect(sc, X + 5.4, Y + 4.6, 2.2, 2.6, 0.03, "#F0B93A", { tag });
+      [["#E8663D", 1.4], [team, 3.6]].forEach(([c, dx]) => { box(sc, X + dx, Y + 1.6, 0, 0.8, 0.8, 1.2, "#A67B52", { extra: ex }); pyramid(sc, X + dx + 0.4, Y + 2, 1.2, 0.6, 0.7, c, ex); });
+      pyramid(sc, X + 6.4, Y + 1.8, 0, 1.1, 1.8, "#C8333B", ex);
+      if (lv >= 2) rect(sc, X + 0.8, Y + 5.2, 3.8, 2, 0.03, "#5AC8FA", { tag });
+      break;
+    }
+    case "clubPark": {
+      rect(sc, x0 + 0.5, y0 + 0.5, T - 1, T - 1, 0.02, "#55934A", { tag });
+      flat(sc, Array.from({ length: 14 }, (_, i) => [X + 4.8 + Math.cos((i / 14) * 6.283) * 2.2, Y + 3 + Math.sin((i / 14) * 6.283) * 1.5]), 0.03, "#3C8FB5", { tag });
+      rect(sc, X + 1.2, Y, 0.6, W, 0.03, "#CFC6B2", { tag }); rect(sc, X + 1.2, Y + 5.4, 6.4, 0.6, 0.03, "#CFC6B2", { tag });
+      [[0.5, 0.8], [2.6, 0.7], [7.4, 1], [0.4, 4], [3, 6.8], [5.4, 7], [7.4, 6.7]].forEach(([a, c], i) => tree(sc, X + a, Y + c, 0.45 + (i % 3) * 0.08, (i * 0.23) % 1));
+      if (lv >= 2) { box(sc, X + 2.4, Y + 4, 0, 1, 1, 0.8, "#F4F2EA", { extra: ex }); pyramid(sc, X + 2.9, Y + 4.5, 0.8, 0.75, 0.6, team, ex); }
+      break;
+    }
+    case "supportersHall": {
+      pave("#A89C88");
+      gableHouse(sc, X + 0.8, Y + 1, 6.4, 3.8, 1.5 + lv * 0.15, 1.2, "#8B4A3A", "#3E4348", true, ex);
+      win(X + 0.8, Y + 4.8, 6.4, 0.6, 0.4, true, 5);
+      box(sc, X + 2.4, Y + 4.8, 1.05, 3.2, 0.1, 0.45, team, { extra: ex });
+      for (let i = 0; i < 3 + lv; i++) { box(sc, X + 0.6 + i * 1.3, Y + 7, 0, 0.08, 0.08, 2, "#DDE1E4", { extra: ex }); sc.add([[X + 0.68 + i * 1.3, Y + 7, 1.5], [X + 1.4 + i * 1.3, Y + 7, 1.5], [X + 1.4 + i * 1.3, Y + 7, 2], [X + 0.68 + i * 1.3, Y + 7, 2]], i % 2 ? "#FFFFFF" : team, { two: true, n: [0, 1, 0], tag }); }
+      break;
+    }
+    case "indoorDome": {
+      pave("#A5A6A2");
+      const R0 = 3.7, H = 2.6 + lv * 0.2, N = 14, P = (i, k) => { const a = (i / N) * 6.283, r = R0 * Math.cos((k / 4) * 1.5); return [X + 4 + Math.cos(a) * r, Y + 3.4 + Math.sin(a) * r * 0.85, H * Math.sin((k / 4) * 1.5)]; };
+      for (let k = 0; k < 4; k++) for (let i = 0; i < N; i++) { const a = ((i + 0.5) / N) * 6.283; sc.add([P(i, k), P(i + 1, k), P(i + 1, k + 1), P(i, k + 1)], k ? "#F1F3F2" : team, { n: [Math.cos(a) * (4 - k), Math.sin(a) * (4 - k), k + 0.6], tag }); }
+      box(sc, X + 2, Y + 6.4, 0, 4, 1.3, 0.9 + lv * 0.2, "#456078", { top: "#C9D2D8", extra: ex });
+      break;
+    }
+    case "scienceLab": {
+      pave("#D3D6D6");
+      const h = 1.8 + lv * 0.5;
+      box(sc, X + 2, Y + 1, 0, 5.6, 3, h, "#F2F4F4", { top: "#FFFFFF", extra: ex }); box(sc, X + 0.6, Y + 1.4, 0, 2, 2.6, h + 0.6, "#4F8C96", { top: "#FFFFFF", extra: ex });
+      for (let k = 0; k < Math.floor(h / 1); k++) win(X + 2.6, Y + 4, 5, 0.5, k + 0.3, true, 6);
+      for (let i = 0; i < Math.min(3, 1 + Math.floor(lv / 2)); i++) rect(sc, X + 2 + i * 1.9, Y + 4.8, 1.5, 1.3, 0.03, "#2FA0A8", { tag });
+      rect(sc, X, Y + 6.8, W, 0.9, 0.03, "#A9473A", { tag });
+      break;
+    }
+    case "playersLodge": {
+      rect(sc, x0 + 0.5, y0 + 0.5, T - 1, T - 1, 0.02, "#5E9E4C", { tag });
+      gableHouse(sc, X + 1.4, Y + 0.6, 5.2, 2.2, 1.6, 1, "#C9BFA9", "#4A3F3A", true, ex); win(X + 1.4, Y + 2.8, 5.2, 0.5, 0.5, true, 5);
+      if (lv >= 2) gableHouse(sc, X + 0.2, Y + 2.6, 1.8, 3.2, 1.5, 0.9, "#C9BFA9", "#4A3F3A", false, ex);
+      if (lv >= 3) gableHouse(sc, X + 6, Y + 2.6, 1.8, 3.2, 1.5, 0.9, "#C9BFA9", "#4A3F3A", false, ex);
+      flat(sc, Array.from({ length: 12 }, (_, i) => [X + 3.8 + Math.cos((i / 12) * 6.283) * 1.3, Y + 6.4 + Math.sin((i / 12) * 6.283) * 0.8]), 0.03, "#3C8FB5", { tag });
+      break;
+    }
+    case "miniStadium": {
+      pave("#A5A6A2");
+      rect(sc, X + 1.2, Y + 2, 5.6, 4, 0.03, "#3E9E46", { tag }); for (let i = 0; i < 3; i++) rect(sc, X + 1.2 + i * 1.9, Y + 2, 0.95, 4, 0.035, "#47A850", { tag });
+      box(sc, X + 1.6, Y + 0.8, 0, 4.8, 0.9, 1 + lv * 0.1, team, { top: shade(team, 0.85), extra: ex });
+      if (lv >= 2) box(sc, X + 1.6, Y + 6.3, 0, 4.8, 0.9, 0.9, team, { extra: ex });
+      if (lv >= 3) { box(sc, X + 0.2, Y + 2.6, 0, 0.7, 2.8, 0.7, "#B4B4B0", { extra: ex }); box(sc, X + 7.1, Y + 2.6, 0, 0.7, 2.8, 0.7, "#B4B4B0", { extra: ex }); }
+      [[0.6, 1.2], [7.2, 1.2], [0.6, 6.8], [7.2, 6.8]].forEach(([a, c]) => { box(sc, X + a, Y + c, 0, 0.12, 0.12, 3, "#AEB6BB", { extra: ex }); box(sc, X + a - 0.2, Y + c, 3, 0.5, 0.15, 0.35, "#FFF3C2", { extra: { ...ex, glow: true } }); });
+      break;
+    }
+    case "clubCollege": {
+      pave("#B4AA98");
+      const h = 1.8 + lv * 0.45;
+      gableHouse(sc, X + 0.4, Y + 1, 7.2, 2.8, h, 1, "#9A5540", "#4C5157", true, ex);
+      for (let k = 0; k < Math.floor(h / 0.95); k++) win(X + 0.4, Y + 3.8, 7.2, 0.5, k * 0.95 + 0.3, true, 8);
+      box(sc, X + 3.3, Y + 2.9, 0, 1.4, 1.4, h + 1.8, "#8B4A3A", { extra: ex }); pyramid(sc, X + 4, Y + 3.6, h + 1.8, 0.85, 1.3, "#4C5157", ex);
+      [0.4, 4.6].forEach((dx) => rect(sc, X + dx, Y + 5, 3, 2.6, 0.03, "#4F9A4C", { tag }));
+      break;
+    }
+    case "energyCentre": {
+      rect(sc, x0 + 0.5, y0 + 0.5, T - 1, T - 1, 0.02, "#6A9A55", { tag });
+      for (let i = 0; i < Math.min(5, 2 + lv); i++) sc.add([[X + 0.2, Y + 0.9 + i * 1, 0.2], [X + 6.4, Y + 0.9 + i * 1, 0.2], [X + 6.4, Y + 0.3 + i * 1, 0.7], [X + 0.2, Y + 0.3 + i * 1, 0.7]], "#24375C", { n: [0, 0.5, 1], tag });
+      for (let i = 0; i < 2 + lv; i++) box(sc, X + 0.4 + i * 1.1, Y + 6.4, 0, 0.8, 1, 0.8, "#E8ECEC", { top: "#7BC96F", extra: ex });
+      if (lv >= 3) { box(sc, X + 7.1, Y + 1.6, 0, 0.25, 0.25, 5.4, "#F2F4F4", { extra: ex }); [0.3, 2.4, 4.5].forEach((a) => sc.add([[X + 7.2, Y + 1.9, 5.4], [X + 7.2 + Math.cos(a) * 2.2, Y + 1.9, 5.4 + Math.sin(a) * 2.2], [X + 7.2 + Math.cos(a + 0.12) * 1.4, Y + 1.9, 5.4 + Math.sin(a + 0.12) * 1.4]], "#FFFFFF", { two: true, n: [0, 1, 0], tag })); }
+      break;
+    }
+    case "groundsYard": {
+      pave("#A39E93");
+      gableHouse(sc, X + 0.4, Y + 2.6, 4, 2.4, 1.2, 0.7, "#4E6B52", "#3A4A3E", true, ex);
+      ["#3B7A3A", "#4F9A4C", "#6BB05E"].forEach((c, i) => rect(sc, X + 0.2, Y + 0.2 + i * 0.7, 4.6, 0.6, 0.03, c, { tag }));
+      for (let i = 0; i < Math.min(2, lv); i++) gableHouse(sc, X + 5.4 + i * 1.3, Y + 0.6, 1.1, 3, 0.7, 0.5, "#CFE6E2", "#E6F3F0", false, { ...ex, opacity: 0.8 });
+      ["#D8C49A", "#5C4632", "#E4DFD2"].slice(0, lv).forEach((c, i) => pyramid(sc, X + 1.4 + i * 2, Y + 6.6, 0, 0.8, 0.8, c, ex));
+      break;
+    }
+    case "memorialGarden": {
+      rect(sc, x0 + 0.5, y0 + 0.5, T - 1, T - 1, 0.02, "#55934A", { tag });
+      rect(sc, X + 3.6, Y + 1.6, 0.8, 6.4, 0.03, "#D9D0BE", { tag }); rect(sc, X, Y + 4, W, 0.7, 0.03, "#D9D0BE", { tag });
+      for (let i = 0; i < 6; i++) box(sc, X + 1.3 + i * 0.92, Y + 0.6 + Math.abs(i - 2.5) * 0.25, 0, 0.9, 0.25, 0.9, "#3A3F45", { top: "#DDD6C6", extra: ex });
+      box(sc, X + 3.7, Y + 1.7, 0, 0.6, 0.6, 1.8, "#DDD6C6", { extra: ex }); pyramid(sc, X + 4, Y + 2, 1.8, 0.2, 0.5, "#FF9A3C", { ...ex, glow: true });
+      [[1, 5.2], [5, 5.2], [1, 6.8], [5, 6.8]].forEach(([a, c], i) => rect(sc, X + a, Y + c, 2, 0.9, 0.04, ["#D9435A", "#F0C843", "#B15BC4", "#E98B3A"][i], { tag }));
+      break;
+    }
+    case "fountainSquare": {
+      pave("#CFC5B0");
+      const disc = (r, z, c) => flat(sc, Array.from({ length: 18 }, (_, i) => [X + 4 + Math.cos((i / 18) * 6.283) * r, Y + 4 + Math.sin((i / 18) * 6.283) * r]), z, c, { tag });
+      disc(3.6, 0.03, team); disc(3.2, 0.035, "#CFC5B0"); disc(1.5 + lv * 0.4, 0.05, "#3C8FB5");
+      box(sc, X + 3.6, Y + 3.6, 0, 0.8, 0.8, 0.8, "#DDD3BE", { extra: ex }); pyramid(sc, X + 4, Y + 4, 0.8, 0.5, 1 + lv * 0.4, "#DDF1F8", { ...ex, opacity: 0.8 });
+      [[0.8, 0.8], [7.2, 0.8], [0.8, 7.2], [7.2, 7.2]].forEach(([a, c], i) => tree(sc, X + a, Y + c, 0.45, i * 0.24));
+      break;
+    }
+    case "walkOfFame": {
+      pave("#CFC5B0");
+      rect(sc, X + 3.2, Y, 1.6, W, 0.03, team, { tag });
+      for (let i = 0; i < 5; i++) rect(sc, X + 3.8, Y + 0.6 + i * 1.6, 0.4, 0.4, 0.04, "#E2C27A", { tag });
+      for (let i = 0; i < 2 + lv; i++) [1.6, 5.9].forEach((dx) => { box(sc, X + dx, Y + 0.6 + i * 1.5, 0, 0.5, 0.5, 0.7, "#DDD3BE", { extra: ex }); box(sc, X + dx + 0.12, Y + 0.72 + i * 1.5, 0.7, 0.26, 0.26, 0.5, "#9C7A3C", { extra: ex }); });
+      [0.8, 7].forEach((c) => { box(sc, X + 2.9, Y + c, 0, 0.15, 0.15, 1.9, "#2C3238", { extra: ex }); box(sc, X + 4.95, Y + c, 0, 0.15, 0.15, 1.9, "#2C3238", { extra: ex }); box(sc, X + 2.9, Y + c, 1.9, 2.2, 0.15, 0.3, team, { extra: ex }); });
+      break;
+    }
     default:
       pave();
       box(sc, X + 2, Y + 2, 0, 4, 4, 1.5, BUILDINGS[b.type]?.color || "#888", { extra: ex });
@@ -1227,6 +1424,7 @@ function drawHouses(sc, p, lod = 0) {
     else gableHouse(sc, x0 + 1.5, y0 + 1 + i * 2.7, 3.2, 2.5, 1.7, 1.1, wc, rc, true, { tag });
   }
   tree(sc, along ? x0 + 8 : x0 + 7.5, along ? y0 + 7.5 : y0 + 8.2, 0.7, r, lod);
+  if (sc.gl) sc.gl.houses(sc, p, along);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1263,8 +1461,15 @@ function drawPlotProxy(sc, p) {
  */
 export function buildScene(o) {
   const sc = makeScene();
+  if (o.gl) {
+    // The 3D ground's extra detail (gl/detail.js), with the builders it uses
+    sc.gl = o.gl;
+    sc.prims = { rect, box, gableHouse, flat };
+    sc.lamps = [];
+  }
   sc.labels = [];
   sc.lights = [];
+  sc.cranes = [];
   const lod = o.lod || 0;
   const g = -8, G = WORLD + 8;
   if (!o.onlyStadium) {
@@ -1315,6 +1520,7 @@ export function buildScene(o) {
     drawCorner(sc, ck, stadium, { tag: { kind: "corner", id: ck }, crowd: o.crowd, teamColors: o.teamColors, lod });
   });
   drawFloodlights(sc, o);
+  if (sc.gl) sc.gl.finish(sc, o);
   return sc;
 }
 
@@ -1478,6 +1684,11 @@ export function pickAt(sx, sy, { k, ox, oy, rot = 0 }) {
   const b = (sy - oy) / (0.5 * k);
   const rx = (a + b) / 2, ry = (b - a) / 2;
   const [x, y] = unrotatePt([rx, ry], rot);
+  return pickWorld(x, y);
+}
+
+/** The stand, corner, plot or pitch at a point of the ground (world units). */
+export function pickWorld(x, y) {
   if (x >= SX0 && x <= SX1 && y >= SY0 && y <= SY1) {
     const inX = x >= PX0 - GAP && x <= PX1 + GAP;
     const inY = y >= PY0 - GAP && y <= PY1 + GAP;
