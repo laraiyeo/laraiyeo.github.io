@@ -12,7 +12,7 @@ import * as SH from "./shaders";
 import { Program } from "./program";
 import { BANDS, EARRINGS, faceTraits, GLASSES, GLOVES, TAPES } from "../face/traits";
 import { nextKick } from "../../engine/playback";
-import { ACTS, Figures, handOf, jointsOf, KICK_AT, kitPaint, mixP, POSES, rgb01, zero } from "./figure";
+import { ACTS, crownOf, Figures, handOf, jointsOf, KICK_AT, kitPaint, mixP, POSES, rgb01, zero } from "./figure";
 import { Flow, resolve, stride } from "./rig";
 import { SceneProps } from "./props";
 
@@ -61,7 +61,7 @@ export function bodyLook(id, player) {
     const tall = t.height || cm, boot = t.boots || player?.bootColor;
     return {
       skin: rgb01(t.tone), hair: rgb01(t.hairTone), hairKind: t.mesh, beard: t.beardStyle ? BEARD_CODE[t.beardStyle] || 2 : t.shadow ? 1 : 0, boot: boot ? rgb01(boot) : BOOTS[(t.hash >>> 9) % BOOTS.length],
-      size: tall ? tall / 181 : 1, wide: 0.95 + t.build * 0.13, seed: t.hash % 97, ...chosenLook(t),
+      size: tall ? tall / 181 : 1, wide: 0.95 + t.build * 0.13, seed: t.hash % 97, crown: crownOf(t) || undefined, ...chosenLook(t),
     };
   }
   const own = player?.bootColor ? { boot: rgb01(player.bootColor) } : null; // (a player career's boots: his own pair)
@@ -80,7 +80,7 @@ const MEDIC = paintOf("#2FA56B", "#FFFFFF", "#1D2A24", "#1D2A24", { long: 1 });
 class Person {
   constructor(id, look, paint, number) {
     Object.assign(this, { id, look, number, x: 0, z: 0, yaw: 0, v: 0, ph: (look.seed || 0) / 97, act: null, mud: 0, fresh: true, p: zero(), falls: 0, flow: new Flow(), tip: [0, 0], eyes: [0, 0] });
-    this.f = { m: new Float32Array(264), paint, skin: look.skin, hair: look.hair, hairKind: look.hairKind, beard: look.beard, boot: look.boot, number, mud: 0, wear: look.wear, worn: look.worn, beardTone: look.beardTone };
+    this.f = { m: new Float32Array(264), paint, skin: look.skin, hair: look.hair, hairKind: look.hairKind, beard: look.beard, boot: look.boot, number, mud: 0, wear: look.wear, worn: look.worn, beardTone: look.beardTone, crown: look.crown };
   }
   /** He does this now (`key`: what it is; a new one flows out of the last). half: seconds for half the difference to go. */
   does(pose, key, dt, half) {

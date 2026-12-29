@@ -11,9 +11,10 @@ import { Program } from "./program";
 import { cross3, norm3, sub3 } from "./mat";
 import { cellIndex } from "./glyphs";
 import { MESH } from "./body/human";
+import { bandAt, CROWN_FROM, crownAt, crownFacing, crownOf } from "../face/crown";
 import { BINDS, bytesOf, handOf, J, jointsOf, JOINTS, mirror, mixP, play, resolve, stride, zero } from "./rig";
 
-export { handOf, J, jointsOf, mixP, zero };
+export { crownOf, handOf, J, jointsOf, mixP, zero };
 /** Bytes in a vertex: place (3 × 16 bit, 1/8000 m, in the pose it was modelled in), along the limb, how open to the sky, normal, part, 4 joints and their weights. */
 export const VERTEX = 20;
 
@@ -95,6 +96,64 @@ export function hairPiece(kind, rough) {
   }
   return p;
 }
+
+/**
+ * A mesh with the top of its head in another shape (face/crown.js; key: crownOf()):
+ * whatever is above the brow goes, be it skull, hair, a headband or a hat, so
+ * nothing floats or cuts in. A modelled head has only a few corners up there:
+ * long edges get one more in the middle first, on the curve between their ends,
+ * until none is longer than `fine` metres. `band`: tied round the head, so it stays level.
+ * Made once for each shape somebody has; drawn like any other body.
+ */
+const K = BINDS[J.HEAD * 12], KY = BINDS[J.HEAD * 12 + 7]; // (the head rests as it was modelled, but for this)
+export function crowned({ v, i }, key, fine = 0.014, band = false) {
+  if (!key) return { v, i };
+  const n0 = v.length / VERTEX, p16 = new Int16Array(v.buffer, v.byteOffset, v.length >> 1), i8 = new Int8Array(v.buffer, v.byteOffset, v.length);
+  const P = [], N = [], B = [], add = (p, n, from) => P.push(p) && N.push(n) && B.push(from) - 1;
+  for (let k = 0; k < n0; k++) { const o = k * VERTEX; add([(p16[o >> 1] / 8000) * K, (p16[(o >> 1) + 1] / 8000) * K + KY, (p16[(o >> 1) + 2] / 8000) * K], [i8[o + 8] / 127, i8[o + 9] / 127, i8[o + 10] / 127], [k, k]); }
+  const went = [], at = (k) => (went[k] = went[k] || (band ? bandAt : crownAt)(key, P[k])), far = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2, dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], most = fine * fine;
+  let tris = i;
+  for (let turn = 0; turn < 4; turn++) {
+    const next = [], mids = new Map();
+    // (the corner in the middle of an edge, or -1: the same answer from both its triangles)
+    const mid = (a, b) => {
+      if (P[a][1] <= CROWN_FROM && P[b][1] <= CROWN_FROM) return -1;
+      const id = a < b ? a * 65536 + b : b * 65536 + a;
+      if (mids.has(id)) return mids.get(id);
+      let m = -1;
+      if (Math.max(far(P[a], P[b]), far(at(a), at(b))) > most) {
+        const p = P[a], q = P[b], d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], long = Math.hypot(...d) * 0.45, held = (x) => Math.max(-long, Math.min(long, x)), ka = held(dot(d, N[a])), kb = held(-dot(d, N[b])), n = [0, 1, 2].map((c) => N[a][c] + N[b][c]), l = Math.hypot(...n) || 1, round = v[B[a][0] * VERTEX + 11] === PART.HEAD ? 0.06 : 0.125; // (the skull a little flatter than what grows on it)
+        m = add([0, 1, 2].map((c) => (p[c] + q[c]) / 2 - (N[a][c] * ka + N[b][c] * kb) * round), n.map((c) => c / l), B[a][0] <= B[b][0] ? [B[a][0], B[b][1]] : [B[b][0], B[a][1]]);
+      }
+      mids.set(id, m);
+      return m;
+    };
+    for (let t = 0; t < tris.length; t += 3) {
+      const q = [tris[t], tris[t + 1], tris[t + 2]], m = [mid(q[0], q[1]), mid(q[1], q[2]), mid(q[2], q[0])], cut = m.filter((x) => x >= 0).length;
+      if (!cut) next.push(...q);
+      else if (cut === 3) next.push(q[0], m[0], m[2], m[0], q[1], m[1], m[2], m[1], q[2], m[0], m[1], m[2]);
+      else if (cut === 1) { const s = m.findIndex((x) => x >= 0), a = q[s], b = q[(s + 1) % 3], c = q[(s + 2) % 3]; next.push(a, m[s], c, m[s], b, c); }
+      else { const s = m.findIndex((x) => x < 0), a = q[s], b = q[(s + 1) % 3], c = q[(s + 2) % 3], bc = m[(s + 1) % 3], ca = m[(s + 2) % 3]; next.push(a, b, bc, a, bc, ca, ca, bc, c); }
+    }
+    if (next.length === tris.length) break;
+    tris = next;
+  }
+  const out = new Uint8Array(P.length * VERTEX), w16 = new Int16Array(out.buffer), w8 = new Int8Array(out.buffer);
+  P.forEach((p, k) => {
+    const o = k * VERTEX, [a, b] = B[k].map((x) => x * VERTEX);
+    out.set(v.subarray(a, a + VERTEX), o);
+    if (k >= n0) { out[o + 6] = (v[a + 6] + v[b + 6]) >> 1; out[o + 7] = (v[a + 7] + v[b + 7]) >> 1; }
+    if (p[1] <= CROWN_FROM) return;
+    const q = at(k);
+    const n = band ? N[k] : crownFacing(key, p, N[k]), proud = band ? 0.004 : v[a + 11] === PART.HAIR ? 0.002 * Math.min(1, (p[1] - CROWN_FROM) / 0.012) : 0; // (hair a touch prouder, or the skull would show through it at a corner)
+    for (let c = 0; c < 3; c++) { w16[(o >> 1) + c] = Math.round(((q[c] + n[c] * proud - (c === 1 ? KY : 0)) / K) * 8000); w8[o + 8 + c] = Math.round(n[c] * 127); }
+  });
+  return { v: out, i: new Uint16Array(tris) };
+}
+/** …for something made of loose corners (a Body): numbered on the way in. */
+export const crownedLoose = (bytes, key, band) => crowned({ v: bytes, i: Uint16Array.from({ length: bytes.length / VERTEX }, (_, k) => k) }, key, 0.02, band);
+/** How long an edge may be on the head, by distance. */
+export const CROWN_EDGE = [0.017, 0.026, 0.038];
 
 /** Things worn on the head, each in its own colour: a headband (one for big hair, a thin one), sports glasses, an earring each side, a strip across the nose. */
 function wornMesh(kind) {
@@ -324,7 +383,7 @@ export { rgb01 };
 
 const PLAIN = { socks: 0, sleeves: 0, tape: 0, ink: 0, glove: [0, 0, 0, 0], tapeTone: [1, 1, 1] };
 /**
- * Draws a list of people. Each: { m: Float32Array joints, paint, skin, hair, hairKind, beard, boot, number, mud, prop, propColor, far, beardTone, wear, worn }
+ * Draws a list of people. Each: { m: Float32Array joints, paint, skin, hair, hairKind, beard, boot, number, mud, prop, propColor, far, beardTone, wear, worn, crown }
  * far: false close to, true (or 1) further off, 2 a long way off.
  */
 export function bodyAttrs(e) {
@@ -343,12 +402,33 @@ export class Figures {
     const up = (bytes) => bytes && this.upload(bytes);
     this.body = [0, 1, 2].map((k) => this.solid(piece(`body${k}`)));
     this.hair = {};
+    this.met = new Set();
+    this.shaped = {}; // heads with a top of their own, and what's on them
     this.props = [null, 1, 2, 3].map((k) => k && up(propMesh(k)));
     this.worn = Object.fromEntries(WORN.map((k) => [k, up(wornMesh(k))]));
     this.list = [];
   }
+  /** A mesh in this shape of head (null: as it was modelled), sent to the card the first time somebody has it. */
+  shape(name, crown, make) {
+    const k = `${name}${crown}`;
+    if (this.shaped[k] === undefined) this.shaped[k] = make() || null;
+    return this.shaped[k];
+  }
+  /** All three sizes of him at once, when he's first seen: none of it is made in the middle of a run. */
+  meet(crown, hair) {
+    if (this.met.has(crown + hair)) return;
+    this.met.add(crown + hair);
+    [0, 1, 2].forEach((lod) => { this.bodyOf(lod, crown); this.hairOf(hair, lod, crown); });
+  }
+  bodyOf(lod, crown) {
+    return crown ? this.shape(`body${lod}`, crown, () => this.solid(crowned(piece(`body${lod}`), crown, CROWN_EDGE[lod]))) : this.body[lod];
+  }
+  wornOf(kind, crown) {
+    return crown ? this.shape(kind, crown, () => this.solid(crownedLoose(wornMesh(kind), crown, /^band/.test(kind)))) : this.worn[kind];
+  }
   /** Hair is sent to the card the first time somebody wears it. */
-  hairOf(kind, rough) {
+  hairOf(kind, rough, crown) {
+    if (crown) return this.shape(`hair${rough}${kind}`, crown, () => { const p = hairPiece(kind, rough); return p && this.solid(crowned(p, crown, CROWN_EDGE[rough])); });
     const k = `${rough ? 1 : 0}${kind}`;
     if (this.hair[k] === undefined) { const p = hairPiece(kind, rough); this.hair[k] = p ? this.solid(p) : null; }
     return this.hair[k];
@@ -375,7 +455,7 @@ export class Figures {
     const l = p.at("uJ[0]");
     this.list.forEach((f) => {
       gl.uniform4fv(l, f.m);
-      this.mesh(this.body[f.far ? 2 : 1]);
+      this.mesh(this.bodyOf(f.far ? 2 : 1, f.crown));
     });
   }
   draw() {
@@ -404,12 +484,13 @@ export class Figures {
       const n = f.number;
       p.v4("uDigit", n == null ? -1 : cellIndex(String(n >= 10 ? Math.floor(n / 10) % 10 : n)), n >= 10 ? cellIndex(String(n % 10)) : -1, f.beard || 0, f.mud || 0);
       const lod = Math.min(2, +f.far || 0);
-      this.mesh(this.body[lod]);
-      const h = this.hairOf(f.hairKind, lod);
+      if (f.crown) this.meet(f.crown, f.hairKind);
+      this.mesh(this.bodyOf(lod, f.crown));
+      const h = this.hairOf(f.hairKind, lod, f.crown);
       if (h) this.mesh(h);
       // (far away only a headband can be made out)
       if (f.worn) f.worn.forEach(([kind, color, small]) => {
-        const mesh = this.worn[kind];
+        const mesh = this.worn[kind] && this.wornOf(kind, f.crown);
         if (!mesh || (small && f.far)) return;
         p.v3("uBoot", color);
         this.mesh(mesh);
@@ -422,6 +503,6 @@ export class Figures {
     this.last = this.lastWear = null;
   }
   destroy() {
-    [...this.body, ...Object.values(this.hair), ...Object.values(this.worn), ...this.props].forEach((b) => { if (!b) return; if (b.ibo) this.e.gl.deleteBuffer(b.ibo); this.e.free(b); });
+    [...this.body, ...Object.values(this.hair), ...Object.values(this.worn), ...Object.values(this.shaped), ...this.props].forEach((b) => { if (!b) return; if (b.ibo) this.e.gl.deleteBuffer(b.ibo); this.e.free(b); });
   }
 }

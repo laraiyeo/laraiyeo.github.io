@@ -32,6 +32,7 @@ import { crowdGone, leavingLine } from "../../utils/crowdMood";
 import { trophyWon } from "../../utils/trophyDay";
 import { arcadeFor, heroRating, kickIsHis, settleChance, settleKick, shootoutArcade, simHero, stepHero } from "../../playercareer/pcMatch";
 import ArcadeStage from "./ArcadeStage";
+import ReplayStage, { ReplayOffer, replayWords } from "./ReplayStage";
 import { Btn, Gauge, pcStyles as P, Row } from "./bits";
 
 const PLANS = [
@@ -40,6 +41,7 @@ const PLANS = [
   { id: "save", label: "Save the legs", icon: "battery-charging", text: "Fewer chances, more left in the tank", rate: 0.8, energy: 7 },
 ];
 const LIVE = ["1H", "2H", "ET1", "ET2"];
+const OFFER = 6; // seconds the replay of his goal is offered for once they've done celebrating
 // Under the pitch: his own tab, and the two every match has (match/MatchPanels.js)
 const TABS = [{ id: "you", label: "You", testID: "pm-tab-you" }, { id: "feed", label: "Commentary", testID: "pm-tab-feed" }, { id: "stats", label: "Stats", testID: "pm-tab-stats" }];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -73,6 +75,8 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
   const [playing, setPlaying] = useState(false); // … and in his hands
   const [wipe, setWipe] = useState(null); // { title } between the two
   const [flash, setFlash] = useState(null); // what the last one came to
+  const [offer, setOffer] = useState(null); // { wait } his goal: see it again?
+  const [replay, setReplay] = useState(null); // { clip, words, label } … it's on
   const [ending, setEnding] = useState(null), [trophy, setTrophy] = useState(null);
   const [tab, setTab] = useState("you");
   const [display, setDisplay] = useState({ minute: 0, period: "1H", home: 0, away: 0, lines: 0, v: 0 });
@@ -146,6 +150,8 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
     if (!L.mounted) return null;
     setFf(null);
     pitch.current?.hold(true);
+    // (minutes that flew by may have had substitutions in them, his own too: the pitch still has the old eleven)
+    if (LIVE.includes(eng.period)) pitch.current?.resume(makeCtx(eng.period));
     setMoment({ camera: "play" });
     setPlaying(true);
     await sleep(70); // (the picture has its new size before anybody moves)
@@ -166,7 +172,7 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
     setPlaying(false);
     pitch.current?.hold(false);
     return note;
-  }, [eng, roster, L]);
+  }, [eng, roster, makeCtx, L]);
   const backToMatch = useCallback(async (spot) => {
     setWipe({ title: null });
     await sleep(330);
@@ -177,6 +183,41 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
     setWipe(null);
   }, [eng, makeCtx, L]);
 
+  // ── His goals again (engine/arcadeReplay.js) ──
+  /** What he said to the offer: "replay" | "go". */
+  const pick = useCallback((what) => {
+    L.pick = what;
+    pitch.current?.skipScene?.(); // (they're still celebrating)
+    L.picked?.();
+  }, [L]);
+  const showReplay = useCallback((it, label) => new Promise((resolve) => {
+    L.replayed = () => {
+      L.replayed = null;
+      setReplay(null);
+      resolve();
+    };
+    setReplay({ ...it, words: replayWords(it.clip, it.minute), label });
+  }), [L]);
+  /** From his list of moments: the match waits where it is. */
+  const openReplay = useCallback(async (it) => {
+    if (L.replay || L.busy || L.ff || L.rush || L.half || L.over || L.warming) return;
+    L.replay = true;
+    setWipe({ title: null });
+    await sleep(330);
+    if (!L.mounted) return;
+    setMoment({ camera: "play" });
+    await sleep(70);
+    setTimeout(() => L.mounted && setWipe(null), 90);
+    await showReplay(it, "Back to the match");
+    setWipe({ title: null });
+    await sleep(330);
+    if (!L.mounted) return;
+    setMoment(null);
+    await sleep(60);
+    setWipe(null);
+    L.replay = false;
+  }, [L, showReplay]);
+
   const playChance = useCallback(async () => {
     const chance = eng.hero.chance, before = eng.moments.length, period = eng.period, A = arcadeFor(eng, chance);
     const lines = eng.commentary.length;
@@ -186,6 +227,10 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
     L.chance = null;
     if (!L.mounted) return;
     setFlash(note);
+    // (a goal of his, or one he laid on)
+    const again = A.clip && note && [A.clip.by, A.clip.assist].includes(eng.hero.id) ? { clip: A.clip, minute: note.minute } : null;
+    if (again) (eng.clips = eng.clips || new Map()).set(note, again); // (with the match, never in a save)
+    A.clip = null;
     const spot = spotOf(A, note?.tone);
     if (spot) L.spots.push(spot);
     const r = A.result || {}, goal = r.type === "goal" || r.type === "conceded";
@@ -194,8 +239,24 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
     if (goal && pitch.current) {
       const side = r.type === "goal" ? eng.hero.side : other(eng.hero.side), g = [...eng.events].reverse().find((e) => e.type === "goal");
       const ctx = makeCtx(period);
+      L.pick = null;
+      if (again) setOffer({ wait: false });
       await pitch.current.play(buildGoalScript({ side, scorerId: g?.playerId, scorerName: g?.player, assistName: g?.assist, penalty: g?.how === "penalty" || g?.penalty, score: { ...eng.score }, minute: eng.minute, id: eng.minute * 7 + eng.score.home + eng.score.away }, ctx), ctx);
       if (!L.mounted) return;
+      if (again) {
+        if (!L.pick) {
+          setOffer({ wait: true });
+          await new Promise((resolve) => {
+            L.picked = resolve;
+            setTimeout(resolve, OFFER * 1000);
+          });
+          L.picked = null;
+          if (!L.mounted) return;
+        }
+        setOffer(null);
+        if (L.pick === "replay") await showReplay(again);
+        if (!L.mounted) return;
+      }
       await backToMatch(null);
     } else {
       const c = pitch.current?.getBall(), won = !["cleared", "lost", "claimed", "saved", "wide", "out", "offside"].includes(r.type);
@@ -203,7 +264,7 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
       await backToMatch({ side: holder, ax: Math.max(12, Math.min(70, d2 > 0 ? c?.x ?? 50 : PITCH_L - (c?.x ?? 50))) });
     }
     setDisplay((d) => ({ ...d, home: eng.moments.length === before ? eng.score.home : d.home, away: eng.moments.length === before ? eng.score.away : d.away }));
-  }, [eng, takeOver, backToMatch, makeCtx, L]);
+  }, [eng, takeOver, backToMatch, makeCtx, showReplay, L]);
 
   const playKick = useCallback(async (mo) => {
     onCue({ pens: "up", n: mo.n, side: mo.side, name: mo.takerName });
@@ -232,7 +293,7 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
       pull();
     };
     while (L.mounted && !L.over) {
-      if (L.paused || L.half) {
+      if (L.paused || L.half || L.replay) {
         await sleep(120);
         continue;
       }
@@ -323,6 +384,8 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
         setMoment(null);
         setWipe(null);
         setFf(null);
+        setOffer(null);
+        setReplay(null);
         if (eng.hero.chance) settleChance(eng, {});
         if (++bad > 3) {
           simHero(eng);
@@ -385,7 +448,7 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
 
   // Out of the match (never out of a moment that is his)
   const leave = useCallback(() => {
-    if (L.busy || L.over) return;
+    if (L.busy || L.over || L.replay) return;
     Alert.alert("Leave the match?", "The rest will be played for you, and the result counts.", [
       { text: "Stay", style: "cancel" },
       { text: "Play it out", onPress: () => {
@@ -476,7 +539,7 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
       <MatchTabs tabs={TABS} value={tab} onChange={setTab} />
       <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ padding: 12, paddingBottom: 30 }}>
         {tab === "you" ? (
-          <YouPanel eng={seen} pc={pc} state={state} minute={display.minute || 0} nation={nation} status={status} up={up} flash={flash} heat={L.heat} spots={L.spots} plan={PLANS.find((p) => p.id === h.plan)?.label} color={kits[h.side]} />
+          <YouPanel eng={seen} pc={pc} state={state} minute={display.minute || 0} nation={nation} status={status} up={up} flash={flash} heat={L.heat} spots={L.spots} plan={PLANS.find((p) => p.id === h.plan)?.label} color={kits[h.side]} onReplay={rush || ff || !watching || warming ? null : openReplay} />
         ) : tab === "feed" ? <MatchCommentary lines={eng.commentary} shown={display.lines} /> : <MatchStats eng={eng} homeColor={kits.home} awayColor={kits.away} />}
       </ScrollView>
       <View style={[st.foot, { paddingBottom: Math.max(insets.bottom || 0, 8) }, land ? headerEdge : null]}>
@@ -491,7 +554,7 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
   return (
     <View style={{ flex: 1, backgroundColor: "#0A0A0A" }} testID="player-match">
       <MatchPitch
-        ref={pitch} width={W} height={H} win={win} star={pc.heroId} track={track} mate={mate}
+        ref={pitch} width={W} height={H} win={win} star={replay ? null : pc.heroId} track={track} mate={mate}
         look={setting.look} homeColor={kits.home} awayColor={kits.away} homeKit={kits.homeKit} awayKit={kits.awayKit} clubName={game.home?.name}
         paused={paused || half} speed={moment ? 1 : rush ? 7 : speed} camera={moment ? moment.camera : him ? (place === "stands" ? "stands" : "eyes") : warming ? "wide" : camera} conditions={game.conditions} minute={display.minute || 0} score={screens} gone={gone}
         onGoalShown={onGoal} onCue={onCue} onStage={onStage} active={!ff}
@@ -524,6 +587,13 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
           <Text asWritten style={[st.stripText, { color: "#FFC928" }]}>{clock}</Text>
           {rating && h.onAt != null ? <Text asWritten style={[st.stripText, { color: "#FFFFFF" }]}>★ {rating.toFixed(1)}</Text> : null}
         </View>
+      ) : null}
+      {offer && moment && !replay ? <ReplayOffer wait={offer.wait} left={OFFER} bottom={insets.bottom || 0} onReplay={() => pick("replay")} onGo={() => pick("go")} /> : null}
+      {replay ? (
+        <ReplayStage
+          key={replay.words.text} clip={replay.clip} words={replay.words} pitch={pitch} width={W} height={H} landscape={size.landscape} edge={size.edge} insets={insets} topPad={Math.max(top, 6) + 36}
+          kits={kits} onDone={() => L.replayed?.()} doneLabel={replay.label}
+        />
       ) : null}
       <Wipe wipe={wipe} name={pc.short} />
       {half ? (

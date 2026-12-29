@@ -10,6 +10,7 @@ import {
   TextInput,
   ActivityIndicator,
   Image,
+  Platform,
 } from "react-native";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles } from "../styles/theme";
@@ -37,6 +38,12 @@ import { fetchUpdate, updatesSupported, versionText } from "../services/UpdateSe
 import { askToRestart } from "../components/AppServices";
 import { getActiveSlot } from "../utils/saveSystem";
 import { redeemCode, useStore } from "../services/purchases";
+import { useSharing, setSharing } from "../services/analytics";
+import { useAds, checkAds, showTestAd } from "../services/ads";
+import { adsStateText } from "../services/adsHelp";
+import { SERVICE } from "../services/gameServices";
+import { usePro } from "../utils/proStatus";
+import ProRow from "../components/ProRow";
 
 const TOAST_MODES = [
   { key: "all", label: "All mail" },
@@ -223,6 +230,7 @@ function RealNamesSettings({ state, dispatch }) {
       if (!teams?.length) throw new Error("no club data");
       dispatch({ type: gameActions.APPLY_REAL_NAMES, payload: { code: entered, teams, players: players || [] } });
       await rememberLicence();
+      if (!useRemembered) await redeemCode(entered); // (the same code: Pro and its coins too)
       setCode("");
     } catch (e) {
       setError("Couldn't read the club database. Please try again.");
@@ -311,7 +319,7 @@ function RealNamesSettings({ state, dispatch }) {
   );
 }
 
-/** A code that switches ads off and pays coins (config/monetization.js). */
+/** A code that gives Pro and pays coins (config/monetization.js). */
 function BonusCode() {
   const { code: used } = useStore();
   const [code, setCode] = useState("");
@@ -321,7 +329,7 @@ function BonusCode() {
     if (!r.ok) return setError(r.message);
     setCode("");
     setError("");
-    return Alert.alert("Code accepted", `Ads are switched off and ${r.coins.toLocaleString("en-US")} coins are in your balance.${r.names ? " Ultimate Team now shows real players and clubs. For a career, use Real names & logos below." : ""}`);
+    return Alert.alert("Code accepted", `Pro is on, for good, and ${r.coins.toLocaleString("en-US")} coins are in your balance.${r.names ? " Ultimate Team now shows real players and clubs. For a career, use Real names & logos below." : ""}`);
   };
   return (
     <View style={styles.card} testID="settings-code">
@@ -331,7 +339,7 @@ function BonusCode() {
         </View>
         <View style={styles.settingText}>
           <Text style={styles.settingTitle}>{used ? "Code used" : "Enter a code"}</Text>
-          <Text style={styles.settingSubtitle}>{used ? "Ads are off and the coins have been paid into your balance." : "Got a code for coins or no ads? Type it here."}</Text>
+          <Text style={styles.settingSubtitle}>{used ? "Pro is on and the coins have been paid into your balance." : "Got a code for Pro or coins? Type it here."}</Text>
         </View>
       </View>
       {used ? null : (
@@ -357,6 +365,78 @@ function BonusCode() {
         </View>
       )}
       {error ? <Text style={styles.codeError} testID="settings-code-error">{error}</Text> : null}
+    </View>
+  );
+}
+
+/** Anonymous usage figures (services/analytics.js): on or off. */
+function UsageRow() {
+  const { on } = useSharing();
+  return (
+    <View style={styles.settingRow} testID="settings-usage">
+      <View style={styles.iconCircle}>
+        <Ionicons name="stats-chart-outline" size={20} color={theme.colors.accent} />
+      </View>
+      <View style={styles.settingText}>
+        <Text style={styles.settingTitle}>Share usage data</Text>
+        <Text style={styles.settingSubtitle}>Which screens and game modes are used goes to Google Analytics under a random number, never your name or anything you type.</Text>
+      </View>
+      <Switch testID="settings-usage-switch" value={on} onValueChange={setSharing} trackColor={{ false: theme.colors.surfaceTertiary, true: theme.colors.accent }} thumbColor="#fff" />
+    </View>
+  );
+}
+
+/** What the ads are doing, in plain words, and one of Google's test ads (with Pro, and while developing). */
+function AdsCheck() {
+  const ads = useAds();
+  const [busy, setBusy] = useState(null);
+  const [note, setNote] = useState(null);
+  const { title, text } = adsStateText(ads);
+  const run = async (what, job, done) => {
+    if (busy) return;
+    setBusy(what);
+    setNote(null);
+    const r = await job();
+    setBusy(null);
+    setNote(r.ok ? done : `${r.message}${r.code ? ` (${r.code}${r.raw ? `: ${r.raw}` : ""})` : ""}`);
+  };
+  const here = ads.state !== "missing";
+  const facts = here
+    ? [
+        `${ads.games} finished match${ads.games === 1 ? "" : "es"} since the last ad, one is due after ${ads.every}`,
+        ads.consent ? `Consent: ${String(ads.consent.status).toLowerCase().replace(/_/g, " ")}` : null,
+        ads.test ? "Using Google's test ad unit (a development build)" : "Using the app's own ad unit",
+        ads.error ? `Last error: ${ads.error.code}${ads.error.message ? `, ${ads.error.message}` : ""}` : null,
+      ].filter(Boolean)
+    : [];
+  return (
+    <View style={styles.card} testID="settings-ads">
+      <View style={styles.mailHead}>
+        <View style={styles.iconCircle}>
+          <Ionicons name="megaphone-outline" size={20} color={theme.colors.accent} />
+        </View>
+        <View style={styles.settingText}>
+          <Text style={styles.settingTitle}>Ads check: {title}</Text>
+          <Text style={styles.settingSubtitle}>{text}</Text>
+        </View>
+      </View>
+      {facts.map((f) => (
+        <Text key={f} style={styles.mailNoteText}>{f}</Text>
+      ))}
+      {here ? (
+        <View style={styles.adsRow}>
+          {[
+            ["ask", "Ask for a real ad", () => run("ask", checkAds, "Google sent an ad for the app's own ad unit: ads work. It wasn't shown.")],
+            ["test", "Open a test ad", () => run("test", showTestAd, "The test ad opened and closed: ads work in this version of the app.")],
+          ].map(([id, label, go]) => (
+            <TouchableOpacity key={id} testID={`settings-ads-${id}`} style={[styles.unlockBtn, styles.adsBtn, busy && { opacity: 0.6 }]} onPress={go} disabled={!!busy} activeOpacity={0.8}>
+              {busy === id ? <ActivityIndicator size="small" color="#FFFFFF" /> : null}
+              <Text style={styles.unlockText}>{busy === id ? "Asking..." : label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      ) : null}
+      {note ? <Text style={[styles.settingSubtitle, { marginTop: 8 }]} testID="settings-ads-note">{note}</Text> : null}
     </View>
   );
 }
@@ -391,6 +471,7 @@ const SettingsScreen = ({ navigation }) => {
   const { compact, split, headerTop } = useScreenSize();
   const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
   const { state, dispatch, resetGame, exitToMenu, flushSave } = useGame();
+  const { pro } = usePro();
   const [wiping, setWiping] = useState(false);
   const [leaving, setLeaving] = useState(false);
 
@@ -524,7 +605,9 @@ const SettingsScreen = ({ navigation }) => {
           />
         ) : null}
         <SettingRow icon="book-outline" title="How to Play" subtitle="The guide: every part of the game explained" onPress={() => navigation.navigate("Guide")} testID="settings-guide" />
-        <SettingRow icon="server-outline" title="Coins & Store" subtitle="Your coins, transfer budget, coin packs and removing ads" onPress={() => navigation.navigate("Coins")} testID="settings-coins" />
+        <SettingRow icon="trophy-outline" title="Achievements" subtitle={Platform.OS === "web" ? "What you have earned, and your records" : `What you have earned, your records, and ${SERVICE}`} onPress={() => navigation.navigate("Achievements")} testID="settings-achievements" />
+        <SettingRow icon="server-outline" title="Coins & Store" subtitle="Your coins, what they open, coin packs and removing ads" onPress={() => navigation.navigate("Coins")} testID="settings-coins" />
+        <ProRow navigation={navigation} from="settings" testID="settings-pro" style={{ marginBottom: 8 }} />
         <BonusCode />
 
         {playerTeam ? (
@@ -694,6 +777,13 @@ const SettingsScreen = ({ navigation }) => {
         </>
         ) : null}
 
+        {/* Privacy and ads */}
+        <View style={styles.sectionBubble}>
+          <Text style={styles.sectionBubbleText}>{pro || __DEV__ ? "Privacy & Ads" : "Privacy"}</Text>
+        </View>
+        <UsageRow />
+        {pro || __DEV__ ? <AdsCheck /> : null}
+
         {/* About Section */}
         <View style={styles.sectionBubble}>
           <Text style={styles.sectionBubbleText}>About</Text>
@@ -770,6 +860,8 @@ const styles = trackStyles({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: theme.colors.cardBorder,
   },
+  adsRow: { flexDirection: "row", gap: 8, marginTop: 12 },
+  adsBtn: { flex: 1, justifyContent: "center", marginBottom: 0 },
   // A phone on its side: a slim header
   headerCompact: { paddingBottom: 6 },
   headerTitleCompact: { fontSize: 18 },

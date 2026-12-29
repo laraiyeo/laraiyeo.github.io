@@ -39,6 +39,12 @@ export async function rememberLicence() {
   }
 }
 
+/** Run `fn` when the code is accepted from now on. @returns unsubscribe */
+export function onLicence(fn) {
+  listeners.add(fn);
+  return () => void listeners.delete(fn);
+}
+
 /** Accepted on this device? Follows it when the code goes in while the screen is open. */
 export function useLicence() {
   const [on, setOn] = useState(known === true);

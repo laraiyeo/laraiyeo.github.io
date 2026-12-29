@@ -20,12 +20,13 @@ const TONE = { good: () => theme.colors.success, mid: () => theme.colors.warning
 export function Renewal({ state }) {
   const pc = state.pc, v = useMemo(() => renewState(state), [state]);
   if (pc.loan || pc.mustSign) return null;
-  const head = v.early ? `The ink on this one isn't dry: they'll talk again in ${v.wait} week${v.wait === 1 ? "" : "s"}.`
-    : v.ok ? (v.left > 1 && pc.request !== "renew" ? "It's all there. Ask for a new deal and they'll put one in front of you." : v.soon && pc.request !== "renew" ? "It's all there. They'll come to you in the next weeks, or sooner if you ask." : "It's all there: the offer comes within the week.")
+  const now = v.open ? pc.request === "renew" || !v.soon : v.left <= 1 && !v.soon;
+  const head = v.ok ? (now ? "It's all there: the offer comes within the week." : v.open ? "It's all there. Ask for a new deal, or wait: they'll come to you in the next weeks." : v.left <= 1 ? "It's all there. Later this season they'll come to you by themselves." : "It's all there, but there's no hurry: too much of this contract is left.")
     : `They offer a new contract once the manager trusts you and ${RENEW_OF} of the other ${v.needs.length - 1} are done.`;
   return (
     <Section icon="checkbox" title="To earn a new contract" right={`${v.needs.filter((n) => n.met).length} of ${v.needs.length}`} testID="pc-renew">
-      <Text style={[P.p, v.ok && !v.early && { color: theme.colors.success, fontWeight: "800" }]}>{head}</Text>
+      <Text style={[P.p, v.ok && (now || v.open) && { color: theme.colors.success, fontWeight: "800" }]}>{head}</Text>
+      {v.open ? <Text testID="renew-when" style={[P.dim, { marginTop: 4 }]}>{"This is your contract's last year: you can ask for a new deal at any time."}</Text> : null}
       {v.needs.map((n) => (
         <View key={n.id} style={{ paddingTop: 8 }} testID={`renew-${n.id}`}>
           <View style={P.across}>

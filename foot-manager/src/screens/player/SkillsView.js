@@ -33,7 +33,7 @@ export default function SkillsView({ pc, act, split }) {
           <View style={{ flex: 1 }}>
             <Text style={P.h}>Level {pc.level}</Text>
             <View style={{ flexDirection: "row", height: 7, marginVertical: 6 }}><Meter value={pc.xp / xpNeed(pc.level)} height={7} color={theme.colors.gold} /></View>
-            <Text style={P.dim}>{pc.xp} / {xpNeed(pc.level)} XP. Matches, training and goals all count.</Text>
+            <Text style={P.dim}>{pc.xp} / {xpNeed(pc.level)} XP. Matches, training, goals, titles and awards all count.</Text>
           </View>
           <View style={s.points}><Text style={s.pointsN} testID="pc-points">{pc.points}</Text><Text style={P.dim}>points</Text></View>
         </View>

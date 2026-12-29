@@ -6,6 +6,7 @@
 import { ACHIEVEMENTS, ACTIVITIES, BOOTS, DRILL, HOMES, isFor, ORIGIN, TIER_STYLE } from "./pcData";
 import { addFans, addXp, careerTotals, clamp, count, form, hasPerk, isKeeper, kindOf, lineOf, mainTrait, money, myClub, myPlayer, overallOf, pcMail, pickOf, post, roll, seasonLine, shiftTraits, autoSpend } from "./pcCore";
 import { crowdOf, mediaOf, mediaRate, nudgeOf } from "./pcGrowth";
+import { hereLine, shareHere } from "./pcSpells";
 import { STORIES } from "./pcStories";
 import { GOOD } from "./lifeData";
 import { lifePerks } from "./lifeState";
@@ -31,9 +32,11 @@ export function comforts(pc) {
   };
 }
 
-/** Training XP this week from the shape he's in, the staff he has at home… */
-export function gainXp(state, amount, opts) {
-  const { pc, gained, ups } = addXp(state, state.pc, amount, opts);
+/** Where XP came from, season by season: pc.xpBook = { season: { m matches, t training and life, g goals set, h honours, o the rest } } */
+const booked = (pc, season, src, n) => (n ? { ...pc, xpBook: { ...(pc.xpBook || {}), [season]: { ...(pc.xpBook?.[season] || {}), [src]: (pc.xpBook?.[season]?.[src] || 0) + n } } } : pc);
+/** XP for something he did. opts: { training, src (see booked), season (when it's for the one before) } */
+export function gainXp(state, amount, opts = {}) {
+  const { pc: up, gained, ups } = addXp(state, state.pc, amount, opts), pc = booked(up, opts.season ?? state.currentSeason, opts.src || (opts.training ? "t" : "o"), gained);
   let s = { ...state, pc };
   if (ups) {
     s = { ...s, pc: post({ ...s.pc, levelUp: { from: state.pc.level, to: pc.level, n: (state.pc.levelUp?.n || 0) + 1 } }, s, "Training ground", `Level ${pc.level}! ${pc.points} point${pc.points === 1 ? "" : "s"} to spend.`, "good") };
@@ -280,32 +283,35 @@ const G = (id, text, kind, target, extra = {}) => ({ id, text, kind, target, ...
 export function setGoals(state) {
   const pc = state.pc, d = difficultyId(state), mains = { easy: 1, normal: 2, hard: 3, extreme: 4 }[d], sides = { easy: 2, normal: 3, hard: 3, extreme: 4 }[d], sq = 1 + diff(state, "squeeze"), len = getSeasonLength(state), kind = kindOf(pc), ovr = overallOf(pc);
   const club = myClub(state), top = [...(club?.players || [])].filter((p) => p.id !== pc.heroId).sort((a, b) => b.overall - a.overall).slice(0, 11), lvl = top.reduce((a, p) => a + p.overall, 0) / Math.max(1, top.length), place = clamp(0.62 + (ovr - lvl) * 0.045, 0.3, 0.92);
-  const n = (v) => Math.max(1, Math.round(v * sq)), g90 = { ST: 0.42, W: 0.28, CAM: 0.26, CM: 0.16, CDM: 0.07, FB: 0.06, CB: 0.06 }[kind] || 0, a90 = { ST: 0.12, W: 0.2, CAM: 0.22, CM: 0.16, CDM: 0.09, FB: 0.15, CB: 0.03 }[kind] || 0, games = len * place;
-  const pool = [G("apps", `Play ${n(games)} matches`, "apps", Math.min(len, n(games)))];
+  const n = (v) => Math.max(1, Math.round(v * sq)), g90 = { ST: 0.42, W: 0.28, CAM: 0.26, CM: 0.16, CDM: 0.07, FB: 0.06, CB: 0.06 }[kind] || 0, a90 = { ST: 0.12, W: 0.2, CAM: 0.22, CM: 0.16, CDM: 0.09, FB: 0.15, CB: 0.03 }[kind] || 0;
+  // (came during the season: what's left of it, and only what he does here counts)
+  const part = shareHere(state), games = len * place * part, up = (v) => n(v * part), many = (v, one, more) => `${v} ${v === 1 ? one : more}`;
+  const pool = [G("apps", `Play ${many(Math.min(Math.round(len * part), n(games)), "match", "matches")}`, "apps", Math.max(1, Math.min(Math.round(len * part), n(games))))];
   if (g90) pool.push(G("goals", `Score ${n(games * g90)} goal${n(games * g90) === 1 ? "" : "s"}`, "goals", n(games * g90)));
   if (a90) pool.push(G("assists", `Set up ${n(games * a90)} goal${n(games * a90) === 1 ? "" : "s"}`, "assists", n(games * a90)));
-  if (["GK", "CB", "FB", "CDM"].includes(kind)) pool.push(G("clean", `Keep ${n(games * 0.24)} clean sheets`, "cleanSheets", n(games * 0.24)));
+  if (["GK", "CB", "FB", "CDM"].includes(kind)) pool.push(G("clean", `Keep ${many(n(games * 0.24), "clean sheet", "clean sheets")}`, "cleanSheets", n(games * 0.24)));
   if (kind === "GK") pool.push(G("saves", `Make ${n(games * 1.9)} saves`, "saves", n(games * 1.9)));
   if (["CB", "FB", "CDM"].includes(kind)) pool.push(G("won", `Win the ball ${n(games * 1.6)} times`, "won", n(games * 1.6)));
   if (["CM", "CAM", "W"].includes(kind)) pool.push(G("keys", `Create ${n(games * 0.4)} chance${n(games * 0.4) === 1 ? "" : "s"}`, "keyPasses", n(games * 0.4)));
   const rate = Math.round((6.8 + diff(state, "squeeze") * 2) * 10) / 10;
-  pool.push(G("rating", `Average rating of ${rate.toFixed(1)}`, "rating", rate), G("motm", `Man of the match ${n(games * 0.09 + 1)} times`, "motm", n(games * 0.09 + 1)), G("level", `Reach level ${pc.level + n(8)}`, "level", pc.level + n(8)), G("ovr", `Reach ${Math.min(pc.ceiling, ovr + n(3))} overall`, "ovr", Math.min(97, ovr + n(3))), G("fans", `${count(niceFans(pc.followers * (1.5 + (sq - 1))))} followers`, "followers", niceFans(pc.followers * (1.5 + (sq - 1)))), G("trust", "End the season with the manager's trust above 60", "manager", 60));
+  pool.push(G("rating", `Average rating of ${rate.toFixed(1)}`, "rating", rate), G("motm", `Man of the match ${many(n(games * 0.09 + 1), "time", "times")}`, "motm", n(games * 0.09 + 1)), G("level", `Reach level ${pc.level + up(8)}`, "level", pc.level + up(8)), G("ovr", `Reach ${Math.min(97, ovr + up(3))} overall`, "ovr", Math.min(97, ovr + up(3))), G("fans", `${count(niceFans(pc.followers * (1.5 + (sq - 1))))} followers`, "followers", niceFans(pc.followers * (1.5 + (sq - 1)))), G("trust", "End the season with the manager's trust above 60", "manager", 60));
   const list = [...pool.slice(0, mains), ...pool.slice(mains).sort((a, b) => roll(state.currentSeason, a.id, pc.heroId, "goal") - roll(state.currentSeason, b.id, pc.heroId, "goal")).slice(0, sides)];
-  return setPc(state, { goals: list.map((g, i) => ({ ...g, main: i < mains, xp: i < mains ? 220 : 130, cash: Math.round((pc.contract?.wage || 1000) * (i < mains ? 3 : 1.2) * diff(state, "income")) })), goalsSeason: state.currentSeason });
+  return setPc(state, { goals: list.map((g, i) => ({ ...g, here: true, ...(g.kind === "rating" ? { min: Math.max(3, Math.round(8 * part)) } : {}), main: i < mains, xp: i < mains ? 220 : 130, cash: Math.round((pc.contract?.wage || 1000) * (i < mains ? 3 : 1.2) * diff(state, "income")) })), goalsSeason: state.currentSeason });
 }
 const niceFans = (v) => {
   const p = 10 ** Math.max(2, Math.floor(Math.log10(Math.max(100, v))) - 1);
   return Math.ceil(v / p) * p;
 };
 export function goalProgress(state, g, season = state.currentSeason) {
-  const pc = state.pc, l = seasonLine(state, season), v = g.kind === "level" ? pc.level : g.kind === "ovr" ? overallOf(pc) : g.kind === "followers" ? pc.followers : g.kind === "manager" ? Math.round(pc.manager) : l[g.kind] || 0;
-  return { value: v, done: v >= g.target && (g.kind !== "rating" || l.apps >= 8), share: clamp(v / g.target, 0, 1), text: g.kind === "rating" ? (v ? v.toFixed(2) : "–") : g.kind === "followers" ? count(v) : String(v) };
+  // (goals from before clubs were counted apart go on as they were set: on the whole season)
+  const pc = state.pc, l = g.here && season === state.currentSeason ? hereLine(state) : seasonLine(state, season), v = g.kind === "level" ? pc.level : g.kind === "ovr" ? overallOf(pc) : g.kind === "followers" ? pc.followers : g.kind === "manager" ? Math.round(pc.manager) : l[g.kind] || 0;
+  return { value: v, done: v >= g.target && (g.kind !== "rating" || l.apps >= (g.min || 8)), share: clamp(v / g.target, 0, 1), text: g.kind === "rating" ? (v ? v.toFixed(2) : "–") : g.kind === "followers" ? count(v) : String(v) };
 }
 /** At the end of the season: paid, and the manager remembers. */
 export function closeGoals(state) {
   let s = state;
   const out = (state.pc.goals || []).map((g) => ({ ...g, ...goalProgress(state, g), want: g.text })), met = out.filter((g) => g.done);
-  met.forEach((g) => (s = gainXp(setPc(s, { cash: s.pc.cash + g.cash }), g.xp).state));
+  met.forEach((g) => (s = gainXp(setPc(s, { cash: s.pc.cash + g.cash }), g.xp, { src: "g" }).state));
   const mains = out.filter((g) => g.main), d = mains.reduce((a, g) => a + (g.done ? 6 * diff(state, "trustUp") : -8 * diff(state, "trustDown")), 0) / Math.max(1, mains.length) * 1.4;
   s = setPc(s, { manager: clamp(s.pc.manager + d, 5, 100), goals: [], lastGoals: out.map(({ id, want, main, done }) => ({ id, text: want, main, done })) });
   return { state: s, goals: out, met: met.length };

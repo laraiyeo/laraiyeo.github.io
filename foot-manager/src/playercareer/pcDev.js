@@ -14,7 +14,7 @@ import { withMe } from "./pcLife";
 import { nationOf } from "./pcNation";
 import { NATIONS } from "../data/tournamentData";
 import { clubDirectory, filterClubs } from "../utils/changeClub";
-import { devOn } from "../utils/developer";
+import { devLocked, devOn } from "../utils/developer";
 
 const setPc = (state, patch) => ({ ...state, pc: { ...state.pc, ...patch } });
 const same = (a, b) => String(a) === String(b);
@@ -110,7 +110,7 @@ const OPS = {
   },
 };
 export function devPc(state, { op, ...payload } = {}) {
-  if (!devOn(state) || !OPS[op]) return state;
+  if (!devOn(state) || devLocked() || !OPS[op]) return state;
   const s = OPS[op](state, payload);
   return s === state ? state : { ...s, developer: { ...s.developer, edits: (state.developer.edits || 0) + 1 } };
 }

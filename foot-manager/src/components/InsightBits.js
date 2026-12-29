@@ -110,7 +110,7 @@ export function PillTabs({ tabs, active, onChange, style }) {
   );
 }
 
-/** Horizontally scrolling chips. items: [{ key, label }] */
+/** Horizontally scrolling chips. items: [{ key, label, testID, dim }] */
 export function ChipRow({ items, active, onChange, color = C.accent, label }) {
   return (
     <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRow}>
@@ -120,7 +120,9 @@ export function ChipRow({ items, active, onChange, color = C.accent, label }) {
         return (
           <TouchableOpacity
             key={it.key}
-            style={[s.chip, on && { backgroundColor: theme.alpha(color, 0.16), borderColor: color }]}
+            testID={it.testID}
+            accessibilityState={{ selected: on }}
+            style={[s.chip, it.dim && !on && { opacity: 0.5 }, on && { backgroundColor: theme.alpha(color, 0.16), borderColor: color }]}
             onPress={() => onChange(it.key)}
           >
             <Text style={[s.chipText, on && { color }]}>{it.label}</Text>

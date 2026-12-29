@@ -8,7 +8,8 @@ import { DEEDS, LEARNED, SLOT_LEVELS } from "./pcData";
 const PLAYED = ["dribbles", "passesOk", "onTarget", "keyPasses", "assists", "goals", "pens", "tackles", "interceptions", "won", "saves"];
 /** What he has done so far. (A career from before anybody counted starts from its match log and season lines.) */
 export function tallyOf(pc) {
-  if (pc.tally) return pc.tally;
+  // (the same book holds pcCore's numbers by season: only those in it means nobody has counted for the perks yet)
+  if (pc.tally && Object.keys(pc.tally).some((k) => !/^\d+$/.test(k))) return pc.tally;
   const t = {}, add = (k, v) => v && (t[k] = (t[k] || 0) + v), log = (pc.log || []).filter((l) => l.played);
   log.forEach((l) => {
     const s = l.stats || {};
@@ -17,7 +18,7 @@ export function tallyOf(pc) {
   // (the log only goes back eighty matches: what older seasons say counts where it's more)
   const old = (pc.seasons || []).map((r) => r.line || {});
   [["goals", "goals"], ["assists", "assists"], ["saves", "saves"], ["minutes", "minutes"], ["apps", "apps"], ["motm", "motm"], ["clean", "cleanSheets"]].forEach(([k, from]) => (t[k] = Math.max(t[k] || 0, old.reduce((a, l) => a + (l[from] || 0), 0))));
-  return t;
+  return { ...(pc.tally || {}), ...t };
 }
 /** After a match: h = finishHero().hero. */
 export function countMatch(state, h) {

@@ -5,6 +5,7 @@
  */
 import { clamp, form, growthOf, hasPerk, isKeeper, myPlayer, overallExact, overallOf, seasonLine } from "./pcCore";
 import { ATTRS, ATTR_GROUPS, BADGE_ATTRS, BOOTS, GK_ATTRS } from "./pcData";
+import { clubAt, spellsOf } from "./pcSpells";
 import { BADGE_DEFINITIONS, BADGE_TIERS, calculateBadgeProgress, getPlayerCareerStats, nextBadgeTier, normalizeBadgeLevel } from "../utils/badgeSystem";
 
 const setPc = (state, patch) => ({ ...state, pc: { ...state.pc, ...patch } });
@@ -26,6 +27,12 @@ export function dayOf(state) {
   return { total: parts.reduce((a, p) => a + p.v, 0), parts };
 }
 export const todayOf = (state) => clamp(Math.round(overallOf(state.pc) + dayOf(state).total), 30, 99);
+/** The same for the squad list and the player's page, shaped like overallToday there: himself on the day, as on his own screens. (null: somebody else) */
+export const heroToday = (state, p) => {
+  if (!p || !state?.pc || state.pc.heroId !== p.id) return null;
+  const base = p.overall || overallOf(state.pc), eff = todayOf(state);
+  return { base, eff, drop: base - eff };
+};
 /** After a week: matches keep him sharp, drills help a little, sitting out costs. */
 export const sharpWeek = (pc, minutes, drills, injured) => clamp(sharpOf(pc) + (minutes > 0 ? 3 + minutes * 0.07 : (injured ? -11 : -6) * (hasPerk(pc, "ready") ? 0.5 : 1)) + drills * 1.8, 0, 100);
 
@@ -37,26 +44,37 @@ const pointOf = (state) => {
   const pc = state.pc, me = myPlayer(state), played = (pc.log || []).some((l) => l.rating);
   return { s: state.currentSeason, w: state.currentWeek, o: one(overallExact(pc.attrs, pc.role)), d: todayOf(state), f: played ? one(form(pc)) : null, e: Math.round(me?.fitness ?? 100), v: me?.value || 0, n: pc.followers, l: pc.level };
 };
-/** This season week by week; older seasons every fourth week, so a long career stays small. */
+/** The last two seasons week by week; older ones every fourth week, their last one and the weeks he changed clubs, so a long career stays small. */
 export function track(state) {
   const p = pointOf(state), old = (state.pc.track || []).filter((x) => !(x.s === p.s && x.w === p.w));
-  const kept = old.filter((x) => x.s >= p.s - 1 || x.w % 4 === 1);
+  const moved = new Set((state.pc.clubs || []).map((c) => `${c.from}:${c.fromW}`)), kept = old.filter((x, i) => x.s >= p.s - 1 || x.w % 4 === 1 || (old[i + 1] && old[i + 1].s !== x.s) || moved.has(`${x.s}:${x.w}`));
   const start = state.pc.start || { s: p.s, w: p.w, o: p.o, groups: groupsNow(state.pc) };
   return setPc(state, { track: [...kept, p].slice(-420), start });
 }
-/** The chart's points: [{ label, value, s, w }] for "season" or "career". */
+const trackOf = (state) => {
+  const now = pointOf(state);
+  return [...(state.pc.track || []).filter((x) => !(x.s === now.s && x.w === now.w)), now];
+};
+/** The chart's points: [{ label, value, s, w, club }] for "season" or "career". `club`: the entry of pc.clubs he was at. */
 export function trackSeries(state, key, range = "career") {
-  const season = state.currentSeason, now = pointOf(state), all = [...(state.pc.track || []).filter((x) => !(x.s === now.s && x.w === now.w)), now];
-  const list = (range === "season" ? all.filter((x) => x.s === season) : all).filter((x) => x[key] != null);
+  const season = state.currentSeason, all = trackOf(state), clubs = state.pc.clubs || [];
+  const list = (range === "season" ? all.filter((x) => x.s === season) : all).filter((x) => x[key] != null).map((x) => ({ ...x, club: clubAt(clubs, x.s, x.w) }));
   // (at most about sixty points on a phone's width)
   const step = Math.max(1, Math.ceil(list.length / 60));
-  return list.filter((_, i) => (list.length - 1 - i) % step === 0).map((x) => ({ label: range === "season" ? `W${x.w}` : `S${x.s}`, full: `Season ${x.s}, week ${x.w}`, value: x[key], s: x.s, w: x.w }));
+  return list.filter((x, i) => !i || (list.length - 1 - i) % step === 0 || x.club !== list[i - 1].club).map((x) => ({ label: range === "season" ? `W${x.w}` : `S${x.s}`, full: `Season ${x.s}, week ${x.w}`, value: x[key], s: x.s, w: x.w, club: x.club }));
 }
-/** Season totals, oldest first, with this one: [{ label, value, … }] */
+/** A career in one row a season: where a number stood at its start and at its end, or its average. [{ s, from, to, avg, now }] */
+export function seasonRanges(state, key) {
+  const by = new Map();
+  trackOf(state).forEach((x) => x[key] != null && by.set(x.s, [...(by.get(x.s) || []), x[key]]));
+  return [...by].sort((a, b) => a[0] - b[0]).map(([s, v]) => ({ s, from: v[0], to: v[v.length - 1], avg: v.reduce((a, x) => a + x, 0) / v.length, now: s === state.currentSeason }));
+}
+/** Season totals, oldest first, with this one: [{ label, value, parts: [{ value, club }], … }] (`parts`: what he did for each club) */
 export function seasonSeries(state, key) {
-  const done = [...(state.pc.seasons || [])].reverse().filter((r) => r.season !== state.currentSeason).map((r) => ({ label: `S${r.season}`, value: r.line?.[key] || 0, apps: r.line?.apps || 0, club: r.club }));
+  const parts = (season) => { const list = spellsOf(state, season), has = list.filter((x) => x.line.apps); return (has.length ? has : list.slice(-1)).map((x) => ({ value: x.line[key] || 0, club: x.club })); };
+  const done = [...(state.pc.seasons || [])].reverse().filter((r) => r.season !== state.currentSeason).map((r) => ({ label: `S${r.season}`, value: r.line?.[key] || 0, apps: r.line?.apps || 0, parts: parts(r.season), club: [...new Set(parts(r.season).map((x) => x.club.name))].join(", ") || r.club }));
   const l = seasonLine(state);
-  return [...done, { label: `S${state.currentSeason}`, value: l[key] || 0, apps: l.apps, club: "This season", now: true }];
+  return [...done, { label: `S${state.currentSeason}`, value: l[key] || 0, apps: l.apps, parts: parts(state.currentSeason), club: [...new Set(parts(state.currentSeason).map((x) => x.club.name))].join(", "), now: true }];
 }
 
 // ── Records ──────────────────────────────────────────────────────────────────

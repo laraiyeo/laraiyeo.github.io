@@ -67,15 +67,30 @@ export function needsOf(state, club, win = windows(state)[0].id) {
 }
 
 const LOOKS = [[0.999, "Ready to sign you", "good"], [0.85, "Keeping a close eye", "good"], [0.45, "Interested", "mid"], [0, "Heard the name", "low"]];
-/** Clubs that might be interested, the keenest first: [{ …club, needs, met, share, look, tone }] */
-export function suitors(state) {
+/** Every club that might be interested, strongest first (no needs worked out yet). */
+export function candidates(state) {
   const pc = state.pc, me = myPlayer(state);
   if (!me) return [];
   const ovr = overallOf(pc), promise = me.age <= 21 ? Math.min(4, Math.max(0, pc.ceiling - ovr) * 0.16) : 0, worth = ovr + promise + clamp((form(pc) - 6.8) * 2, -2, 3), home = strengthOf(state, state.playerTeam);
-  const list = filterClubs(clubDirectory(state), {}).filter((c) => !same(c.teamId, state.playerTeam) && c.strength <= worth + 7 && c.strength >= Math.min(home, ovr) - 1 && !(pc.refused || []).some((r) => same(r.teamId, c.teamId) && r.season === state.currentSeason));
-  // The best of them, a few from every level so there's a short road and a long one
-  const sorted = list.sort((x, y) => y.strength - x.strength || (x.name < y.name ? -1 : 1)), step = Math.max(1, sorted.length / 26), pick = [];
-  for (let i = 0; i < sorted.length && pick.length < 26; i += step) pick.push(sorted[Math.floor(i)]);
+  return filterClubs(clubDirectory(state), {}).filter((c) => !same(c.teamId, state.playerTeam) && c.strength <= worth + 7 && c.strength >= Math.min(home, ovr) - 1 && !(pc.refused || []).some((r) => same(r.teamId, c.teamId) && r.season === state.currentSeason)).sort((x, y) => y.strength - x.strength || (x.name < y.name ? -1 : 1));
+}
+/**
+ * The world's countries and leagues with how many clubs there might want him:
+ * [{ country, flag, n, lo, hi, leagues: [{ key, name, n, lo, hi }] }] (lo, hi:
+ * the weakest and the strongest club). His club's country first, then the
+ * ones with interest, then the rest.
+ */
+export function aimPlaces(state, list = candidates(state)) {
+  const dir = clubDirectory(state), want = new Set(list.map((c) => String(c.teamId)));
+  const sum = (clubs) => ({ n: clubs.filter((c) => want.has(String(c.teamId))).length, lo: Math.min(...clubs.map((c) => c.strength)), hi: Math.max(...clubs.map((c) => c.strength)) });
+  return dir.countries.map((c) => ({ country: c.country, flag: c.flag, ...sum(c.leagues.flatMap((l) => l.clubs)), leagues: c.leagues.map((l) => ({ key: l.key, name: l.name, ...sum(l.clubs) })) }))
+    .sort((x, y) => (y.country === dir.homeCountry) - (x.country === dir.homeCountry) || (y.n > 0) - (x.n > 0) || (x.country < y.country ? -1 : 1));
+}
+/** The ones to show, the keenest first: [{ …club, needs, met, share, look, tone }]. `where`: { country, league } to look in one place only. */
+export function suitors(state, { country, league } = {}, list = candidates(state)) {
+  // The best of them, a few from every level so there's a short road and a long one (one country: all it has, up to forty)
+  const sorted = list.filter((c) => (!country || c.country === country) && (!league || c.leagueKey === league)), most = country ? 40 : 26, step = Math.max(1, sorted.length / most), pick = [];
+  for (let i = 0; i < sorted.length && pick.length < most; i += step) pick.push(sorted[Math.floor(i)]);
   const home2 = sorted.filter((c) => !c.foreign && !pick.includes(c)).slice(0, 8);
   return [...pick, ...home2].map((c) => withNeeds(state, c, windowFor(state, c).id)).sort((a, b) => b.share - a.share || b.strength - a.strength);
 }

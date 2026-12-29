@@ -1,0 +1,13 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+  <application>
+    <!-- Google's library starts itself through this provider. The game does it (GameServicesPackage),
+         and only when it has a project id: a build without one runs as if none of this were there. -->
+    <provider
+        android:name="com.google.android.gms.games.provider.PlayGamesInitProvider"
+        android:authorities="${applicationId}.playgamesinitprovider"
+        tools:node="remove" />
+  </application>
+
+</manifest>

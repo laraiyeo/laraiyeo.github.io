@@ -178,13 +178,14 @@ export function createHero(spec, team, { season = 1, week = 1 } = {}) {
     manager: o.manager, team: 50, followers: o.fans, traits, cash: o.cash, home: "digs", goods: [], boots: "worn", bootsOwned: ["worn"], sponsors: [], sponsorOffers: [],
     agent: "uncle", aim: null, offers: [], request: null, loan: null, contract: null, week: { key: `${season}:${week}`, drills: 0, acts: 0 }, edge: 0,
     log: [], seasons: [], clubs: [], crowd: o.id === "academy" ? 60 : o.id === "family" ? 46 : 50, media: o.id === "wonderkid" || o.id === "family" ? 58 : 50, sharp: 70, nation: { caps: 0, goals: 0, assists: 0, called: false, won: 0, line: {} }, rivals: [], mentor: null, captain: false, duties: { pens: false, fks: false, corners: false },
-    tally: {}, feed: [], event: null, press: null, done: {}, drillBest: {}, honours: [], golden: 0, hats: 0, number: Number(spec.number) || 0, started: { season, week, teamId: team.id, age }, flags: {},
+    tally: { apps: 0 }, feed: [], event: null, press: null, done: {}, drillBest: {}, honours: [], golden: 0, hats: 0, xpBook: {}, xpLog: [], xpPaid: [], number: Number(spec.number) || 0, started: { season, week, teamId: team.id, age }, flags: {},
   };
   const overall = overallOf(pc);
   const base = createCustomPlayer({ name, nationality: pc.nationality, age, role, overall, potential: pc.ceiling, foot: pc.foot, look: spec.look || undefined }, { id: pc.heroId });
   const weekly = Math.max(600, Math.round(playerWage({ overall, age }) * 0.55 / 50) * 50);
-  pc.contract = { teamId: team.id, wage: weekly, until: season + 2, role: "prospect", pos: kindOf(pc), ...clausePack(kindOf(pc), weekly), release: 0, signed: season };
-  pc.clubs = [{ teamId: team.id, name: team.name, color: team.teamColor || "", logo: team.teamLogoUrl || "", from: season, apps: 0, goals: 0, assists: 0 }];
+  pc.contract = { teamId: team.id, wage: weekly, until: season + 2, role: "prospect", pos: kindOf(pc), ...clausePack(kindOf(pc), weekly), release: 0, signed: season, signedW: week };
+  pc.deal = { s: season, w: week };
+  pc.clubs = [{ teamId: team.id, name: team.name, color: team.teamColor || "", logo: team.teamLogoUrl || "", from: season, fromW: week }];
   const used = new Set((team.players || []).map((p) => Number(p.jerseyNumber)));
   if (!pc.number || used.has(pc.number)) pc.number = [spec.number, 9, 7, 10, 11, 17, 19, 20, 21, 23, 27, 29, 33, 37, 39, 41, 44, 47, 77, 88].map(Number).find((n) => n > 0 && !used.has(n)) || 99;
   const player = applyHero({
@@ -303,7 +304,7 @@ export function seasonLine(state, season = state.currentSeason) {
   const s = myPlayer(state)?.statistics?.[season] || {};
   const n = s.matchRatingCount || 0, own = state.pc?.tally?.[season];
   const more = own ? Object.fromEntries(COUNTED.map((k) => [k, own[k] || 0])) : { won: (s.tackles || 0) + (s.interceptions || 0), keyPasses: s.keyPasses || 0, dribbles: s.successfulDribbles || 0, onTarget: s.shotsOnTarget || 0, conceded: s.goalsAgainst || 0, penSaves: s.penaltySaves || 0 };
-  return { ...more, apps: s.appearances || 0, goals: s.goals || 0, assists: s.assists || 0, cleanSheets: s.cleanSheets || 0, motm: s.motm || 0, saves: s.saves || 0, yellow: s.yellowCards || 0, red: s.redCards || 0, minutes: s.minutesPlayed || 0, rating: n ? s.matchRating / n : 0 };
+  return { ...more, apps: s.appearances || 0, goals: s.goals || 0, assists: s.assists || 0, cleanSheets: s.cleanSheets || 0, motm: s.motm || 0, saves: s.saves || 0, yellow: s.yellowCards || 0, red: s.redCards || 0, minutes: s.minutesPlayed || 0, rating: n ? s.matchRating / n : 0, rated: n };
 }
 export function careerTotals(state) {
   const st = myPlayer(state)?.statistics || {}, t = { apps: 0, goals: 0, assists: 0, cleanSheets: 0, motm: 0, saves: 0, won: 0, keyPasses: 0, dribbles: 0, onTarget: 0, conceded: 0, penSaves: 0 };

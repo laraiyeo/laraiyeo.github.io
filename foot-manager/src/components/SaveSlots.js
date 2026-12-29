@@ -1,6 +1,8 @@
 /**
- * SaveSlots.js — the home menu's three careers: continue one, start a new one
- * in an empty slot, or delete one (saveSystem.js slots, GameContext.js).
+ * SaveSlots.js — the home menu's careers: continue one, start a new one in an
+ * empty slot, or delete one (saveSystem.js slots, GameContext.js). Three slots
+ * are free, two more are opened with coins (utils/unlocks.js); a slot with a
+ * career in it is always there.
  */
 import React, { useCallback, useEffect, useState } from "react";
 import { View, Text, TouchableOpacity, ActivityIndicator, Alert, StyleSheet } from "react-native";
@@ -8,7 +10,9 @@ import { Ionicons } from "@expo/vector-icons";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles, theme } from "../styles/theme";
 import { PlayerFace, TeamBadge } from "./UI";
+import UnlockSheet, { PriceTag } from "./UnlockSheet";
 import { useGame } from "../context/GameContext";
+import { useUnlocks } from "../utils/unlocks";
 import { dateLabel, matchDateOf } from "../utils/schedule";
 
 const ordinal = (n) => `${n}${["th", "st", "nd", "rd"][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] || "th"}`;
@@ -47,6 +51,8 @@ export default function SaveSlots({ navigation }) {
   const { openCareer, deleteCareer, pickNewCareerSlot, listSaves } = useGame();
   const [saves, setSaves] = useState(null);
   const [busy, setBusy] = useState(null); // the slot being opened or deleted
+  const { ready, slotOpen, slotPrice } = useUnlocks();
+  const [ask, setAsk] = useState(null);
 
   const refresh = useCallback(async () => setSaves(await listSaves()), [listSaves]);
   useEffect(() => {
@@ -101,9 +107,12 @@ export default function SaveSlots({ navigation }) {
     );
   }
   const newest = saves.filter((s) => !s.empty && !s.broken).sort((a, b) => Date.parse(b.savedAt || 0) - Date.parse(a.savedAt || 0))[0];
+  // (an extra slot stays away until it is known whether it's open)
+  const extra = (s) => s.empty && slotPrice(s.slot) > 0 && !(ready && slotOpen(s.slot));
+  const next = ready ? saves.find(extra) : null;
   return (
     <View style={styles.wrap} testID="save-slots">
-      {saves.map((save) => {
+      {saves.filter((s) => !extra(s)).map((save) => {
         if (save.empty) {
           return (
             <View key={save.slot} style={styles.pair}>
@@ -160,6 +169,14 @@ export default function SaveSlots({ navigation }) {
           </View>
         );
       })}
+      {next ? (
+        <TouchableOpacity testID={`save-extra-${next.slot}`} style={[styles.slot, styles.slotEmpty, styles.extra]} activeOpacity={0.8} onPress={() => setAsk({ kind: "slot", slot: next.slot })} accessibilityLabel={`One more save slot, ${slotPrice(next.slot)} coins`}>
+          <Ionicons name="add-circle-outline" size={19} color={theme.colors.textSecondary} />
+          <Text style={[styles.line, styles.text, { marginTop: 0 }]} numberOfLines={1}>One more save slot</Text>
+          <PriceTag coins={slotPrice(next.slot)} />
+        </TouchableOpacity>
+      ) : null}
+      <UnlockSheet what={ask} onClose={() => setAsk(null)} navigation={navigation} />
     </View>
   );
 }
@@ -180,6 +197,7 @@ const styles = trackStyles({
   half: { flex: 1, alignSelf: "auto", minWidth: 0, gap: 10, paddingHorizontal: 11 },
   slotLatest: { borderWidth: 1.5, borderColor: theme.colors.accent },
   slotEmpty: { gap: 12, paddingHorizontal: 14, paddingVertical: 12, borderStyle: "dashed", borderWidth: 1, backgroundColor: "transparent" },
+  extra: { minHeight: 46, paddingVertical: 8 },
   main: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 12, paddingLeft: 12, paddingVertical: 10 },
   text: { flex: 1, minWidth: 0 },
   name: { fontSize: 15, fontWeight: "800", color: theme.colors.textPrimary },

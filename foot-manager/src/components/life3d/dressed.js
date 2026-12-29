@@ -8,7 +8,7 @@
  */
 import * as SH from "../world3d/shaders";
 import { Program } from "../world3d/program";
-import { Body, bodyAttrs, hairPiece, J, PART, piece, rgb01, VERTEX } from "../world3d/figure";
+import { Body, bodyAttrs, CROWN_EDGE, crowned, hairPiece, J, PART, piece, rgb01, VERTEX } from "../world3d/figure";
 import { BINDS } from "../world3d/rig";
 import { CLOTH, DYES } from "../../playercareer/lifeData";
 
@@ -190,8 +190,8 @@ class Tailor {
   }
 }
 
-/** The mesh of somebody dressed in these cuts. key: { top, coat, legs, shoes, hat, eyes, neck, wrist, bag, hair } */
-function build(k, fine) {
+/** The mesh of somebody dressed in these cuts. key: { top, coat, legs, shoes, hat, eyes, neck, wrist, bag, hair, crown } */
+export function build(k, fine) {
   const T = new Tailor(), raw = new Body(), S = fine ? 16 : 8, me = fine ? "body0" : "body1", own = fine ? "wear0" : "wear1"; // (own: a long-sleeved top and long trousers, modelled on the same body)
   // The rings below were drawn round a plainer body: moved to where this one is (a hat to the head, a bag to the back)
   const onto = ([x, y, z, w, d, a, b, ...o]) => {
@@ -323,7 +323,7 @@ function build(k, fine) {
     g.tube(P.BAG2, [[x, y + h * 0.42, 0.01, w + 0.004, d + 0.004, 0, 0, 0, 0.5], [x, y + h * 0.52, 0.01, w + 0.004, d + 0.004, 0, 0, 0, 0.5]], fine ? 14 : 8);
   }
   T.sew(raw);
-  return T.done();
+  return crowned(T.done(), k.crown, CROWN_EDGE[fine ? 0 : 1]); // (the head, the hair and the hat at once)
 }
 /** Which hair there is a model of. */
 const taken_ = (kind, fine) => { try { piece(`hair${fine ? 0 : 1}:${kind}`); return kind; } catch { return "short"; } };
@@ -342,7 +342,7 @@ const light = (c) => 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
  */
 export function dressOf(outfit, look, hairKind = look.hairKind) {
   const it = (s) => CLOTH[outfit[s]?.item], cutOf = (s) => it(s)?.cut || "", c = (s, d) => (outfit[s] ? dye(outfit[s].dye) : d);
-  const cuts = { top: cutOf("top") || "tee", coat: cutOf("coat"), legs: cutOf("legs") || "slim", shoes: cutOf("shoes") || "low", hat: cutOf("hat"), eyes: cutOf("eyes"), neck: cutOf("neck"), wrist: cutOf("wrist"), bag: cutOf("bag"), hair: hairKind || "short" };
+  const cuts = { top: cutOf("top") || "tee", coat: cutOf("coat"), legs: cutOf("legs") || "slim", shoes: cutOf("shoes") || "low", hat: cutOf("hat"), eyes: cutOf("eyes"), neck: cutOf("neck"), wrist: cutOf("wrist"), bag: cutOf("bag"), hair: hairKind || "short", ...(look.crown ? { crown: look.crown } : null) };
   const pal = new Float32Array(PAL * 3), set = (i, v) => pal.set(v, i * 3), top = c("top", [0.5, 0.5, 0.5]), coat = c("coat", top), legs = c("legs", [0.25, 0.35, 0.5]), shoe = c("shoes", [0.9, 0.9, 0.9]), hat = c("hat", [0.2, 0.2, 0.2]), neck = c("neck", [0.8, 0.8, 0.8]), bag = c("bag", [0.1, 0.1, 0.1]), white = [0.93, 0.93, 0.91];
   set(P.SKIN, look.skin); set(P.FACE, look.beardTone || look.hair); /* (the beard: the face itself is skin) */ set(P.HAIR, look.hair);
   set(P.TOP, top); set(P.TOP2, it("top")?.stripe || it("top")?.print ? white : light(top) > 0.8 ? dark(top, 0.9) : dark(top, 0.78));

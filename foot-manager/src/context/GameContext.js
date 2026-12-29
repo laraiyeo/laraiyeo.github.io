@@ -383,8 +383,9 @@ export const GameProvider = ({ children }) => {
   if (booting) {
     return (
       <View style={splash.wrap}>
-        <Text style={splash.kicker}>FOOTBALL MANAGER</Text>
-        <Text style={splash.title}>27</Text>
+        <Text style={splash.kicker}>YOUR CLUB, YOUR CAREER</Text>
+        <Text style={splash.title}>SportsHeart</Text>
+        <Text style={splash.subtitle}>Football Manager</Text>
         <ActivityIndicator color="#DC2626" style={{ marginTop: 24 }} />
         <Text style={splash.sub}>Loading career…</Text>
       </View>
@@ -430,6 +431,7 @@ export function HoldGameWhenBlurred({ active, children }) {
 const splash = trackStyles({
   wrap: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#121212" },
   kicker: { fontSize: 13, fontWeight: "800", letterSpacing: 3, color: "#999999" },
-  title: { fontSize: 64, fontWeight: "900", color: "#DC2626", letterSpacing: -2 },
+  title: { fontSize: 44, fontWeight: "900", color: "#DC2626", letterSpacing: -1 },
+  subtitle: { fontSize: 25, fontWeight: "700", color: "#e14747" },
   sub: { marginTop: 10, fontSize: 12, color: "#999999" },
 });

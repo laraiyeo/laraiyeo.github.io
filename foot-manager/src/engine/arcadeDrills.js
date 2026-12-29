@@ -217,7 +217,7 @@ export const DRILL_PLAY = {
       A.keepOn = (B, type) => {
         // The ball runs out or is stolen: another one
         if (type === "time") return false;
-        if (type === "out" || type === "lost") {
+        if (type === "out" || type === "lost" || type === "goal") {
           if (B.sent) count(false);
           B.again = B.again || B.t;
         }
@@ -367,10 +367,10 @@ export const DRILL_PLAY = {
         const b = B.ball, i = f.indexOf(p), h = B.heroP;
         if (p.stun > 0) return false;
         if (b.owner === p.id) {
-          const near = dist(p, h), soon = 0.55 + p.seed * 0.5 + (h.a.def > 80 ? -0.1 : 0);
+          const near = dist(p, h), soon = 0.9 + p.seed * 0.5 + (h.a.def > 80 ? -0.1 : 0);
           // On the ball: away from him a step, and on to whoever is free
           go(p, near < 3 ? ((p.u - h.u) / near) * 1.6 : 0, near < 3 ? ((p.v - h.v) / near) * 1.6 : 0, dt);
-          if (p.have > (near < 2.6 ? 0.3 : soon)) {
+          if (p.have > (near < 2.6 ? 0.6 : soon)) {
             const best = f.filter((q) => q !== p).map((q) => ({ q, k: lane(B, p, q.u, q.v, "them") + B.rng() * 0.45 - (q.id === B.gaveBy ? 0.15 : 0) })).sort((x, y) => y.k - x.k)[0];
             B.gaveBy = p.id;
             passTo(B, p, best.q, { pace: 0.82 });

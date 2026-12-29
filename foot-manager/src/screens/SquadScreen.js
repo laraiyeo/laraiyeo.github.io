@@ -13,12 +13,14 @@ import PitchPlayerTile, { PitchField, PitchRow } from "../components/PitchPlayer
 import { formatMoney } from "../utils/clubSystems";
 import { useSort, SortArrow } from "../components/SortControl";
 import { sortBy, sortA11yLabel } from "../utils/sorting";
-import { getFormationSlots, fitLevel, FIT_COLOR, bestFormationXI, playerForm, careerForm, formSelectionScore } from "../utils/formations";
+import { getFormationSlots, fitLevel, FIT_COLOR, bestFormationXI, careerForm, formSelectionScore } from "../utils/formations";
 import { overallToday } from "../utils/effectiveOverall";
+import { heroToday } from "../playercareer/pcGrowth";
 import { showYearBadge, yearBadge } from "../utils/aging";
 import { worldSimPlayer, worldPoolVersion, onWorldPool } from "../utils/worldSim";
 import { careerTables, intlOf } from "../utils/intlStats";
 import { ordinal } from "../components/InsightBits";
+import { clubSeasonCard } from "../utils/careerStats";
 import { clubCaptain } from "../engine/matchEvents";
 
 const FILTERS = ["ALL", "GK", "DEF", "MID", "FWD"];
@@ -35,7 +37,7 @@ const SORT_SPECS = [...SORTS, { key: "position", dir: "asc" }];
 const byOvr = (a, b) => (b.p.overall || 0) - (a.p.overall || 0);
 /** Row accessors for sortBy (rows are { p, form, apps, goals }). Ties: best OVR first. */
 export const SQUAD_ROW_SORTS = {
-  overall: { get: (r) => overallToday(r.p).eff + (r.p.overall || 0) / 1000, dir: "desc" },
+  overall: { get: (r) => (r.today || overallToday(r.p)).eff + (r.p.overall || 0) / 1000, dir: "desc" },
   potential: { get: (r) => r.p.potential || r.p.overall, dir: "desc", then: byOvr },
   age: { get: (r) => r.p.age, dir: "asc", then: byOvr },
   fitness: { get: (r) => r.p.fitness ?? 100, dir: "desc", then: byOvr },
@@ -45,10 +47,9 @@ export const SQUAD_ROW_SORTS = {
 };
 const POS_ORDER = { GK: 0, DEF: 1, MID: 2, FWD: 3 };
 
-/** Career (all seasons) or single-season totals for the stat bubbles. */
-function statTotals(player, season) {
-  const all = player?.statistics || {};
-  const list = season ? [all[season]].filter(Boolean) : Object.values(all);
+/** Career (all seasons) totals for the stat bubbles, or one season's card. */
+function statTotals(player, card) {
+  const list = card === undefined ? Object.values(player?.statistics || {}) : [card];
   const t = { goals: 0, assists: 0, yellowCards: 0, redCards: 0, cleanSheets: 0, appearances: 0, motm: 0 };
   for (const st of list) {
     if (!st) continue;
@@ -77,7 +78,7 @@ export function worldCareerTotals(state, players) {
       // (man of the match: the world's seasons count theirs in the lines)
       let motm = tb.totals.motm || 0;
       for (const lines of Object.values(wp.compStats || {})) for (const l of lines || []) if (l.sim) motm += l.motm || 0;
-      const own = statTotals(p, null);
+      const own = statTotals(p);
       out.set(String(p.id), {
         goals: tb.totals.g,
         assists: tb.totals.a,
@@ -155,7 +156,9 @@ function FieldView({ team, width, matches, season, onPressPlayer, careerOf }) {
   // Form follows the Career / Season switch like the stat bubbles
   // (a tournament side's players from other leagues: their world career, worldCareerTotals)
   const worldCareer = (p) => (mode === "career" ? careerOf?.get(String(p.id)) || null : null);
-  const formOf = (p) => (mode === "career" ? (worldCareer(p) ? worldCareer(p).form : careerForm(p)) : playerForm(p, season));
+  // (a season's numbers are what he did for this club: someone who came during it starts from nothing here)
+  const cards = useMemo(() => new Map(team.players.map((p) => [p.id, clubSeasonCard(p, season, team.id) || null])), [team, season]);
+  const formOf = (p) => (mode === "career" ? (worldCareer(p) ? worldCareer(p).form : careerForm(p)) : cards.get(p.id)?.matchRatingCount ? cards.get(p.id).matchRating / cards.get(p.id).matchRatingCount : null);
   const forms = xi.map((e) => (e.player ? formOf(e.player) : null)).filter((f) => f != null);
   const avgForm = forms.length ? forms.reduce((a, b) => a + b, 0) / forms.length : null;
 
@@ -185,7 +188,7 @@ function FieldView({ team, width, matches, season, onPressPlayer, careerOf }) {
                 const form = p ? formOf(p) : null;
                 const fit = p ? fitLevel(p, e.slot.role) : "natural";
                 const out = p && (p.injured > 0 || p.suspended > 0);
-                const totals = p ? worldCareer(p) || statTotals(p, mode === "season" ? season : null) : {};
+                const totals = p ? worldCareer(p) || (mode === "season" ? statTotals(p, cards.get(p.id)) : statTotals(p)) : {};
                 return (
                   <PitchPlayerTile
                     key={`${e.slot.id}-${e.i}`}
@@ -239,7 +242,7 @@ function FieldView({ team, width, matches, season, onPressPlayer, careerOf }) {
         ))}
       </View>
       <Text style={styles.fieldNote}>
-        {mode === "career" ? "Career totals" : "This season"}
+        {mode === "career" ? "Career totals" : `This season for ${team.name || "this club"}`}
       </Text>
     </ScrollView>
   );
@@ -248,7 +251,8 @@ function FieldView({ team, width, matches, season, onPressPlayer, careerOf }) {
 /**
  * `career`: the same squad inside a player career (My player → Team): list and
  * field as in the main game, without what isn't his business (the money, the
- * tactics, the training). { me, onMe } marks and opens his own row.
+ * tactics, the training). { me } marks his own row; it opens his player screen
+ * like everybody else's.
  */
 export default function SquadScreen({ navigation, career = null }) {
   const { state } = useGame();
@@ -272,13 +276,14 @@ export default function SquadScreen({ navigation, career = null }) {
     if (!team) return [];
     const season = state.currentSeason;
     const list = team.players.map((p) => {
-      const st = p.statistics?.[season];
+      // (for this club: what he did elsewhere this season is on his player screen)
+      const st = clubSeasonCard(p, season, team.id);
       const form = st?.matchRatingCount ? st.matchRating / st.matchRatingCount : null;
-      return { p, form, apps: st?.appearances || 0, goals: st?.goals || 0 };
+      return { p, form, today: heroToday(state, p), apps: st?.appearances || 0, goals: st?.goals || 0 };
     });
     const filtered = filter === "ALL" ? list : list.filter((r) => r.p.position === filter);
     return sortBy(filtered, sort, sortDir, SQUAD_ROW_SORTS);
-  }, [team, filter, sort, sortDir, state.currentSeason]);
+  }, [team, filter, sort, sortDir, state.currentSeason, state.pc]);
   // First week of January: each player's birthday change (aging.js)
   const yearWeek = !!team && team.players.some((p) => showYearBadge(state, p));
 
@@ -310,7 +315,7 @@ export default function SquadScreen({ navigation, career = null }) {
       <Text style={styles.summaryLabel}>{l}</Text>
     </View>
   ));
-  const openPlayer = (p) => (career && p.id === career.me ? career.onMe?.() : navigation.navigate("PlayerDetail", { player: p, team }));
+  const openPlayer = (p) => navigation.navigate("PlayerDetail", { player: p, team });
   const filtersEl = (
     <View style={[styles.filters, compact && styles.filtersCompact]}>
       {FILTERS.map((f) => (
@@ -357,7 +362,7 @@ export default function SquadScreen({ navigation, career = null }) {
           const p = r.p;
           const fit = p.fitness ?? 100;
           const pot = p.potential || p.overall;
-          const today = overallToday(p);
+          const today = r.today || overallToday(p);
           const yb = yearWeek && showYearBadge(state, p) ? yearBadge(p) : null;
           return (
             <TouchableOpacity testID={`squad-row-${p.id}`} style={[styles.row, career?.me === p.id && styles.mine]} activeOpacity={0.75} onPress={() => openPlayer(p)}>
@@ -383,10 +388,10 @@ export default function SquadScreen({ navigation, career = null }) {
                   <Text style={styles.meta} numberOfLines={1}>{p.position} · {p.nationality || "—"} · {r.apps} {r.apps === 1 ? "app" : "apps"}{r.goals ? ` · ${r.goals}⚽` : ""}</Text>
                 </View>
               </View>
-              {today.drop > 0 ? (
+              {today.drop ? (
                 <View style={styles.colCell} testID={`squad-ovr-${p.id}`}>
                   <Text style={[styles.ovrToday, { color: theme.getOverallColor(today.eff) }]}>{today.eff}</Text>
-                  <Text style={styles.ovrBase}>{today.base}{"\u2193"}{today.drop}</Text>
+                  <Text style={[styles.ovrBase, today.drop < 0 && { color: theme.colors.success }]}>{today.base}{today.drop < 0 ? "\u2191" : "\u2193"}{Math.abs(today.drop)}</Text>
                 </View>
               ) : (
                 <Text style={[styles.cell, { color: theme.getOverallColor(p.overall), fontWeight: "900" }]}>{p.overall}</Text>

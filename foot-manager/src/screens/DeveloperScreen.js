@@ -24,6 +24,7 @@ import { ROLES, NATIONS, nationFlag } from "../utils/customSquad";
 import { PC } from "../playercareer/pcReducer";
 import { CareerTab, YouTab } from "./DevPlayerTabs";
 import { DEV_EDIT, devOn, ATTRS, PLAYER_LIMITS, SQUAD_OPS } from "../utils/developer";
+import { usePro } from "../utils/proStatus";
 
 const TABS = [
   { id: "club", label: "Club", icon: "business" },
@@ -132,6 +133,7 @@ export default function DeveloperScreen({ navigation }) {
   const { state, dispatch } = useGame(), pc = state.pc && !state.pc.retired ? state.pc : null;
   const { headerTop, compact, split } = useScreenSize();
   const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
+  const { locked } = usePro();
   const [tab, setTab] = useState(pc ? "you" : "club");
   const [picked, setPicked] = useState(null); // a player being edited: { kid, id }
   const team = state.teams.find((t) => t.id === state.playerTeam);
@@ -160,6 +162,24 @@ export default function DeveloperScreen({ navigation }) {
           <Text style={styles.title}>Developer</Text>
         </View>
         <Text style={[styles.hint, { padding: 16 }]}>Developer mode is chosen when a career starts. This one was started without it.</Text>
+      </View>
+    );
+  }
+
+  // Part of Pro: the career goes on as it is, editing it doesn't
+  if (locked) {
+    return (
+      <View style={styles.container} testID="dev-locked">
+        <View style={[styles.header, { paddingTop: headerTop }, headerEdge]}>
+          <HeaderBackButton navigation={navigation} />
+          <Text style={styles.title}>Developer</Text>
+        </View>
+        <View style={{ padding: 16 }}>
+          <Card title="Developer mode is part of Pro">
+            <Text style={[styles.hint, { marginBottom: 12 }]}>This career was started with it. Everything you changed stays and you can play on, but editing needs Pro.</Text>
+            <Act label="See Pro" icon="diamond" testID="dev-get-pro" onPress={() => navigation.navigate("Pro", { from: "developer" })} />
+          </Card>
+        </View>
       </View>
     );
   }

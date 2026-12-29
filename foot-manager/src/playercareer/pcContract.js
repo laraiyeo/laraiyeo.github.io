@@ -13,6 +13,7 @@
  */
 import { AGENT } from "./pcData";
 import { clamp, clauseFits, form, hasPerk, kindOf, money, myClub, myPlayer, overallOf, pcMail, roll, seasonLine } from "./pcCore";
+import { hereLine, shareHere, spellsOf, weeksSince } from "./pcSpells";
 import { squadRating } from "../utils/world";
 import { getSeasonLength } from "../utils/weekFlow";
 import { playerWage } from "../utils/customSquad";
@@ -264,12 +265,12 @@ const NEED = { star: [55, 0.6, 6.9], key: [50, 0.5, 6.7], squad: [44, 0.32, 6.5]
 /** Of the five things beside the manager's trust, how many have to be there. */
 export const RENEW_OF = 4;
 /** One set of numbers against the club's list. */
-function judge(state, line, past) {
+function judge(state, line, past, part = 1) {
   const pc = state.pc, c = pc.contract || {}, me = myPlayer(state), kind = kindOf(pc), len = getSeasonLength(state), role = NEED[c.role] ? c.role : "squad", [trust, share, rate] = NEED[role], hard = diff(state, "squeeze"), strength = clubStrength(state, c.teamId ?? state.playerTeam);
   const needs = [], add = (id, icon, label, have, need, show = String) => needs.push({ id, icon, label, have, need, text: `${show(have)} / ${show(need)}`, share: clamp(have / Math.max(0.01, need), 0, 1), met: have >= need });
-  const apps = Math.max(4, Math.round(len * share)), one = (v) => v.toFixed(1), level = Math.max(45, strength - 4 - ((me?.age || 20) <= 21 ? 4 : 0)), r = Math.round((rate + hard) * 10) / 10;
+  const apps = Math.max(4, Math.round(len * share * part)), one = (v) => v.toFixed(1), level = Math.max(45, strength - 4 - ((me?.age || 20) <= 21 ? 4 : 0)), r = Math.round((rate + hard) * 10) / 10;
   add("trust", "person", `The manager's trust at ${Math.round(trust + hard * 40)}`, Math.floor(pc.manager), Math.round(trust + hard * 40));
-  add("apps", "shirt", `Play ${apps} matches in the season`, line.apps || 0, apps);
+  add("apps", "shirt", part < 1 ? `Play ${apps} matches for them this season` : `Play ${apps} matches in the season`, line.apps || 0, apps);
   if (DEFENDS.has(kind)) {
     const n = Math.max(1, Math.round(apps * 0.2 * (1 + hard)));
     add("clean", "shield-checkmark", `Keep ${n} clean sheet${n === 1 ? "" : "s"}`, line.cleanSheets || 0, n);
@@ -286,17 +287,44 @@ function judge(state, line, past) {
 }
 /**
  * What the club wants to see before it offers him another contract:
- * { needs, met, ok, past, soon, early, when } — `past`: last season's numbers
- * still count (until half of this one is played, if they're the better ones).
+ * { needs, met, ok, past, left, open, opens, wait, soon, fresh }
+ *   past    last season's numbers still count (until half of this one is
+ *           played, if they're the better ones)
+ *   open    he may ask: the last year of his contract has begun; before that
+ *           `opens` is the season it does and `wait` how many weeks that is
+ *   soon    the club won't come by itself yet; it does so from the third part
+ *           of the last season but one, unless he has only just signed (fresh)
+ * What he did for another club this season doesn't count: with a club he
+ * joined during it, the list asks for that much less.
  */
 export function renewState(state) {
-  const pc = state.pc, c = pc.contract || {}, len = getSeasonLength(state), last = pc.seasons?.[0], now = judge(state, seasonLine(state), false);
-  const old = last && last.season === state.currentSeason - 1 && same(last.teamId, state.playerTeam) && state.currentWeek <= len / 2 ? judge(state, last.line, true) : null, v = old && old.score > now.score ? old : now;
-  const left = (c.until || 0) - state.currentSeason, since = (state.currentSeason - (c.signed || 0)) * len + state.currentWeek - (c.signedW || 0), early = left > 1 && since < len / 2;
-  return { ...v, left, early, wait: Math.max(0, Math.ceil(len / 2 - since)), soon: left <= 1 && state.currentWeek <= len * 0.3 };
+  const pc = state.pc, c = pc.contract || {}, len = getSeasonLength(state), last = pc.seasons?.[0], now = judge(state, hereLine(state), false, shareHere(state));
+  const old = last && last.season === state.currentSeason - 1 && same(last.teamId, state.playerTeam) && state.currentWeek <= len / 2 ? judge(state, spellsOf(state, last.season).pop()?.line || last.line, true, pc.clubs?.[0]?.from === last.season ? clamp(1 - ((pc.clubs[0].fromW || 1) - 1) / (last.weeks || len), 0.1, 1) : 1) : null, v = old && old.score > now.score ? old : now;
+  const left = (c.until || 0) - state.currentSeason, open = left <= 0, fresh = weeksSince(state, dealOf(pc)) < len / 2;
+  return { ...v, left, open, opens: c.until || state.currentSeason, wait: open ? 0 : left * len - state.currentWeek + 1, fresh, soon: left <= 1 && (fresh || state.currentWeek <= len * 0.3) };
 }
 /** Is the club ready to put a new deal in front of him this week? */
 export function renewReady(state) {
   const v = renewState(state), asked = state.pc.request === "renew";
-  return !state.pc.loan && v.ok && !v.early && (asked || (v.left <= 1 && !v.soon));
+  return !state.pc.loan && v.ok && ((asked && v.open) || (v.left <= 1 && !v.soon));
+}
+
+// ── The ink has to dry ───────────────────────────────────────────────────────
+/** For this many weeks after signing anything he can't ask to leave, for good or on loan. */
+export const SETTLE_WEEKS = 5;
+/** When he last signed: { s, w } (careers from before this was kept: the date on his contract). */
+export const dealOf = (pc) => pc.deal || { s: pc.contract?.signed || pc.started?.season || 1, w: pc.contract?.signedW || 1 };
+/** Weeks until he may ask to leave again (0: he may). */
+export const settleLeft = (state) => Math.max(0, SETTLE_WEEKS - weeksSince(state, dealOf(state.pc)));
+/** Why he can't ask for this now, or null: { id, weeks?, short, text }. kind: "transfer" | "loan" | "renew" */
+export function requestBlock(state, kind) {
+  const pc = state.pc, n = (v) => `${v} week${v === 1 ? "" : "s"}`;
+  if (pc.loan) return { id: "loan", short: "On loan", text: "You're on loan: finish the season first." };
+  if (pc.mustSign || pc.returnTo) return { id: "between", short: "Not now", text: "First settle where you play next." };
+  if (kind === "renew") {
+    const v = renewState(state);
+    return v.open ? null : { id: "early", weeks: v.wait, short: `From season ${v.opens}`, text: `You can ask once a year or less is left on your contract: from the start of season ${v.opens}, in ${n(v.wait)}. The club may come to you sooner.` };
+  }
+  const left = settleLeft(state);
+  return left ? { id: "fresh", weeks: left, short: `In ${n(left)}`, text: `You have only just signed. You can ask to leave, for good or on loan, in ${n(left)}.` } : null;
 }

@@ -524,7 +524,7 @@ export default function MatchDayScreen({ route, navigation }) {
     const eng = engineRef.current;
     const result = withKickoffLineups(buildMatchResult(eng), eng);
     mailBefore.current = new Set((stateRefMail.current || []).map((m) => m.id));
-    noteGameFinished();
+    noteGameFinished(stateNow.current.tournament ? "tournament" : "career");
     // Watched to the end: if it won something, the trophy is lifted before the full-time screen
     if (watched === true && pitchRef.current) setFinishing(stateNow.current);
     else setStage("post");

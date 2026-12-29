@@ -226,7 +226,11 @@ export class MatchView {
       return { eye: [f[0] * k + Math.sin(q.az) * c, Math.max(1.2, 1 + Math.sin(q.el) * q.dist), f[2] * z + Math.cos(q.az) * c], at: [f[0] * k, 1, f[2] * z], fov: 0.66 };
     }
     if (this.camera === "broadcast") return on({ eye: [f[0] * 0.72, 17.5, 34 + 30], at: [f[0] * 0.97, 0.4, f[2] * 0.74 + 1], fov: 0.42 / Math.min(1.12, wide) });
-    return on({ eye: [f[0] * 0.5, 27, 34 + 44], at: [f[0] * 0.72, 0, f[2] * 0.3 + 1.5], fov: 0.50 / Math.min(1.25, wide) });
+    // The one it starts with: as close as a match is shown on television, closer still round the boxes,
+    // and it opens up rather than lose the ball
+    const deep = clamp((Math.abs(f[0]) - 18) / 22, 0, 1), eye = [f[0] * 0.55, 25 - deep * 3, 34 + 42], at = [f[0] * 0.86, 0, f[2] * 0.52 + 2.5];
+    const s = { eye, at, fov: (0.385 - deep * 0.045) / Math.min(1.25, wide) };
+    return mid ? on(s) : { ...s, fov: this.fit(eye, at, [[b.x, b.y, b.z]], s.fov, 0.56), slow: true };
   }
 
   /**
@@ -381,7 +385,7 @@ export class MatchView {
       const c = this.cam, was = this.locked;
       // It goes with him, step for step; only where it's filmed from takes its time
       if (s.lock && was) [c.eye, c.at].forEach((v) => ((v[0] += s.lock.x - was.x), (v[2] += s.lock.z - was.z)));
-      const q = 1 - Math.exp(-dt * (foc?.ball ? 11 : foc ? 6 : 5)), z = s.lock ? 1 - Math.exp(-dt * (s.slow ? 1.6 : 3)) : q;
+      const q = 1 - Math.exp(-dt * (foc?.ball ? 11 : foc ? 6 : 5)), z = s.lock || s.slow ? 1 - Math.exp(-dt * (s.slow ? (s.lock ? 1.6 : 2.6) : 3)) : q;
       c.eye = c.eye.map((v, i) => v + (s.eye[i] - v) * q);
       c.at = c.at.map((v, i) => v + (s.at[i] - v) * q);
       c.fov += (s.fov - c.fov) * z;

@@ -7,13 +7,17 @@
  * of it every match also folds a few headline numbers into
  * `player.compStats[season]`, one line per (club, competition):
  *
- *   { t, k, n, ap, g, a, rs, rc, cs, gc, mp }
+ *   { t, k, n, ap, g, a, rs, rc, cs, gc, mp, tk, yc, red, motm, sv }
  *     t   club id the player was registered with
  *     k   competition kind: L league · C domestic cup · E Europe · P play-off
  *     n   competition name ("Premier League", "FA Cup", …)
  *     ap  appearances · g goals · a assists · mp minutes
  *     rs  sum of match ratings × 10 (integer) · rc rated matches
- *     cs  clean sheets · gc goals conceded
+ *     cs  clean sheets · gc goals conceded · tk tackles and interceptions
+ *     yc yellow · red red cards · motm man of the match · sv saves
+ *
+ * What he did for one club in a season: clubSeasons / clubSeasonCard (the
+ * aggregate goes with him when he moves, so it can't tell).
  *
  * Only non-zero fields are written and only players who actually appeared
  * get a line, so the save stays small. A player who moves mid-season keeps
@@ -59,6 +63,10 @@ const TRACKED = new Set([
   "minutes_played",
   "successful_tackle",
   "interception",
+  "yellow_card",
+  "red_card",
+  "motm",
+  "save",
 ]);
 
 /** Competition a fixture belongs to: kind + display name. */
@@ -130,6 +138,18 @@ export function addCompStats(compStats, season, teamId, payloads, matchById, lea
       case "successful_tackle":
       case "interception":
         bump(line, "tk", 1);
+        break;
+      case "yellow_card":
+        bump(line, "yc", 1);
+        break;
+      case "red_card":
+        bump(line, "red", 1);
+        break;
+      case "motm":
+        bump(line, "motm", 1);
+        break;
+      case "save":
+        bump(line, "sv", 1);
         break;
     }
   }
@@ -416,6 +436,78 @@ export function seasonSpells(player, season, currentTeamId) {
     }
   }
   return spells.filter((s) => s.ap > 0);
+}
+
+/**
+ * A season club by club, the one he's at first: [{ teamId, now, card }] with
+ * `card` in the shape of a season aggregate. Estimated lines (a club of
+ * another league he came from) are clubs like any other here. Null when the
+ * aggregate isn't a club season at all (a tournament's, a world player's own
+ * card, a nation's squad).
+ */
+export function clubSeasons(player, season, teamId) {
+  const agg = player?.statistics?.[season], here = String(teamId);
+  if (teamId == null || agg?.intl || agg?.worldSim) return null;
+  const lines = player?.compStats?.[season] || [];
+  const hist = player?.teamHistory || [];
+  const last = hist[hist.length - 1];
+  // (a squad he isn't registered with, like his country's: the season as it is)
+  if (last && String(last.teamId) !== here && !lines.some((l) => String(l.t) === here)) return null;
+  const spells = seasonSpells(player, season, teamId);
+  for (const l of lines) {
+    if (!l.est || !(l.ap > 0)) continue;
+    const s = sumLines([l]);
+    const same = spells.find((x) => String(x.teamId) === String(l.t));
+    if (same) FIELDS.forEach((f) => (same[f] += s[f]));
+    else spells.unshift({ teamId: l.t, ...s });
+  }
+  if (!spells.some((s) => String(s.teamId) === here)) spells.push({ teamId, ...sumLines([]) });
+  const own = lines.filter((l) => !l.est);
+  const total = (list, f) => list.reduce((n, l) => n + (l[f] || 0), 0);
+  const joined = last && String(last.teamId) === here && last.startSeason === Number(season) ? last.startWeek || 1 : 0;
+  // Cards, saves and man of the match per club: from the lines, or for games
+  // from before the lines had them from his match log (his weeks at this club)
+  const more = (f, stat, all, club) => {
+    const mine = total(lines.filter((l) => String(l.t) === club), f);
+    if (total(own, f) >= all) return mine;
+    if (!stat) return club === here ? Math.max(mine, all - total(own.filter((l) => String(l.t) !== here), f)) : mine;
+    const since = (agg.matches || []).filter((e) => e.statType === stat && (e.week || 0) >= joined).length;
+    return club === here ? Math.max(mine, Math.min(all, since)) : mine || (spells.filter((s) => String(s.teamId) !== here).length === 1 ? all - Math.min(all, since) : 0);
+  };
+  const out = spells.map((s) => {
+    const club = String(s.teamId);
+    return {
+      teamId: s.teamId,
+      now: club === here,
+      card: {
+        appearances: s.ap,
+        goals: s.g,
+        assists: s.a,
+        matchRating: s.rs / 10,
+        matchRatingCount: s.rc,
+        cleanSheets: s.cs,
+        goalsAgainst: s.gc,
+        minutesPlayed: s.mp,
+        motm: more("motm", null, agg?.motm || 0, club),
+        yellowCards: more("yc", "yellow_card", agg?.yellowCards || 0, club),
+        redCards: more("red", "red_card", agg?.redCards || 0, club),
+        saves: more("sv", "save", agg?.saves || 0, club),
+      },
+    };
+  });
+  return [...out.filter((x) => x.now), ...out.filter((x) => !x.now).reverse()];
+}
+
+/**
+ * This season's card of a player for one club: the aggregate itself when it's
+ * the only one he has played for, else what he did there. (Squad lists, the
+ * pitch view, the player screen.)
+ */
+export function clubSeasonCard(player, season, teamId) {
+  const agg = player?.statistics?.[season];
+  const list = clubSeasons(player, season, teamId);
+  if (!list || list.length < 2) return agg;
+  return { ...list[0].card, club: list[0].teamId, matches: agg?.matches || [] };
 }
 
 // ── Players of other world leagues ──────────────────────────────────────────

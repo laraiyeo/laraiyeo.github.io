@@ -40,7 +40,7 @@ export default function MyPlayerScreen({ navigation, route }) {
       <PcHeader title={pc.name} sub={`${overallOf(pc)} overall · ${ARCHETYPE[pc.archetype]?.name} · level ${pc.level}`} navigation={navigation} right={<EnergyPill state={state} />} />
       <PcTabs active={tab} onChange={setTab} tabs={[{ key: "skills", label: "Skills", badge: pc.points || null }, { key: "perks", label: "Perks", badge: waiting || null }, { key: "badges", label: "Badges" }, { key: "training", label: "Train" }, { key: "team", label: "Team" }, { key: "me", label: "Me" }]} />
       {tab === "team" ? (
-        <SquadScreen navigation={navigation} career={{ me: pc.heroId, onMe: () => setTab("skills") }} />
+        <SquadScreen navigation={navigation} career={{ me: pc.heroId }} />
       ) : (
       <ScrollView key={tab} showsVerticalScrollIndicator={false} contentContainerStyle={P.under}>
         {tab === "skills" ? <SkillsView pc={pc} act={act} split={split} /> : null}
@@ -62,7 +62,7 @@ function Training({ state, act, navigation, split }) {
       <View style={P.card}>
         <Text style={P.h}>{Math.max(0, most - week.drills)} of {most} sessions left this week</Text>
         <Text style={[P.p, { marginTop: 3 }]}>Play a drill yourself: the better it goes, the more you learn. Once you've played one, the coaches can run it for you: it counts as your best score. Energy: {myPlayer(state)?.fitness ?? 100}.</Text>
-        {block ? <Text style={[P.p, { color: theme.colors.warning, marginTop: 4 }]}>{block}. You can still practise for fun.</Text> : null}
+        {block ? <Text style={[P.p, { color: theme.colors.warning, marginTop: 4 }]}>{block}. You can still practice for fun.</Text> : null}
       </View>
       <View style={split ? { flexDirection: "row", flexWrap: "wrap", gap: 12 } : { gap: 12 }}>
         {list.map((d) => {
@@ -73,7 +73,7 @@ function Training({ state, act, navigation, split }) {
               <View style={{ flexDirection: "row", gap: 8 }}>
                 <Btn testID={`drill-${d.id}`} small label="Play" icon="game-controller" style={{ flex: 1 }} disabled={!!block} onPress={() => navigation.navigate("Drill", { id: d.id })} />
                 {best != null ? <Btn testID={`drill-auto-${d.id}`} small label={`Coaches · ${GRADES.find(([, n]) => best >= n)?.[0]}`} icon="play-forward" kind="quiet" style={{ flex: 1 }} disabled={!!block} onPress={() => act(PC.DRILL, { id: d.id, auto: true })} /> : null}
-                <Btn testID={`practise-${d.id}`} small label="Practise" icon="infinite" kind="quiet" style={{ flex: 1 }} onPress={() => navigation.navigate("Drill", { id: d.id, practice: true })} />
+                <Btn testID={`practice-${d.id}`} small label="Practice" icon="infinite" kind="quiet" style={{ flex: 1 }} onPress={() => navigation.navigate("Drill", { id: d.id, practice: true })} />
               </View>
             </View>
           );

@@ -4,7 +4,7 @@
  * params: { tab }
  */
 import React, { useEffect, useState } from "react";
-import { Alert, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles, theme } from "../../styles/theme";
@@ -17,7 +17,9 @@ import { Btn, PcHeader, pcStyles as P, PcTabs, rateColor, Row } from "../../comp
 import { ACHIEVEMENTS, AGENT, AGENTS, clausePack, figuresFor, figureWord, isFor, PATHS, TIER_STYLE } from "../../playercareer/pcData";
 import { careerTotals, form, kindOf, money, myClub, overallOf, seasonLine } from "../../playercareer/pcCore";
 import { ROLES, windowOpen } from "../../playercareer/pcAgent";
-import { TERM } from "../../playercareer/pcContract";
+import { requestBlock, TERM } from "../../playercareer/pcContract";
+import { spanOf, spellsOf } from "../../playercareer/pcSpells";
+import { seasonXp } from "../../playercareer/pcXp";
 import { cupGroup, nationStanding, nationTie } from "../../playercareer/pcNation";
 import { canRetire, legacyOf, PC } from "../../playercareer/pcReducer";
 import { nationFlag } from "../../utils/customSquad";
@@ -45,7 +47,7 @@ export default function CareerScreen({ navigation, route }) {
       <PcHeader title="Career" sub={`${myClub(state)?.name}${pc.loan ? ` · on loan from ${pc.loan.from.name}` : ""}`} navigation={navigation} right={<EnergyPill state={state} />} />
       <PcTabs active={tab} onChange={setTab} tabs={[{ key: "contract", label: "Contract", badge: n || null }, { key: "stats", label: "Stats" }, { key: "rivals", label: "Rivals" }, { key: "honours", label: "Awards" }, { key: "country", label: "Country" }]} />
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={P.under} keyboardShouldPersistTaps="handled">
-        {tab === "contract" ? <Contract state={state} dispatch={dispatch} act={act} /> : null}
+        {tab === "contract" ? <Contract state={state} dispatch={dispatch} act={act} navigation={navigation} /> : null}
         {tab === "stats" ? <Stats state={state} start={route?.params?.view} /> : null}
         {tab === "rivals" ? <RivalsView state={state} act={act} /> : null}
         {tab === "honours" ? <Awards state={state} navigation={navigation} start={route?.params?.tab === "honours" ? "cabinet" : "races"} /> : null}
@@ -56,12 +58,15 @@ export default function CareerScreen({ navigation, route }) {
 }
 
 // ── Contract, offers, agent ──────────────────────────────────────────────────
-function Contract({ state, dispatch, act }) {
+function Contract({ state, dispatch, act, navigation }) {
   const pc = state.pc, c = pc.contract, club = myClub(state), move = useMove(state, dispatch), { split } = useScreenSize();
   const open = windowOpen(state), left = (c?.until || 0) - state.currentSeason;
   // (the bonus his position lives on: a goal for a striker, a clean sheet for a keeper)
   const main = Object.keys(clausePack(kindOf(pc), 0)).find((k) => c?.[k] > 0);
   const ask = (kind, title, text) => (pc.request === kind ? act(PC.REQUEST, { kind: null }) : Alert.alert(title, text, [{ text: "Not now", style: "cancel" }, { text: "Do it", onPress: () => act(PC.REQUEST, { kind }) }]));
+  // What he can't ask for yet says how long it takes on the button (taking a request back always works)
+  const wait = { renew: requestBlock(state, "renew"), loan: requestBlock(state, "loan"), transfer: requestBlock(state, "transfer") };
+  const word = (kind, on, off) => (pc.request === kind ? on : wait[kind] ? `${off} · ${wait[kind].short.toLowerCase()}` : off), shut = (kind) => pc.request !== kind && !!wait[kind];
   const deal = (
     <Section icon="document-text" title={pc.loan ? `Your contract (${pc.loan.from.name})` : "Your contract"} right={ROLES[c?.role]?.name} testID="pc-contract">
       <View style={{ flexDirection: "row", gap: 6 }}>
@@ -73,11 +78,12 @@ function Contract({ state, dispatch, act }) {
       <Text style={[P.dim, { marginTop: 6 }]}>{ROLES[c?.role]?.text}.</Text>
       {pc.loan ? <Text style={[P.p, { marginTop: 6 }]}>On loan at {club?.name} until the summer.</Text> : pc.mustSign ? null : (
         <View style={[P.wrap, { marginTop: 10 }]}>
-          <Btn testID="req-renew" small kind={pc.request === "renew" ? "main" : "quiet"} label={pc.request === "renew" ? "New deal: asked" : "Ask for a new deal"} icon="create" onPress={() => act(PC.REQUEST, { kind: pc.request === "renew" ? null : "renew" })} />
-          <Btn testID="req-loan" small kind={pc.request === "loan" ? "main" : "quiet"} label={pc.request === "loan" ? "Loan: asked" : "Ask to go on loan"} icon="swap-horizontal" onPress={() => act(PC.REQUEST, { kind: pc.request === "loan" ? null : "loan" })} />
-          <Btn testID="req-transfer" small kind={pc.request === "transfer" ? "danger" : "quiet"} label={pc.request === "transfer" ? "Withdraw request" : "Transfer request"} icon="exit" onPress={() => ask("transfer", "Hand in a transfer request?", "Clubs will hear that you're available. The manager and the fans will hear it too.")} />
+          <Btn testID="req-renew" small kind={pc.request === "renew" ? "main" : "quiet"} label={word("renew", "New deal: asked", "New deal")} disabled={shut("renew")} icon="create" onPress={() => act(PC.REQUEST, { kind: pc.request === "renew" ? null : "renew" })} />
+          <Btn testID="req-loan" small kind={pc.request === "loan" ? "main" : "quiet"} label={word("loan", "Loan: asked", "Ask to go on loan")} disabled={shut("loan")} icon="swap-horizontal" onPress={() => act(PC.REQUEST, { kind: pc.request === "loan" ? null : "loan" })} />
+          <Btn testID="req-transfer" small kind={pc.request === "transfer" ? "danger" : "quiet"} label={word("transfer", "Withdraw request", "Transfer request")} disabled={shut("transfer")} icon="exit" onPress={() => ask("transfer", "Hand in a transfer request?", "Clubs will hear that you're available. The manager and the fans will hear it too.")} />
         </View>
       )}
+      {pc.loan || pc.mustSign ? null : [shut("transfer") && wait.transfer, shut("renew") && wait.renew].filter(Boolean).map((b) => <Text key={b.id} testID={`wait-${b.id}`} style={[P.dim, { marginTop: 7 }]}>{b.text}</Text>)}
     </Section>
   );
   const offers = (
@@ -87,7 +93,7 @@ function Contract({ state, dispatch, act }) {
     </Section>
   );
   const agent = <Agent state={state} act={act} />;
-  const aim = <DreamClub state={state} act={act} />, renew = <Renewal state={state} />, clauses = <Clauses state={state} />;
+  const aim = <DreamClub state={state} act={act} navigation={navigation} />, renew = <Renewal state={state} />, clauses = <Clauses state={state} />;
   // (an offer waiting for an answer comes before the small print)
   const first = (pc.offers || []).length > 0;
   return split ? <View style={{ flexDirection: "row", gap: 12 }}><View style={{ flex: 1, gap: 12 }}>{deal}{offers}{clauses}</View><View style={{ flex: 1, gap: 12 }}>{renew}{agent}{aim}</View></View> : first ? <>{deal}{offers}{renew}{clauses}{agent}{aim}</> : <>{deal}{renew}{clauses}{offers}{agent}{aim}</>;
@@ -160,14 +166,53 @@ function Stats({ state, start }) {
     </>
   );
 }
+/** One club's part of a season: badge, matches, the two figures his position lives on, rating. */
+function SpellRow({ club, line, title, kind, more, color, small }) {
+  return (
+    <View style={[P.across, { paddingVertical: small ? 4 : 6 }]}>
+      <TeamBadge teamName={club.name} teamColor={club.color} logoUrl={club.logo} size={small ? 22 : 28} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={small ? [P.p, P.strong] : P.h} numberOfLines={1}>{title}</Text>
+        <Text style={P.dim} numberOfLines={1}>{line.apps} match{line.apps === 1 ? "" : "es"} · {figuresFor(kind, 4).filter(([k]) => line[k] != null).slice(0, 2).map(([k]) => figureWord(k, line[k])).join(" · ")}{more ? ` · ${more}` : ""}</Text>
+      </View>
+      <Text style={{ fontSize: 13, fontWeight: "900", color: line.rating ? rateColor(line.rating) : color || theme.colors.textTertiary }}>{line.rating ? line.rating.toFixed(2) : "–"}</Text>
+    </View>
+  );
+}
+/** Where his XP came from, season by season, and what each medal was worth. */
+function XpHistory({ pc }) {
+  const list = Object.keys(pc.xpBook || {}).map(Number).sort((a, b) => b - a).map((season) => ({ season, ...seasonXp(pc, season) })).filter((x) => x.total), [open, setOpen] = useState(null);
+  if (!list.length) return null;
+  const now = open ?? list[0].season;
+  return (
+    <Section icon="trending-up" title="XP by season" testID="pc-xp">
+      {list.map((x) => (
+        <View key={x.season} style={{ paddingVertical: 3 }}>
+          <TouchableOpacity testID={`xp-${x.season}`} style={[P.across, { paddingVertical: 4 }]} activeOpacity={0.8} onPress={() => setOpen(now === x.season ? 0 : x.season)}>
+            <Text style={[P.h, { flex: 1 }]}>Season {x.season}{x.since ? <Text style={P.dim}> since week {x.since}</Text> : null}</Text>
+            <Text style={P.strong}>{x.total.toLocaleString("en-US")} XP</Text>
+            <Ionicons name={now === x.season ? "chevron-up" : "chevron-down"} size={14} color={theme.colors.textTertiary} />
+          </TouchableOpacity>
+          {now === x.season ? (
+            <>
+              {x.parts.map(([label, n]) => <View key={label} style={[P.across, { paddingVertical: 2 }]}><Text style={[P.p, { flex: 1 }]}>{label}</Text><Text style={P.p}>{n.toLocaleString("en-US")}</Text></View>)}
+              {x.honours.map((h, i) => <View key={i} style={[P.across, { paddingVertical: 2, paddingLeft: 10 }]}><Ionicons name="trophy" size={11} color={theme.colors.gold} /><Text style={[P.dim, { flex: 1 }]} numberOfLines={1}>{h.name}</Text><Text style={P.dim}>+{h.xp}</Text></View>)}
+            </>
+          ) : null}
+        </View>
+      ))}
+    </Section>
+  );
+}
 function Figures({ state }) {
-  const pc = state.pc, t = careerTotals(state), l = seasonLine(state), kind = kindOf(pc), own = figuresFor(kind);
+  const pc = state.pc, t = careerTotals(state), l = seasonLine(state), kind = kindOf(pc), own = figuresFor(kind), here = spellsOf(state);
   return (
     <>
       <Section icon="stats-chart" title={`Season ${state.currentSeason}`} right={`Form ${form(pc).toFixed(1)}`}>
         <View style={P.wrap}>
           {[["Matches", l.apps], ...own.map(([k, label]) => [label, l[k] || 0]), ["Best on pitch", l.motm], ["Minutes", l.minutes], ["Yellow", l.yellow], ["Red", l.red], ["Rating", l.rating ? l.rating.toFixed(2) : "–"]].map(([k, v]) => <StatTile key={k} value={v} label={k} />)}
         </View>
+        {here.length > 1 ? <View style={{ marginTop: 6 }} testID="season-clubs"><Text style={P.dim}>The whole season, both clubs together. Of that:</Text>{[...here].reverse().map((x, i) => <SpellRow key={i} small club={x.club} line={x.line} kind={kind} title={`${x.club.name}${x.club.loan ? " (loan)" : ""}`} />)}</View> : null}
       </Section>
       <Section icon="infinite" title="Career">
         <View style={P.wrap}>
@@ -176,29 +221,33 @@ function Figures({ state }) {
       </Section>
       {(pc.seasons || []).length ? (
         <Section icon="calendar" title="Season by season">
-          {pc.seasons.map((r) => (
-            <View key={r.season} style={[P.across, { paddingVertical: 6 }]}>
-              <TeamBadge teamName={r.club} teamColor={r.color} logoUrl={r.logo} size={28} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={P.h} numberOfLines={1}>S{r.season} · {r.club}{r.loan ? " (loan)" : ""}</Text>
-                <Text style={P.dim} numberOfLines={1}>{r.line.apps} matches · {figuresFor(kind, 4).filter(([k]) => r.line[k] != null).slice(0, 2).map(([k]) => figureWord(k, r.line[k])).join(" · ")} · {r.ovr} overall</Text>
-                {(r.honours || []).length ? <Text style={[P.dim, { color: theme.colors.gold }]} numberOfLines={2}>{r.honours.map((h) => h.short || h.name).join(", ")}</Text> : null}
+          {pc.seasons.map((r) => {
+            // (each club of the season with its own numbers; the season's sum under them)
+            const list = spellsOf(state, r.season).reverse();
+            return (
+              <View key={r.season} style={{ paddingVertical: 2 }} testID={`season-${r.season}`}>
+                {list.length > 1 ? list.map((x, i) => <SpellRow key={i} club={x.club} line={x.line} kind={kind} title={`S${r.season} · ${x.club.name}${x.club.loan ? " (loan)" : ""}`} more={i ? "" : `${r.ovr} overall`} />) : <SpellRow club={{ name: r.club, color: r.color, logo: r.logo }} line={r.line} kind={kind} title={`S${r.season} · ${r.club}${r.loan ? " (loan)" : ""}`} more={`${r.ovr} overall`} />}
+                {list.length > 1 ? <Text style={[P.dim, { paddingLeft: 38 }]}>Together: {r.line.apps} matches · {figuresFor(kind, 4).filter(([k]) => r.line[k] != null).slice(0, 2).map(([k]) => figureWord(k, r.line[k])).join(" · ")}{r.line.rating ? ` · ${r.line.rating.toFixed(2)}` : ""}</Text> : null}
+                {(r.honours || []).length ? <Text style={[P.dim, { color: theme.colors.gold, paddingLeft: 38 }]} numberOfLines={2}>{r.honours.map((h) => h.short || h.name || h).join(", ")}</Text> : null}
               </View>
-              <Text style={{ fontSize: 13, fontWeight: "900", color: r.line.rating ? rateColor(r.line.rating) : theme.colors.textTertiary }}>{r.line.rating ? r.line.rating.toFixed(2) : "–"}</Text>
-            </View>
-          ))}
+            );
+          })}
         </Section>
       ) : null}
-      <Section icon="trail-sign" title="Clubs">
+      <XpHistory pc={pc} />
+      <Section icon="trail-sign" title="Clubs" testID="pc-clubs">
         {(pc.clubs || []).map((c, i) => (
           <View key={i} style={[P.across, { paddingVertical: 5 }]}>
             <TeamBadge teamName={c.name} teamColor={c.color} logoUrl={c.logo} size={28} />
-            <Text style={[P.p, { flex: 1 }]} numberOfLines={1}><Text style={P.strong}>{c.name}</Text>{c.loan ? " (loan)" : ""}</Text>
-            <Text style={P.dim}>S{c.from}{c.to ? c.to !== c.from ? `–${c.to}` : "" : "–"}{c.fee ? ` · ${money(c.fee)}` : ""}</Text>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={P.p} numberOfLines={1}><Text style={P.strong}>{c.name}</Text>{c.loan ? " (loan)" : ""}</Text>
+              <Text style={P.dim}>{spanOf(c)}</Text>
+            </View>
+            {c.fee ? <Text style={P.dim}>{money(c.fee)}</Text> : null}
           </View>
         ))}
       </Section>
-      {(pc.log || []).length ? <Section icon="list" title="Recent matches">{pc.log.slice(0, 20).map((x) => <LogRow key={x.id} l={x} kind={kind} />)}</Section> : null}
+      {(pc.log || []).length ? <Section icon="list" title="Recent matches">{pc.log.slice(0, 5).map((x) => <LogRow key={x.id} l={x} kind={kind} />)}</Section> : null}
     </>
   );
 }

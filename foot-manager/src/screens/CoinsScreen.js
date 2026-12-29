@@ -2,7 +2,8 @@
  * CoinsScreen.js — the one coin balance (career and Ultimate Team):
  *  • exchange coins for transfer budget (utils/coinRewards.js),
  *  • what earns coins, and what this career has earned,
- *  • coin packs and "Remove ads" from the store (services/purchases.js).
+ *  • what coins open: countries, nations, save slots (utils/unlocks.js),
+ *  • coin packs, Pro and "Remove ads" from the store (services/purchases.js).
  */
 import React, { useEffect, useState } from "react";
 import { View, Text, ScrollView, TouchableOpacity, Alert, ActivityIndicator, StyleSheet } from "react-native";
@@ -20,6 +21,10 @@ import { devOn } from "../utils/developer";
 import { REWARD_LIST, EXCHANGE_STEPS, EXCHANGE_SEASON_CAP, coinsToMoney, exchangeLeft } from "../utils/coinRewards";
 import { COIN_PACKS, NO_ADS_PRODUCT, ADS } from "../config/monetization";
 import { useStore, buy, restore, initPurchases } from "../services/purchases";
+import ProRow from "../components/ProRow";
+import { useUnlocks } from "../utils/unlocks";
+import { usePro } from "../utils/proStatus";
+import { WORLD_COUNTRIES } from "../data/worldLeagues";
 
 const fmt = (n) => Math.round(n || 0).toLocaleString("en-US");
 
@@ -132,7 +137,7 @@ function Store() {
           </View>
           <View style={styles.rowMain}>
             <Text style={styles.rowTitle}>{store.noAds ? "Ads are off" : "Remove ads"}</Text>
-            <Text style={styles.rowText}>{store.noAds ? "Thank you for supporting the game." : `No more full-screen ads after every ${ADS.gamesPerAd} matches. You pay once.`}</Text>
+            <Text style={styles.rowText}>{store.noAds ? (store.pro ? "Pro has no ads." : "Thank you for supporting the game.") : `No more full-screen ads after every ${ADS.gamesPerAd} matches. You pay once.`}</Text>
           </View>
           {store.noAds ? null : <Price id={NO_ADS_PRODUCT} done="Ads are switched off." />}
         </View>
@@ -145,7 +150,7 @@ function Store() {
               setRestoring(true);
               const r = await restore();
               setRestoring(false);
-              Alert.alert(r.ok ? (r.noAds ? "Restored" : "Nothing to restore") : "Not restored", r.ok ? (r.noAds ? "Ads are switched off again." : "No earlier purchase was found for this account.") : r.message);
+              Alert.alert(r.ok ? (r.noAds ? "Restored" : "Nothing to restore") : "Not restored", r.ok ? (r.pro ? "Pro is on again." : r.noAds ? "Ads are switched off again." : "No earlier purchase was found for this account.") : r.message);
             }}
           >
             <Text style={styles.restoreText}>{restoring ? "Looking…" : "Bought it before? Restore"}</Text>
@@ -216,6 +221,35 @@ function Rewards() {
   );
 }
 
+/** What the coins open, for good and in every save. */
+function Opens({ navigation }) {
+  const { openCountries } = useUnlocks();
+  const { pro } = usePro();
+  const open = openCountries().length;
+  const rows = [
+    ["earth", "Countries", pro ? "All open with Pro" : `${open} of ${WORLD_COUNTRIES.length} open. Tap one that is locked when you start a career or change club.`],
+    ["flag", "Nations at summer tournaments", pro ? "All open with Pro" : "The five lowest rated are free. Open a stronger one when you choose your side."],
+    ["save", "Save slots", pro ? "All open with Pro" : "Three are free, two more can be opened on the title screen."],
+  ];
+  return (
+    <>
+      <Text style={styles.head}>What coins open</Text>
+      <View style={styles.card} testID="coins-opens">
+        {rows.map(([icon, title, text], i) => (
+          <View key={title} style={[styles.row, i > 0 && styles.line]}>
+            <Ionicons name={icon} size={20} color={theme.colors.accent} />
+            <View style={styles.rowMain}>
+              <Text style={styles.rowTitle}>{title}</Text>
+              <Text style={styles.rowText}>{text}</Text>
+            </View>
+          </View>
+        ))}
+      </View>
+      <ProRow navigation={navigation} from="coins" testID="coins-pro" />
+    </>
+  );
+}
+
 export default function CoinsScreen({ navigation }) {
   const { coins } = useUT();
   const { insets, compact, split, headerTop } = useScreenSize();
@@ -234,6 +268,7 @@ export default function CoinsScreen({ navigation }) {
         </View>
         <Ionicons name="chevron-forward" size={16} color={theme.colors.textTertiary} />
       </TouchableOpacity>
+      <Opens navigation={navigation} />
     </>
   );
   const storeEl = (

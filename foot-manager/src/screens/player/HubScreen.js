@@ -22,6 +22,7 @@ import { ARCHETYPE, figuresFor, figureWord, HOMES } from "../../playercareer/pcD
 import { count, kindOf, money, myClub, myPlayer, overallOf, perksWaiting, seasonLine, xpNeed } from "../../playercareer/pcCore";
 import { ACTS_A_WEEK, drillsAWeek, goalProgress, weekOf } from "../../playercareer/pcLife";
 import { rivalTable } from "../../playercareer/pcRivals";
+import { hereLine } from "../../playercareer/pcSpells";
 import { heroDay, isBigMatch, leadersOf, opponentOf } from "../../playercareer/pcMatch";
 import { nationTie } from "../../playercareer/pcNation";
 import { getUserMatchForWeek } from "../../utils/weekFlow";
@@ -39,7 +40,8 @@ export default function HubScreen({ navigation }) {
 
 function Hub({ navigation, state, act }) {
   const { split } = useScreenSize(), pc = state.pc, club = myClub(state), me = myPlayer(state);
-  const line = seasonLine(state), week = weekOf(state), waiting = perksWaiting(pc);
+  // (came during the season: his numbers for this club, and the whole season's underneath)
+  const line = hereLine(state), whole = seasonLine(state), moved = whole.apps > line.apps, week = weekOf(state), waiting = perksWaiting(pc);
   const next = useMemo(() => nextUp(state), [state.matches, state.currentWeek, state.pc, state.teams]); // eslint-disable-line react-hooks/exhaustive-deps
   const rivals = useMemo(() => rivalTable(state), [state.teams, pc.rivals]); // eslint-disable-line react-hooks/exhaustive-deps
   const lead = useMemo(() => leadersOf(state), [state.teams, pc.role, pc.attrs]), words = pc.promises || []; // eslint-disable-line react-hooks/exhaustive-deps
@@ -117,12 +119,13 @@ function Hub({ navigation, state, act }) {
   );
   const right = (
     <>
-      <Section icon="stats-chart" title={`Season ${state.currentSeason}`} right="Your progress" onRight={() => navigation.navigate("Transfers", { tab: "stats", view: "charts" })}>
+      <Section icon="stats-chart" title={moved ? `Season ${state.currentSeason}, at this club` : `Season ${state.currentSeason}`} right="Your progress" onRight={() => navigation.navigate("Transfers", { tab: "stats", view: "charts" })}>
         <View style={{ flexDirection: "row", gap: 6 }}>
           <StatTile value={line.apps} label="Matches" />
           {figuresFor(kindOf(pc), 2).map(([k, label]) => <StatTile key={k} value={line[k] || 0} label={label} />)}
           <StatTile value={line.rating ? line.rating.toFixed(2) : "–"} label="Rating" color={line.rating ? rateColor(line.rating) : undefined} />
         </View>
+        {moved ? <Text style={[P.dim, { marginTop: 5 }]} testID="hub-whole">The whole season: {whole.apps} matches, {figuresFor(kindOf(pc), 2).map(([k]) => figureWord(k, whole[k] || 0)).join(", ")}{whole.rating ? `, ${whole.rating.toFixed(2)}` : ""}.</Text> : null}
         {(pc.log || []).filter((l) => l.played).slice(0, 5).map((l) => <LogRow key={`${l.id}`} l={l} kind={kindOf(pc)} />)}
       </Section>
       {aim ? (

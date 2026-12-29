@@ -6,7 +6,8 @@
  * of what his side would score (or stop) is taken out of the engine and comes
  * back as chances he plays himself (engine/arcade.js): how many and which
  * kind depends on his position, his team, the opponents, his form and his
- * place in the squad.
+ * place in the squad. A keeper has every chance of theirs that's on target
+ * instead (keeperFaces): nothing goes in without him.
  *
  *   heroDay(state, match)         → will he start, sit on the bench or watch?
  *   createHeroMatch(state, match) → a live match with `m.hero`
@@ -14,7 +15,7 @@
  *   arcadeFor(m) / settleChance(m, A) / autoChance(m)
  *   finishHero(m)                 → { result, hero } for FINALIZE_MATCHDAY
  */
-import { retakeKick, createLiveMatch, getMatchLineup, makeSubstitution, stepMinute, scoreGoal, pushEvent, say, gkOf, bookPlayer, resolvePenalty, buildMatchResult, computeRates } from "../engine/liveMatchEngine";
+import { PERIOD_CAP, retakeKick, pushMoment, createLiveMatch, getMatchLineup, makeSubstitution, stepMinute, scoreGoal, pushEvent, say, gkOf, bookPlayer, resolvePenalty, buildMatchResult, computeRates } from "../engine/liveMatchEngine";
 import { createArcade, stepArcade, arcadeDone, botInput, mkRng } from "../engine/arcade";
 import { createDrill } from "../engine/arcadeDrills";
 import { MATCH_AIMS } from "./pcData";
@@ -121,11 +122,11 @@ export const CHANCE_PLAN = {
   CDM: { n: 3.8, mix: { press: 35, defend: 28, create: 27, box: 10 } },
   FB: { n: 4.0, mix: { defend: 34, wing: 25, press: 20, create: 13, counter: 8 } },
   CB: { n: 4.1, mix: { defend: 56, press: 34, create: 10 } },
-  GK: { n: 4.4, mix: { keeper: 68, keeperOne: 32 } },
+  GK: { n: 8, mix: { keeper: 34, keeperOne: 17, keeperLong: 18, keeperCross: 9, keeperCorner: 14, keeperFk: 8 } }, // (only a guide: his come out of what the others really get up to, keeperFaces)
 };
-const DEFENDING = new Set(["defend", "press", "keeper", "keeperOne", "keeperPen"]);
+const DEFENDING = new Set(["defend", "press", "keeper", "keeperOne", "keeperLong", "keeperCross", "keeperCorner", "keeperFk", "keeperPen"]);
 // The goals one of his chances stands for, at either end: that much is taken off what the engine scores by itself
-const WORTH = { ST: [0.206, 0], W: [0.15, 0.06], CAM: [0.14, 0.09], CM: [0.12, 0.08], CDM: [0.13, 0.1], FB: [0.13, 0.11], CB: [0.17, 0.11], GK: [0, 0.19] };
+const WORTH = { ST: [0.206, 0], W: [0.15, 0.06], CAM: [0.14, 0.09], CM: [0.12, 0.08], CDM: [0.13, 0.1], FB: [0.13, 0.11], CB: [0.17, 0.11], GK: [0, 0] };
 const BACKS = new Set(["CB", "FB", "GK"]);
 
 /** Match objectives: more of them, and harder ones, as the difficulty goes up. */
@@ -197,12 +198,19 @@ export function createHeroMatch(state, match, opts = {}) {
     rng: mkRng(seed ^ 0x5bd1e995), last: -5, perks: activePerks(pc), attrs: matchAttrs(state, { big, home: !opts.teams && side === "home" }), risk: hurtRisk(pc), duties: { pens: false, fks: false, corners: false }, help: diff(state, "aim"), rivals: difficultyId(state) === "easy" ? 0.88 : difficultyId(state) === "hard" ? 1.1 : difficultyId(state) === "extreme" ? 1.2 : 1,
     rate: (0.82 + diff(state, "chance") * 0.18) * diff(state, "chance") ** 0.5, trait: pc.traits, form: form(pc), overall: overallOf(pc), aims: opts.noAims ? [] : pickAims(state, match), background: (roll(match.id, pc.heroId, "day") - 0.5) * 0.7,
   };
-  m.heroTakes = (s, k, loc) => heroTakes(m, s, k, loc);
+  m.heroTakes = (s, k, loc) => {
+    const his = heroTakes(m, s, k, loc);
+    // (in the very last minute of a half the whistle waits for what's his: that minute is played on)
+    if (his && m.hero.queue.length && m.minute >= lastMinute(m)) m.minute--;
+    return his;
+  };
   scaleTeam(m);
   if (started) comesOn(m, 0);
   leads(m);
   return m;
 }
+/** The minute the whistle goes in, this half. */
+const lastMinute = (m) => PERIOD_CAP[m.period] + (m.stoppage?.[{ "1H": "first", "2H": "second", ET1: "et1", ET2: "et2" }[m.period]] || 0);
 /** Armband and set pieces go to the highest overall of those on the pitch right now. */
 function leads(m) {
   const h = m.hero, s = m[h.side], mine = h.on && h.kind !== "GK" && sameId(leaderOf(s.onPitch, null, { outfield: true })?.id, h.id);
@@ -221,7 +229,7 @@ function scaleTeam(m) {
   // (past the usual number every further chance of a good player is worth more than the last)
   const h = m.hero, c = chanceRate(m), k = h.on ? 1 : 0, sum = (def) => Object.entries(c).reduce((t, [kind, v]) => t + (DEFENDING.has(kind) === def ? v * 93 : 0), 0), [wa, wd] = WORTH[h.kind], n = sum(false), n0 = CHANCE_PLAN[h.kind].n;
   const a = clamp(1 - (Math.min(n, n0) * wa + Math.max(0, n - n0) * wa * 1.6) / Math.max(0.2, c.us), 0.3, 1), d = clamp(1 - (sum(true) * wd) / Math.max(0.2, c.them), 0.12, 1);
-  m.heroScale = { [h.side]: { goal: 1 - (1 - a) * k, shot: 1 - (1 - a) * 0.5 * k }, [other(h.side)]: { goal: 1 - (1 - d) * k, shot: 1 } };
+  m.heroScale = { [h.side]: { goal: 1 - (1 - a) * k, shot: 1 - (1 - a) * 0.5 * k }, [other(h.side)]: { goal: h.kind === "GK" && h.on ? 1.3 : 1 - (1 - d) * k, shot: 1 } }; // (what's a goal without him is only a good chance with him there)
 }
 const goesOff = (m) => {
   m.hero.on = false;
@@ -243,11 +251,13 @@ function heroTakes(m, side, kind, loc) {
     }
     if (side !== h.side && h.kind === "GK") {
       winPenalty(m, side);
-      queue(m, "keeperPen");
+      const s = m[side], named = s.onPitch.find((p) => p.id === s.penaltyTaker);
+      queue(m, "keeperPen", { takerId: (named || leaderOf(s.onPitch, null, { outfield: true }))?.id });
       return true;
     }
     return false;
   }
+  if (h.kind === "GK" && side !== h.side) return keeperFaces(m, side, kind, loc);
   if (kind === "free_kick" && side === h.side && h.duties.fks) {
     // (engine metres, both sides attacking x = 105)
     queue(m, "freekick", { loc: { u: clamp(loc.x + 4, 74, 86), v: loc.y } });
@@ -263,6 +273,74 @@ function heroTakes(m, side, kind, loc) {
   }
   return false;
 }
+// ── In goal ──────────────────────────────────────────────────────────────────
+const drawn = (rng, list, w) => {
+  let u = rng() * list.reduce((t, p) => t + w(p), 0);
+  return list.find((p) => (u -= w(p)) <= 0) || list[list.length - 1] || null;
+};
+const SHOOTS = { FWD: 3, MID: 1.5, DEF: 0.4 }, HEADS = { FWD: 2, DEF: 1.8, MID: 0.8 }, MAKES = { MID: 2.5, FWD: 1.8, DEF: 0.6 }, CLEARS = { DEF: 3, MID: 1.5, FWD: 0.4 };
+const shootsW = (p) => (p.overall || 60) ** 1.6 * (SHOOTS[p.position] || 0.1), headsW = (p) => (p.physical || p.overall || 60) * (HEADS[p.position] || 0.1), makesW = (p) => (p.overall || 60) ** 1.4 * (MAKES[p.position] || 0.1), clearsW = (p) => (p.defending || 50) * (CLEARS[p.position] || 0.1);
+const field = (m, side) => m[side].onPitch.filter((p) => p.position !== "GK" && p.id !== m.hero.id);
+/** One of these kinds, by weight. */
+const oneOf = (rng, mix) => {
+  const all = Object.entries(mix);
+  return drawn(rng, all, (x) => x[1])[0];
+};
+/**
+ * The other side has a chance and he's in goal. What would be a goal, and what
+ * would be on target, is his to face; what never gets there (into a body, wide,
+ * headed clear) happens without him. Always true: the engine leaves it alone.
+ */
+function keeperFaces(m, side, kind, loc) {
+  const h = m.hero, r = h.rng, i = side === "home" ? 0 : 1, men = field(m, side);
+  if (!["goal", "shot", "corner", "free_kick"].includes(kind) || !men.length) return false;
+  const face = (k, extra = {}) => {
+    const head = k === "keeperCross" || k === "keeperCorner";
+    queue(m, k, { takerId: (extra.taker || drawn(r, men, head ? headsW : shootsW))?.id, big: extra.big, loc: extra.loc });
+    return true;
+  };
+  const won = () => (m.stats.corners[i]++, pushEvent(m, side, "corner", {}));
+  if (kind === "goal") {
+    const k = oneOf(r, { keeperOne: 46, keeper: 27, keeperCross: 10, keeperCorner: 12, keeperLong: 5 });
+    if (k === "keeperCorner") won();
+    return face(k, { big: true });
+  }
+  if (kind === "shot") {
+    // (a siege is a siege, but he hasn't got all day: after ten of them more go wide)
+    if (r() < 0.5 * 0.82 ** Math.max(0, h.stats.chances - 9)) return face(oneOf(r, { keeper: 45, keeperLong: 38, keeperCross: 17 }));
+    return neverThere(m, side, men);
+  }
+  if (kind === "corner") {
+    won();
+    return r() < 0.3 ? face("keeperCorner") : neverThere(m, side, men, "corner");
+  }
+  const s = m[side], taker = men.find((p) => p.id === s.freeKickTaker) || leaderOf(men);
+  pushEvent(m, side, "free_kick", { player: taker?.name, playerId: taker?.id });
+  if (Math.hypot(105 - loc.x, loc.y - 34) < 27 && r() < 0.62) return face("keeperFk", { taker, loc: { u: 105 - loc.x, v: loc.y } });
+  return neverThere(m, side, men, "free_kick", { taker, loc });
+}
+/** An effort of theirs that doesn't trouble him: a body in the way, or wide. */
+function neverThere(m, side, men, route = "attack", { taker = null, loc } = {}) {
+  const h = m.hero, r = h.rng, opp = other(side), i = side === "home" ? 0 : 1, corner = route === "corner", fk = route === "free_kick", gk = gkOf(m, opp);
+  const who = taker || drawn(r, men, corner ? headsW : shootsW), back = drawn(r, field(m, opp), clearsW), by = back ? { player: back.name, playerId: back.id } : {};
+  const u = r(), out = corner ? (u < 0.72 ? "cleared" : "wide") : fk ? (u < 0.45 ? "wall" : "wide") : u < 0.29 ? "blocked" : u < 0.35 ? "post" : "wide";
+  if (out !== "cleared") {
+    m.stats.shots[i]++;
+    m.stats.xg[i] += 0.03 + r() * 0.06;
+    pushEvent(m, side, "shot_off_target", { player: who.name, playerId: who.id, ...(out === "blocked" ? { blocked: true } : out === "post" ? { woodwork: true } : {}) });
+  }
+  if (out === "blocked" && back) pushEvent(m, opp, "blocked_shot", by);
+  if (out === "cleared" && back) (pushEvent(m, opp, "clearance", by), pushEvent(m, opp, "aerial_duel_won", by));
+  const line = { cleared: `Corner to ${m[side].name}. ${back?.name || "A head"} gets it clear.`, wall: `${who.name}'s free kick smashes into the wall.`, blocked: `${who.name}'s shot is blocked by ${back?.name || "a defender"}.`, post: `OFF THE POST! ${who.name} is so close to scoring!` }[out]
+    || (corner ? `${who.name} gets his head to the corner but it loops over.` : fk ? `${who.name} curls the free kick just wide of the post.` : [`${who.name} drags his shot wide.`, `${who.name} fires over the bar.`, `${h.name} watches ${who.name}'s effort all the way wide.`][Math.floor(r() * 3)]);
+  say(m, line, out === "cleared" || out === "wall" ? "set" : "chance", side);
+  const lead = men.length > 1 ? men.find((p) => p !== who) : null;
+  pushMoment(m, corner ? { kind: "corner", side, outcome: out, cornerSide: r() < 0.5 ? "top" : "bottom", players: { taker: lead?.id, target: who.id, gk: gk?.id, defender: back?.id }, scorerName: who.name }
+    : fk ? { kind: "free_kick", side, outcome: out, loc, players: { taker: who.id, gk: gk?.id }, scorerName: who.name }
+    : { kind: "attack", side, outcome: out, finish: out === "blocked" ? "edge" : r() < 0.4 ? "long" : "through", players: { shooter: who.id, gk: gk?.id, blocker: back?.id }, scorerName: who.name });
+  return true;
+}
+
 function winPenalty(m, side) {
   const opp = other(side), backs = m[opp].onPitch.filter((p) => p.position === "DEF" && p.id !== m.heroId), fouler = backs[Math.floor(m.hero.rng() * backs.length)] || m[opp].onPitch.find((p) => p.id !== m.heroId);
   const list = m[side].onPitch.filter((p) => p.position === "FWD"), victim = list[Math.floor(m.hero.rng() * list.length)] || m[side].onPitch[1] || m[side].onPitch[0];
@@ -405,10 +483,13 @@ export function chanceRate(m) {
 }
 function chanceFor(m) {
   const h = m.hero;
+  if (h.kind === "GK") return; // (his come from what the others do: keeperFaces)
   if (m.minute - h.last < 4 || (m.period === "1H" && m.minute > 47)) return;
-  const rates = chanceRate(m);
+  const rates = chanceRate(m), sum = Object.values(rates).reduce((a, b) => a + b, 0);
+  // Off the bench he gets something to do before the end: at least one, whatever the clock says
+  const due = !h.started && h.last < 0 && h.onAt != null && m.minute >= Math.max(h.onAt + 3, Math.min(88, h.onAt + 14));
   // (nothing else falls to him for four minutes after one: this wins them back)
-  let u = h.rng() * clamp(1 - Object.values(rates).reduce((a, b) => a + b, 0) * 3.7, 0.5, 1);
+  let u = h.rng() * (due ? sum * 0.999 : clamp(1 - sum * 3.7, 0.5, 1));
   for (const [k, v] of Object.entries(rates)) {
     if (u < v) {
       queue(m, k);
@@ -423,7 +504,7 @@ export function arcadeFor(m, chance = m.hero.chance, o = {}) {
   const h = m.hero, s = m[h.side], t = m[other(h.side)];
   return createArcade({
     kind: chance.kind, us: { players: s.onPitch, formation: s.formation }, them: { players: t.onPitch, formation: t.formation }, heroId: h.id, hero: h.attrs, perks: h.perks, energy: s.fitness[h.id] ?? 80,
-    help: h.help, rivals: h.rivals, dir: o.dir || ((h.side === "home") === (m.period === "1H" || m.period === "ET1") ? 1 : -1), usKey: h.side, loc: chance.loc, shootout: !!o.shootout, takerId: o.takerId, seed: (o.seed ?? Math.floor(h.rng() * 4e9)) >>> 0, conditions: m.conditions,
+    help: h.help, rivals: h.rivals, dir: o.dir || ((h.side === "home") === (m.period === "1H" || m.period === "ET1") ? 1 : -1), usKey: h.side, loc: chance.loc, shootout: !!o.shootout, takerId: o.takerId ?? chance.takerId, big: !!chance.big, seed: (o.seed ?? Math.floor(h.rng() * 4e9)) >>> 0, conditions: m.conditions,
   });
 }
 
@@ -493,6 +574,30 @@ function settle(m, A) {
     else (st.red++, add(m, -1.4), goesOff(m));
     return c;
   };
+  // A shot of theirs that hit a body, the frame or nothing, and what else ends a keeper's moment
+  const theirs = DEFENDING.has(ch.kind) && r.shooter && !m[side].onPitch.some((p) => p.id === r.shooter), keeping = h.kind === "GK" && String(ch.kind).startsWith("keeper");
+  if (theirs && (r.type === "blocked" || (r.type === "wideThem" && r.post))) {
+    const who = shooter || m[opp].onPitch[1], post = r.type !== "blocked";
+    m.stats.shots[j]++;
+    m.stats.xg[j] += ch.kind === "keeperPen" ? 0.76 : 0.08;
+    pushEvent(m, opp, "shot_off_target", { player: who?.name, playerId: who?.id, ...(post ? { woodwork: true } : { blocked: true }) });
+    if (ch.kind === "keeperPen") pushEvent(m, opp, "penalty_missed", { player: who?.name, playerId: who?.id });
+    if (!post && by) pushEvent(m, side, "blocked_shot", { player: by.name, playerId: by.id });
+    add(m, keeping ? 0.06 : 0.1);
+    return post ? out("near", "Off the frame!", `${who?.name || "The striker"} hits the woodwork! ${me.name} was beaten.`, "chance", opp) : out("win", "Blocked", `${who?.name || "The striker"}'s shot is blocked${by ? ` by ${by.name}` : ""}.`, "chance", opp);
+  }
+  if (keeping && ["claimed", "won", "cleared", "out", "time", "held", "wide", "lost"].includes(r.type)) {
+    const his = r.type === "claimed" || (r.type === "won" && r.by === h.id);
+    if (!his) {
+      add(m, 0.03);
+      return out("win", r.type === "cleared" ? "Cleared" : "Danger over", r.type === "cleared" && by ? `${by.name} heads it clear.` : `${m[side].name} see the danger off.`, "info");
+    }
+    const high = ch.kind === "keeperCross" || ch.kind === "keeperCorner";
+    st.won++;
+    add(m, high ? 0.2 : 0.3);
+    pushEvent(m, side, "ball_recovery", { player: me.name, playerId: me.id });
+    return out("win", high ? "Claimed!" : "Off his feet!", high ? `${me.name} comes for it and takes it out of the air.` : `${me.name} is out quickly and takes it off the striker's feet!`);
+  }
   switch (r.type) {
     case "goal": {
       const scorer = r.by === h.id || !by ? me : by, assister = r.assist && r.assist !== scorer.id ? nameOf(m, r.assist) : null;
@@ -594,7 +699,9 @@ function settle(m, A) {
     }
     case "conceded": {
       const scorer = by || shooter || m[opp].onPitch.find((p) => p.position === "FWD") || m[opp].onPitch[0];
-      scoreGoal(m, opp, scorer, null, ch.kind === "keeperPen" ? "penalty" : r.how || "open");
+      // (somebody made it, more often than not)
+      const how = ch.kind === "keeperPen" ? "penalty" : r.how || "open", mates = field(m, opp).filter((p) => p.id !== scorer?.id);
+      scoreGoal(m, opp, scorer, keeping && how !== "penalty" && how !== "free_kick" && !r.loose && mates.length && h.rng() < (ch.kind === "keeperCross" || ch.kind === "keeperCorner" ? 0.95 : 0.72) ? drawn(h.rng, mates, makesW) : null, how);
       m.stats.xg[j] += ch.kind === "keeperPen" ? 0.76 : 0.35;
       if (h.kind === "GK") (st.conceded++, add(m, ch.kind === "keeperPen" ? -0.1 : ch.kind === "keeperOne" ? -0.18 : -0.3));
       else (st.errors++, add(m, -0.3));
@@ -612,7 +719,7 @@ function settle(m, A) {
       if (h.kind === "GK") {
         st.saves++;
         if (ch.kind === "keeperPen") st.penSaves++;
-        add(m, ch.kind === "keeperPen" ? 1.1 : ch.kind === "keeperOne" ? 0.55 : 0.4);
+        add(m, ch.kind === "keeperPen" ? 1.1 : ch.kind === "keeperOne" ? 0.42 : 0.3);
         return out("win", ch.kind === "keeperPen" ? "PENALTY SAVED!" : r.held ? "Held!" : "What a save!", `${me.name} ${ch.kind === "keeperPen" ? "saves the penalty! Incredible!" : `denies ${who?.name || "the striker"}!`}`);
       }
       add(m, 0.02);

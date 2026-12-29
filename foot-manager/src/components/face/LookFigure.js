@@ -7,6 +7,7 @@
 import React, { memo } from "react";
 import Svg, { Circle, Ellipse, G, Path, Rect } from "react-native-svg";
 import { FaceHead } from "../GeneratedFace";
+import { headTop } from "./draw";
 import { faceTraits, GLOVES, HEIGHT, mixHex, TAPES } from "./traits";
 
 const H = 300, W = 132, INK = "#1B2530";
@@ -19,6 +20,8 @@ function LookFigure({ seed, height = 190, kit = {}, keeper = false, bootColor })
   const long = t.sleeves === 2 || (keeper && !t.sleeves), under = t.sleeves === 3 ? "#EEF1F4" : t.sleeves === 4 ? "#1A1D22" : null;
   const glove = keeper ? "#E9ECEF" : t.gloves ? GLOVES[t.gloves][1] : null, tape = t.tape ? TAPES[t.tape] : null, boot = t.boots || bootColor || "#15181C";
   const sockTop = t.socks === 1 ? 246 : t.socks === 2 ? 196 : 218, ink = t.ink || 0, sx = 25 * w, hip = 17 * w;
+  // (a tall head, or hair on it: the picture begins higher up)
+  const over = t.crown || t.crownHigh ? Math.max(0, Math.ceil(289 * (k - 1) + (65 - headTop(t)) * 0.86 * k - 55 * k + 2)) : 0;
   // s: -1 his right arm (on our left), 1 his left
   const arm = (s) => {
     const a = [66 + s * (sx - 1), 72], e = [66 + s * (sx + 7), 108], h = [66 + s * (sx + 9), 144], mid = [(a[0] + e[0]) / 2 + s * 2.4, 90];
@@ -51,7 +54,7 @@ function LookFigure({ seed, height = 190, kit = {}, keeper = false, bootColor })
     );
   };
   return (
-    <Svg width={(height * W) / H} height={height} viewBox={`0 0 ${W} ${H}`}>
+    <Svg width={(height * W) / H} height={height} viewBox={`0 ${-over} ${W} ${H + over}`}>
       <Ellipse cx="66" cy="289" rx={30 * w} ry="5" fill="#000000" opacity="0.28" />
       <G transform={`translate(66 289) scale(${k}) translate(-66 -289)`}>
         {[-1, 1].map(leg)}

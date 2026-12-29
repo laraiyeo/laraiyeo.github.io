@@ -42,17 +42,20 @@ import {
   clubTournamentSquad,
 } from "../../utils/tournaments";
 import { loadSquadPool, startTournamentFlow, autoPick } from "../../utils/tournamentFlow";
+import UnlockSheet, { coinText } from "../../components/UnlockSheet";
+import { useUnlocks } from "../../utils/unlocks";
+import { flagEmoji } from "../../utils/flags";
 
 const str = (v) => (v == null ? "" : String(v));
 
-/** Pick the side the manager's club players come from most (nations), or his club. */
-export function defaultPick(T, state) {
+/** Pick the side the manager's club players come from most (nations; of those that are `open`), or his club. */
+export function defaultPick(T, state, open = () => true) {
   if (T.userId) return T.userId;
   if (T.kind === "clubs") return (T.entrants.find((e) => e.mine) || T.entrants[0])?.id || null;
   const me = (state.teams || []).find((t) => t.id === state.playerTeam);
   const count = {};
   for (const p of me?.players || []) count[p.nationality] = (count[p.nationality] || 0) + 1;
-  const best = [...T.entrants].sort((a, b) => (count[b.nation] || 0) - (count[a.nation] || 0) || b.rating - a.rating)[0];
+  const best = T.entrants.filter(open).sort((a, b) => (count[b.nation] || 0) - (count[a.nation] || 0) || b.rating - a.rating)[0];
   return best?.id || null;
 }
 
@@ -82,15 +85,23 @@ function Hero({ T, children, compact = false }) {
 
 // ── 1. The country picker ────────────────────────────────────────────────────
 
-function CountryPicker({ T, state, dispatch }) {
+function CountryPicker({ T, state, dispatch, navigation }) {
   const { width, height, compact, split } = useScreenSize();
   const clubs = T.kind === "clubs";
-  const [sel, setSel] = useState(() => defaultPick(T, state));
+  // Nations are opened with coins, all but the five weakest (utils/unlocks.js). Clubs never are
+  const { nationOpen, nationPrice } = useUnlocks();
+  const priceOf = (e) => (clubs || nationOpen(e.nation, T.entrants) ? 0 : nationPrice(e.nation, T.entrants));
+  const [ask, setAsk] = useState(null);
+  // (until he taps one: the suggestion, which follows what is open)
+  const [tapped, setSel] = useState(null);
+  const sel = T.entrants.some((e) => e.id === tapped) ? tapped : defaultPick(T, state, (e) => !priceOf(e));
   const [mapBusy, setMapBusy] = useState(false); // the page holds still while the globe is turned
+  const prices = T.entrants.map(priceOf).join();
   const items = useMemo(
-    () => T.entrants.map((e) => ({ id: e.id, nation: e.nation, label: e.name, color: e.color, rating: e.rating, host: e.host, mine: e.mine, logo: e.logo })),
-    [T.entrants],
+    () => T.entrants.map((e) => ({ id: e.id, nation: e.nation, label: e.name, color: e.color, rating: e.rating, host: e.host, mine: e.mine, logo: e.logo, price: priceOf(e) })),
+    [T.entrants, prices], // eslint-disable-line react-hooks/exhaustive-deps
   );
+  const lead = (id) => dispatch({ type: TOURNAMENT_ACTIONS.PICK, payload: { id } });
   const entrant = T.entrants.find((e) => e.id === sel);
   const ranked = useMemo(() => [...T.entrants].sort((a, b) => b.rating - a.rating), [T.entrants]);
   const rank = entrant ? ranked.findIndex((e) => e.id === entrant.id) + 1 : 0;
@@ -147,10 +158,17 @@ function CountryPicker({ T, state, dispatch }) {
               {mine.length > 5 ? ` +${mine.length - 5}` : ""}
             </Text>
           )}
-          <TouchableOpacity style={styles.primaryBtn} onPress={() => dispatch({ type: TOURNAMENT_ACTIONS.PICK, payload: { id: entrant.id } })} testID="picker-confirm">
-            <Text style={styles.primaryText}>Lead {entrant.name}</Text>
-            <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
-          </TouchableOpacity>
+          {priceOf(entrant) ? (
+            <TouchableOpacity style={styles.primaryBtn} onPress={() => setAsk({ kind: "nation", name: entrant.nation, flag: flagEmoji(entrant.nation), entrants: T.entrants })} testID="picker-unlock">
+              <Ionicons name="lock-closed" size={15} color="#FFFFFF" />
+              <Text style={styles.primaryText}>Unlock for {coinText(priceOf(entrant))} coins</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity style={styles.primaryBtn} onPress={() => lead(entrant.id)} testID="picker-confirm">
+              <Text style={styles.primaryText}>Lead {entrant.name}</Text>
+              <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
+            </TouchableOpacity>
+          )}
         </View>
   ) : null;
   const skipEl = (
@@ -160,9 +178,12 @@ function CountryPicker({ T, state, dispatch }) {
     </TouchableOpacity>
   );
 
+  const sheetEl = <UnlockSheet what={ask} onClose={() => setAsk(null)} navigation={navigation} />;
+
   if (split) {
     return (
       <View style={{ flex: 1 }} testID="tournament-picker">
+        {sheetEl}
         <SplitPanes
           testID="picker-split"
           leftFlex={PICK_LEFT_FLEX}
@@ -185,6 +206,7 @@ function CountryPicker({ T, state, dispatch }) {
   }
   return (
     <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }} scrollEnabled={!mapBusy} testID="tournament-picker">
+      {sheetEl}
       {heroEl}
       {mapEl}
       {sliderEl}
@@ -617,7 +639,7 @@ export default function TournamentHomeScreen({ navigation }) {
   }
   return (
     <View style={[styles.screen, { paddingTop: insets.top }]}>
-      {T.phase === "pick" ? <CountryPicker T={T} state={state} dispatch={dispatch} /> : <Hub T={T} state={state} dispatch={dispatch} navigation={navigation} />}
+      {T.phase === "pick" ? <CountryPicker T={T} state={state} dispatch={dispatch} navigation={navigation} /> : <Hub T={T} state={state} dispatch={dispatch} navigation={navigation} />}
     </View>
   );
 }

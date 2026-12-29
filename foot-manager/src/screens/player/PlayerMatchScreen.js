@@ -24,6 +24,8 @@ import { groupGoals } from "../../utils/matchContext";
 import { teamById } from "../../utils/teamLookup";
 import { conditionsLabel, matchConditions, weatherBadge } from "../../utils/matchConditions";
 import HeroLive from "../../components/play/HeroLive";
+import ReplayStage, { replayWords } from "../../components/play/ReplayStage";
+import { ReplayChip } from "../../components/match/YouPanel";
 import { matchSetting } from "../../components/play/matchLook";
 import { Btn, Effects, Gauge, pcStyles as P, rateColor, Row } from "../../components/play/bits";
 import { createHeroMatch, dutiesOf, finishHero, heroDay, isBigMatch, simHero, pickAims, heroSide } from "../../playercareer/pcMatch";
@@ -169,7 +171,7 @@ export default function PlayerMatchScreen({ route, navigation }) {
   }
 
   // ── After ──
-  if (stage === "post") return <Report m={m} pc={state.pc} board={board} size={size} insets={insets} headerEdge={headerEdge} navigation={navigation} nation={nation} />;
+  if (stage === "post") return <Report m={m} pc={state.pc} board={board} size={size} insets={insets} headerEdge={headerEdge} navigation={navigation} nation={nation} game={game} setting={setting} />;
 
   // ── During ──
   return <HeroLive engine={m} state={state} game={game} setting={setting} size={size} insets={insets} headerEdge={headerEdge} nation={!!nation} pc={pc} finish={finish} onPost={onPost} />;
@@ -201,7 +203,8 @@ function Scorers({ m }) {
 }
 
 /** The dressing room afterwards: his rating, what he did, what it was worth. */
-function Report({ m, pc, board, size, insets, headerEdge, navigation, nation }) {
+function Report({ m, pc, board, size, insets, headerEdge, navigation, nation, game, setting }) {
+  const [replay, setReplay] = useState(null); // a goal of his, once more
   const f = m.done, h = f.hero, last = pc?.last?.matchId === h.matchId ? pc.last : null, s = h.stats, gk = pc?.role === "GK";
   const left = (
     <View style={{ gap: 12 }}>
@@ -247,6 +250,7 @@ function Report({ m, pc, board, size, insets, headerEdge, navigation, nation }) 
           <View key={i} style={st.line}>
             <Text style={st.lineMin}>{x.minute}'</Text>
             <Text style={[P.p, { flex: 1 }]}><Text style={[P.strong, { color: { goal: theme.colors.success, win: theme.colors.success, bad: theme.colors.error }[x.tone] || theme.colors.textPrimary }]}>{x.title} </Text>{String(x.text || "").replace(/^(GOAL|PENALTY|SAVED|MISSED)! /, "")}</Text>
+            {m.clips?.has(x) ? <View><ReplayChip onPress={() => setReplay(m.clips.get(x))} /></View> : null}
           </View>
         ))
         : [...m.commentary].filter((c) => ["goal", "red", "penalty"].includes(c.kind)).slice(-10).map((c, i) => (
@@ -264,6 +268,12 @@ function Report({ m, pc, board, size, insets, headerEdge, navigation, nation }) 
       <View style={[st.foot, { paddingBottom: Math.max(insets.bottom, 10) }, headerEdge]}>
         <Btn testID="pm-done" label="Continue" icon="checkmark" style={{ flex: 1 }} onPress={() => navigation.goBack()} />
       </View>
+      {replay ? (
+        <ReplayStage
+          clip={replay.clip} words={replayWords(replay.clip, replay.minute)} width={size.windowWidth - size.side.left - size.side.right} height={size.height} landscape={size.landscape} edge={size.edge} insets={insets} topPad={Math.max(insets.top, 6) + 8}
+          look={setting.look} clubName={game.home?.name} kits={setting.kits} conditions={game.conditions} minute={replay.minute} onDone={() => setReplay(null)} doneLabel="Close"
+        />
+      ) : null}
     </View>
   );
 }

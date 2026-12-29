@@ -1,7 +1,7 @@
 import React, { memo } from "react";
 import Svg, { Circle, Path, Ellipse, Rect, Defs, ClipPath, G } from "react-native-svg";
 import { EARRINGS, faceTraits, GLASSES, mixHex, SKIN, HAIR } from "./face/traits";
-import { beardLayers, features, hairLayers, headPath, headSize } from "./face/draw";
+import { beardLayers, crownShade, features, hairLayers, headFit, headPath, headSize } from "./face/draw";
 
 /**
  * Deterministic procedural face avatar.
@@ -68,6 +68,7 @@ export function FaceHead({ seed, transform, shadow }) {
       {/* Shade under the cheekbones, light on the forehead and the nose */}
       <Path d={`M${50 - size.C} 46Q${50 - size.J + 2} 52 ${50 - size.H - 3} 60Q${50 - size.J - 1} 57 ${50 - size.C} 46ZM${50 + size.C} 46Q${50 + size.J - 2} 52 ${50 + size.H + 3} 60Q${50 + size.J + 1} 57 ${50 + size.C} 46Z`} fill={dark} opacity="0.55" />
       <Ellipse cx="50" cy="31.5" rx="9" ry="3.6" fill={light} opacity="0.2" />
+      {t.crown && crownShade(t) ? <Path d={crownShade(t)} fill="none" stroke={dark} strokeWidth="1.3" strokeLinecap="round" opacity="0.6" /> : null}
       <Path d="M50 41V49" stroke={light} strokeWidth="2.2" strokeLinecap="round" opacity="0.3" />
       {t.freckles ? <Path d="M40 48h.1M43 49.6h.1M41.4 51h.1M45 48.4h.1M55 48.4h.1M57 49.6h.1M58.6 51h.1M60 48h.1M50 47.6h.1" stroke={mixHex(skin, "#8A4A20", 0.6)} strokeWidth="1.2" strokeLinecap="round" /> : null}
       {t.manyFreckles ? <Path d="M38.4 50h.1M44.6 50.6h.1M39.6 52.6h.1M43.4 52.4h.1M47.4 49.6h.1M52.6 49.6h.1M55.4 50.6h.1M56.6 52.4h.1M60.4 52.6h.1M61.6 50h.1M47 31h.1M54 32.4h.1M50.4 29.8h.1M43.6 33h.1M57 30.6h.1" stroke={mixHex(skin, "#8A4A20", 0.55)} strokeWidth="1" strokeLinecap="round" /> : null}
@@ -133,7 +134,7 @@ function GeneratedFace({ seed, size = 40, shirtColor, view = "0 0 100 100" }) {
   const shirt = shirtColor || t.shirt;
   // (one of its own: on the web a clip shared with the same face on a hidden screen clips nothing)
   const id = `gf${(drawn = (drawn + 1) % 1e6)}`;
-  const wide = 38 + t.build * 6;
+  const wide = 38 + t.build * 6, fit = headFit(t);
 
   return (
     <Svg width={size} height={size} viewBox={view}>
@@ -150,7 +151,7 @@ function GeneratedFace({ seed, size = 40, shirtColor, view = "0 0 100 100" }) {
         {/* Neck, in the shade of the chin */}
         <Path d="M41.6 56H58.4V72Q50 80 41.6 72Z" fill={mixHex(t.tone, "#3A1408", 0.2)} />
         {t.neckInk ? <Path d={NECK_INK[t.neckInk]} fill={t.neckInk === 1 ? "#17202B" : "none"} stroke="#17202B" strokeWidth={t.neckInk === 1 ? 0 : 1} strokeLinecap="round" strokeLinejoin="round" opacity="0.72" /> : null}
-        <FaceHead seed={seed} />
+        <FaceHead seed={seed} transform={fit < 1 ? `translate(50 66) scale(${fit}) translate(-50 -66)` : undefined} />
       </G>
     </Svg>
   );

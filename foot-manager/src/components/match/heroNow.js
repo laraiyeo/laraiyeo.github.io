@@ -211,6 +211,6 @@ export { minutesOf };
 export const kindOfRole = (role) => ROLE_KIND[role] || "CM";
 /** What each of his moments was (engine/arcade.js kinds). */
 export const MOMENT = {
-  through: "Through on goal", box: "Ball in the box", cross: "Chance in the box", counter: "On the break", create: "On the ball", press: "Won it high up", wing: "Out wide", defend: "Won it at the back", keeper: "Shot to stop", keeperOne: "One against one",
+  through: "Through on goal", box: "Ball in the box", cross: "Chance in the box", counter: "On the break", create: "On the ball", press: "Won it high up", wing: "Out wide", defend: "Won it at the back", keeper: "Shot to stop", keeperOne: "One against one", keeperLong: "Shot from distance", keeperCross: "A cross to deal with", keeperCorner: "A corner to deal with", keeperFk: "Free kick to face",
   keeperPen: "Penalty to stop", penalty: "Penalty", freekick: "Free kick", corner: "Your corner", cornerIn: "Ball in from a corner", pass: "A simple ball", shootout: "Shootout",
 };

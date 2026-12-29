@@ -9,6 +9,7 @@
  *   back into the ring time slows down and he sets himself: the kick goes from
  *                      the finger through the middle, softer the closer to it.
  *                      Right in the middle, or out of the ring again: never mind
+ *   let go of a run    he pulls up, and time slows down until the next touch
  *   let go             the view from behind the ball: touch it where he should strike it
  *   a tap              a shot or a chip, by turns; without the ball a shout for it
  *   two quick taps     a trick with the ball
@@ -49,10 +50,10 @@ const from = (H, c, x, y) => {
   const dx = x - c.cx, dy = y - c.cy, d = hyp(dx, dy);
   return { d, over: d - rimOf(H, c, dx, dy) };
 };
-export const createHands = (R) => ({ R, mode: "idle", key: null, x: 0, y: 0, x0: 0, y0: 0, t0: 0, from: null, run: { x: 0, y: 0 }, chip: false, tapped: -1e9, second: null, look: null, press: [], keys: new Set(), keyPull: null });
+export const createHands = (R) => ({ R, mode: "idle", key: null, x: 0, y: 0, x0: 0, y0: 0, t0: 0, from: null, run: { x: 0, y: 0 }, chip: false, tapped: -1e9, second: null, look: null, press: [], keys: new Set(), keyPull: null, rest: false, was: false });
 
 export function clearHands(H) {
-  Object.assign(H, { mode: "idle", key: null, from: null, second: null, look: null, press: [], run: { x: 0, y: 0 }, tapped: -1e9, keyPull: null });
+  Object.assign(H, { mode: "idle", key: null, from: null, second: null, look: null, press: [], run: { x: 0, y: 0 }, tapped: -1e9, keyPull: null, rest: false, was: false });
   H.keys.clear();
 }
 /** Shot to chip and back. */
@@ -61,6 +62,7 @@ export const switchKick = (H) => (H.chip = !H.chip);
 export function neverMind(H) {
   H.look = null;
   H.mode = "idle";
+  H.rest = true; // (and a moment to think again)
 }
 
 /** Finger down at (x, y). `c` as above, `box`: the ball on the screen ({ x, y, r }) while he's looking at it. */
@@ -76,7 +78,7 @@ export function handDown(H, key, x, y, t, c, box) {
     if (!H.second) H.second = { key, x, y, t };
     return;
   }
-  Object.assign(H, { key, x, y, x0: x, y0: y, t0: t, from: null });
+  Object.assign(H, { key, x, y, x0: x, y0: y, t0: t, from: null, was: H.rest, rest: false });
   const out = from(H, c, x, y).over > 0;
   if (c.job === "dead") {
     H.mode = "pull";
@@ -117,8 +119,11 @@ export function handUp(H, key, t, c) {
   }
   if (key !== H.key) return;
   H.key = null;
-  if (t - H.t0 < TAP_MS && !moved(H)) tap(H, t, c);
-  else if (H.mode === "pull" || (H.mode === "touch" && moved(H))) {
+  H.rest = true;
+  if (t - H.t0 < TAP_MS && !moved(H)) {
+    H.rest = H.was; // (a tap changes nothing about that)
+    tap(H, t, c);
+  } else if (H.mode === "pull" || (H.mode === "touch" && moved(H))) {
     const p = pullOf(H, c);
     if (p.on) letGo(H, p, t, c);
   }
@@ -148,6 +153,7 @@ export const pointed = (p, c) => {
 
 function letGo(H, p, t, c) {
   const way = pointed(p, c);
+  H.rest = false; // (he has done something: it goes on)
   if (c.job === "ball" || c.job === "dead") {
     H.look = { ...way, power: p.power, t0: t, key: null, spot: null };
     H.mode = "look";
@@ -162,6 +168,7 @@ function strikeNow(H) {
   const l = H.look, s = l.spot || { sx: 0, sy: 0 };
   H.press.push({ type: "kick", du: l.du, dv: l.dv, power: l.power, sx: s.sx, sy: s.sy, chip: H.chip });
   neverMind(H);
+  H.rest = false;
 }
 
 /** In words, what striking it there does. */
@@ -186,7 +193,7 @@ export function readHands(H, t, c) {
     if (c.job === "ball" || c.job === "dead") strikeNow(H);
     else neverMind(H);
   }
-  const out = { x: 0, y: 0, press: H.press, aiming: false, striking: !!H.look };
+  const out = { x: 0, y: 0, press: H.press, aiming: false, striking: !!H.look, resting: H.rest && H.key == null && !H.look && !H.keyPull && !wayOf(H) };
   H.press = [];
   // (held still in the ring he sets himself; one that's on its way out of it doesn't)
   if (H.mode === "touch" && t - H.t0 > TAP_MS + 60) H.mode = "pull";
@@ -215,6 +222,7 @@ const wayOf = (H) => {
 export function keyDown(H, k, t, c) {
   if (MOVES[k] || k === "shift") {
     H.keys.add(k);
+    H.rest = false;
     if (H.look) {
       const w = wayOf(H);
       H.look.spot = w ? { sx: w.dx * 0.6, sy: w.dy * 0.6 } : H.look.spot;
@@ -247,6 +255,7 @@ export function keyDown(H, k, t, c) {
 }
 export function keyUp(H, k, t, c) {
   H.keys.delete(k);
+  if (MOVES[k] && !H.look && !wayOf(H)) H.rest = true;
   if (k === " " && H.keyPull) {
     const p = pullOf(H, c);
     H.keyPull = null;

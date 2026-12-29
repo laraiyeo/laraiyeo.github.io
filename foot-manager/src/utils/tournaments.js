@@ -236,6 +236,7 @@ function inviteMail(state, year, { during = null } = {}) {
       (during ? `The ${during} ends in two weeks, and the summer brings ${several ? "several tournaments" : `the ${names[0]}`}. ` : `The season ends in two weeks and the summer brings ${several ? "several tournaments" : `the ${names[0]}`}. `) +
       `Federations have asked whether you would take charge of a side for ${several ? "one of them" : "it"}:\n\n${lines.join("\n")}\n\n` +
       (several ? "They are played at the same time, so you can only manage at one. " : "") +
+      "The five lowest rated nations take you for free; the others are opened once with coins, or all of them with Pro. " +
       "Pick a nation, choose 22 players from its pool and lead them through the groups and the knockout rounds. Your club's next season starts when you're back.",
     type: "general",
     read: false,

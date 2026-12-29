@@ -33,6 +33,7 @@ import { endLoans } from "./loans";
 import { getBoardObjective } from "./weekFlow";
 import { leagueTable } from "./world";
 import { diff } from "./difficulty";
+import { countryOpen } from "./unlocks";
 
 /**
  * What the old club keeps when the manager walks out mid-season: its European
@@ -322,6 +323,8 @@ export function foreignOffers(state, count = FOREIGN_COUNT) {
     if (key === myKey || !(lg?.teams || []).length) continue;
     const meta = world.meta?.[key];
     if (!meta || meta.custom) continue;
+    // Abroad only where the manager may work (utils/unlocks.js); his own country always
+    if (meta.country !== myMeta.country && !countryOpen(meta.country)) continue;
     const rows = leagueTable(state, key);
     rows.forEach((r, i) => {
       const c = world.teams[String(r.id)];
@@ -404,7 +407,7 @@ export function offersStale(state) {
   const world = !!state.world?.leagues;
   const want = Math.min(world ? 3 : OFFER_COUNT, offerPool(state, sacked.teamId).length);
   if (offers.filter((o) => o && !o.foreign).length < want) return true;
-  if (world && !offers.some((o) => o?.foreign)) return true;
+  if (world && !offers.some((o) => o?.foreign) && foreignOffers(state, 1).length) return true;
   return offers.some((o) => !o || !o.reason || same(o.teamId, state.playerTeam) || (o.foreign ? !state.world?.teams?.[String(o.teamId)] : !(state.teams || []).some((t) => same(t.id, o.teamId))));
 }
 

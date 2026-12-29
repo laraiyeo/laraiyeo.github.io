@@ -10,6 +10,7 @@ import { Section, StatTile } from "../../components/InsightBits";
 import { Btn, PcHeader, pcStyles as P, Row } from "../../components/play/bits";
 import { PATHS } from "../../playercareer/pcData";
 import { money } from "../../playercareer/pcCore";
+import { spanOf } from "../../playercareer/pcSpells";
 import { nationFlag } from "../../utils/customSquad";
 import { PC } from "../../playercareer/pcReducer";
 
@@ -44,7 +45,7 @@ export default function LegendScreen({ navigation, legend: l, home }) {
             <View key={i} style={[P.across, { paddingVertical: 5 }]}>
               <TeamBadge teamName={c.name} teamColor={c.color} logoUrl={c.logo} size={28} />
               <Text style={[P.p, P.strong, { flex: 1 }]} numberOfLines={1}>{c.name}{c.loan ? " (loan)" : ""}</Text>
-              <Text style={P.dim}>S{c.from}{c.to && c.to !== c.from ? `–${c.to}` : ""}</Text>
+              <Text style={P.dim}>{spanOf({ ...c, to: c.to ?? l.season })}</Text>
             </View>
           ))}
         </Section>

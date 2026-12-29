@@ -10,6 +10,7 @@
  *
  * No imports from gameState.js (it imports us).
  */
+import { proLocked } from "./proStatus";
 import { STAFF_ROLES, FACILITY_DEFS, formatMoney, staffStars } from "./clubSystems";
 import {
   BUILDINGS, buildCost, upgradeCost, buildWeeksFor, canBuild, createGround, migrateGround, facilitiesFromGround, syncGroundFromFacilities,
@@ -111,7 +112,7 @@ let seq = 0;
 export function pay(s, amount, type, description, extra = {}) {
   amount = Math.round(amount || 0);
   // (developer mode with free building: the club never pays)
-  if (!amount || (amount < 0 && s.developer?.on && s.developer.free)) return s;
+  if (!amount || (amount < 0 && s.developer?.on && s.developer.free && !proLocked())) return s;
   const balance = budgetOf(s) + amount;
   seq = (seq + 1) % 100000;
   return {

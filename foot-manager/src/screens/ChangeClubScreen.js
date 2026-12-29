@@ -10,6 +10,8 @@
  * Picking a club asks for confirmation. A club of another league moves the
  * career there mid-season (foreignJob.switchLeague): its squads are loaded
  * from the database first, as for a job offer from abroad (SackedModal).
+ * Countries that aren't open yet (utils/unlocks.js) show their price: tapping
+ * one asks to unlock it, and the random pick leaves them out.
  * The logic lives in utils/changeClub.js; the move is TAKE_JOB { resign: true }.
  */
 import React, { useMemo, useState } from "react";
@@ -27,6 +29,8 @@ import { TeamBadge } from "../components/UI";
 import { HeaderBackButton } from "../components/BackButton";
 import SplitPanes from "../components/SplitPanes";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
+import UnlockSheet, { PriceTag } from "../components/UnlockSheet";
+import { useUnlocks } from "../utils/unlocks";
 
 const ord = (n) => {
   const s = ["th", "st", "nd", "rd"];
@@ -34,12 +38,13 @@ const ord = (n) => {
   return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`;
 };
 
-function Chip({ label, active, onPress, testID }) {
+function Chip({ label, active, onPress, testID, price = 0 }) {
   return (
-    <TouchableOpacity testID={testID} onPress={onPress} activeOpacity={0.8} style={[styles.chip, active && styles.chipOn]}>
+    <TouchableOpacity testID={testID} onPress={onPress} activeOpacity={0.8} style={[styles.chip, active && styles.chipOn, price > 0 && styles.chipShut]}>
       <Text style={[styles.chipText, active && styles.chipTextOn]} numberOfLines={1}>
         {label}
       </Text>
+      {price > 0 ? <PriceTag coins={price} style={{ paddingVertical: 2, paddingHorizontal: 6 }} /> : null}
     </TouchableOpacity>
   );
 }
@@ -58,6 +63,11 @@ export default function ChangeClubScreen({ navigation, route }) {
   const headerEdge = useHeaderEdge();
   const { state, dispatch } = useGame();
   const dir = useMemo(() => clubDirectory(state), [state.world, state.league, state.teams, state.playerTeam, state.leagueData]);
+  const { countryOpen, countryPrice } = useUnlocks();
+  const [ask, setAsk] = useState(null);
+  const priceOf = (c) => (c === dir.homeCountry || countryOpen(c) ? 0 : countryPrice(c));
+  const shut = dir.countries.map((c) => priceOf(c.country)).join();
+  const openDir = useMemo(() => ({ ...dir, countries: dir.countries.filter((c) => !priceOf(c.country)) }), [dir, shut]); // eslint-disable-line react-hooks/exhaustive-deps
   const [mode, setMode] = useState(route?.params?.mode === "random" ? "random" : "pick");
   const [country, setCountry] = useState(dir.homeCountry || ANY);
   // (random: the whole country to start with; choose: his own league)
@@ -77,8 +87,8 @@ export default function ChangeClubScreen({ navigation, route }) {
   const countryObj = dir.countries.find((c) => c.country === country) || (random ? null : dir.countries[0]);
   const pickLeague = countryObj ? countryObj.leagues.find((l) => l.key === league) || countryObj.leagues.find((l) => l.own) || countryObj.leagues[0] : null;
   const filters = { country: random ? country : countryObj?.country || ANY, league: random ? league : pickLeague?.key || ANY, level: random && league === ANY ? level : ANY, strength: random ? strength : ANY };
-  const poolSize = useMemo(() => (random ? filterClubs(dir, filters).length : 0), [random, dir, filters.country, filters.league, filters.level, filters.strength]);
-  const options = useMemo(() => (random && rolled ? randomClubs(state, filters, seed, RANDOM_COUNT, dir) : []), [random, rolled, seed, dir, filters.country, filters.league, filters.level, filters.strength]);
+  const poolSize = useMemo(() => (random ? filterClubs(openDir, filters).length : 0), [random, openDir, filters.country, filters.league, filters.level, filters.strength]);
+  const options = useMemo(() => (random && rolled ? randomClubs(state, filters, seed, RANDOM_COUNT, openDir) : []), [random, rolled, seed, openDir, filters.country, filters.league, filters.level, filters.strength]);
 
   const setMode2 = (m) => {
     setMode(m);
@@ -88,6 +98,10 @@ export default function ChangeClubScreen({ navigation, route }) {
     } else setLeague(ANY);
   };
   const chooseCountry = (c) => {
+    if (c !== ANY && priceOf(c)) return setAsk({ kind: "country", name: c, flag: dir.countries.find((x) => x.country === c)?.flag });
+    return showCountry(c);
+  };
+  const showCountry = (c) => {
     setCountry(c);
     setPicked(null);
     const obj = dir.countries.find((x) => x.country === c);
@@ -174,8 +188,8 @@ export default function ChangeClubScreen({ navigation, route }) {
           <Text style={styles.label}>Country</Text>
           <ChipRow>
             {random && <Chip label="Any country" active={country === ANY} onPress={() => chooseCountry(ANY)} testID="cc-country-any" />}
-            {dir.countries.map((c) => (
-              <Chip key={c.country} label={`${c.flag ? `${c.flag} ` : ""}${c.country}`} active={(random ? country : countryObj?.country) === c.country} onPress={() => chooseCountry(c.country)} testID={`cc-country-${c.country}`} />
+            {[...openDir.countries, ...dir.countries.filter((c) => priceOf(c.country))].map((c) => (
+              <Chip key={c.country} price={priceOf(c.country)} label={`${c.flag ? `${c.flag} ` : ""}${c.country}`} active={(random ? country : countryObj?.country) === c.country} onPress={() => chooseCountry(c.country)} testID={`cc-country-${c.country}`} />
             ))}
           </ChipRow>
         </>
@@ -283,6 +297,7 @@ export default function ChangeClubScreen({ navigation, route }) {
           {!compact && <Text style={styles.headerSubtitle} numberOfLines={1}>Resign and take over another club</Text>}
         </View>
       </View>
+      <UnlockSheet what={ask} onClose={() => setAsk(null)} onDone={(w) => showCountry(w.name)} navigation={navigation} />
       {blocked ||
         (split ? (
           <SplitPanes
@@ -332,7 +347,8 @@ const styles = trackStyles({
   modeText: { fontSize: 12, fontWeight: "800", color: theme.colors.textSecondary },
   label: { fontSize: 11, fontWeight: "800", letterSpacing: 1, color: theme.colors.textTertiary, textTransform: "uppercase", marginTop: 14, marginBottom: 6, marginHorizontal: 4 },
   chipRow: { gap: 6, paddingHorizontal: 2 },
-  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: "transparent" },
+  chip: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 7, borderRadius: 16, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: "transparent" },
+  chipShut: { paddingVertical: 4, paddingRight: 5 },
   chipOn: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accent + "22" },
   chipText: { fontSize: 12, fontWeight: "700", color: theme.colors.textSecondary },
   chipTextOn: { color: theme.colors.textPrimary },

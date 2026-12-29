@@ -9,10 +9,12 @@
  *
  *   dispatch({ type: DEV_EDIT, payload: { op, … } })
  *
- * Nothing here runs in a career that was started without it.
+ * Nothing here runs in a career that was started without it, or while the
+ * person isn't Pro (devLocked).
  * `free: true` makes building, hiring and everything else the club pays for cost nothing
  * (clubReducer.pay).
  */
+import { proLocked } from "./proStatus";
 import { FACILITY_DEFS, STAFF_ROLES, SEAT_TIERS, FLOODLIGHT_OPTIONS, PITCH_OPTIONS } from "./clubSystems";
 import { BUILDINGS, STAND_KEYS, STAND_ROOFS, STAND_TYPES, STAND_LENGTHS, MAX_ROWS, MIN_ROWS, MAX_TIERS, FAN_SEGMENT_KEYS, CORNER_KEYS, facilitiesFromGround, fitStand, normalizeStand, recomputeStadium, withTunnel } from "./groundBuilder";
 import { candidateFor, staffWage } from "./staffSystem";
@@ -24,6 +26,8 @@ import { SPONSOR_SLOTS, BRANDS } from "./sponsors";
 
 export const DEV_EDIT = "DEV_EDIT";
 export const devOn = (state) => !!state?.developer?.on;
+/** Developer mode is part of Pro: a career that has it goes on without Pro, but nothing in it can be edited. */
+export const devLocked = () => proLocked();
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const int = (v, lo, hi) => clamp(Math.round(Number(v) || 0), lo, hi);
@@ -286,7 +290,7 @@ const OPS = {
 };
 
 export function devReducer(state, action) {
-  if (!devOn(state) || !state.playerTeam) return state;
+  if (!devOn(state) || devLocked() || !state.playerTeam) return state;
   const { op, ...payload } = action.payload || {};
   if (!OPS[op]) return state;
   const next = OPS[op](state, payload);

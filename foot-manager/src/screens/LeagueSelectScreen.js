@@ -35,6 +35,11 @@ import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
 import { useSort, SortArrow } from "../components/SortControl";
 import { sortBy as sortList, sortA11yLabel } from "../utils/sorting";
+import UnlockSheet, { PriceTag } from "../components/UnlockSheet";
+import { useUnlocks } from "../utils/unlocks";
+import { proLocked } from "../utils/proStatus";
+import { redeemCode } from "../services/purchases";
+import { track } from "../services/analytics";
 
 // League list sorts: tap for the natural order, tap again to reverse
 const LEAGUE_SORTS = [
@@ -356,15 +361,18 @@ const COUNTRY_FLAGS = {
   Brunei: "\u{1F1E7}\u{1F1F3}",
 };
 
-function CountryCard({ country, isSelected, onPress }) {
+/** price: coins, when the country isn't open yet (utils/unlocks.js). */
+function CountryCard({ country, isSelected, onPress, price = 0 }) {
   const flag = country.flag || COUNTRY_FLAGS[country.country] || "\u{1F30D}";
   return (
     <TouchableOpacity
+      testID={`country-${country.country}`}
       style={[styles.leagueCard, isSelected && styles.leagueCardSelected]}
       onPress={onPress}
       activeOpacity={0.7}
+      accessibilityLabel={price ? `${country.country}, locked, ${price} coins` : country.country}
     >
-      <View style={styles.leagueCardLeft}>
+      <View style={[styles.leagueCardLeft, price > 0 && { opacity: 0.62 }]}>
         <Text style={{ fontSize: 28 }}>{flag}</Text>
         <View style={{ flex: 1 }}>
           <Text style={[styles.leagueName, isSelected && styles.leagueNameSelected]}>
@@ -376,11 +384,15 @@ function CountryCard({ country, isSelected, onPress }) {
         </View>
       </View>
       <View style={styles.leagueCardRight}>
-        <Ionicons
-          name={isSelected ? "checkmark-circle" : "chevron-forward"}
-          size={22}
-          color={isSelected ? theme.colors.accent : theme.colors.textTertiary}
-        />
+        {price > 0 ? (
+          <PriceTag coins={price} testID={`country-price-${country.country}`} />
+        ) : (
+          <Ionicons
+            name={isSelected ? "checkmark-circle" : "chevron-forward"}
+            size={22}
+            color={isSelected ? theme.colors.accent : theme.colors.textTertiary}
+          />
+        )}
       </View>
     </TouchableOpacity>
   );
@@ -437,6 +449,7 @@ export default function LeagueSelectScreen({ navigation, route }) {
     if (codeOk && !deviceLicence) {
       rememberLicence();
       setDeviceLicence(true);
+      redeemCode(code); // (the same code as in Settings: Pro and its coins too)
     }
   }, [codeOk]);
 
@@ -454,7 +467,11 @@ export default function LeagueSelectScreen({ navigation, route }) {
     })();
   }, []);
 
-  const countries = useMemo(
+  // Countries that aren't open yet have a price (utils/unlocks.js); the open ones come first
+  const { countryOpen, countryPrice } = useUnlocks();
+  const [ask, setAsk] = useState(null);
+  const priceOf = (c) => (countryOpen(c.country) ? 0 : countryPrice(c.country));
+  const allCountries = useMemo(
     () =>
       WORLD_COUNTRIES.map((c) => ({
         country: c.country,
@@ -465,6 +482,8 @@ export default function LeagueSelectScreen({ navigation, route }) {
       })),
     [edition],
   );
+  const countries = [...allCountries.filter((c) => !priceOf(c)), ...allCountries.filter(priceOf)];
+  const shut = allCountries.filter(priceOf).length;
 
   const leagues = useMemo(
     () => (selectedCountry ? countryTiers(selectedCountry.country).map((t) => tierInEdition(t, edition)).filter(Boolean).map((t) => tierAsLeague(t, undefined, realNames)) : []),
@@ -514,10 +533,11 @@ export default function LeagueSelectScreen({ navigation, route }) {
         edition: LATEST_EDITION,
         // How the career is played (CareerSetup.js)
         difficulty: setup.difficulty,
-        developer: setup.developer,
+        developer: setup.developer && !proLocked(),
         ...(hero ? { playerCareer: hero } : {}),
       },
     });
+    track("career_started", { kind: hero ? "player" : customTeamOverride ? "custom club" : "career", country: league.country || "", difficulty: setup.difficulty, developer: !!setup.developer });
     navigation.navigate("Main");
   };
 
@@ -552,11 +572,21 @@ export default function LeagueSelectScreen({ navigation, route }) {
 
   // ── Handlers ──
   const handleSelectCountry = (country) => {
+    if (priceOf(country)) return setAsk({ kind: "country", name: country.country, flag: country.flag });
+    return openCountry(country);
+  };
+  const openCountry = (country) => {
     setSelectedCountry(country);
     setSelectedLeague(null);
     setSelectedTeam(null);
     setSearchQuery("");
     setStep(1);
+  };
+
+  /** Just unlocked: straight on to its leagues. */
+  const handleOpened = (name) => {
+    const c = allCountries.find((x) => x.country === name);
+    if (c) openCountry(c);
   };
 
   const handleSelectLeague = (league) => {
@@ -834,11 +864,18 @@ export default function LeagueSelectScreen({ navigation, route }) {
             data={countries.filter((c) => !searchQuery || c.search.includes(searchQuery.trim().toLowerCase()))}
             keyExtractor={(item) => item.country}
             renderItem={({ item }) => {
-              const card = <CountryCard country={item} isSelected={selectedCountry?.country === item.country} onPress={() => handleSelectCountry(item)} />;
+              const card = <CountryCard country={item} isSelected={selectedCountry?.country === item.country} price={priceOf(item)} onPress={() => handleSelectCountry(item)} />;
               return split ? <View style={styles.gridCell}>{card}</View> : card;
             }}
             contentContainerStyle={[styles.listContent, compact && { paddingTop: 6 }]}
             showsVerticalScrollIndicator={false}
+            ListHeaderComponent={
+              shut && !searchQuery ? (
+                <Text style={styles.openLine} testID="countries-open">
+                  {countries.length - shut} of {countries.length} countries are open. The others are unlocked once with coins, for all your saves, or all together with Pro.
+                </Text>
+              ) : null
+            }
             ListEmptyComponent={
               <View style={styles.emptyState}>
                 <Ionicons name="search" size={48} color={theme.colors.textTertiary} />
@@ -873,6 +910,7 @@ export default function LeagueSelectScreen({ navigation, route }) {
 
       {/* Step 2: Team Selection */}
       {step === 2 && !split && teamsEl}
+      <UnlockSheet what={ask} onClose={() => setAsk(null)} onDone={(w) => handleOpened(w.name)} navigation={navigation} />
     </View>
   );
 }
@@ -892,6 +930,7 @@ const styles = trackStyles({
     backgroundColor: theme.colors.surface,
   },
   codeOk: { fontSize: 10, fontWeight: "900", letterSpacing: 1, color: theme.colors.success },
+  openLine: { marginBottom: 8, marginHorizontal: 2, fontSize: 12.5, lineHeight: 18, color: theme.colors.textSecondary },
   codeHint: { marginHorizontal: 18, marginTop: 6, fontSize: 11, lineHeight: 16, color: theme.colors.textTertiary },
   customBtn: {
     flexDirection: "row",

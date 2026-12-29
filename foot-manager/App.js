@@ -77,6 +77,9 @@ import CreatePlayerScreen from "./src/screens/player/CreatePlayerScreen";
 import ToastManager from "./src/components/ToastManager";
 import AppServices from "./src/components/AppServices";
 import CoinsScreen from "./src/screens/CoinsScreen";
+import ProScreen from "./src/screens/ProScreen";
+import AchievementsScreen from "./src/screens/AchievementsScreen";
+import { trackScreen } from "./src/services/analytics";
 import GuideScreen from "./src/screens/GuideScreen";
 import RandomEventModal from "./src/components/RandomEventModal";
 import SackedModal from "./src/components/SackedModal";
@@ -172,7 +175,9 @@ const navThemeFor = (mode) => ({
 let lastNavState;
 const keepNavState = (s) => {
   lastNavState = s;
+  noteScreen();
 };
+const noteScreen = () => trackScreen(navigationRef.isReady() ? navigationRef.getCurrentRoute()?.name : null);
 
 function TabNavigator({ navigation }) {
   return (
@@ -420,6 +425,16 @@ function RootStack() {
             options={{ presentation: "card" }}
           />
           <Stack.Screen
+            name="Achievements"
+            component={guard(AchievementsScreen)}
+            options={{ presentation: "card" }}
+          />
+          <Stack.Screen
+            name="Pro"
+            component={guard(ProScreen)}
+            options={{ presentation: "card" }}
+          />
+          <Stack.Screen
             name="Guide"
             component={guard(GuideScreen)}
             options={{ presentation: "card" }}
@@ -470,6 +485,7 @@ function ThemedApp() {
         ref={navigationRef}
         theme={navTheme}
         initialState={lastNavState}
+        onReady={noteScreen}
         onStateChange={keepNavState}
       >
         <RootStack />
@@ -477,7 +493,7 @@ function ThemedApp() {
         <SackedModal navigationRef={navigationRef} />
         <InsolvencyModal />
         <ToastManager navigationRef={navigationRef} />
-        <AppServices />
+        <AppServices navigationRef={navigationRef} />
       </NavigationContainer>
       </UTProvider>
       </AppErrorBoundary>

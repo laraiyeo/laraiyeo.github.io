@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { AppState } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getCardPool, getTeamBrandingRows } from "../utils/database";
 import { indexPool, starterCards, todayKey, makeMarket, cardRating, marketRefreshInfo, mapUTCards, fictionalizeCard, realNameCard, careerPrizeAmount, divisionLabel, ordinal } from "./utCore";
@@ -8,6 +9,9 @@ import { gameActions } from "../utils/gameState";
 import { formatMoney } from "../utils/clubSystems";
 import { unpaidCoins, coinsToMoney, exchangeLeft } from "../utils/coinRewards";
 import { onCoinPurchase } from "../services/purchases";
+import { adoptUnlocks, setUnlockWallet } from "../utils/unlocks";
+import { weeklyCredit } from "../utils/proCoins";
+import { usePro } from "../utils/proStatus";
 import { rememberLicence, useLicence } from "../utils/licenceDevice";
 import { setCardLogos } from "./UTCard";
 
@@ -160,12 +164,49 @@ export function UTProvider({ children }) {
     if (!loaded) return undefined;
     return onCoinPurchase((items) => dispatch({ type: "CREDIT", items }));
   }, [loaded]);
+  // Countries, nations and save slots opened with coins (utils/unlocks.js). The
+  // reducer decides on the balance as it is now, so two quick taps can't both
+  // be paid from the same coins
+  useEffect(() => {
+    if (!loaded) return undefined;
+    setUnlockWallet({
+      spend: (key, price) => {
+        const action = { type: "UNLOCK", key, price, at: Date.now() };
+        const before = latest.current.state, next = reducer(before, action);
+        if (next === before) return false;
+        latest.current = { ...latest.current, state: next };
+        dispatch(action);
+        return true;
+      },
+    });
+    return () => setUnlockWallet(null);
+  }, [loaded]);
+  const unlocks = state?.wallet?.unlocks;
+  useEffect(() => adoptUnlocks(unlocks), [unlocks]);
+  // Pro's weekly coins (utils/proCoins.js): when the app opens and when it comes back to the front
+  const { pro } = usePro();
+  const [front, setFront] = useState(0);
+  useEffect(() => {
+    const sub = AppState.addEventListener?.("change", (s) => s === "active" && setFront((n) => n + 1));
+    return () => sub?.remove?.();
+  }, []);
+  const [weekly, setWeekly] = useState(0); // paid just now: the banner (components/AppServices.js)
+  useEffect(() => {
+    if (!loaded || !pro) return;
+    const due = weeklyCredit(latest.current.state?.wallet);
+    if (!due) return;
+    const before = latest.current.state?.coins || 0, next = reducer(latest.current.state, due);
+    latest.current = { ...latest.current, state: next };
+    dispatch(due);
+    if ((next?.coins || 0) > before) setWeekly(next.coins - before);
+  }, [loaded, pro, front]);
   // Paid-in coins are written straight away, not with the next change
-  const paidIn = state?.wallet?.ids?.length || 0;
+  const paidIn = (state?.wallet?.ids?.length || 0) + Object.keys(unlocks || {}).length;
   useEffect(() => {
     if (loaded && paidIn) persist();
   }, [loaded, paidIn, persist]);
 
+  const weeklySeen = useCallback(() => setWeekly(0), []);
   const coins = state?.coins || 0;
   /** Coins → transfer budget of the career being played. @returns money, or 0 */
   const exchangeCoins = useCallback(
@@ -206,8 +247,8 @@ export function UTProvider({ children }) {
   const showCard = useCallback((c) => (realNames ? realNameCard(c) : c), [realNames]);
 
   const value = useMemo(
-    () => ({ ut: shown?.created ? shown : null, coins, exchangeCoins, dispatch, loaded, pool, loadPool, createClub, refreshMarket, realNames, clubLogo, showCard }),
-    [shown, coins, exchangeCoins, loaded, pool, loadPool, createClub, refreshMarket, realNames, clubLogo, showCard],
+    () => ({ ut: shown?.created ? shown : null, coins, wallet: state?.wallet || null, weekly, weeklySeen, exchangeCoins, dispatch, loaded, pool, loadPool, createClub, refreshMarket, realNames, clubLogo, showCard }),
+    [shown, coins, state?.wallet, weekly, weeklySeen, exchangeCoins, loaded, pool, loadPool, createClub, refreshMarket, realNames, clubLogo, showCard],
   );
   return <UTContext.Provider value={value}>{children}</UTContext.Provider>;
 }

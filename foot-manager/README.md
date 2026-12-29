@@ -216,7 +216,7 @@ as an AI club would; the player only decides about himself.
 - **Player**: 22 skills, 13 archetypes with six perk tiers, levels and skill points, a soft potential
   (points cost double past it). Each skill opens to what it does on the pitch in seconds, km/h and metres, now and with
   one more point (`engine/arcadeSkills.js`, the match's own sums). 28 more perks are learned by doing and worn in up to
-  six places (`pcPerks.js`). One look editor for every created player (`face/LookPicker.js`); personality (professional / heart / showman), looks and number (`pcCore`, `pcData`)
+  six places (`pcPerks.js`). One look editor for every created player (`face/LookPicker.js`; the top of the head is shaped by `face/crown.js`, for the portrait and the 3D body alike); personality (professional / heart / showman), looks and number (`pcCore`, `pcData`)
 - **Match** (`pcMatch.js`, `HeroLive.js`): the manager's match view and live engine, walk-out to final whistle, with a
   star over his head (`HeroStar`) and him in the middle of every camera. Pitch / Player changes to his own eyes
   (`MatchView.eyesShot`), on the pitch, the bench or in the stands. My next moment skips to the next one that is his. Commentary and Stats are
@@ -233,7 +233,11 @@ as an AI club would; the player only decides about himself.
   space to aim, Q for the kind of kick, E for a trick. His moments start with the ball at his feet (`setUp`, `playOut`),
   except a keeper's; the net holds the ball (`nets`), and a keeper holds or parries by hands and pace (`holdChance`).
   He goes as the ball is struck, towards where it's going, and is at full stretch as it gets there; his reactions decide how far that takes him (`readShot`).
-  Anything off the post, a keeper or a body has no assist (`shotOver`)
+  Anything off the post, a keeper or a body has no assist (`shotOver`). With his finger off, time runs at about a fifth
+  for a while. A keeper's moments come from what the other side really does (`keeperFaces` in `pcMatch.js`): no goal
+  goes in without one, and the planned number of chances is only a guide for him
+- **Replays** (`engine/arcadeReplay.js`, `play/ReplayStage.js`): his goals and assists, drawn again from recorded places;
+  kept until he leaves the match, never saved
 - **Where he's been** (You tab): `heatSeen` and `heatMinute` (`match/heroNow.js`) share each minute of the match out over where he was in it; `spotOf` keeps where his shots were struck and where they ended
 - **People and movement** (`world3d/rig.js`, `figure.js`, `body/`): one body for the match, the drills, the town and his
   home, in three sizes by distance. `stride` picks and blends the walk, jog, run and sprint by speed and keeps the feet on the
@@ -249,6 +253,7 @@ as an AI club would; the player only decides about himself.
   driven through, his home with its rooms and furniture, cars and outdoor clothes. The Life tabs reach all of it without 3D
 - **Week** (`pcLife.js`, `pcStories.js`): free afternoons, homes, boots, goods, events with follow-ups, press, season
   goals, achievements
+- **Each club for itself** (`pcSpells.js`): figures are kept per club, with the weeks he was there; `pcXp.js` pays XP for medals once
 - **Rivals** (`pcRivals.js`): a new one in the league and one in the dressing room every season, compared all year and
   kept in a history
 - **Contracts** (`pcContract.js`): what renewal asks for, and talks about wages, clauses, role and length. The clauses go by
@@ -377,6 +382,26 @@ as an AI club would; the player only decides about himself.
   squad — age, overall, attributes, value and wage — and retires from 34.
   Retired players (yours and the world's) come back as regens after a full
   season away, not the season straight after.
+
+### 💎 Pro, coins, ads and usage data
+
+- **Pro** (`utils/proStatus.js`, `services/purchases.js`, `screens/ProScreen.js`): a monthly subscription (or the
+  SportsHeart code). Developer mode, 50,000 coins a week (`utils/proCoins.js`), no ads, every country, nation and slot open
+- **Opened with coins** (`utils/unlocks.js`, `components/UnlockSheet.js`): countries, nations at a summer tournament and
+  save slots 4 and 5. Kept for the device, not in a save, so a purchase counts everywhere at once. Offers in a player
+  career come from open countries only (`pcAgent.placeOpen`)
+- **Ads** (`services/ads.native.js`): one full-screen ad after every third match. Settings → Ads check says what stops them.
+  Expo Go and the browser have no ads module: only a native build shows any
+- **Achievements** (`data/achievements.js`, `screens/AchievementsScreen.js`): 44 achievements and 8 records, worked out from
+  what the saves keep (`utils/achievements.js`) and kept on the device (`services/achievementLog.js`). Careers with
+  developer mode don't count
+- **Game Center and Google Play Games** (`services/gameServices.js`, the native module in `modules/game-services`, the
+  build settings in `plugins/withGameServices.js`): sign-in, achievements and leaderboards. Google's is off until its
+  project id is in `app.json`. Both need a native build; elsewhere everything stays on the device. What to fill in at the
+  stores is in `store/games` (`node scripts/gameServicesFiles.js` writes it from the list)
+- **Usage data** (`services/analytics.js`): Google Analytics 4, a fixed list of events. Off until the ids are in
+  `config/monetization.js`, which also has the steps for RevenueCat and the stores
+- **Store texts and pictures**: `store/` (`node store/check.js` counts the texts against the stores' limits)
 
 ### 📊 League Competition & the World
 

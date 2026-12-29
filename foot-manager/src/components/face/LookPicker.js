@@ -12,7 +12,9 @@ import LookFigure from "./LookFigure";
 import {
   ALL_BROWS, ALL_EYES, ALL_NOSES, BANDS, BOOT_COLORS, CUTS, EARRINGS, FACIAL, GLASSES, GLOVES, HAIRS, HEIGHT, INKS, IRISES, lookNow, lookSeed, MOLES, MOODS, NECK_INKS, randomLook, SCARS, SHAPES, SHIRT_COLORS, SKINS, SLEEVES, SOCKS, TAPES,
 } from "./traits";
+import { CROWNS } from "./crown";
 
+const BALD = CUTS.findIndex((c) => c.id === "bald");
 const word = (s) => s.charAt(0).toUpperCase() + s.slice(1).replace(/([A-Z])/g, " $1").toLowerCase();
 const first = (list) => list.map(([n]) => n);
 const FACIAL_NAMES = { full: "Full beard", long: "Long beard", vandyke: "Van Dyke", boxed: "Boxed beard", shadow: "Unshaven", heavyStubble: "Heavy stubble", mutton: "Mutton chops", pencil: "Pencil line", soulpatch: "Soul patch", braided: "Braided beard" };
@@ -20,18 +22,19 @@ const FACIAL_NAMES = { full: "Full beard", long: "Long beard", vandyke: "Van Dyk
 const SKIN_ORDER = [6, 0, 1, 2, 7, 3, 8, 4, 5, 9];
 const HAIR_ORDER = [7, 0, 5, 1, 2, 3, 10, 4, 11, 8, 6, 9, 12, 13, 14, 15, 16, 17, 18];
 // The part of a face a row of pictures shows
-const EYES_VIEW = "29 25 42 42", MOUTH_VIEW = "31 37 38 38", NECK_VIEW = "28 42 44 44";
+const EYES_VIEW = "29 25 42 42", CROWN_VIEW = "17 1 66 66", MOUTH_VIEW = "31 37 38 38", NECK_VIEW = "28 42 44 44";
 const SIZES = ["Smallest", "Smaller", "Medium", "Bigger", "Biggest"];
 
 /**
  * The rows. kind: faces (pictures of him with each) · colors · size (five
  * steps) · chips (words) · tall. `like`: what a colour follows until one is
- * chosen for it.
+ * chosen for it. `bare`: drawn without his hair, which would hide it.
  */
 const GROUPS = [
   { id: "face", label: "Face", icon: "happy", rows: [
     { id: "skin", label: "Skin", kind: "colors", colors: SKINS, order: SKIN_ORDER },
     { id: "shape", label: "Shape", kind: "faces", items: SHAPES.map(word) },
+    { id: "crown", label: "Top of head", kind: "faces", items: CROWNS, view: CROWN_VIEW, bare: true }, { id: "crownHigh", label: "Head height", kind: "size", items: ["Lowest", "Lower", "Medium", "Higher", "Highest"] },
     { id: "expression", label: "Expression", kind: "faces", items: MOODS.map(word) },
     { id: "jaw", label: "Jaw", kind: "size" }, { id: "cheek", label: "Cheekbones", kind: "size" }, { id: "ears", label: "Ears", kind: "size" },
   ] },
@@ -163,7 +166,7 @@ function Row({ row, now, having, set, salt, prefix }) {
       <View>
         <Label text={row.label} note={row.items[v]} />
         <ScrollView ref={scroll} horizontal showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false} style={styles.scroll} contentContainerStyle={styles.scrollRow} contentOffset={{ x: Math.max(0, v * 80 - 130), y: 0 }}>
-          {row.items.map((label, i) => <Face key={label} testID={id(i)} label={label} view={row.view} seed={lookSeed(having({ [row.id]: i }), salt)} on={v === i} onPress={() => set(row.id, i)} />)}
+          {row.items.map((label, i) => <Face key={label} testID={id(i)} label={label} view={row.view} seed={lookSeed(having(row.bare ? { [row.id]: i, cut: BALD, headband: 0 } : { [row.id]: i }), salt)} on={v === i} onPress={() => set(row.id, i)} />)}
         </ScrollView>
       </View>
     );
@@ -183,13 +186,14 @@ function Row({ row, now, having, set, salt, prefix }) {
       </View>
     );
   }
-  if (row.kind === "size")
+  if (row.kind === "size") {
+    const names = row.items || SIZES;
     return (
       <View style={styles.line}>
         <Text style={[styles.label, { flex: 1, marginBottom: 0 }]}>{row.label}</Text>
-        <Text style={styles.note}>{SIZES[v]}</Text>
+        <Text style={styles.note}>{names[v]}</Text>
         <View style={styles.steps}>
-          {SIZES.map((name, i) => (
+          {names.map((name, i) => (
             <TouchableOpacity key={name} testID={id(i)} hitSlop={{ top: 6, bottom: 6 }} accessibilityLabel={`${row.label}: ${name}`} accessibilityState={{ selected: v === i }} onPress={() => set(row.id, i)} style={styles.step}>
               <View style={[styles.stepDot, { width: 8 + i * 3, height: 8 + i * 3 }, v === i && { backgroundColor: theme.colors.accent }]} />
             </TouchableOpacity>
@@ -197,6 +201,7 @@ function Row({ row, now, having, set, salt, prefix }) {
         </View>
       </View>
     );
+  }
   if (row.kind === "tall") {
     const cm = v || 181, by = (d) => set(row.id, Math.max(HEIGHT[0], Math.min(HEIGHT[1], cm + d)));
     return (

@@ -4,6 +4,7 @@
  * without drawing anything.
  */
 import { BANDS, mixHex } from "./traits";
+import { bandPath, crownOf, crownPath, topOf } from "./crown";
 
 const n1 = (v) => Math.round(v * 10) / 10;
 /** A smooth closed shape through points (Catmull–Rom → Béziers). */
@@ -27,9 +28,23 @@ export function headSize(t) {
   }[t.shape] || [19.6, 20, 15.6, 6.5, 65];
   return { T: S[0], C: S[1] + (t.cheek - 0.5) * 0.8, J: S[2] + (t.jaw - 0.5) * 2, H: S[3] + (t.jaw - 0.5) * 1.6, B: S[4] };
 }
+/** A path that goes with the top of his head (crown.js), if that has another shape. */
+const crowned = (t, d) => { const k = crownOf(t); return k ? crownPath(k, headSize(t).T, d) : d; };
+/** How high his head goes, with his hair. */
+export function headTop(t) {
+  const h = hairLayers(t);
+  return Math.min(topOf(headPath(t)), ...[...h.back, ...h.front].map((l) => topOf(l.d) - (l.w || 0) / 2));
+}
+/** How much smaller a portrait is drawn (from the chin up) for a tall head and what's on it to fit. */
+export const headFit = (t) => (crownOf(t) ? Math.min(1, 63 / (66 - headTop(t))) : 1);
 export function headPath(t) {
   const { T, C, J, H, B } = headSize(t);
-  return blob(mirror([[50, 19], [50 + T * 0.72, 22.4], [50 + T, 33], [50 + C, 45], [50 + J, 55.5], [50 + H, B - 1.8], [50, B]]));
+  return crowned(t, blob(mirror([[50, 19], [50 + T * 0.72, 22.4], [50 + T, 33], [50 + C, 45], [50 + J, 55.5], [50 + H, B - 1.8], [50, B]])));
+}
+/** What shows a bare crown's shape from in front, where its outline can't. */
+export function crownShade(t) {
+  const d = { 3: "M36.4 23.4Q50 21.8 63.6 23.4", 4: "M46.4 27Q48.4 23 49.2 20.6M54 27.4Q52.4 24 51.4 21.6", 7: "M35.4 29.4Q41 23.2 50 23Q59 23.2 64.6 29.4", 8: "M35.4 27.6Q38 23.6 41.4 26M44 24.6Q47 20.8 50.4 23.4M56 25.4Q59.6 21.8 62.6 25.6M50 29.4Q53 26.8 56 28.8", 9: "M50 20.4Q48.9 24 50 27.4" }[t.crown];
+  return d ? crowned(t, d) : null;
 }
 
 /** Hair over the forehead: outside edge `up` above the crown, down to `y0`, and the hairline. */
@@ -128,6 +143,7 @@ export function hairLayers(t) {
     if (thin) s(`M${n1(50 - T - 0.6)} 31Q50 25 ${n1(50 + T + 0.6)} 31`, tone, 1.5, 1);
     else f(blob([[50 - T - 1, 30.4], [50, 25.4], [50 + T + 1, 30.4], [50 + T + 0.8, 34], [50, 29.2], [50 - T - 0.8, 34]]), tone);
   } else if (t.headband) f(blob([[50 - T - 1, 30.4], [50, 25.4], [50 + T + 1, 30.4], [50 + T + 0.8, 34], [50, 29.2], [50 - T - 0.8, 34]]), t.shirt);
+  if (crownOf(t)) [...back, ...front].forEach((l, i, all) => (l.d = t.headband && i === all.length - 1 ? bandPath(crownOf(t), T, l.d) : crowned(t, l.d)));
   return { back, front };
 }
 

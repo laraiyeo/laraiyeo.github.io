@@ -6,7 +6,7 @@
  * other two tabs. What it shows is worked out in heroNow.js.
  */
 import React from "react";
-import { Text, View } from "react-native";
+import { Text, TouchableOpacity, View } from "react-native";
 import Svg, { Circle, Defs, G, Line, RadialGradient, Rect, Stop } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
 // Follows dark / light mode (Settings → Appearance)
@@ -22,7 +22,7 @@ const other = (s) => (s === "home" ? "away" : "home");
 const signed = (v) => `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}`;
 const toneOf = (t) => ({ goal: theme.colors.success, win: theme.colors.success, bad: theme.colors.error })[t] || theme.colors.textPrimary;
 
-export default function YouPanel({ eng, pc, state, minute, nation, status, up = false, flash = null, heat = null, spots = null, plan = null, color }) {
+export default function YouPanel({ eng, pc, state, minute, nation, status, up = false, flash = null, heat = null, spots = null, plan = null, color, onReplay = null }) {
   const h = eng.hero, s = eng[h.side], played = h.onAt != null, gk = h.kind === "GK", rating = heroRating(eng), energy = s.fitness[h.id] ?? 100;
   const role = s.onPitch.find((p) => p.id === h.id)?.role || pc.role, moves = played ? ratingMoves(eng) : [], man = managerNow(eng, { trust: pc.manager, up, minute });
   const st = h.stats, duels = st.won + st.dribbles + st.fouled, met = duels + (st.lost || 0);
@@ -86,6 +86,7 @@ export default function YouPanel({ eng, pc, state, minute, nation, status, up = 
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={P.p}><Text style={{ fontWeight: "900", color: toneOf(x.tone) }}>{x.title}</Text>{MOMENT[x.kind] ? `  ${MOMENT[x.kind]}` : ""}</Text>
               </View>
+              {eng.clips?.has(x) && onReplay ? <ReplayChip onPress={() => onReplay(eng.clips.get(x))} /> : null}
               {Math.abs(x.points || 0) >= 0.05 ? <Text style={[st0.delta, { color: x.points > 0 ? theme.colors.success : theme.colors.error }]}>{signed(x.points)}</Text> : null}
             </View>
           )) : <Text style={[P.p, { marginTop: 4 }]}>Nothing has fallen to you yet. It will.</Text>}
@@ -146,6 +147,16 @@ export default function YouPanel({ eng, pc, state, minute, nation, status, up = 
         ))}
       </View>
     </View>
+  );
+}
+
+/** Beside a goal of his: see it again. */
+export function ReplayChip({ onPress }) {
+  return (
+    <TouchableOpacity testID="moment-replay" accessibilityRole="button" accessibilityLabel="Watch the replay" hitSlop={8} style={st0.replay} onPress={onPress}>
+      <Ionicons name="play-back" size={11} color={theme.colors.accent} />
+      <Text style={st0.replayText}>Replay</Text>
+    </TouchableOpacity>
   );
 }
 
@@ -250,6 +261,8 @@ const st0 = trackStyles({
   tileLabel: { fontSize: 10, fontWeight: "700", color: theme.colors.textTertiary, marginTop: 1 },
   moment: { flexDirection: "row", gap: 8, paddingVertical: 4, alignItems: "flex-start" },
   min: { width: 30, fontSize: 11, fontWeight: "900", color: theme.colors.textTertiary, textAlign: "right", lineHeight: 17 },
+  replay: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, backgroundColor: theme.alpha(theme.colors.accent, 0.16) },
+  replayText: { fontSize: 11.5, fontWeight: "900", color: theme.colors.accent },
   delta: { fontSize: 11.5, fontWeight: "900", lineHeight: 17 },
   wants: { fontSize: 13, lineHeight: 18, fontWeight: "800", color: theme.colors.textPrimary, marginTop: 3 },
   right: { fontSize: 11.5, fontWeight: "800", color: theme.colors.textSecondary, flexShrink: 1, textAlign: "right" },

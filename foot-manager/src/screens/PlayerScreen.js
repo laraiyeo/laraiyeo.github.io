@@ -59,6 +59,7 @@ import {
   faceAttributes,
   COMP_KIND_LABEL,
   seasonCardWithFormer,
+  clubSeasons,
 } from "../utils/careerStats";
 import { moraleLabel } from "../utils/dynamics";
 import { teamById } from "../utils/teamLookup";
@@ -67,6 +68,7 @@ import { formerPlayer } from "../utils/formerPlayer";
 import { loanGamesIn } from "../utils/loanGameLog";
 import { ratingRange, valuationRange, scoutedValue, moneyBandLabel } from "../utils/scouting";
 import { overallToday } from "../utils/effectiveOverall";
+import { heroToday } from "../playercareer/pcGrowth";
 import { intlOf, careerTables, tourClubId } from "../utils/intlStats";
 import { worldSimPlayer, worldGameLog, worldPoolVersion, onWorldPool, worldPool, worldClubsThisSeason } from "../utils/worldSim";
 import { allClubTrophies } from "../utils/worldTrophies";
@@ -164,7 +166,8 @@ const getNextLevel = (level, progress) => nextBadgeTier(level, progress);
 
 // ─── Ratings Tracker (top5 style) ────────────────────────────────────────────
 
-function RatingChart({ player, currentSeason, matches }) {
+/** Every match's rating this season. A club change during it is an upright line, and the average is this club's. */
+function RatingChart({ player, currentSeason, matches, teamId }) {
   const [chartW, setChartW] = useState(useScreenSize().width - 72); // first guess; onLayout measures it
 
   const seasonStats = player.statistics?.[currentSeason];
@@ -176,6 +179,9 @@ function RatingChart({ player, currentSeason, matches }) {
     [hasStats, seasonStats?.matches],
   );
   const n = matchIds.length;
+  // (matches of a league he has left aren't in the fixtures any more: the week he came tells them apart)
+  const last = player.teamHistory?.[player.teamHistory.length - 1];
+  const joined = last?.startSeason === currentSeason && player.teamHistory.length > 1 ? last.startWeek || 0 : 0;
   const [selectedIdx, setSelectedIdx] = useState(Math.max(0, n - 1));
 
   // Memoize expensive rating computation
@@ -214,10 +220,12 @@ function RatingChart({ player, currentSeason, matches }) {
       return {
         matchId: mId,
         rating: Math.round(rating * 10) / 10,
-        week: match?.week || idx + 1,
+        week: match?.week || gameEvents[0]?.week || idx + 1,
+        // (whose match: this club's, or one he played before he came)
+        here: match ? String(match.homeTeam) === String(teamId) || String(match.awayTeam) === String(teamId) : !(joined && (gameEvents[0]?.week || 0) < joined),
       };
     });
-  }, [matchIds, seasonStats?.matches, matches]);
+  }, [matchIds, seasonStats?.matches, matches, teamId, joined]);
 
   if (n < 1 || ratingPoints.length < 1) return null;
   const innerW = Math.max(chartW - RT_PAD.left - RT_PAD.right, 1);
@@ -233,7 +241,9 @@ function RatingChart({ player, currentSeason, matches }) {
   const xLabelStep = n <= 10 ? 1 : n <= 20 ? 2 : n <= 30 ? 3 : 5;
 
   // Average rating
-  const avgRating = ratingPoints.reduce((s, p) => s + p.rating, 0) / n;
+  const cut = ratingPoints.findIndex((p, i) => i > 0 && p.here && !ratingPoints[i - 1].here);
+  const ours = cut > 0 ? ratingPoints.slice(cut) : ratingPoints;
+  const avgRating = ours.reduce((s, p) => s + p.rating, 0) / ours.length;
   const avgColor = theme.getRatingColor(avgRating);
 
   // Clamp selected index
@@ -278,7 +288,7 @@ function RatingChart({ player, currentSeason, matches }) {
               marginLeft: 3,
             }}
           >
-            AVG
+            {cut > 0 ? "AVG AT THIS CLUB" : "AVG"}
           </Text>
         </View>
       </View>
@@ -410,6 +420,18 @@ function RatingChart({ player, currentSeason, matches }) {
                   />
                 );
               })}
+
+            {/* The day he changed clubs */}
+            {cut > 0 && (
+              <Line
+                x1={(xFor(cut - 1) + xFor(cut)) / 2}
+                y1={RT_PAD.top - 4}
+                x2={(xFor(cut - 1) + xFor(cut)) / 2}
+                y2={RT_CHART_H - RT_PAD.bottom}
+                stroke={theme.colors.textSecondary}
+                strokeWidth={1.5}
+              />
+            )}
 
             {/* Selected vertical indicator */}
             {selected && (
@@ -1065,11 +1087,24 @@ function SectionBubble({ title, children, style: extraStyle }) {
   );
 }
 
+/** The club a man played a match for: the one he's at, or (a game from before a move) the one the match has him down for. */
+function clubInMatch(m, playerId, teamId) {
+  const inIt = (id) => id != null && (String(id) === String(m.homeTeam) || String(id) === String(m.awayTeam));
+  const rated = (m.events || []).find((e) => String(e.playerId) === String(playerId) && e.type === "match_rating");
+  const side = rated?.team === "home" ? m.homeTeam : rated?.team === "away" ? m.awayTeam : rated?.teamId ?? rated?.team;
+  return inIt(side) ? side : inIt(teamId) ? teamId : null;
+}
+
 // ─── Current Season Card (Top5 style: league + stats grid + team footer) ────
-function CurrentSeasonCard({ player, team: now, seasonStats, currentSeason, former }) {
+// The big numbers are for the club he's at. Came during the season: his earlier
+// club(s) and the whole season stand under them, each named.
+function CurrentSeasonCard({ player, team: now, seasonStats: whole, currentSeason, former }) {
   // (hook before the early return: hooks must run on every render)
   const { state } = useGame();
-  if (!seasonStats) return null;
+  const clubs = useMemo(() => (former || !whole ? null : clubSeasons(player, currentSeason, now?.id)), [player, currentSeason, now?.id, former, whole]);
+  if (!whole) return null;
+  const split = clubs?.length > 1;
+  const seasonStats = split ? clubs[0].card : whole;
 
   // A man who has left: these games were for the club he played them for, not the one he is at
   const shirt = former ? (player.compStats?.[currentSeason] || []).filter((l) => l && !l.est && l.t != null).pop()?.t : null;
@@ -1116,6 +1151,12 @@ function CurrentSeasonCard({ player, team: now, seasonStats, currentSeason, form
   ).size;
 
   const isGK = player.position === "GK";
+  const lineOf = (c) => {
+    const n = c.appearances || 0;
+    const two = isGK ? `${c.cleanSheets || 0} CS · ${c.goalsAgainst || 0} GC` : `${c.goals || 0} G · ${c.assists || 0} A`;
+    return `${n} ${n === 1 ? "app" : "apps"} · ${two}`;
+  };
+  const avgOf = (c) => (c.matchRatingCount ? c.matchRating / c.matchRatingCount : null);
   const statsGrid = [
     {
       value: avgRating != null ? avgRating.toFixed(1) : "—",
@@ -1178,6 +1219,20 @@ function CurrentSeasonCard({ player, team: now, seasonStats, currentSeason, form
           {team?.displayName || team?.name || ""}
         </Text>
       </View>}
+
+      {/* The rest of his season: where he was before, and all of it together */}
+      {split && (
+        <View style={csStyles.elsewhere} testID="season-elsewhere">
+          {[...clubs.slice(1).map((c) => ({ key: String(c.teamId), club: clubDisplay(state, c.teamId, player), card: c.card })), { key: "all", card: whole }].map(({ key, club, card }) => (
+            <View key={key} style={csStyles.elsewhereRow}>
+              {club ? <TeamBadge teamName={club.name} teamColor={club.color || theme.colors.accent} logoUrl={club.logo} size={18} /> : <Ionicons name="calendar" size={14} color={theme.colors.textTertiary} style={{ width: 18, textAlign: "center" }} />}
+              <Text style={csStyles.elsewhereName} numberOfLines={1}>{club ? `Before, at ${club.name}` : `All of season ${currentSeason}`}</Text>
+              <Text style={csStyles.elsewhereLine}>{lineOf(card)}</Text>
+              <Text style={[csStyles.elsewhereAvg, avgOf(card) != null && { color: theme.getRatingColor(avgOf(card)) }]}>{avgOf(card) != null ? avgOf(card).toFixed(1) : "—"}</Text>
+            </View>
+          ))}
+        </View>
+      )}
     </View>
   );
 }
@@ -1361,6 +1416,7 @@ const PlayerScreenBody = ({ route, navigation }) => {
   const valueShown = valuationRange(player, state);
 
   const careerStats = useMemo(() => getPlayerCareerStats(player), [player]);
+  const today = player ? heroToday(state, player) || overallToday(player) : null;
   const boosts = useMemo(() => getStatBoosts(player), [player]);
   // Keepers are shown with their goalkeeping attributes (DIV/HAN/KIC/REF/SPD/POS)
   const isKeeper = player.position === "GK";
@@ -1516,7 +1572,9 @@ const PlayerScreenBody = ({ route, navigation }) => {
         rating = Math.round(Math.min(10, Math.max(1, r)) * 10) / 10;
       }
 
-      const isHome = m.homeTeam === team.id;
+      // (a game for the club he came from: from that side of it)
+      const side = clubInMatch(m, player.id, team?.id);
+      const isHome = side == null || String(m.homeTeam) === String(side);
       const ga = isHome ? m.awayScore : m.homeScore;
       const cleanSheet = ga === 0 ? 1 : 0;
 
@@ -1532,7 +1590,7 @@ const PlayerScreenBody = ({ route, navigation }) => {
         redCards,
       };
     },
-    [seasonStats, team?.id],
+    [seasonStats, team?.id, player.id],
   );
 
   const threshold = Math.max(headerHeight - 40, 80);
@@ -1626,7 +1684,7 @@ const PlayerScreenBody = ({ route, navigation }) => {
               }}
             >
               OVR {ovrShown.label}
-              {overallToday(player).drop > 0 ? ` (${overallToday(player).eff} today)` : ""}
+              {today?.drop ? ` (${today.eff} today)` : ""}
             </Text>
           </View>
           <Text
@@ -1771,6 +1829,7 @@ const PlayerScreenBody = ({ route, navigation }) => {
             player={player}
             currentSeason={state.currentSeason}
             matches={state.matches}
+            teamId={team?.id}
           />
         </View>
       )}
@@ -3658,6 +3717,11 @@ const sbStyles = trackStyles({
 
 // ─── CurrentSeasonCard Styles (Top5 CurrentSeasonCard pattern) ───────────────
 const csStyles = trackStyles({
+  elsewhere: { marginHorizontal: -14, paddingHorizontal: 14, paddingVertical: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.cardBorder },
+  elsewhereRow: { flexDirection: "row", alignItems: "center", gap: 7, paddingVertical: 4 },
+  elsewhereName: { flex: 1, minWidth: 0, fontSize: 11.5, color: theme.colors.textSecondary },
+  elsewhereLine: { fontSize: 11.5, fontWeight: "700", color: theme.colors.textPrimary },
+  elsewhereAvg: { width: 26, textAlign: "right", fontSize: 11.5, fontWeight: "800", color: theme.colors.textTertiary },
   card: {
     backgroundColor: theme.colors.surface,
     marginHorizontal: 12,

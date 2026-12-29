@@ -63,7 +63,7 @@ export default function RivalsView({ state, act }) {
         <Section key={r.rival.kind} icon={r.rival.kind === "club" ? "shirt" : "newspaper"} title={r.rival.kind === "club" ? "For your place in the team" : "Your rival this season"} right={!r.lead ? "Level" : r.lead > 0 ? "You lead" : "Behind"} testID={`rival-${r.rival.kind}`}>
           <View style={[P.across, { justifyContent: "space-between", marginBottom: 6 }]}>
             <Side id={pc.heroId} name={pc.short} sub={`${overallOf(pc)}`} />
-            <Text style={P.dim}>Season {state.currentSeason}</Text>
+            <Text style={[P.dim, { textAlign: "center", flexShrink: 1 }]} testID={`since-${r.rival.kind}`}>Season {state.currentSeason}{r.since ? `\nsince week ${r.since}` : ""}</Text>
             <Side id={r.player.id} name={r.player.name} sub={`${r.player.overall} · ${r.team.name}`} />
           </View>
           <Score mine={r.mine} theirs={r.theirs} kind={kind} />
@@ -71,7 +71,7 @@ export default function RivalsView({ state, act }) {
         </Section>
       ))}
       {!list.length ? <Text style={P.p}>Nobody is measured against you yet. That changes once the season gets going.</Text> : null}
-      <Text style={P.dim}>The top line is the score that decides it at the end of the season: {HOW[kind === "GK" ? "GK" : DEF.includes(kind) ? "D" : "A"]}. Then both names go into the book below, and the new season brings new ones.</Text>
+      <Text style={P.dim}>The top line is the score that decides it at the end of the season: {HOW[kind === "GK" ? "GK" : DEF.includes(kind) ? "D" : "A"]}. Then both names go into the book below, and the new season brings new ones. Change clubs during a season and both duels end undecided: the new ones start from nothing, for you and for them.</Text>
       <Section icon="time" title="Past rivalries" right={log.length ? `${log.length}` : ""} testID="rival-log">
         {log.length ? <View style={{ flexDirection: "row", gap: 6, marginBottom: 4 }}><StatTile value={rec.won} label="Won" color={theme.colors.success} /><StatTile value={rec.lost} label="Lost" color={theme.colors.error} /><StatTile value={rec.open} label="Undecided" /></View> : <Text style={P.p}>None yet. When the season ends, both rivals are kept here with your numbers and theirs.</Text>}
         {log.map((r, i) => <Past key={`${r.season}${r.kind}${r.id}${i}`} r={r} pc={pc} kind={kind} />)}
@@ -98,7 +98,7 @@ function Past({ r, pc, kind }) {
       </TouchableOpacity>
       {open ? (
         <View style={{ marginTop: 6 }}>
-          <Text style={[P.dim, { textAlign: "center", marginBottom: 2 }]}>{pc.short} ({r.myOvr}) against {r.name} ({r.ovr ?? "–"}){r.why ? `. ${r.why}.` : ""}</Text>
+          <Text style={[P.dim, { textAlign: "center", marginBottom: 2 }]}>{pc.short} ({r.myOvr}) against {r.name} ({r.ovr ?? "–"}){r.from ? `, since week ${r.from}` : ""}{r.why ? `. ${r.why}.` : ""}</Text>
           {r.theirs ? <Score mine={r.mine} theirs={r.theirs} kind={kind} /> : null}
           <Compare mine={r.mine} theirs={r.theirs} h2h={r.h2h} kind={kind} />
         </View>

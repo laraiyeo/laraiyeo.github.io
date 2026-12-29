@@ -272,6 +272,8 @@ export function onBall(A, p, dt) {
     const pass = bestPass(A, p), wide = Math.abs(p.v - GOAL_V) > 14 && (s > 0 ? p.u : L - p.u) > 86;
     const shoot = () => {
       const g = keeper(A, ours ? "them" : "us"), away = g ? -Math.sign(g.v - (p.v + (GOAL_V - p.v) * 0.8)) || (r() < 0.5 ? 1 : -1) : 1;
+      // (from out there at the hero's goal he puts everything into it)
+      if (hero?.gk && !ours && D > 17.5) return shootAt(A, p, { v: (r() < 0.72 ? away : -away) * (2.3 + r() * 1.3), z: 0.25 + r() * 1.8 }, { power: 0.8 + r() * 0.35, sigma: (1.5 - q) * 0.9 * (1 + press * 0.4), curl: (r() - 0.5) * 9 });
       return shootAt(A, p, { v: (r() < 0.78 ? away : -away) * (1.3 + r() * 1.7), z: 0.2 + r() * 1.35 }, { power: 0.42 + r() * 0.42, sigma: (1.5 - q) * 0.95 * Math.pow(Math.max(7, D) / 14, 0.8) * (1 + press * 0.4) });
     };
     if (ours) {
@@ -301,9 +303,14 @@ export function onBall(A, p, dt) {
 /** The ball he starts the scene with: a through ball or a cross for the hero. */
 function serve(A, p, dt) {
   const S = A.serve, hero = A.heroP, late = A.t > S.at + 1.8, r = A.rng;
-  const still = S.type === "cross" && A.kind === "cornerIn";
-  go(p, still ? 0 : S.type === "cross" ? 0.6 : 2.4, 0, dt, 0.6);
+  const still = S.type === "cross" && (A.kind === "cornerIn" || A.kind === "keeperCorner");
+  go(p, still ? 0 : S.type === "cross" ? 0.6 * sideWay(p) : 2.4, 0, dt, 0.6);
   if (A.t < S.at) return undefined;
+  if (S.to) {
+    // (one of theirs, into the hero's box)
+    A.serve = null;
+    return crossTo(A, p, S.to.u, S.to.v, clamp((p.a.pas - 35) / 60, 0, 1));
+  }
   if (S.type === "through" && hero.u - offsideLine(A, "us") >= 0.6 && !late) return undefined; // he waits for the run to be timed
   A.serve = null;
   if (S.type === "cross") {
@@ -433,7 +440,7 @@ export function botInput(A) {
   const own = b.owner && A.byId[b.owner];
   if (p.gk) {
     const s = b.shot && b.shot.side === "them" ? crossing(A, p) : null;
-    if (A.pen && !p.dive) {
+    if (A.kind === "keeperPen" && A.pen && !p.dive) {
       // He goes as it's struck, the way the run-up says it's going (he reads that right more often than not)
       if (A.t < A.pen.at - 0.03) return { x: 0, y: 0, press };
       const right = r() < 0.5 + (A.pen.hint ? 0.14 : 0) + (A.help - 1) * 0.3 + (A.h.positioning - 70) / 260, way = Math.sign(A.pen.side) * (right ? 1 : -1);
@@ -445,6 +452,9 @@ export function botInput(A) {
       return { x: 0, y: clamp(need, -1, 1), press };
     }
     if (own && own.side === "them" && dist(p, b) < 2.1 && r() < 0.12) return { x: 0, y: 0, press: [{ type: "dive", y: clamp((b.v - p.v) / 3, -1, 1), z: 0, power: 0.8 }] };
+    // One he can get to before anybody heads it
+    if (b.cross && b.drop && hyp(b.drop.u, b.drop.v - GOAL_V) < 7.5 && dist(p, b.drop) - 1 < p.max * 0.72 * Math.max(0, b.drop.t - A.t - 0.1)) return { x: clamp((b.drop.u - p.u) * 1.6, -1, 1), y: clamp((b.drop.v - p.v) * 1.6, -1, 1), press };
+    if (A.kind === "keeperFk" && !A.kicked) return { x: 0, y: 0, press }; // (on his side of the wall)
     const d = hyp(b.u, b.v - GOAL_V) || 1, out = A.kind === "keeperOne" ? clamp(d * 0.4, 1, 7) : 2;
     const tu = (b.u / d) * out, tv = GOAL_V + ((b.v - GOAL_V) / d) * out;
     return { x: clamp((tu - p.u) * 1.5, -1, 1), y: clamp((tv - p.v) * 1.5, -1, 1), press };

@@ -12,15 +12,15 @@ const SLOT_H = 70;
  * Knock-out bracket. `rounds`: [{ name, ties: [{ top, bottom, note }] }]
  * where a side is { id, score, win } (id null = not drawn yet).
  * Rounds with more than 8 ties are shown as lists (pick them with the chips);
- * the bracket itself starts at the first round of 8 ties or fewer.
+ * the bracket itself starts after the last of those (a cup can open with a
+ * small preliminary round and grow). The fullest column makes the height.
  */
 export default function BracketView({ rounds, team, highlightId, testID }) {
-  const start = Math.max(0, rounds.findIndex((r) => r.ties.length <= 8));
+  const start = rounds.reduce((n, r, i) => (r.ties.length > 8 ? i + 1 : n), 0);
   const early = rounds.slice(0, start);
   const bracket = rounds.slice(start);
   const [listRound, setListRound] = useState(null);
   if (!rounds.length) return null;
-  const tall = Math.max(1, bracket[0]?.ties.length || 1) * SLOT_H;
   const hl = highlightId != null ? String(highlightId) : null;
 
   return (
@@ -47,13 +47,15 @@ export default function BracketView({ rounds, team, highlightId, testID }) {
       )}
       <ScrollView showsVerticalScrollIndicator={false} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingVertical: 4, paddingRight: 8 }}>
         {bracket.map((r, ci) => (
-          <View key={r.name + ci} style={{ width: COL_W, marginRight: 10 }}>
+          <View key={r.name + ci} testID={`bracket-col-${ci}`} style={{ width: COL_W, marginRight: 10 }}>
             <Text style={styles.colHead} numberOfLines={1}>
               {r.name}
             </Text>
-            <View style={{ height: tall, justifyContent: "space-around" }}>
+            <View style={{ flexGrow: 1, justifyContent: "space-around" }}>
               {r.ties.map((t, k) => (
-                <TieCard key={k} t={t} team={team} hl={hl} />
+                <View key={k} style={styles.slot}>
+                  <TieCard t={t} team={team} hl={hl} />
+                </View>
               ))}
             </View>
           </View>
@@ -114,6 +116,7 @@ function TieLine({ t, team, hl }) {
 }
 
 const styles = trackStyles({
+  slot: { minHeight: SLOT_H, justifyContent: "center", paddingVertical: 3 },
   chips: { gap: 6, paddingBottom: 8 },
   chip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: theme.colors.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   chipOn: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accentSoft },

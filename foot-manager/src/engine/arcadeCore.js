@@ -83,9 +83,9 @@ export function offsideLine(A, side) {
 }
 /** Where a ball on the move can be met by p, and how long that takes. */
 export function meet(A, p) {
-  const b = A.ball, sp = hyp(b.vu, b.vv);
-  for (let t = 0.1; t < 2.6; t += 0.12) {
-    const run = b.z > 0.05 || b.vz > 1 ? 1 : Math.max(0, 1 - (ROLL * t) / 2 / Math.max(0.1, sp)), u = b.u + b.vu * t * run, v = b.v + b.vv * t * run;
+  const b = A.ball, sp = hyp(b.vu, b.vv), roll = b.roll || ROLL, stops = sp / roll, step = sp > 12 ? 0.06 : 0.12; // (a quick ball is looked at more closely)
+  for (let t = 0.1; t < 2.6; t += step) {
+    const on = b.z > 0.05 || b.vz > 1 ? t : Math.min(t, stops) * (1 - (roll * Math.min(t, stops)) / 2 / Math.max(0.1, sp)), u = b.u + b.vu * on, v = b.v + b.vv * on;
     if (hyp(u - p.u, v - p.v) < p.max * Math.max(0, t - 0.12) + 0.6) return { u: clamp(u, 0.5, L - 0.5), v: clamp(v, 0.5, W - 0.5), t };
   }
   return { u: b.u, v: b.v, t: 3 };
@@ -105,26 +105,35 @@ export function xgAt(u, v, side = "us") {
 /** His ball. It isn't put at his feet: it gets there (moveBall), or it would jump. */
 export const give = (A, p, now = false) => {
   const b = A.ball;
-  Object.assign(b, { owner: p.id, last: p.id, vu: 0, vv: 0, vz: 0, curl: 0, shot: null, air: false });
-  if (now) Object.assign(b, { u: p.u + p.fu * 0.6, v: p.v + p.fv * 0.6, z: 0 });
+  Object.assign(b, { owner: p.id, last: p.id, vu: 0, vv: 0, vz: 0, curl: 0, roll: 0, shot: null, air: false });
+  if (now) {
+    Object.assign(b, { u: p.u + p.fu * 0.6, v: p.v + p.fv * 0.6, z: 0, net: 0 });
+    A.net = null; // (a fresh ball: the last one may have ended up in the goal)
+  }
   p.have = 0;
 };
 export function strike(A, p, vu, vv, vz, o = {}) {
   const b = A.ball;
   if (b.owner === p.id || b.z < 0.3) b.z = Math.max(b.z, 0.05);
-  Object.assign(b, { owner: null, last: p.id, vu, vv, vz, curl: o.curl || 0, shot: o.shot || null, air: vz > 2, target: o.target || null, cross: !!o.cross, drop: null });
+  Object.assign(b, { owner: null, last: p.id, vu, vv, vz, curl: o.curl || 0, roll: o.roll || 0, shot: o.shot || null, air: vz > 2, target: o.target || null, cross: !!o.cross, drop: null });
   p.cool = o.cool || 0.4;
   if (p.hero) A.acted = { u: b.u, v: b.v };
   if (p.side === "us") A.passer = o.shot ? A.passer : { id: p.id, t: A.t };
   note(A, "kick", p, { shot: !!o.shot, head: !!o.head });
 }
-/** Ground speed a pass needs to arrive with a little left on it. */
-export const paceFor = (d, end = 5.5) => Math.min(27, Math.sqrt(end * end + 2 * ROLL * d));
-/** Seconds a ground pass takes over d metres. */
-export const timeFor = (d) => {
-  const v0 = paceFor(d);
-  return (v0 - Math.sqrt(Math.max(0.1, v0 * v0 - 2 * ROLL * d))) / ROLL;
-};
+/** How hard a pass over d metres is hit when nobody says how hard, 0..1 as the power of a shot. */
+export const weightFor = (d) => clamp(0.06 + d / 60, 0.1, 0.75);
+/**
+ * A pass along the grass over d metres: it leaves the boot as quick as a shot
+ * of the same power does. To feet it zips all the way; into space it's struck
+ * so that it holds up where he's going to run onto it.
+ * → { v0 m/s, roll: how quickly it slows, T seconds until it's there }
+ */
+export function weigh(A, p, d, { through = false, power = weightFor(d), pace = 1 } = {}) {
+  const v0 = shotSpeed(A, p, power) * pace, end = through ? 6.5 : 13;
+  const roll = clamp((v0 * v0 - end * end) / (2 * Math.max(4, d)), ROLL, through ? 15 : 11);
+  return { v0, roll, T: (v0 - Math.sqrt(Math.max(4, v0 * v0 - 2 * roll * d))) / roll };
+}
 
 /** What passing and vision come to between them, 0..1: how true his passes are and how far ahead of a runner he plays them. */
 export const passSkill = (h) => clamp(((h.shortPass + h.vision) / 2 - 40) / 59, 0, 1);
@@ -135,22 +144,25 @@ export const leadFor = (skill) => 4.5 + 3.5 * skill;
 /** Metres a cross drifts from where it was meant. */
 export const crossSd = (skill) => (1 - skill) * 2.4 + 0.35;
 /** Where q will be when a pass from p gets to him (through: into the space ahead of him). */
-export function leadOf(A, p, q, { through = false, lob = false } = {}) {
+export function leadOf(A, p, q, { through = false, lob = false, power, pace = 1 } = {}) {
   const s = p.side === "us" ? 1 : -1, skill = p.hero ? passSkill(A.h) : clamp((p.a.pas - 40) / 55, 0, 1);
   let tu = q.u, tv = q.v, T = 0.5;
   for (let i = 0; i < 3; i++) {
-    T = lob ? clamp(hyp(tu - p.u, tv - p.v) / 17, 0.7, 2.1) : timeFor(hyp(tu - p.u, tv - p.v));
+    T = lob ? clamp(hyp(tu - p.u, tv - p.v) / 21, 0.8, 1.8) : weigh(A, p, hyp(tu - p.u, tv - p.v), { through, power, pace }).T;
     tu = q.u + q.vu * T * 0.9 + (through ? s * leadFor(skill) * clamp((s > 0 ? L - q.u : q.u) / 26, 0.35, 1) : 0); // (less, the nearer the goal: the keeper is there)
     tv = q.v + q.vv * T * 0.9 + (through ? clamp(GOAL_V - q.v, -3, 3) * 0.4 : 0);
   }
   return { u: clamp(tu, 1.5, L - 2.5), v: clamp(tv, 1.5, W - 1.5), T, skill };
 }
-export function passTo(A, p, q, { through = false, lob = false, curl = 0, pace = 1 } = {}) {
-  const t = leadOf(A, p, q, { through, lob }), d = hyp(t.u - p.u, t.v - p.v);
+export function passTo(A, p, q, { through = false, lob = false, curl = 0, pace = 1, power } = {}) {
+  const t = leadOf(A, p, q, { through, lob, power, pace }), d = hyp(t.u - p.u, t.v - p.v);
   const off = gauss(A.rng) * passOff(t.skill, p.hero ? A.perks : null, lob || d > 22) * (pressure(A, p) > 0.6 ? 1.4 : 1);
   const a = Math.atan2(t.v - p.v, t.u - p.u) + off, T = t.T;
   if (lob) strike(A, p, Math.cos(a) * (d / T), Math.sin(a) * (d / T), (G * T) / 2 + 0.3, { target: q.id, curl });
-  else strike(A, p, Math.cos(a) * paceFor(d, through ? 4.8 : 5.5) * pace, Math.sin(a) * paceFor(d, through ? 4.8 : 5.5) * pace, 0, { target: q.id });
+  else {
+    const w = weigh(A, p, d, { through, power, pace });
+    strike(A, p, Math.cos(a) * w.v0, Math.sin(a) * w.v0, 0, { target: q.id, roll: w.roll });
+  }
   if (lob) A.ball.drop = { u: t.u, v: t.v, t: A.t + T };
   // Offside is judged as the ball is played
   const line = offsideLine(A, p.side);
@@ -160,7 +172,7 @@ export function passTo(A, p, q, { through = false, lob = false, curl = 0, pace =
 /** A cross to (u, v), arriving at head height. */
 export function crossTo(A, p, u, v, skill, curl = 0, hang = 1) {
   const d = hyp(u - p.u, v - p.v), sd = crossSd(skill), b = A.ball;
-  const tu = u + gauss(A.rng) * sd * 0.6, tv = v + gauss(A.rng) * sd, T = clamp(d / 19, 0.75, 2.2) * hang, dd = hyp(tu - b.u, tv - b.v) || 1;
+  const tu = u + gauss(A.rng) * sd * 0.6, tv = v + gauss(A.rng) * sd, T = clamp(d / 21, 0.75, 2.1) * hang, dd = hyp(tu - b.u, tv - b.v) || 1;
   const vu = (tu - b.u) / T, vv = (tv - b.v) / T, nu = -(tv - b.v) / dd, nv = (tu - b.u) / dd;
   strike(A, p, vu - 0.5 * curl * nu * T, vv - 0.5 * curl * nv * T, (1.85 + 0.5 * G * T * T) / T, { curl, cross: true });
   b.drop = { u: tu, v: tv, t: A.t + T };

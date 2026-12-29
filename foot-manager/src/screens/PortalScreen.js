@@ -22,6 +22,7 @@ import { moraleLabel } from "../utils/dynamics";
 import LineChart from "../components/Charts";
 import SaveSlots from "../components/SaveSlots";
 import GuideCard from "../components/GuideCard";
+import ProRow from "../components/ProRow";
 import Coin from "../ultimate/Coin";
 
 import { teamById } from "../utils/teamLookup";
@@ -214,7 +215,7 @@ function TitleScreen({ navigation }) {
       <Image source={theme.mode === "light" ? TITLE_ICON.light : TITLE_ICON.dark} style={[styles.titleIcon, compact && styles.titleIconSmall]} />
       <Text style={styles.titleBig}>SportsHeart</Text>
       <Text style={styles.titleKicker}>FOOTBALL MANAGER</Text>
-      <Text style={styles.titleSub}>Real squads. Live 3D match day. Build a stadium, develop youth and take your club to the top of Europe.</Text>
+      <Text style={styles.titleSub}>Run a club, or live a player&apos;s career. Live 3D match day, your own ground and a whole world of football.</Text>
     </View>
   );
   const menuEl = (
@@ -225,15 +226,17 @@ function TitleScreen({ navigation }) {
         <Ionicons name="albums" size={18} color={theme.colors.textPrimary} />
         <Text style={styles.titleBtnAltText}>Ultimate Team</Text>
       </TouchableOpacity>
+      <ProRow navigation={navigation} from="title" testID="title-pro" style={{ alignSelf: "stretch", marginTop: 10 }} />
       <View style={styles.featureRow}>
         {[
           ["title-guide", "book-outline", "How to play", "Guide"],
+          ["title-achievements", "trophy-outline", "Achievements", "Achievements"],
           ["title-coins", null, "Coins", "Coins"],
           ["title-settings", "settings-outline", "Settings", "Settings"],
         ].map(([id, icon, label, route]) => (
           <TouchableOpacity key={id} testID={id} style={styles.feature} onPress={() => navigation.navigate(route)}>
             {route === "Coins" ? <Coin size={19} /> : <Ionicons name={icon} size={19} color={theme.colors.accent} />}
-            <Text style={styles.featureText}>{label}</Text>
+            <Text style={styles.featureText} numberOfLines={1} adjustsFontSizeToFit>{label}</Text>
           </TouchableOpacity>
         ))}
       </View>
@@ -700,8 +703,8 @@ const styles = trackStyles({
   titleSub: { fontSize: 14, color: theme.colors.textSecondary, textAlign: "center", lineHeight: 21, marginTop: 6 },
   titleBtnAlt: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, marginTop: 14, paddingHorizontal: 26, paddingVertical: 13, borderRadius: 14, borderWidth: 1, borderColor: theme.colors.cardBorder, backgroundColor: "rgba(255,255,255,0.06)" },
   titleBtnAltText: { fontSize: 14, fontWeight: "800", color: theme.colors.textPrimary },
-  featureRow: { flexDirection: "row", gap: 10, marginTop: 10 },
-  feature: { flex: 1, alignItems: "center", gap: 6, padding: 12, borderRadius: 12, backgroundColor: theme.colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
+  featureRow: { flexDirection: "row", gap: 8, marginTop: 10 },
+  feature: { flex: 1, minWidth: 0, alignItems: "center", gap: 6, paddingVertical: 12, paddingHorizontal: 3, borderRadius: 12, backgroundColor: theme.colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder },
   featureText: { fontSize: 11, fontWeight: "700", color: theme.colors.textSecondary, textAlign: "center" },
   hero: { paddingHorizontal: 16, paddingBottom: 18 },
   heroRow: { flexDirection: "row", alignItems: "center", gap: 12 },

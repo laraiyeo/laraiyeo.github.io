@@ -9,6 +9,7 @@
  * with everybody on it) or, without one, from a 3D pitch of its own (training);
  * where the device can't do 3D it's the flat one. ref:
  *   begin(A, { roster, home, away, formations, onResult })  → Promise(A) when it's over
+ *             (a goal for his side leaves its replay in A.clip: ReplayStage)
  *   busy()
  */
 import React, { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
@@ -20,7 +21,8 @@ import Match3DView from "../match/Match3DView";
 import HeroStar from "../match/HeroStar";
 import { world3DReady } from "../world3d/glView";
 import { createPitchRefs } from "../../engine/playback";
-import { arcadeDone, closing, heroBall, intent, kickLine, stepArcade, toWorld, writeRefs } from "../../engine/arcade";
+import { arcadeDone, closing, heroBall, intent, kickLine, REST_FOR, stepArcade, toWorld, writeRefs } from "../../engine/arcade";
+import { createRecorder, cutClip, record } from "../../engine/arcadeReplay";
 import { DRILL_PLAY } from "../../engine/arcadeDrills";
 import { ballBox, cameraFor, clearHands, createHands, groundAt, handDown, handMove, handUp, isDead, isKeeperKind, keyDown, keyUp, LOOK_MS, neverMind, pointed, pullOf, readHands, ringSize, strikeWords, switchKick } from "./hands";
 import { loadPlayView, playView, savePlayView } from "./playPrefs";
@@ -102,6 +104,13 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
       L.settled = true;
       L.onResult?.(A);
     }
+    try {
+      const clip = cutClip(L.rec, A);
+      if (clip) A.clip = { ...clip, cast: L.cast };
+    } catch (e) {
+      // (the goal stands without it)
+    }
+    L.rec = null;
     setTimeout(() => {
       setRun(null);
       setHud(null);
@@ -184,7 +193,7 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
 
   /** Everything drawn over the picture. */
   const marks = (A, c) => {
-    const L = live.current, h = A.heroP, b = A.ball, W = L.width, Hh = L.height, G = H.current, rim = (dx, dy) => (c.rim ? c.rim(dx, dy) : G.R), out = { ring: { x: c.cx, y: c.cy, rx: rim(1, 0), ry: rim(0, 1), job: c.job }, stam: A.stam, chip: G.chip, kick: c.job === "ball" || c.job === "dead", dim: A.result || G.look || L.fly ? 0 : Math.max(0, 1 - (A.slow ?? 1)) * (h.gk && !out0(G) ? 0 : 1) };
+    const L = live.current, h = A.heroP, b = A.ball, W = L.width, Hh = L.height, G = H.current, rim = (dx, dy) => (c.rim ? c.rim(dx, dy) : G.R), out = { ring: { x: c.cx, y: c.cy, rx: rim(1, 0), ry: rim(0, 1), job: c.job }, stam: A.stam, chip: G.chip, kick: c.job === "ball" || c.job === "dead", dim: A.result || G.look || L.fly ? 0 : Math.max(0, 1 - (A.slow ?? 1)) * (A.resting ? 0.45 : h.gk && !out0(G) ? 0 : 1), rest: A.resting && !L.fly ? Math.max(0, 1 - A.rested / REST_FOR) : null };
     out.hero = L.flat || !L.run ? point(h.u, h.v, 2.1) : null;
     out.top = (point(h.u, h.v, 2.9) || [0, c.cy - G.R])[1]; // (over his head, and the star on it)
     out.own = b.owner === h.id;
@@ -258,6 +267,7 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
       L.look = H.current.look;
     }
     writeRefs(A, refs);
+    if (L.rec) record(L.rec, A, refs);
     const spot = A.spot ? toWorld(A, A.spot.u, A.spot.v) : null;
     refs.focusRef.current = { id: A.heroP.id, hero: refs.posRef.current[A.heroP.id], spot, ball: L.flat ? null : ballView(A, H.current.look, L.fly), corner: A.kind === "corner", dir: A.dir, middle: A.middle ? toWorld(A, A.middle.u, A.middle.v) : null, ...(L.flat ? null : { ...onGrass(A, c), names: mates(A, c) }) };
     if (!L.flat) draw(dt, L.wait > 0 ? 0.001 : A.slow || 1);
@@ -304,12 +314,16 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
       stop();
       clearHands(H.current);
       H.current.chip = false;
+      H.current.rest = !!A.mine; // (he has it at his feet: slow until the first touch)
       const ours = A.usKey === "home" ? A.dir : -A.dir;
-      if (!host()) refs.ctxRef.current = { onPitch: { home: hs, away: as }, dirs: { home: ours, away: -ours }, roster, formations };
+      const dirs = { home: ours, away: -ours };
+      if (!host()) refs.ctxRef.current = { onPitch: { home: hs, away: as }, dirs, roster, formations };
       refs.posRef.current = {};
       refs.yard = !!A.drill;
       refs.playRef.current = null;
       writeRefs(A, refs);
+      L.rec = A.drill || A.def.side === "keeper" ? null : createRecorder(A);
+      L.cast = { home: hs || [], away: as || [], roster, formations, dirs };
       Object.assign(L, { A, settled: false, onResult, last: 0, beat: 1, box: null, ring: null, ringSet: false, fly: null, look: null, bad: 0, wait: isDead(A.kind) ? 0.35 : A.drill ? 0.8 : READY });
       setNote(null);
       setRun({ A, kind: A.kind });
@@ -532,7 +546,7 @@ function Glow({ side, o, width, height }) {
 
 /** The ring and the sling, the line of the kick, where a cross comes down, the ball when it's out of the picture. */
 const Marks = memo(function Marks({ hud, R, flat, width, height, top }) {
-  const { ring, pull, dots, end, off, drop, look, label, hero, mate, focus } = hud, on = !!pull;
+  const { ring, pull, dots, end, off, drop, look, label, hero, mate, focus, rest } = hud, on = !!pull;
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
       {hud.dim > 0.05 ? <View style={[StyleSheet.absoluteFill, { backgroundColor: "#060A12", opacity: hud.dim * 0.42 }]} /> : null}
@@ -549,7 +563,15 @@ const Marks = memo(function Marks({ hud, R, flat, width, height, top }) {
         <>
           {hud.fly ? null : <Ring x={ring.x} y={ring.y} rx={ring.rx} ry={ring.ry} R={(ring.rx + ring.ry) / 2} stam={hud.stam} on={on} flat={flat} />}
           {hud.way ? <Way ring={ring} way={hud.way} R={ring.rx} /> : null}
-          {focus != null ? <View style={[styles.focus, { left: ring.x - 36, top: ring.y + ring.ry + 10 }]}><View style={{ width: `${Math.round(focus * 100)}%`, height: 4, borderRadius: 2, backgroundColor: "#4DA3FF" }} /></View> : null}
+          {rest != null ? (
+            <View testID="arcade-rest" style={[styles.rest, { left: ring.x - 47, top: Math.min(height - 40, ring.y + ring.ry + 12) }]}>
+              <Ionicons asWritten name="hourglass" size={11} color={GOLD} />
+              <View style={{ flex: 1 }}>
+                <Text asWritten style={styles.restText}>Slow motion</Text>
+                <View style={styles.restTrack}><View style={{ width: `${Math.round(rest * 100)}%`, height: 3, borderRadius: 2, backgroundColor: GOLD }} /></View>
+              </View>
+            </View>
+          ) : focus != null ? <View style={[styles.focus, { left: ring.x - 36, top: ring.y + ring.ry + 10 }]}><View style={{ width: `${Math.round(focus * 100)}%`, height: 4, borderRadius: 2, backgroundColor: "#4DA3FF" }} /></View> : null}
         </>
       ) : null}
       {pull ? <Sling p={pull} /> : null}
@@ -600,6 +622,9 @@ const styles = trackStyles({
   cancelText: { color: "#FFFFFF", fontSize: 13.5, fontWeight: "900" },
   name: { position: "absolute", width: 100, textAlign: "center", color: "rgba(255,255,255,0.92)", fontSize: 10.5, fontWeight: "800", textShadowColor: "rgba(0,0,0,0.95)", textShadowRadius: 3, textShadowOffset: { width: 0, height: 1 } },
   focus: { position: "absolute", width: 72, height: 4, borderRadius: 2, backgroundColor: "rgba(0,0,0,0.5)", overflow: "hidden" },
+  rest: { position: "absolute", width: 94, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 9, backgroundColor: "rgba(10,14,20,0.6)" },
+  restText: { color: "#FFFFFF", fontSize: 9.5, lineHeight: 12, fontWeight: "900" },
+  restTrack: { height: 3, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.25)", overflow: "hidden", marginTop: 1 },
   anchor: { position: "absolute", width: 22, height: 22, borderRadius: 11, borderWidth: 2.5, borderColor: "#FFFFFF" },
   thumb: { position: "absolute", width: 42, height: 42, borderRadius: 21, borderWidth: 3, backgroundColor: "rgba(255,255,255,0.3)" },
   mate: { position: "absolute", width: 0, height: 0, borderLeftWidth: 6, borderRightWidth: 6, borderTopWidth: 9, borderLeftColor: "transparent", borderRightColor: "transparent", borderTopColor: "#FFFFFF" },

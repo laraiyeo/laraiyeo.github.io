@@ -160,6 +160,13 @@ const CARDS = {
         <Text style={s.title}>{r.club}</Text>
         <View style={s.tiles}><StatTile value={l.apps || 0} label="Matches" /><StatTile value={gk ? l.cleanSheets || 0 : l.goals || 0} label={gk ? "Clean sheets" : "Goals"} /><StatTile value={gk ? l.saves || 0 : l.assists || 0} label={gk ? "Saves" : "Assists"} /><StatTile value={l.rating ? l.rating.toFixed(2) : "–"} label="Rating" /></View>
         {(r.honours || []).length ? <Text style={[s.text, { color: theme.colors.gold, fontWeight: "800" }]}>{r.honours.map((h) => h.name || h).join(" · ")}</Text> : null}
+        {r.xp?.total ? (
+          <View style={{ alignSelf: "stretch", gap: 4 }} testID="review-xp">
+            <Text style={P.h}>{r.xp.total.toLocaleString("en-US")} XP this season</Text>
+            <Text style={P.dim}>{r.xp.parts.map(([label, n]) => `${label} ${n.toLocaleString("en-US")}`).join(" · ")}</Text>
+            {(r.xp.honours || []).map((h, i) => <View key={i} style={P.across}><Ionicons name="trophy" size={14} color={theme.colors.gold} /><Text style={[P.p, { flex: 1 }]} numberOfLines={1}>{h.name}</Text><Text style={P.strong}>+{h.xp}</Text></View>)}
+          </View>
+        ) : null}
         {(pc.lastGoals || []).length ? (
           <View style={{ alignSelf: "stretch", gap: 4 }}>
             <Text style={P.h}>What the manager asked</Text>

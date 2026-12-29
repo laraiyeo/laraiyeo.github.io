@@ -14,6 +14,8 @@
  * the first list of each kind (MORE) is never rolled, or every face in the
  * game would change. Append only: a look is stored as places in these lists.
  */
+import { CROWNS } from "./crown";
+
 export const SKIN = ["#F5D0B5", "#E8B894", "#D49A6A", "#B97A4E", "#8D5A3B", "#5E3A24"];
 export const HAIR = ["#1B1410", "#3B2A1E", "#6B4A2E", "#A8743F", "#D9B26F", "#2B2B2B", "#8C2F1B"];
 const SHIRTS = ["#00E08A", "#4DA3FF", "#FF5C7A", "#FFC94A", "#A78BFA", "#FFA53D"];
@@ -180,6 +182,9 @@ const EXTRAS = [
   { id: "socks", n: SOCKS.length, set: (t, i) => (t.socks = i), of: () => 0 },
   { id: "gloves", n: GLOVES.length, set: (t, i) => (t.gloves = i), of: () => 0 },
   { id: "tape", n: TAPES.length, set: (t, i) => (t.tape = i), of: () => 0 },
+  // (from here on only written when chosen: a look without them keeps the code it had)
+  { id: "crown", late: true, n: CROWNS.length, set: (t, i) => (t.crown = i), of: () => 0 },
+  { id: "crownHigh", late: true, n: 5, set: (t, i) => (t.crownHigh = i), of: () => 2 },
 ];
 export const EXTRA_IDS = EXTRAS.map((x) => x.id);
 const FULL = /^(.*)_K([0-9a-z]{10,})$/;
@@ -277,8 +282,9 @@ export function lookSeed(look = {}, salt = "cp") {
   if (look.beardStyle == null) v.beardStyle = look.beard ? 1 + (h % BEARDS.length) : NO_BEARD;
   const full = look.v === 2 || EXTRA_IDS.some((k) => look[k] != null) || v.cut >= BORN_CUTS;
   if (!full) return `${salt}_L${CODED.map((k) => (v[k] | 0).toString(36)).join("")}`;
+  const written = EXTRAS.slice(0, 1 + EXTRAS.reduce((a, x, i) => (!x.late || look[x.id] != null ? i : a), 0));
   const code = (n, w = 1) => (n | 0).toString(36).padStart(w, "0").slice(-w);
-  return `${salt}_K${CODED.map((k) => code(v[k], k === "cut" ? 2 : 1)).join("")}${EXTRAS.map((x) => (look[x.id] == null ? "z".repeat(x.w || 1) : code(look[x.id], x.w))).join("")}`;
+  return `${salt}_K${CODED.map((k) => code(v[k], k === "cut" ? 2 : 1)).join("")}${written.map((x) => (look[x.id] == null ? "z".repeat(x.w || 1) : code(look[x.id], x.w))).join("")}`;
 }
 
 /** A whole look at random: what people are born with mostly, and now and then something louder. r() = 0..1 */
@@ -293,6 +299,9 @@ export function randomLook(r = Math.random) {
   };
   ["eyeSize", "eyeGap", "browLift", "noseSize", "mouth", "lips", "jaw", "cheek", "ears"].forEach((k) => (look[k] = Math.min(4, Math.floor((r() + r()) * 2.5))));
   look.beard = look.beardStyle > 0 && look.beardStyle !== SHADOW;
+  // The top of his head: mostly as anybody's, now and then a milder one of the shapes (the rest are only ever chosen)
+  if (r() < 0.3) look.crown = [1, 2, 5, 6][n(4)];
+  if (r() < 0.3) look.crownHigh = r() < 0.5 ? 1 : 3;
   return look;
 }
 

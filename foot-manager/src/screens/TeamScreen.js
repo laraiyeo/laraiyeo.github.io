@@ -26,6 +26,7 @@ import { gameActions } from "../utils/gameState";
 import { theme, commonStyles } from "../styles/theme";
 import { PlayerFace } from "../components/UI";
 import { lastName } from "../utils/playerName";
+import { clubSeasonCard } from "../utils/careerStats";
 
 const { width: SCREEN_WIDTH } = Dimensions.get("window");
 
@@ -140,8 +141,9 @@ function getRatingBgText(hex) {
 }
 
 // Season stat icons for subs/reserves (goals, assists, cards, injury)
-function getPlayerSeasonIcons(player, currentSeason) {
-  const stats = player.statistics?.[currentSeason];
+/** (for this club: goals from before a move during the season are not its) */
+function getPlayerSeasonIcons(player, currentSeason, teamId) {
+  const stats = clubSeasonCard(player, currentSeason, teamId);
   if (!stats) return null;
   const goals = stats.goals || 0;
   const assists = stats.assists || 0;
@@ -1219,21 +1221,10 @@ const TacticsScreen = ({ navigation }) => {
 
                             {assignedPlayer &&
                               (() => {
-                                const seasonStats =
-                                  assignedPlayer.statistics?.[
-                                    state.currentSeason
-                                  ];
+                                const seasonStats = clubSeasonCard(assignedPlayer, state.currentSeason, state.playerTeam);
                                 const goals = seasonStats?.goals || 0;
                                 const assists = seasonStats?.assists || 0;
-                                const apps = new Set(
-                                  (seasonStats?.matches || [])
-                                    .filter(
-                                      (m) =>
-                                        m.statType === "appearance" ||
-                                        m.statType === "substitute_appearance",
-                                    )
-                                    .map((m) => m.matchId),
-                                ).size;
+                                const apps = seasonStats?.appearances || 0;
                                 const seasonAvg =
                                   apps > 0
                                     ? Math.round(
@@ -2518,6 +2509,7 @@ const TacticsScreen = ({ navigation }) => {
                     const icons = getPlayerSeasonIcons(
                       player,
                       state.currentSeason,
+                      state.playerTeam,
                     );
                     if (!icons) return null;
                     return (
@@ -2791,6 +2783,7 @@ const TacticsScreen = ({ navigation }) => {
                       const icons = getPlayerSeasonIcons(
                         player,
                         state.currentSeason,
+                        state.playerTeam,
                       );
                       if (!icons) return null;
                       return (

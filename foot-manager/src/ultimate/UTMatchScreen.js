@@ -175,7 +175,7 @@ export default function UTMatchScreen({ navigation, route }) {
     (eng, hold = false) => {
       if (done.current) return;
       done.current = true;
-      noteGameFinished();
+      noteGameFinished("ultimate");
       const cur = utRef.current;
       const gf = eng.score.home;
       const ga = eng.score.away;

@@ -37,8 +37,13 @@ function sideSquad(state, clubId, season, week, sl, memo) {
   let out = null;
   const live = (state.teams || []).find((t) => !t.guest && str(t.id) === id);
   if (live?.players?.length) {
-    const players = live.players
-      .filter((p) => !p.injured && !p.retired)
+    // (a tie of weeks ago: without those who only came to the club since. A player career's hero is in none: all his matches are real)
+    const came = (p) => {
+      const e = p.teamHistory?.[p.teamHistory.length - 1];
+      return !!e && str(e.teamId) === id && e.startSeason === season && e.startWeek > week;
+    };
+    const fit = live.players.filter((p) => !p.injured && !p.retired && !(state.pc && str(p.id) === str(state.pc.heroId))), then = fit.filter((p) => !came(p));
+    const players = (then.length >= 11 ? then : fit)
       .map((p) => ({ id: str(p.id), name: p.name, position: p.position || "MID", overall: p.overall || 60, shooting: p.shooting ?? p.attributes?.shooting, passing: p.passing ?? p.attributes?.passing }));
     out = { players, real: true };
   } else if (worldPoolReady()) {

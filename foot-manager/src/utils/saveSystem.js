@@ -12,9 +12,9 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import LZString from "lz-string";
 
-// Three save slots. The first keeps the storage keys from before there were
+// Three save slots, and two more that are opened with coins (utils/unlocks.js). The first keeps the storage keys from before there were
 // slots, so an existing career simply is slot 1.
-export const SAVE_SLOT_COUNT = 3;
+export const SAVE_SLOT_COUNT = 5;
 export const SAVE_SLOT_IDS = Array.from({ length: SAVE_SLOT_COUNT }, (_, i) => i + 1);
 const SAVE_KEY = "football_manager_save";
 const slotKey = (slot) => (slot === 1 ? SAVE_KEY : `football_manager_career_${slot}`);
@@ -325,6 +325,7 @@ const saveInfo = (state) => {
     teamColor: club?.teamColor || null,
     logoUrl: club?.teamLogoUrl || null,
     league: state.leagueData?.leagueName || null,
+    country: state.leagueData?.country || null,
     season: state.currentSeason,
     week: state.currentWeek,
     position: table.findIndex((e) => e.teamId === state.playerTeam) + 1 || null,

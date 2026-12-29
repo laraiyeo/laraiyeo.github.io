@@ -139,6 +139,22 @@ export function trophyCoins(state, t) {
   return slot === "leagueCup" || /league cup|efl cup|carabao|taça da liga/.test(n) ? COINS.leagueCup : COINS.cup;
 }
 
+/** A title won in a top division? Europe's first competition (not its second, third or super cup)? (achievements.js) */
+export const topTitle = (state, t) => t.kind === "league" && trophyCoins(state, t) === COINS.topTitle;
+export const isTopContinental = (state, t) => t.kind === "europe" && [COINS.champions, COINS.continental].includes(trophyCoins(state, t));
+
+/** The longest winning run of each season: { season: games }. */
+export function longestRuns(games) {
+  const now = {}, best = {};
+  [...games]
+    .sort((a, b) => num(a.s) - num(b.s) || num(a.w) - num(b.w) || num(a.d) - num(b.d))
+    .forEach((r) => {
+      now[r.s] = resultOf(r) === "W" ? (now[r.s] || 0) + 1 : 0;
+      best[r.s] = Math.max(best[r.s] || 0, now[r.s]);
+    });
+  return best;
+}
+
 /** Everything the finished seasons, trophies and results are worth: [{ key, title, coins, season }]. */
 function lastingRewards(state) {
   const out = [];
@@ -166,16 +182,8 @@ function lastingRewards(state) {
   WIN_MARKS.forEach((m) => {
     if (wins >= m.wins) out.push({ key: `wins|${m.wins}`, title: m.wins === 1 ? "First win in charge" : `${m.wins} career wins`, coins: m.coins });
   });
-  const runs = {};
-  [...games]
-    .sort((a, b) => num(a.s) - num(b.s) || num(a.w) - num(b.w) || num(a.d) - num(b.d))
-    .forEach((r) => {
-      const c = (runs[r.s] = runs[r.s] || { now: 0, best: 0 });
-      c.now = resultOf(r) === "W" ? c.now + 1 : 0;
-      c.best = Math.max(c.best, c.now);
-    });
-  Object.entries(runs).forEach(([s, c]) => {
-    if (c.best >= STREAK_WINS) out.push({ key: `streak|${s}`, title: `${STREAK_WINS} wins in a row`, coins: COINS.streak, season: Number(s) });
+  Object.entries(longestRuns(games)).forEach(([s, best]) => {
+    if (best >= STREAK_WINS) out.push({ key: `streak|${s}`, title: `${STREAK_WINS} wins in a row`, coins: COINS.streak, season: Number(s) });
   });
   // The season's awards
   (state?.awardsHistory || []).forEach((h) => {

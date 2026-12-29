@@ -167,7 +167,7 @@ const FIGURES = {
 };
 /** [[key, label]] for his position, the first `n` of them. */
 export const figuresFor = (kind, n = 9) => (FIGURES[kind] || FIGURES.CM).slice(0, n).map((k) => [k, FIGURE[k]]);
-const ONE = { goals: "goal", assists: "assist", cleanSheets: "clean sheet", saves: "save", won: "ball won", keyPasses: "chance created" }, MANY = { cleanSheets: "clean sheets", won: "balls won", keyPasses: "chances created" };
+const ONE = { goals: "goal", assists: "assist", cleanSheets: "clean sheet", saves: "save", won: "ball won", keyPasses: "chance created", onTarget: "shot on target", dribbles: "man beaten", penSaves: "penalty saved" }, MANY = { cleanSheets: "clean sheets", won: "balls won", keyPasses: "chances created" };
 export const figureWord = (k, v) => `${v} ${v === 1 ? ONE[k] || FIGURE[k].toLowerCase() : MANY[k] || FIGURE[k].toLowerCase()}`;
 
 // ── Badges (utils/badgeSystem.js) ─ what each lifts on match day ─────────────

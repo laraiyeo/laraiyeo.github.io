@@ -1,7 +1,8 @@
 /**
  * NationSlider — the strip under the tournament map: one card per qualified
  * nation (flag, name, strength) or club (crest, name, country). Tapping a
- * card selects it; selecting on the map scrolls the strip to it.
+ * card selects it; selecting on the map scrolls the strip to it. A nation
+ * that isn't open yet carries its price (`price`, utils/unlocks.js).
  */
 import React, { memo, useEffect, useRef, useState } from "react";
 import { View, Text, StyleSheet, TouchableOpacity, FlatList } from "react-native";
@@ -9,6 +10,7 @@ import { View, Text, StyleSheet, TouchableOpacity, FlatList } from "react-native
 import { trackStyles } from "../../styles/theme";
 import { theme } from "../../styles/theme";
 import { TeamBadge } from "../UI";
+import { PriceTag } from "../UnlockSheet";
 import { flagEmoji } from "../../utils/flags";
 
 const CARD_W = 104;
@@ -35,6 +37,7 @@ const Card = memo(function Card({ item, selected, onPress, clubs }) {
         <Text style={[styles.rating, { color: theme.getOverallColor ? theme.getOverallColor(Math.round(item.rating)) : theme.colors.textPrimary }]}>{Math.round(item.rating)}</Text>
       </View>
       {item.host ? <Text style={styles.tag}>HOST</Text> : item.mine ? <Text style={[styles.tag, { color: theme.colors.accent }]}>YOUR CLUB</Text> : null}
+      {item.price ? <PriceTag coins={item.price} style={styles.price} testID={`nation-price-${item.nation}`} /> : null}
     </TouchableOpacity>
   );
 });
@@ -93,5 +96,6 @@ const styles = trackStyles({
   metaRow: { flexDirection: "row", alignItems: "center" },
   meta: { fontSize: 11, color: theme.colors.textSecondary },
   rating: { fontSize: 12, fontWeight: "900" },
+  price: { paddingHorizontal: 6, paddingVertical: 3 },
   tag: { fontSize: 9, fontWeight: "900", letterSpacing: 0.6, color: theme.colors.gold },
 });

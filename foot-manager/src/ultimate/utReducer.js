@@ -33,6 +33,7 @@ import { ladderReducer } from "./utLadder";
 import { modesReducer, evoAfterMatch, xpFor, addXp } from "./utModes";
 
 /** ids: rewards and purchases already paid in; credited: what they came to. */
+const STARTER_COINS = 20000; // a new club's own
 export const emptyWallet = () => ({ ids: [], credited: 0 });
 export const emptySeason = () => ({ games: 0, pts: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 });
 
@@ -96,7 +97,7 @@ function reduce(state, actionIn) {
         version: 2,
         clubName: action.clubName || "My Ultimate XI",
         // (and whatever was waiting in the wallet: career rewards, coins bought)
-        coins: 20000 + (state?.coins || 0),
+        coins: Math.max(0, STARTER_COINS - (state?.wallet?.lent || 0)) + (state?.coins || 0),
         wallet: state?.wallet || emptyWallet(),
         cards,
         squad: autoSquad(cards, "4-3-3"),
@@ -141,8 +142,18 @@ function reduce(state, actionIn) {
         ids.push(x.id);
         sum += amount;
       });
-      if (!ids.length) return state;
-      return { ...base, coins: (base.coins || 0) + sum, wallet: { ...w, ids: [...w.ids, ...ids].slice(-3000), credited: (w.credited || 0) + sum } };
+      // Pro's weekly coins: when they were paid is kept with the coins themselves (utils/proCoins.js)
+      const pro = action.proAt ? { proAt: action.proAt } : null;
+      if (!ids.length) return pro ? { ...base, wallet: { ...w, ...pro } } : state;
+      return { ...base, coins: (base.coins || 0) + sum, wallet: { ...w, ...pro, ids: [...w.ids, ...ids].slice(-3000), credited: (w.credited || 0) + sum } };
+    }
+    // A country, a nation or a save slot opened with coins (utils/unlocks.js): paid and opened in one step
+    case "UNLOCK": {
+      const w = state?.wallet || emptyWallet();
+      if (!state || !action.key || w.unlocks?.[action.key] || !(action.price > 0) || (state.coins || 0) < action.price) return state;
+      // (an unlock outlasts the club: starter coins spent on one aren't handed out again after a reset)
+      const club = Math.max(0, state.coins - (w.credited || 0)), lent = Math.min(STARTER_COINS, (w.lent || 0) + Math.min(action.price, state.created ? club : 0));
+      return { ...state, coins: state.coins - action.price, wallet: { ...w, ...(lent ? { lent } : {}), unlocks: { ...w.unlocks, [action.key]: action.at || 1 } } };
     }
     case "ROLL_DAY":
       return { ...state, daily: makeDailies(action.key) };

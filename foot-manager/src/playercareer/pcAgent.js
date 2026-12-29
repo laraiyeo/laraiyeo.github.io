@@ -5,7 +5,7 @@
  */
 import { AGENT, clausePack, SPONSOR, SPONSORS } from "./pcData";
 import { careerTotals, clamp, form, hasPerk, kindOf, money, myClub, myPlayer, overallOf, pcMail, post, roll } from "./pcCore";
-import { clubStrength, renewReady, renewState, ROLES, termsFor, wageAt } from "./pcContract";
+import { clubStrength, renewReady, renewState, requestBlock, ROLES, termsFor, wageAt } from "./pcContract";
 import { clubDirectory, filterClubs } from "../utils/changeClub";
 import { aiTransferWindow } from "../utils/aiTransfers";
 import { getSeasonLength } from "../utils/weekFlow";
@@ -13,11 +13,13 @@ import { aimState } from "./pcAim";
 import { crowdOf, mediaRate } from "./pcGrowth";
 import { sponsorWant } from "./pcPeople";
 import { diff } from "../utils/difficulty";
+import { countryOpen } from "../utils/unlocks";
 
 const setPc = (state, patch) => ({ ...state, pc: { ...state.pc, ...patch } });
 const same = (a, b) => String(a) === String(b);
 export const windowOpen = (state) => aiTransferWindow(state.currentWeek, state.currentSeason);
 
+const REQUESTS = new Set(["transfer", "loan", "renew"]);
 const roleAt = (ovr, strength, age) => (ovr >= strength + 4 ? "star" : ovr >= strength + 0.5 ? "key" : age <= 20 && ovr < strength - 3 ? "prospect" : "squad");
 const stamp = (state) => state.currentSeason * 100 + state.currentWeek;
 
@@ -35,7 +37,9 @@ export function offerFrom(state, c, kind) {
   };
 }
 
-const allClubs = (state) => filterClubs(clubDirectory(state), {});
+/** Can he sign there: a country opened with coins or free (unlocks.js), or the one he plays in. */
+export const placeOpen = (state, c) => !c.country || c.country === state.leagueData?.country || countryOpen(c.country);
+const allClubs = (state) => filterClubs(clubDirectory(state), {}).filter((c) => placeOpen(state, c));
 /** Clubs that would take him, best first, as far as his agent's phone reaches. */
 export function interested(state, { loan = false, free = false } = {}) {
   const pc = state.pc, me = myPlayer(state), ovr = overallOf(pc), a = AGENT[pc.agent] || AGENT.uncle, home = clubStrength(state), promise = me?.age <= 21 ? Math.min(4, Math.max(0, pc.ceiling - ovr) * 0.16) : 0, worth = ovr + promise + clamp((form(pc) - 6.8) * 2, -2, 3);
@@ -70,7 +74,8 @@ export function offersWeek(state) {
       add(o, `${c.name} make an offer`, `${a.name}: "${c.name} (${c.league}) have agreed a fee of ${money(o.fee)} with the club. ${money(o.wage)} a week, ${o.years} year${o.years === 1 ? "" : "s"}, ${ROLES[o.role].name.toLowerCase()}. Your call."`);
     }
     const few = (pc.log || []).slice(0, 8).filter((l) => l.started).length < 3 && (pc.log || []).length >= 4;
-    if (pc.request === "loan" || (me.age <= 22 && few && roll(key, "loan") < 0.3)) {
+    // (nobody proposes a loan to someone who has only just signed)
+    if (pc.request === "loan" || (!requestBlock(state, "loan") && me.age <= 22 && few && roll(key, "loan") < 0.3)) {
       const l = interested(state, { loan: true }), c = l[Math.floor(roll(key, "lw") * Math.min(l.length, 24))];
       if (c && roll(key, "lo") < 0.7) add(offerFrom(s, c, "loan"), `Loan: ${c.name} want you for the season`, `${a.name}: "${c.name} would play you every week until the summer. Your wages stay as they are. It could be what you need."`);
     }
@@ -82,9 +87,10 @@ export function offersWeek(state) {
       o.until = now + 8;
       add(o, "A new contract", `${a.name}: "You've done what they asked, and they want to extend: ${money(o.wage)} a week for ${o.years} year${o.years === 1 ? "" : "s"}. We can put our own numbers to them, but they won't play that game for ever."`);
       s = setPc(s, { request: pc.request === "renew" ? null : pc.request });
-    } else if (pc.request === "renew") {
+    } else if (pc.request === "renew" && !renewState(state).open) s = setPc(s, { request: null }); // (asked under the old rules: not before the last year)
+    else if (pc.request === "renew") {
       const v = renewState(state), miss = v.needs.filter((n) => !n.met);
-      s = pcMail(s, { id: `pc_notyet_${state.currentSeason}`, subject: "A new contract: not yet", body: `${a.name}: "I asked. ${v.early ? `They say the ink on this one isn't dry: ask again in ${v.wait} week${v.wait === 1 ? "" : "s"}.` : "They want to see more first."}"${miss.length ? `\n\nStill missing: ${miss.map((n) => `${n.label} (${n.text})`).join("; ")}.` : ""}\n\nThe list is under Career, Contract. The offer comes by itself once it's done.`, type: "general" });
+      s = pcMail(s, { id: `pc_notyet_${state.currentSeason}`, subject: "A new contract: not yet", body: `${a.name}: "I asked. They want to see more first."${miss.length ? `\n\nStill missing: ${miss.map((n) => `${n.label} (${n.text})`).join("; ")}.` : ""}\n\nThe list is under Career, Contract. The offer comes by itself once it's done.`, type: "general" });
     }
   }
   return aimOffer(setPc(s, { offers: offers.slice(0, 8) }));
@@ -104,11 +110,11 @@ export function aimOffer(state) {
   let s = state;
   const a = AGENT[pc.agent] || AGENT.uncle, refused = (pc.refused || []).some((r) => same(r.teamId, aim.teamId) && r.season === state.currentSeason);
   // (word gets round the week he has done it all)
-  if (aim.all && !pc.aim.told) {
+  if (aim.all && !pc.aim.told && placeOpen(state, aim)) {
     s = setPc(s, { aim: { ...pc.aim, told: true } });
     s = setPc(s, post(s.pc, s, a.name, `${aim.name} have seen all they wanted to see. ${aim.win.open ? "Expect a call." : `When the ${aim.win.name.toLowerCase()} window opens, they'll call.`}`, "good"));
   } else if (!aim.all && pc.aim.told) s = setPc(s, { aim: { ...pc.aim, told: false } });
-  if (!aim.all || !aim.win.open || refused || (s.pc.offers || []).some((o) => same(o.teamId, aim.teamId))) return s;
+  if (!aim.all || !aim.win.open || refused || !placeOpen(state, aim) || (s.pc.offers || []).some((o) => same(o.teamId, aim.teamId))) return s;
   const o = { ...offerFrom(s, aim, "transfer"), dream: true, until: stamp(state) + 4 };
   s = pcMail(s, { id: `pc_${o.id}`, subject: `${aim.name} have called`, body: `${a.name}: "This is the one. ${aim.name} have agreed a fee of ${money(o.fee)}. ${money(o.wage)} a week, ${o.years} year${o.years === 1 ? "" : "s"}, ${ROLES[o.role].name.toLowerCase()}. You did everything they asked for. It's under Career, Contract."`, type: "transfer", data: { pcOffer: o.id } });
   return setPc(s, { offers: [o, ...(s.pc.offers || [])].slice(0, 8) });
@@ -131,13 +137,14 @@ export function refuse(state, offerId) {
   if (!o || state.pc.mustSign) return state;
   return setPc(state, { offers: state.pc.offers.filter((x) => x.id !== offerId), refused: [...(state.pc.refused || []).slice(-20), o.kind === "renew" ? { renew: state.currentSeason, season: state.currentSeason } : { teamId: o.teamId, season: state.currentSeason }] });
 }
-/** "transfer" | "loan" | "renew" | null */
+/** "transfer" | "loan" | "renew" | null (taking it back: always). Nothing happens while pcContract.requestBlock says no. */
 export function request(state, kind) {
+  if (kind && (!REQUESTS.has(kind) || requestBlock(state, kind))) return state;
   let s = setPc(state, { request: kind });
   if (kind === "transfer" && state.pc.request !== "transfer") s = setPc(s, { manager: clamp(s.pc.manager - 7 * diff(state, "trustDown"), 0, 100), crowd: clamp(crowdOf(s.pc) - 9, 0, 100), feed: post(s.pc, s, "Sports pages", `${s.pc.short} wants out: the agent has handed in a transfer request.`, "bad").feed });
   return s;
 }
-export const setAim = (state, club) => setPc(state, { aim: club ? { teamId: club.teamId, name: club.name, color: club.color, logo: club.logo, strength: club.strength, league: club.league, since: state.currentSeason } : null });
+export const setAim = (state, club) => setPc(state, { aim: club ? { teamId: club.teamId, name: club.name, color: club.color, logo: club.logo, strength: club.strength, league: club.league, country: club.country, flag: club.flag, foreign: !!club.foreign, since: state.currentSeason } : null });
 export function changeAgent(state, id) {
   const a = AGENT[id], pc = state.pc;
   if (!a || pc.agent === id || pc.cash < a.fee || overallOf(pc) < a.need) return state;
