@@ -20,6 +20,7 @@ import { noteGameFinished, showAdIfDue } from "../../services/ads";
 import { useScreenSize, useHeaderEdge } from "../../utils/useScreenSize";
 import { HeaderBackButton } from "../../components/BackButton";
 import { PlayerFace, TeamBadge } from "../../components/UI";
+import { groupGoals } from "../../utils/matchContext";
 import { teamById } from "../../utils/teamLookup";
 import { conditionsLabel, matchConditions, weatherBadge } from "../../utils/matchConditions";
 import HeroLive from "../../components/play/HeroLive";
@@ -185,14 +186,16 @@ function Club({ team, nation }) {
   );
 }
 function Scorers({ m }) {
-  const of = (side) => m.events.filter((e) => e.type === "goal" && e.teamId === m[side].teamId).map((e) => `${e.player} ${e.minute}'`).slice(0, 6).join(", ");
+  // (each man on a line of his own, with all his goals on it)
+  const of = (side) => groupGoals(m.events.filter((e) => e.type === "goal" && e.teamId === m[side].teamId), { short: false });
   const a = of("home"), b = of("away");
-  if (!a && !b) return null;
+  if (!a.length && !b.length) return null;
+  const list = (rows, right) => <View style={{ flex: 1 }}>{rows.map((g) => <Text key={g.key} testID="pm-post-scorer" style={[st.scorers, right && { textAlign: "right" }]} asWritten>{g.name} {g.minutes}</Text>)}</View>;
   return (
     <View style={{ flexDirection: "row", gap: 12, marginTop: 6 }}>
-      <Text style={[st.scorers, { textAlign: "right" }]} numberOfLines={3} asWritten>{a}</Text>
+      {list(a, true)}
       <Ionicons name="football" size={11} color="rgba(255,255,255,0.6)" />
-      <Text style={st.scorers} numberOfLines={3} asWritten>{b}</Text>
+      {list(b, false)}
     </View>
   );
 }
@@ -275,7 +278,7 @@ const st = trackStyles({
   score: { color: "#FFFFFF", fontSize: 30, fontWeight: "900", fontVariant: ["tabular-nums"] },
   minute: { color: "#FFC94A", fontSize: 12, fontWeight: "900" },
   venue: { color: "rgba(255,255,255,0.6)", fontSize: 11, textAlign: "center", marginTop: 8 },
-  scorers: { flex: 1, color: "rgba(255,255,255,0.8)", fontSize: 10.5, lineHeight: 14 },
+  scorers: { color: "rgba(255,255,255,0.8)", fontSize: 10.5, lineHeight: 14 },
   slot: { fontSize: 17, fontWeight: "900", color: theme.colors.textPrimary },
   foot: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 12, paddingTop: 10, backgroundColor: theme.colors.secondary, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.cardBorder },
   rating: { minWidth: 44, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 10, alignItems: "center" },

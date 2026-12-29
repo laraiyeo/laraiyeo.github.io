@@ -3,12 +3,13 @@
  * the house, drills, story events, followers, season goals and achievements.
  * (The rivals are in pcRivals.js, the press conferences in pcPress.js.) Every function: state → state.
  */
-import { ACHIEVEMENTS, ACTIVITIES, BOOTS, DRILL, HOMES, ORIGIN, TIER_STYLE } from "./pcData";
+import { ACHIEVEMENTS, ACTIVITIES, BOOTS, DRILL, HOMES, isFor, ORIGIN, TIER_STYLE } from "./pcData";
 import { addFans, addXp, careerTotals, clamp, count, form, hasPerk, isKeeper, kindOf, lineOf, mainTrait, money, myClub, myPlayer, overallOf, pcMail, pickOf, post, roll, seasonLine, shiftTraits, autoSpend } from "./pcCore";
 import { crowdOf, mediaOf, mediaRate, nudgeOf } from "./pcGrowth";
 import { STORIES } from "./pcStories";
 import { GOOD } from "./lifeData";
 import { lifePerks } from "./lifeState";
+import { devOn } from "../utils/developer";
 import { diff, difficultyId } from "../utils/difficulty";
 import { getSeasonLength } from "../utils/weekFlow";
 
@@ -152,10 +153,8 @@ export function doDrill(state, id, score, { auto = false } = {}) {
     }
   });
   s = setPc(s, { attrs, drillProg: prog, manager: clamp(s.pc.manager + (score >= 2 ? 0.5 : 0.15) * diff(state, "trustUp"), 0, 100), traits: shiftTraits(s.pc.traits, { pro: 0.5 }) });
-  return setPc(s, { report: { kind: "drill", title: `${d.name}: grade ${grade}`, icon: d.icon, text: auto ? "A solid session with the coaches." : ["Not his day. Tomorrow then.", "Something to build on.", "Sharp. The coaches nod.", "Everything came off. People stopped to watch."][clamp(Math.round(score), 0, 3)], lines, n: (state.pc.report?.n || 0) + 1 } });
+  return setPc(s, { report: { kind: "drill", title: `${d.name}: grade ${grade}`, icon: d.icon, text: auto ? "The coaches ran it. It went as well as your best one." : ["Not his day. Tomorrow then.", "Something to build on.", "Sharp. The coaches nod.", "Everything came off. People stopped to watch."][clamp(Math.round(score), 0, 3)], lines, n: (state.pc.report?.n || 0) + 1 } });
 }
-/** What an ordinary session with the coaches gives: a little less than doing it well himself. */
-export const autoDrillScore = (state, id) => (roll(weekKey(state), id, weekOf(state).drills, "auto") < 0.35 + (overallOf(state.pc) - 60) / 90 ? 2 : 1);
 
 // ── The shop ─────────────────────────────────────────────────────────────────
 export function buy(state, id) {
@@ -286,6 +285,9 @@ export function setGoals(state) {
   if (g90) pool.push(G("goals", `Score ${n(games * g90)} goal${n(games * g90) === 1 ? "" : "s"}`, "goals", n(games * g90)));
   if (a90) pool.push(G("assists", `Set up ${n(games * a90)} goal${n(games * a90) === 1 ? "" : "s"}`, "assists", n(games * a90)));
   if (["GK", "CB", "FB", "CDM"].includes(kind)) pool.push(G("clean", `Keep ${n(games * 0.24)} clean sheets`, "cleanSheets", n(games * 0.24)));
+  if (kind === "GK") pool.push(G("saves", `Make ${n(games * 1.9)} saves`, "saves", n(games * 1.9)));
+  if (["CB", "FB", "CDM"].includes(kind)) pool.push(G("won", `Win the ball ${n(games * 1.6)} times`, "won", n(games * 1.6)));
+  if (["CM", "CAM", "W"].includes(kind)) pool.push(G("keys", `Create ${n(games * 0.4)} chance${n(games * 0.4) === 1 ? "" : "s"}`, "keyPasses", n(games * 0.4)));
   const rate = Math.round((6.8 + diff(state, "squeeze") * 2) * 10) / 10;
   pool.push(G("rating", `Average rating of ${rate.toFixed(1)}`, "rating", rate), G("motm", `Man of the match ${n(games * 0.09 + 1)} times`, "motm", n(games * 0.09 + 1)), G("level", `Reach level ${pc.level + n(8)}`, "level", pc.level + n(8)), G("ovr", `Reach ${Math.min(pc.ceiling, ovr + n(3))} overall`, "ovr", Math.min(97, ovr + n(3))), G("fans", `${count(niceFans(pc.followers * (1.5 + (sq - 1))))} followers`, "followers", niceFans(pc.followers * (1.5 + (sq - 1)))), G("trust", "End the season with the manager's trust above 60", "manager", 60));
   const list = [...pool.slice(0, mains), ...pool.slice(mains).sort((a, b) => roll(state.currentSeason, a.id, pc.heroId, "goal") - roll(state.currentSeason, b.id, pc.heroId, "goal")).slice(0, sides)];
@@ -311,12 +313,12 @@ export function closeGoals(state) {
 
 // ── Achievements ─────────────────────────────────────────────────────────────
 export function checkAchievements(state) {
-  const have = state.pc.achieved || {}, t = careerTotals(state), fresh = ACHIEVEMENTS.filter((a) => !have[a.id] && (() => { try { return a.have(t); } catch { return false; } })());
+  const have = state.pc.achieved || {}, t = careerTotals(state), kind = kindOf(state.pc), fresh = ACHIEVEMENTS.filter((a) => !have[a.id] && isFor(a.who, kind) && (() => { try { return a.have(t); } catch { return false; } })());
   if (!fresh.length) return state;
   let s = setPc(state, { achieved: { ...have, ...Object.fromEntries(fresh.map((a) => [a.id, { s: state.currentSeason, w: state.currentWeek }])) } });
   fresh.forEach((a) => (s = gainXp(s, TIER_STYLE[a.tier].xp).state));
   // Coins go through the same book as the manager's (coinRewards.js), paid into the shared purse
-  const book = s.coinBook || {}, earned = [...(book.earned || []), ...fresh.map((a) => ({ id: `pc_${a.id}_${s.pc.heroId}`, key: `pc|${a.id}`, title: `Player career: ${a.name}`, coins: TIER_STYLE[a.tier].coins, season: s.currentSeason, week: s.currentWeek, paid: false }))];
+  const book = s.coinBook || {}, earned = [...(book.earned || []), ...fresh.map((a) => ({ id: `pc_${a.id}_${s.pc.heroId}`, key: `pc|${a.id}`, title: `Player career: ${a.name}`, coins: devOn(s) ? 0 : TIER_STYLE[a.tier].coins, season: s.currentSeason, week: s.currentWeek, paid: devOn(s) }))];
   s = { ...s, coinBook: { ...book, earned } };
   return setPc(s, { unlocked: [...(s.pc.unlocked || []), ...fresh.map((a) => a.id)].slice(-6) });
 }

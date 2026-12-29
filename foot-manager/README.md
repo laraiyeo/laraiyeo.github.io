@@ -38,8 +38,8 @@ An arcade-flavoured, Football Manager–style career game built with React Nativ
   substitutions (fourth-official board), goals + celebrations, half time and
   full time
 - **3D match** (`src/components/match/Match3DView.js`, `src/components/world3d/`): the
-  players run, turn, kick, slide, head, dive and celebrate as jointed figures in
-  their real kits, with their own skin, hair, beard and build. The match is played inside
+  players run, turn, kick, slide, head, dive and celebrate with real bodies (22 joints, cloth that hangs, hands and a
+  face) and mostly motion-captured movement, in their real kits, with their own skin, hair, beard and build. The match is played inside
   your own stadium as you built it (away games are at a ground made for that
   club), with a moving crowd, dugouts, officials, ad boards, nets and shadows
 - **Running with the ball** (`engine/choreographer.js` writes the runs, `engine/playback.js` plays them): players
@@ -199,10 +199,14 @@ the academy, board confidence and patience, transfer prices, and the number and 
 
 ### 🧪 Developer Mode (`utils/developer.js`, `screens/DeveloperScreen.js`)
 
-Switched on when a manager career starts (it can't be added later). **Club → Developer** then edits everything: funds,
+Switched on when a career starts (it can't be added later). **Club → Developer** then edits everything: funds,
 reputation, board confidence, table, names and colours; every figure of every player, the academy, staff, stands,
 buildings, fans and sponsors; whole-squad shortcuts; and "Everything free". All edits go through one action
 (`DEV_EDIT`), which keeps what follows from a number (value, wages, stars, capacity) in step.
+
+In a player career the button is on Home and in Settings, and two tabs come first (`DevPlayerTabs.js`,
+`playercareer/pcDev.js`, action `PC_DEV`): **You** (every skill, overall, potential, level, perks, energy, injuries,
+age, position, archetype) and **Career** (money, trust, contract and clauses, an offer from any club, country).
 
 ### 🧍 Player Career (`playercareer/`, `screens/player/`, `components/play/`)
 
@@ -214,18 +218,31 @@ as an AI club would; the player only decides about himself.
   one more point (`engine/arcadeSkills.js`, the match's own sums). 28 more perks are learned by doing and worn in up to
   six places (`pcPerks.js`). One look editor for every created player (`face/LookPicker.js`); personality (professional / heart / showman), looks and number (`pcCore`, `pcData`)
 - **Match** (`pcMatch.js`, `HeroLive.js`): the manager's match view and live engine, walk-out to final whistle, with a
-  star over his head (`HeroStar`), on the bench too, where Pitch / Player changes the view. Commentary and Stats are
+  star over his head (`HeroStar`) and him in the middle of every camera. Pitch / Player changes to his own eyes
+  (`MatchView.eyesShot`), on the pitch, the bench or in the stands. My next moment skips to the next one that is his. Commentary and Stats are
   the manager's own (`match/MatchPanels.js`); the You tab is only about him (`match/YouPanel.js`). The manager picks him or not (`heroDay`), and moments come at a rate set by his
-  team, the opponent, role, form and energy (`chanceRate`, `CHANCE_PLAN`). A moment has to be played
+  overall, his team against theirs, role, form and energy (`chanceRate`, `CHANCE_PLAN`): about six for an 85 striker in an
+  85 side against a 70. For defenders and keepers the matchup counts the other way round. A moment has to be played
 - **Moments on the pitch**: `engine/arcade.js` with `arcadeCore.js` (ball, contact, keepers) and `arcadeMinds.js` (what
   the other 21 do) is a small real-time football game in metres (15 kinds). `ArcadeStage` draws it with the 3D match
-  view. `hands.js` is the control, all of it turned round like a slingshot: a ring round him that shows the running
+  view. `hands.js` is the control, all of it turned round like a slingshot: a ring on the grass round him (`world3d/groundMarks.js`) that shows the running
   left in him, outside it he runs away from the finger, back into it aims in slow motion with the line of the kick
   drawn, a tap changes between shot and chip. Let go and the camera is down behind the ball (`MatchView.ballShot`,
   `BallView`): where it's touched is where it's struck. A loose ball comes to his feet (`magnetOf`), and an edge of
   the picture glows on the side a defender comes from (`closing`). Keyboard: WASD or arrows, Shift to sprint, hold
-  space to aim, Q for the kind of kick, E for a trick
-- **Drills** (`engine/arcadeDrills.js`): 16 exercises with their own set-up, rules and marks, on an empty ground
+  space to aim, Q for the kind of kick, E for a trick. His moments start with the ball at his feet (`setUp`, `playOut`),
+  except a keeper's; the net holds the ball (`nets`), and a keeper holds or parries by hands and pace (`holdChance`).
+  He goes as the ball is struck, towards where it's going, and is at full stretch as it gets there; his reactions decide how far that takes him (`readShot`).
+  Anything off the post, a keeper or a body has no assist (`shotOver`)
+- **Where he's been** (You tab): `heatSeen` and `heatMinute` (`match/heroNow.js`) share each minute of the match out over where he was in it; `spotOf` keeps where his shots were struck and where they ended
+- **People and movement** (`world3d/rig.js`, `figure.js`, `body/`): one body for the match, the drills, the town and his
+  home, in three sizes by distance. `stride` picks and blends the walk, jog, run and sprint by speed and keeps the feet on the
+  ground, `Flow` runs one movement into the next. How `body/` is made, and its sources: `scripts/figure/README.md`
+- **Grass** (`world3d/grass.js`): blades round the camera when it's low, on the pitch and the town's lawns. Left out on weak devices
+- **Fans near the camera** (`world3d/crowdClose.js`): the nearest hundred have a real body too; the rest are the plain shapes of `crowd.js`. Left out on weak devices
+- **3D on a phone**: `createPacer` (`world3d/glView.js`) waits for each picture before the next is sent, and draws a
+  smaller one when the phone falls behind. Without it, drawing work piles up until the app runs out of memory
+- **Drills** (`engine/arcadeDrills.js`): 16 exercises with their own set-up, rules and marks, on an empty ground. Gates are real cones (`SceneProps.cones`)
 - **Growth** (`pcGrowth.js`): match sharpness and form (the overall on the day), badges, records, the weekly track
   behind the charts (`ProgressView`, `PcCharts`), six growth shapes (`GROWTHS`)
 - **Life in 3D** (`life3d/`, `lifeTown.js`, `lifeWalk.js`, `LifeWorldScreen`): his part of town from above, walked or
@@ -234,8 +251,10 @@ as an AI club would; the player only decides about himself.
   goals, achievements
 - **Rivals** (`pcRivals.js`): a new one in the league and one in the dressing room every season, compared all year and
   kept in a history
-- **Contracts** (`pcContract.js`): what renewal asks for, and talks about wages, clauses (goal, assist, win, man of the
-  match, trophies …), role and length
+- **Contracts** (`pcContract.js`): what renewal asks for, and talks about wages, clauses, role and length. The clauses go by
+  position (`CLAUSE_FOR`, `clausePack`): goals and hat-tricks up front, assists and chances created in midfield, clean
+  sheets and balls won at the back, clean sheets and saves in goal. Contracts from older saves are fitted to it (`mended`)
+- **Numbers by position**: the same lists (`figuresFor`) order the season, career, country, record and chart figures
 - **Press conferences** (`pcPress.js`): before big games and after great ones, with promises that get checked
 - **Award races** (`AwardRaces.js`): his place, the gap and the leader in each
 - **People** (`pcPeople.js`): what the manager, dressing room, supporters and press think; rival challenges; injuries
@@ -243,7 +262,8 @@ as an AI club would; the player only decides about himself.
 - **Career** (`pcAgent.js`, `pcAim.js`): agents, offers with bonuses and promotion clauses, talks, loans, requests,
   sponsors, free agency. The dream club lists only clubs that might want him, says what each asks for by the summer or
   winter window, and makes the offer once all of it is met
-- **Country** (`pcNation.js`): call-ups in the breaks and the summer tournaments
+- **Country** (`pcNation.js`): call-ups in the breaks and the summer tournaments. Each decision is kept with the man on
+  the other side of it (`placeFor`): who missed out because of him or has his place, side by side and why (`PickCard`)
 - **The end**: from 33; a legacy score and five ways to go on, one of them managing the last club in the same save
 - State lives in `state.pc` (`pcReducer.js`); the five tabs swap to his screens through `withPlayerCareer`
 
@@ -307,7 +327,8 @@ as an AI club would; the player only decides about himself.
   bottom edge; the market refresh is free once every 3 matches, then costs
   500 coins and rises by 500 per refresh (this is shown on screen)
 - **Real names in walkouts**: with real names on, the walkout and the pack
-  reveal show the real player names and club crests, like the Club tab
+  reveal show the real player names and club crests, like the Club tab. The licence belongs to the device
+  (`utils/licenceDevice.js`): once the code is in, cards, walkouts and match line-ups use it with any career open, or none
 - **Modes** (`src/ultimate/utModes.js`, tiles on Home and in the Modes tab):
   - *Ultimate Cup*: a sixteen-club knockout with your own squad
   - *Draft*: build a team and bench on a $100M budget (`utDraft.js`), then up to four matches
@@ -1244,6 +1265,12 @@ Each player has six key attributes (rated 20-99):
 - **expo-sqlite (native) / sql.js (web)**: bundled FC 26 and FC 27 player databases
 - **expo-gl** (WebGL 2, no other 3D library): the 3D ground and match
 
+### Credits
+
+- The players' body: [MakeHuman](https://github.com/makehumancommunity/makehuman) assets (CC0)
+- Movement: Universal Animation Library 1 and 2 by [Quaternius](https://quaternius.com) (CC0), and CMU motion capture.
+  The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217
+
 ### Key Systems
 
 - **Game State Management**: Central reducer-based state with 20+ action types
@@ -1271,7 +1298,7 @@ foot manager/
 │   ├── components/
 │   │   ├── UI.js            # Enhanced themed UI components
 │   │   ├── match/MatchPitch.js # Match view: 3D, or the drawn 2.5D pitch
-│   │   ├── world3d/         # The 3D engine: ground, town, stands, players, weather
+│   │   ├── world3d/         # The 3D engine: ground, town, stands, players, weather (body/ is made by scripts/figure)
 │   │   ├── face/            # What a generated player looks like
 │   │   ├── FMTabBar.js      # Continue dock + bottom tabs
 │   │   ├── BackButton.js    # Floating back button for stack screens
@@ -1357,6 +1384,8 @@ foot manager/
 │   ├── r28_*.js             # Controls, skills and perks, contracts and rivals, match view, life, draft, shootout
 │   ├── player_career.js     # Player career: chances, seasons, contracts, retiring
 │   ├── player_career_ui.js  # …and its screens
+│   ├── pc_round29.js        # Clauses and numbers by position, call-up comparison, undo, developer mode
+│   ├── pc_round30.js        # Keeper's timing, rebounds, the heat map and shots, no coins with developer mode
 │   ├── ut_new_modes.js      # Cup, draft, shootout, evolutions, season track
 │   ├── transfer_requests.js # Requests: listed, talked round, or sold
 │   ├── walkout.js           # Rare-card walkout timing data

@@ -16,6 +16,7 @@ import { HeaderBackButton } from "../components/BackButton";
 import SplitPanes from "../components/SplitPanes";
 import { useScreenSize, useHeaderEdge } from "../utils/useScreenSize";
 import { formatMoney } from "../utils/clubSystems";
+import { devOn } from "../utils/developer";
 import { REWARD_LIST, EXCHANGE_STEPS, EXCHANGE_SEASON_CAP, coinsToMoney, exchangeLeft } from "../utils/coinRewards";
 import { COIN_PACKS, NO_ADS_PRODUCT, ADS } from "../config/monetization";
 import { useStore, buy, restore, initPurchases } from "../services/purchases";
@@ -159,7 +160,7 @@ function Rewards() {
   const { state } = useGame();
   const [open, setOpen] = useState(REWARD_LIST[0].group);
   const [all, setAll] = useState(false);
-  const earned = state.playerTeam ? state.coinBook?.earned || [] : [];
+  const dev = !!state.playerTeam && devOn(state), earned = state.playerTeam ? (state.coinBook?.earned || []).filter((e) => e.coins > 0) : [];
   const total = earned.reduce((n, e) => n + e.coins, 0);
   const shown = all ? earned : earned.slice(0, 5);
   return (
@@ -186,6 +187,7 @@ function Rewards() {
         </>
       ) : null}
       <Text style={styles.head}>What earns coins</Text>
+      {dev ? <Text testID="coins-dev" style={styles.small}>This career has developer mode on, so nothing in it earns coins. Ultimate Team still does.</Text> : null}
       <View style={styles.card} testID="coins-rewards">
         {REWARD_LIST.map((g, i) => {
           const on = open === g.group;

@@ -19,25 +19,25 @@
  *             skill { y } · lunge { du, dv, power } a tackle, a slide when it's hard · dive { y, z, power } a keeper: across, how high · call
  */
 import { buildSlotTable, shapeTarget } from "./choreographer";
-import { BAR, clamp, crossing, crossTo, dist, dive, end, G, gauss, give, go, GOAL_V, hyp, inBox, keeper, keeperTouches, L, leadOf, lerp, meet, mkRng, moveDive, note, outfield, passTo, POST, pressure, readShot, ROLL, shootAt, shotSpeed, steer, strike, takeBall, W } from "./arcadeCore";
+import { ARMS, BAR, clamp, crossing, crossTo, dist, dive, end, G, gauss, give, go, GOAL_V, hyp, inBox, keeper, keeperTouches, L, leadOf, lerp, meet, mkRng, moveDive, note, outfield, passTo, POST, pressure, readShot, ROLL, shootAt, shotOver, shotSpeed, steer, strike, takeBall, W } from "./arcadeCore";
 import { after, botInput, cpu, keep, think } from "./arcadeMinds";
 
 export { BAR, botInput, crossing, end, GOAL_V, L, mkRng, POST, W };
 
 /** What each kind of chance is called and asks for. */
 export const CHANCES = {
-  through: { title: "Through on goal", tip: "Stay level with the last man, then go. Bring your finger back into the ring to shoot", side: "attack", limit: 13 },
+  through: { title: "Through on goal", tip: "You're away from the last man. Go, then bring your finger back into the ring to shoot", side: "attack", limit: 13 },
   counter: { title: "Counter-attack", tip: "Drag out of the ring and he runs the other way. Back into it to pass or shoot", side: "attack", limit: 16 },
   box: { title: "Edge of the box", tip: "Make a yard, then back into the ring. The closer to the middle, the softer the shot", side: "attack", limit: 12 },
   wing: { title: "Out wide", tip: "Double tap for a trick. Then cross it or cut inside", side: "attack", limit: 14 },
-  cross: { title: "Ball into the box", tip: "Get under it, and set your header while it's in the air", side: "attack", limit: 9 },
+  cross: { title: "Chance in the box", tip: "It has dropped to your feet. A touch away from him, then back into the ring to shoot", side: "attack", limit: 9 },
   create: { title: "On the ball", tip: "Pull away from a team-mate to find him, or drive forward", side: "attack", limit: 17 },
   freekick: { title: "Free kick", tip: "Pull back to aim, let go, then tap the ball. Hit its right side and it bends left", side: "dead", limit: 25 },
   penalty: { title: "Penalty", tip: "Pull back to aim, let go, then tap the ball where he should strike it", side: "dead", limit: 25 },
   corner: { title: "Your corner", tip: "Pull away from the man you want: further is longer. Tap for a chip to hang it up", side: "dead", limit: 25 },
-  cornerIn: { title: "Corner: attack it", tip: "Lose your marker, and set your header while it's in the air", side: "attack", limit: 9 },
-  defend: { title: "They're breaking", tip: "Stay goal side. Finger into the ring and let go to tackle: near its edge is a slide", side: "defend", limit: 14 },
-  press: { title: "Win it back", tip: "Close him down, then bring your finger into the ring and let go to nick it", side: "defend", limit: 13 },
+  cornerIn: { title: "Corner: it falls to you", tip: "It's a crowd in there. Find a yard and shoot, or roll it to a man who's free", side: "attack", limit: 9 },
+  defend: { title: "You've won it", tip: "Play your way out. Pull away from a team-mate to find him, or carry it clear", side: "defend", limit: 14 },
+  press: { title: "Won it high up", tip: "They're round you. Find a man, or run it out of there before they take it back", side: "defend", limit: 13 },
   keeper: { title: "Shot coming", tip: "Drag out to get in line. Back in and let go: he dives away from your finger", side: "keeper", limit: 11 },
   keeperOne: { title: "One on one", tip: "Come out to narrow the goal, then finger into the ring and let go to dive", side: "keeper", limit: 9 },
   keeperPen: { title: "Penalty to face", tip: "Pull back the other way from where you'll dive, and let go as he strikes it", side: "keeper", limit: 9 },
@@ -53,6 +53,7 @@ const topSpeed = (pace) => 5.9 + (pace / 100) * 3.0;
  *      hero: { finishing, power, longShots, setPieces, shortPass, vision, crossing, control, agility, composure,
  *              tackling, marking, strength, heading, acceleration, sprint, diving, reflexes, handling, positioning },
  *      perks: Set | [], energy 0..100, help (aim and reactions, 1 = normal), rivals (how sharp they are, 1 = normal),
+ *      drill (true: the training ground, which puts everybody in place itself: in a match he always starts with the ball),
  *      takerId (who takes the penalty he faces), shootout (true: a kick of a penalty shootout, the rest on the halfway line and no rebounds), dir (1 | -1), usKey ("home" | "away"), loc, seed, conditions }
  */
 export function createArcade(o) {
@@ -75,7 +76,7 @@ export function createArcade(o) {
       id: p.id, name: p.name, side, gk, hero, pos: p.position, a, u: 50, v: 34, vu: 0, vv: 0, fu: side === "us" ? 1 : -1, fv: 0,
       max: topSpeed(hero ? h.sprint : a.pace) * tired * (side === "them" ? 0.97 + 0.03 * (o.rivals || 1) : 1) * (hero && perks.has("rapid") ? 1.05 : 1),
       acc: hero ? pushOf(h, perks) : 10.5 + (a.pace / 100) * 2, // (m/s²)
-      cool: 0, stun: 0, down: 0, tack: 0.4 + rng() * 0.8, run: null, think: rng() * 0.3, seed: rng(), have: 0,
+      cool: 0, stun: 0, down: 0, tack: (0.4 + rng() * 0.8) * (hero ? 0 : 1), run: null, think: rng() * 0.3, seed: rng(), have: 0,
     });
   };
   o.us.players.forEach((p) => add(p, "us"));
@@ -85,6 +86,7 @@ export function createArcade(o) {
     ball: { u: 52, v: 34, z: 0, vu: 0, vv: 0, vz: 0, curl: 0, owner: null, last: null, shot: null, air: false },
     phase: def.side === "dead" ? "aim" : "live", over: 0, result: null, log: [], buf: null, call: 0, skill: 0, skillCool: 0,
     help: o.help || 1, rivals: o.rivals || 1, h, perks, energy: o.energy ?? 90, stam: 1, gear: 0.3, wet: o.conditions?.weather === "rain" || o.conditions?.weather === "heavyRain", wind: o.conditions?.weather === "wind" ? (rng() - 0.5) * 1.6 : 0,
+    tries: [], acted: null, // his shots ({ u, v, to, how }), and where he last did something
     passer: null, themHad: 0, stats: { shots: 0, passes: 0, passesOk: 0, dribbles: 0, tackles: 0, interceptions: 0, touches: 0, distance: 0 }, slow: 1, loc: o.loc || null, note: null, wall: [],
   };
   A.heroP = A.byId[o.heroId];
@@ -116,6 +118,9 @@ function shape(A, u, v, poss) {
 
 /** Puts the men of the scene in place. */
 function setUp(A, o) {
+  // In a match his moments start with the ball at his feet (a keeper's start with theirs)
+  const his = !o.drill && A.def.side !== "keeper" && A.def.side !== "dead";
+  A.mine = his;
   const r = A.rng, hero = A.heroP, flip = r() < 0.5 ? 1 : -1, V = (d) => GOAL_V + d * flip;
   const mates = outfield(A, "us").filter((p) => p !== hero), opp = outfield(A, "them");
   const by = (list, pos) => [...list].sort((a, b) => pos.indexOf(a.pos) - pos.indexOf(b.pos) || b.a.ovr - a.a.ovr);
@@ -129,6 +134,17 @@ function setUp(A, o) {
   };
   switch (A.kind) {
     case "through": {
+      if (his) {
+        // Just past the last man, who's at his shoulder
+        const u0 = 75.2 + r() * 3.5;
+        start(u0, V(3), "us");
+        place(backs, [[u0 + 1.2, V(-3.5)], [u0 + 0.6, V(8.5)], [u0 + 1, V(-17)], [u0, V(20)]]);
+        place(mids, [[u0 - 7, V(4)], [u0 - 6, V(-9)]]);
+        place(att, [[u0 - 1, V(17)], [u0 - 3, V(-17)], [u0 - 11, V(7)]]);
+        at(hero, u0, V(2 + r() * 1.5));
+        give(A, hero, true);
+        break;
+      }
       const u0 = 63 + r() * 6;
       start(u0, V(6), "us");
       place(backs, [[80, V(-3)], [80.5, V(8)], [79, V(-17)], [79, V(20)]]);
@@ -165,6 +181,17 @@ function setUp(A, o) {
       give(A, hero, true);
       break;
     case "cross":
+      if (his) {
+        // It has come in from the wing and he has it down, a man on his back
+        start(94, V(10), "us");
+        place(backs, [[90.6, V(-8.6)], [95.5, V(-4)], [93, V(18)], [97.5, V(4)]]);
+        place(mids, [[87, V(-7)], [86, V(-13)]]);
+        place(att.filter((p) => p !== mid[0]), [[96, V(8)], [88, V(9)]]);
+        at(mid[0], 91, V(26));
+        at(hero, 86.4 + r() * 2, V(-11.5 + r() * 2.5));
+        give(A, hero, true);
+        break;
+      }
       start(92, V(25), "us");
       place(backs, [[99, V(1)], [98.5, V(-5)], [93, V(21)], [97, V(-13)]]);
       place(mids, [[91, V(4)], [90, V(-7)]]);
@@ -223,6 +250,11 @@ function setUp(A, o) {
         at(hero, 104.2, cv + (flip > 0 ? 0.5 : -0.5));
         Object.assign(A.ball, { u: 104.4, v: cv, owner: null, last: hero.id });
         A.spot = { u: 104.4, v: cv };
+      } else if (his) {
+        at(mid[0], 103, cv);
+        at(hero, 86.5 + r() * 2, V(-6 + r() * 12));
+        place(mids, [[hero.u + 1.9, hero.v + 0.6], [hero.u + 1.2, hero.v - 1.9], [92.5, V(0)]]);
+        give(A, hero, true);
       } else {
         at(hero, 91.5, V(-1));
         at(mid[0], 104.2, cv);
@@ -236,6 +268,20 @@ function setUp(A, o) {
     case "defend":
     case "press": {
       const deep = A.kind === "defend", u = deep ? 40 : 56;
+      if (his) {
+        // He has just taken it off them: the man he robbed and two more want it back
+        const u0 = (deep ? 32 : 52) + r() * 4, foes = by(opp, deep ? ["FWD", "MID", "DEF"] : ["MID", "FWD", "DEF"]);
+        start(u0, V(4), "us");
+        place(by(mates, ["MID", "FWD", "DEF"]), deep ? [[u0 + 9, V(-9)], [u0 + 14, V(9)], [u0 + 4, V(22)]] : [[u0 + 8, V(-10)], [u0 + 11, V(13)], [u0 - 8, V(2)]]);
+        at(hero, u0, V(4));
+        place(foes, [[u0 + 2.6, V(5.5)], [u0 + 7, V(0)], [u0 + 6, V(12)], [u0 - 4, V(-6)]]);
+        foes[0].stun = 0.5;
+        if (gkU) at(gkU, 5, GOAL_V);
+        give(A, hero, true);
+        A.stats.tackles = 1;
+        A.from = u0;
+        break;
+      }
       start(u, V(5), "them");
       const run = by(opp, deep ? ["FWD", "MID", "DEF"] : ["MID", "FWD", "DEF"]);
       at(run[0], u, V(6));
@@ -287,9 +333,14 @@ function setUp(A, o) {
       start(80, V(0), "us");
       give(A, hero, true);
   }
+  // Their keeper is where he should be for a ball that's already in front of him
+  if (his && gkT && A.ball.u > 80) {
+    const du = A.ball.u - L, dv = A.ball.v - GOAL_V, d = hyp(du, dv) || 1, out = clamp(d * 0.24, 1.4, 3.8);
+    at(gkT, L + (du / d) * out, GOAL_V + (dv / d) * out);
+  }
   // They come into the picture on the move, not from a standing start
-  const way = A.def.side === "attack" ? 1 : -1, stroll = { through: 2.6, counter: 4.2, defend: 3.4, press: 2.2, wing: 2.4, create: 1.6, box: 1, keeper: 2.2, keeperOne: 4 }[A.kind] || 0;
-  A.ps.forEach((p) => !p.gk && (p.vu = way * stroll * (0.8 + r() * 0.3) * (p === hero && A.kind === "through" ? 0.4 : 1)));
+  const way = A.def.side === "attack" || his ? 1 : -1, stroll = { through: his ? 5 : 2.6, counter: 4.2, defend: 3.4, press: 2.2, wing: 2.4, create: 1.6, box: 1, keeper: 2.2, keeperOne: 4 }[A.kind] || 0;
+  A.ps.forEach((p) => !p.gk && (p.vu = way * stroll * (0.8 + r() * 0.3) * (p === hero && A.kind === "through" && !his ? 0.4 : 1)));
   A.ps.forEach((p) => {
     const d = dist(p, A.ball) || 1;
     if (A.ball.owner !== p.id) {
@@ -449,8 +500,8 @@ export const tackleWin = (h, perks, dri, { front = 0.6, slide = false } = {}) =>
 /** A keeper's dive in m/s, and how many metres he puts right by himself when he goes the right way. */
 export const diveSpeed = (h, perks, pen = false) => (pen ? 3.3 : 3.8) + (h.diving / 100) * 1.9 + (has(perks, "reach") ? 0.5 : 0) + (pen && has(perks, "spotreader") ? 0.6 : 0);
 export const diveSure = (h, perks, pen = false, help = 1) => 0.35 + (h.reflexes / 100) * 0.75 * clamp(help, 0.6, 1.4) + (has(perks, "reach") ? 0.2 : 0) + (pen && has(perks, "spotreader") ? 0.3 : 0);
-/** Chance of holding a shot: off = metres from his middle, pace in m/s. */
-export const holdChance = (hands, perks, off, pace, wet = false) => clamp(0.35 + hands / 190 - off * 0.32 - Math.max(0, pace - 20) * 0.03 - (wet ? 0.15 : 0) + (has(perks, "catcher") ? 0.2 : 0), 0.03, 0.94);
+/** Chance of holding a shot, standing or diving: off = metres from his middle, pace in m/s; ease: the difficulty setting (1 = normal, more is easier). */
+export const holdChance = (hands, perks, off, pace, wet = false, ease = 1) => clamp(0.42 + hands / 165 - off * 0.2 - Math.max(0, pace - 17) * 0.036 - (wet ? 0.15 : 0) + (has(perks, "catcher") ? 0.2 : 0) + (ease - 1) * 0.35, 0.03, 0.96);
 /** Chance of taking the ball off a man's feet once he's down at it. */
 export const smotherChance = (h, perks) => 0.5 + h.positioning / 260 + (has(perks, "sweeper") ? 0.18 : 0);
 
@@ -482,7 +533,13 @@ function heroPress(A, e, x, y) {
     A.step = { t: 0.24, v: sy * stepSpeed(A.h), u: Math.max(1.5, p.vu * 0.85) };
     return;
   }
-  if (e.type === "lunge" && !mine && !p.gk && p.tack <= 0 && !p.lunge && p.down <= 0 && p.stun <= 0) {
+  if (e.type === "lunge" && !mine && !p.gk && !p.lunge && (p.tack > 0 || p.down > 0 || p.stun > 0)) {
+    // (still getting over the last one: he goes in as soon as he can, or it's gone)
+    A.late = { e, until: A.t + 0.5 };
+    return;
+  }
+  if (e.type === "lunge" && !mine && !p.gk && !p.lunge) {
+    A.late = null;
     // Into the tackle: the harder, the further, down to a slide
     const slide = (e.power || 0) > 0.55, db = dist(p, b) || 1, n = hyp(e.du, e.dv) || 1;
     let du = e.du / n, dv = e.dv / n;
@@ -492,6 +549,7 @@ function heroPress(A, e, x, y) {
     const m = hyp(du, dv) || 1;
     p.lunge = { t: 0, T: slide ? 0.55 : 0.3, du: du / m, dv: dv / m, sp: slide ? 8.6 : 6.4, slide };
     p.tack = slide ? 1.7 : 1.05;
+    p.leg = { at: A.t, slide, du: p.lunge.du, dv: p.lunge.dv }; // (for whoever draws it)
     if (slide) p.down = A.perks.has("cleanslide") ? 0.6 : 0.95;
     note(A, "tackle", p);
     return;
@@ -612,6 +670,7 @@ function contest(A) {
     b.vv = b.vv * 0.35 + (A.rng() - 0.5) * 4;
     p.cool = 0.3;
     b.last = p.id;
+    if (p.side === "them") A.passer = null;
     return;
   }
   takeBall(A, p);
@@ -691,6 +750,7 @@ function shotContact(A) {
     note(A, "block", p);
     s.dead = true;
     b.shot = null;
+    shotOver(A, s.by, "blocked");
     if (p.side === s.side) return; // off one of his own: play goes on
     A.blocked = { by: p.id, shooter: s.by, t: A.t };
     if (s.side === "them") end(A, "blocked", { by: p.id, shooter: s.by });
@@ -711,8 +771,10 @@ function shotContact(A) {
   b.last = g.id;
   b.curl = 0;
   A.saved = { by: g.id, shooter: s.by, t: A.t };
+  if (g.hero) A.acted = { u: g.u, v: g.v };
+  shotOver(A, s.by, "saved");
   const off = Math.abs(b.v - g.v), pace = hyp(b.vu, b.vv), hands = g.hero ? A.h.handling : g.a.ovr;
-  const hold = A.rng() < holdChance(hands, g.hero ? A.perks : null, off, pace, A.wet);
+  const hold = A.rng() < holdChance(hands, g.hero ? A.perks : null, off, pace, A.wet, g.hero ? A.help - (A.rivals - 1) : 1);
   note(A, hold ? "receive" : "parry", g);
   if (hold) {
     give(A, g);
@@ -744,18 +806,93 @@ function smother(A) {
   end(A, "claimed", { by: g.id });
 }
 
+/** How deep the net is at height z: it slopes from the stanchion behind the bar down to the ground (as world3d/pitch.js draws it). */
+export const netDeep = (z) => lerp(2.6, 0.95, clamp(z / BAR, 0, 1));
+const BALL = 0.13;
+/**
+ * The nets are there: a ball that's in stays in, gives them a tug and drops;
+ * one from outside comes back off the side, the back or the roof.
+ * (b.net: 1 | −1, in which of the two goals it is.)
+ */
+function nets(b, u0, v0, z0) {
+  for (const end1 of [1, -1]) {
+    const line = end1 > 0 ? L : 0, deep = (b.u - line) * end1, off = b.v - GOAL_V, side = Math.sign(off) || 1;
+    if (b.net === end1) {
+      const back = netDeep(b.z) - BALL;
+      if (deep > back) {
+        const hit = Math.abs(b.vu);
+        b.u = line + end1 * back;
+        b.vu = -end1 * Math.min(1.1, hit * 0.05);
+        b.vv *= 0.3;
+        b.vz = b.vz * 0.35 - Math.min(1.2, hit * 0.05);
+      }
+      if (Math.abs(off) > POST - BALL) {
+        b.v = GOAL_V + side * (POST - BALL);
+        b.vv *= -0.12;
+        b.vu *= 0.5;
+      }
+      if (b.z > BAR - BALL) {
+        b.z = BAR - BALL;
+        b.vz = Math.min(0, b.vz * -0.1);
+        b.vu *= 0.6;
+      }
+      if (deep < 0.15 && b.vu * end1 < 0) b.vu = 0; // (it doesn't roll out again)
+      b.curl = 0;
+      continue;
+    }
+    // From outside
+    if (deep <= 0 || deep >= netDeep(b.z) || Math.abs(off) >= POST + BALL || b.z >= BAR + BALL) continue;
+    const deep0 = (u0 - line) * end1;
+    if (deep0 <= 0 && Math.abs(v0 - GOAL_V) < POST && z0 < BAR) continue; // (through the mouth of it: that's the goal line's to say)
+    b.curl = 0;
+    if (z0 >= BAR + BALL) {
+      b.z = BAR + BALL;
+      b.vz = Math.abs(b.vz) * 0.12;
+      b.vu = b.vu * 0.45 + end1 * 0.5;
+      b.vv *= 0.5;
+    } else if (Math.abs(v0 - GOAL_V) >= POST + BALL) {
+      b.v = GOAL_V + side * (POST + BALL + 0.01);
+      b.vv *= -0.14;
+      b.vu *= 0.4;
+      b.vz *= 0.5;
+    } else {
+      b.u = line + end1 * (netDeep(b.z) + 0.01);
+      b.vu *= -0.14;
+      b.vv *= 0.4;
+      b.vz *= 0.5;
+    }
+  }
+}
+
 function moveBall(A, dt) {
   const b = A.ball;
   if (b.owner) {
     const p = A.byId[b.owner], sp = hyp(p.vu, p.vv);
+    b.net = 0;
+    if (p.gk && p.dive && !p.dive.small) {
+      // Between his hands, all the way down to the grass
+      const d = p.dive, t = d.t ?? A.t - d.at, low = clamp((t - 0.4) / 0.25, 0, 1), k = 1 - Math.exp(-dt * 26);
+      b.u = lerp(b.u, p.u + p.fu * 0.22, k);
+      b.v = lerp(b.v, p.v + d.way * lerp(d.ext * ARMS * 0.94, 0.5, clamp((t - 0.7) / 0.35, 0, 1)), k);
+      b.z = lerp(b.z, lerp(d.h, 0.24, low), k);
+      p.have += dt;
+      return;
+    }
     // At his feet, a touch further ahead the quicker he goes; a keeper has it in his arms
     const lead = p.gk ? 0.35 : 0.46 + sp * 0.07 + (sp > 3 ? 0.14 * Math.sin(A.t * 9 + p.seed * 6) : 0);
     const tu = p.u + p.fu * lead, tv = p.v + p.fv * lead, du = tu - b.u, dv = tv - b.v, d = hyp(du, dv), k = 1 - Math.exp(-dt * 14), most = (sp + 7) * dt;
     const s = d > 0 ? Math.min(1, Math.max(k, 0), (most + p.max * dt) / d) : 0;
     b.u += du * s + p.vu * dt * (1 - k) * (d < 1 ? 1 : 0);
     b.v += dv * s + p.vv * dt * (1 - k) * (d < 1 ? 1 : 0);
-    b.z = p.gk ? lerp(b.z, p.dive ? 0.3 : 1, 1 - Math.exp(-dt * 6)) : Math.max(0, b.z - dt * 5);
+    b.z = p.gk ? lerp(b.z, 1, 1 - Math.exp(-dt * 6)) : Math.max(0, b.z - dt * 5);
     p.have += dt;
+    // (walked over the line between the posts it's a goal)
+    if (!p.gk && !A.result && Math.abs(b.v - GOAL_V) < POST - 0.06 && (p.side === "us" ? b.u >= L : b.u <= 0)) {
+      Object.assign(b, { owner: null, vu: p.vu * 0.7, vv: p.vv * 0.7, vz: 0, net: p.side === "us" ? 1 : -1 });
+      A.net = { u: p.side === "us" ? L : 0, dir: b.net };
+      end(A, p.side === "us" ? "goal" : "conceded", { by: p.id, assist: p.side === "us" && A.passer && A.passer.id !== p.id && A.t - A.passer.t < 7 ? A.passer.id : null, how: "open", D: 1 });
+      return;
+    }
     if (!p.gk && (b.v < 0 || b.v > W || b.u > L || b.u < 0) && !A.result) end(A, "out", { by: p.id });
     return;
   }
@@ -773,7 +910,7 @@ function moveBall(A, dt) {
       b.vv *= f;
     }
   }
-  const u0 = b.u;
+  const u0 = b.u, v0 = b.v, z0 = b.z;
   b.u += b.vu * dt;
   b.v += b.vv * dt;
   b.z += b.vz * dt;
@@ -794,35 +931,26 @@ function moveBall(A, dt) {
     if (!crossed) continue;
     const off = Math.abs(b.v - GOAL_V), shooter = b.shot?.by || A.saved?.shooter || A.blocked?.shooter || b.last;
     if (off < POST - 0.06 && b.z < BAR - 0.05) {
-      if (A.result && A.result.type !== "goal") return;
+      b.net = line ? 1 : -1;
+      if (A.result && A.result.type !== "goal") continue;
       A.net = { u: line, dir: line ? 1 : -1 };
       const scorer = A.byId[shooter]?.side === side ? shooter : [...A.ps].filter((p) => p.side === side && !p.gk).sort((x, y) => dist(x, b) - dist(y, b))[0]?.id;
       const from = A.passer && A.passer.id !== scorer && A.t - A.passer.t < 7 ? A.passer.id : null;
-      end(A, side === "us" ? "goal" : "conceded", { by: scorer, assist: side === "us" ? from : null, how: b.shot?.head ? "header" : A.kind === "penalty" ? "penalty" : A.kind === "freekick" && scorer === A.heroP.id ? "free_kick" : "open", D: b.shot?.D });
+      end(A, side === "us" ? "goal" : "conceded", { by: scorer, assist: side === "us" ? from : null, loose: !!(A.saved || A.blocked || A.post), how: b.shot?.head ? "header" : A.kind === "penalty" && !A.saved && !A.post ? "penalty" : A.kind === "freekick" && scorer === A.heroP.id && !A.saved && !A.blocked && !A.post ? "free_kick" : "open", D: b.shot?.D });
     } else if (off < POST + 0.14 && b.z < BAR + 0.12) {
       b.u = line ? L - 0.1 : 0.1;
       b.vu *= -0.5;
       b.vv = b.vv * 0.6 + (A.rng() - 0.5) * 5;
       b.vz *= 0.4;
       A.post = { t: A.t, shooter };
+      shotOver(A, shooter, "post");
+      b.last = null; // (it comes off the frame to whoever is there: not from him)
       note(A, "post", null);
       if (b.shot) b.shot = null;
       if (A.kind === "penalty" || side === "them") end(A, side === "us" ? "post" : "wide", { shooter, post: true });
     } else end(A, b.shot || A.saved || A.blocked ? (A.saved ? "saved" : A.blocked ? "blocked" : side === "us" ? "wide" : "wideThem") : "out", { shooter, by: A.saved?.by || A.blocked?.by, over: off < POST && b.z >= BAR });
   }
-  // In the net it stops
-  if (A.net) {
-    const deep = Math.abs(b.u - A.net.u);
-    if (deep > 1.7) {
-      b.vu *= 0.2;
-      b.vv *= 0.4;
-      b.u = A.net.u + A.net.dir * 1.7;
-    }
-    if (Math.abs(b.v - GOAL_V) > POST - 0.15) {
-      b.v = GOAL_V + Math.sign(b.v - GOAL_V) * (POST - 0.15);
-      b.vv *= -0.2;
-    }
-  }
+  nets(b, u0, v0, z0);
   if ((b.v < 0 || b.v > W) && !A.result) end(A, A.saved ? "saved" : A.blocked ? "blocked" : "out", { by: A.saved?.by || A.blocked?.by || b.last, shooter: A.saved?.shooter || A.blocked?.shooter });
 }
 
@@ -861,6 +989,8 @@ export function closing(A) {
 export function heroMove(A, dt, x, y) {
   const p = A.heroP, b = A.ball;
   if (p.tack > 0) p.tack -= dt;
+  if (A.late && A.t > A.late.until) A.late = null;
+  else if (A.late && p.tack <= 0 && p.down <= 0 && p.stun <= 0) heroPress(A, A.late.e, x, y);
   if (p.dive) {
     if (moveDive(A, p, dt)) return;
   }
@@ -929,7 +1059,7 @@ export function stepArcade(A, dt, input = NONE) {
   const lent = input.aiming && !A.result && A.focus > 0;
   A.focus = input.aiming ? Math.max(0, A.focus - dt) : Math.min(focusFor(A), A.focus + dt * 0.8);
   A.aiming = !!input.aiming;
-  const want = A.result ? 0.85 : input.striking ? 0.05 : lent ? clamp(0.2 - (A.help - 1) * 0.12, 0.12, 0.3) * (incoming ? 0.8 : 1) : incoming ? (A.perks.has("cat") ? 0.25 : 0.36) / clamp(A.help, 0.8, 1.3) : 1;
+  const want = A.result ? 0.85 : input.striking ? 0.05 : lent ? clamp(0.135 - (A.help - 1) * 0.08, 0.08, 0.2) * (incoming ? 0.85 : 1) : incoming ? (A.perks.has("cat") ? 0.19 : 0.28) / clamp(A.help, 0.8, 1.3) : 1;
   A.slow += (want - A.slow) * Math.min(1, dt * (want < A.slow ? 16 : 9));
   let left = Math.min(0.1, dt) * A.slow;
   if (!A.result) press.forEach((e) => heroPress(A, e, input.x || 0, input.y || 0));
@@ -994,11 +1124,27 @@ function tick(A, dt, input) {
     A.themHad = o && o.side === "them" ? A.themHad + dt : 0;
     if (A.themHad > 1.5) end(A, A.saved ? "saved" : A.blocked ? "blocked" : "lost", { by: o.id, shooter: A.saved?.shooter || A.blocked?.shooter });
   } else {
+    if (A.mine && !A.lostIt) return void playOut(A, o, dt);
     const mine = o ? o.side === "us" : (A.usHad || 0) > 0.2 && b.last && A.byId[b.last].side === "us"; // (passing it on is still having it)
     A.usHad = mine ? (A.usHad || 0) + dt : 0;
     if (A.usHad > 1) end(A, "won", { by: o?.id || b.last, hero: !!o?.hero || A.stats.tackles + A.stats.interceptions > 0 });
   }
   if (A.t > A.limit) end(A, A.saved ? "saved" : A.blocked ? "blocked" : A.def.side === "defend" ? "held" : A.def.side === "keeper" ? "held" : "time", { shooter: A.saved?.shooter || A.blocked?.shooter, by: A.saved?.by });
+}
+
+/** He has won it and has to get it away: a team-mate has it, he's clear of them, or they have it back and come at the goal. */
+function playOut(A, o, dt) {
+  const h = A.heroP;
+  if (o?.side === "them") {
+    A.lostIt = true;
+    A.limit = Math.max(A.limit, A.t + 9);
+    A.danger = A.t + (A.kind === "defend" ? 3.2 : 4.2) + A.rng() * 2;
+    return;
+  }
+  const won = () => end(A, "won", { by: o?.id || h.id, hero: true, out: true });
+  if (o && !o.hero) return void ((A.usHad = (A.usHad || 0) + dt) > 0.4 && won());
+  A.usHad = 0;
+  if ((o && h.u > A.from + 18 && pressure(A, h) < 0.6) || A.t > A.limit) won();
 }
 
 function integrate(A, p, dt) {
@@ -1048,7 +1194,7 @@ function deadBall(A, e) {
 }
 
 /** Long enough since it was decided for the screen to move on. */
-export const arcadeDone = (A) => !!A.result && A.t - A.over > (A.result.type === "goal" || A.result.type === "conceded" ? 1.35 : 1.0);
+export const arcadeDone = (A) => !!A.result && A.t - A.over > (A.result.type === "goal" || A.result.type === "conceded" ? 1.5 : A.result.held ? 1.45 : 1.0);
 
 // ── For whoever draws it ─────────────────────────────────────────────────────
 export const toWorld = (A, u, v) => (A.dir > 0 ? { x: u, y: v } : { x: L - u, y: W - v });
@@ -1062,7 +1208,11 @@ export function writeRefs(A, S) {
     q.y = w.y;
     q.down = p.down > 0 || (!!d && !d.small);
     // Which way a keeper goes, how high, and when he only shifts and catches
-    q.dive = d ? { way: d.way * A.dir, up: clamp((d.h - 0.2) / 2, 0, 1), small: d.small, t: A.t - d.at } : null;
+    // A tackle: feet first along the grass, or a leg stuck out on his feet. (Down without one, he was brought down)
+    const g = p.leg, on = g && A.t - g.at < (g.slide ? 2 : 0.5) ? g : null;
+    q.tackle = on ? { n: on.at, slide: on.slide, t: A.t - on.at, x: on.du * A.dir, y: on.dv * A.dir } : null;
+    q.aims = !!A.aiming && p.hero && b.owner === p.id && !A.result; // (his leg goes back while he picks his spot)
+    q.dive = d ? { way: d.way * A.dir, up: clamp((d.h - 0.2) / 2, 0, 1), small: d.small, t: d.t ?? A.t - d.at } : null;
     q.watch = p.gk || p.job?.type === "press" || p.job?.type === "cover" || (p.hero && A.def.side === "defend"); // eyes on the ball, on his toes
   });
   const w = toWorld(A, b.u, b.v), B = S.ballRef.current;
@@ -1076,8 +1226,8 @@ export function writeRefs(A, S) {
   R.y += clamp(c.y - R.y, -0.09, 0.09);
   if (!S.logRef.current) S.logRef.current = [];
   A.log.forEach((e) => {
-    if (e.type === "kick" || e.type === "tackle") S.logRef.current.push({ type: "kick", pid: e.pid, frameKind: e.shot ? "shot" : "pass", ball: { x: w.x, y: w.y } });
-    else if (e.type === "receive") S.logRef.current.push({ type: "receive", pid: e.pid });
+    if (e.type === "kick") S.logRef.current.push({ type: "kick", pid: e.pid, frameKind: e.shot ? "shot" : "pass", ball: { x: w.x, y: w.y } });
+    else if (e.type === "receive") S.logRef.current.push({ type: "receive", pid: e.pid, held: !!A.byId[e.pid]?.gk });
   });
   A.heard = A.log.length ? A.log.slice() : A.heard;
   A.log.length = 0;

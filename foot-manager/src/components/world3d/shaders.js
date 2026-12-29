@@ -15,7 +15,7 @@
 import { M } from "./materials";
 import { REACH } from "./glyphs";
 
-const HEAD = `#version 300 es
+export const HEAD = `#version 300 es
 precision highp float;
 precision highp int;
 precision highp sampler2D;
@@ -41,15 +41,31 @@ uniform mat4 uVP;
 uniform mat4 uModel;
 uniform float uTime;
 uniform float uGrow;
+uniform float uBlades; // how far off blades of grass are still seen
+uniform vec3 uEye;
+layout(location=5) in vec4 aSpot;  // a square of a lawn: where, and which way round (grass.js Meadow)
+layout(location=6) in vec3 aGreen; // … and its colour
 ${VARY("out")}
 void main() {
   vec4 w = uModel * vec4(aPos, 1.0);
   w.y *= uGrow;
+  vMat = int(aMat + 0.5);
+  if (vMat == M_BLADE && aPos.y > 0.0) {
+    // A breath of wind; far off they lie down into the turf
+    w.xz += vec2(sin(uTime * 1.7 + w.x * 1.3 + w.z * 0.7), sin(uTime * 1.3 + w.z * 1.1)) * 0.0035;
+    w.y = 0.021 + (w.y - 0.021) * smoothstep(uBlades, uBlades * 0.55, distance(w.xyz, uEye));
+  }
+  if (vMat == M_LAWN) {
+    vec2 q = aPos.xz - 0.125;
+    q = aSpot.w < 0.5 ? q : aSpot.w < 1.5 ? vec2(-q.y, q.x) : aSpot.w < 2.5 ? -q : vec2(q.y, -q.x);
+    w.xz = aSpot.xz + q;
+    if (aPos.y > 0.0) w.xz += vec2(sin(uTime * 1.7 + w.x * 1.3 + w.z * 0.7), sin(uTime * 1.3 + w.z * 1.1)) * 0.007;
+    w.y = aSpot.y + aPos.y * smoothstep(uBlades, uBlades * 0.6, distance(w.xyz, uEye));
+  }
   vPos = w.xyz;
   vNrm = mat3(uModel) * aNrm;
   vUV = aUV;
-  vCol = aCol;
-  vMat = int(aMat + 0.5);
+  vCol = vMat == M_LAWN ? vec4(aGreen, 1.0) : aCol;
   gl_Position = uVP * w;
 }`;
 
@@ -69,6 +85,7 @@ uniform vec2 uHop; // home fans, away fans
 uniform vec2 uGone; // the share of each who have left
 uniform float uGrow;
 uniform int uKind; // 0 seats · 1 fans · 2 trees · 3 the seats left behind by those who went
+uniform vec4 uClose; // fans this near (w) to that point are drawn by crowdClose.js
 ${VARY("out")}
 vec3 skinOf(float h) {
   float i = floor(h * 5.99);
@@ -109,10 +126,12 @@ void main() {
     p.x += (keen > 0.5 ? 1.0 : -1.0) * walk * 3.2;
     p *= 1.0 - smoothstep(0.7, 1.0, walk);
     vec3 skin = skinOf(iFx.y);
-    if (part == 1 || part == 5) col.rgb = skin;
+    if (part == 1 || part == 5) col.rgb = skin * aCol.rgb;
+    else if (part == 6) col.rgb = aCol.rgb;
     else if (part == 2) col.rgb = iFx.z > 0.86 ? iCol.rgb * 0.8 : hairOf(fract(iFx.z * 3.7));
     else if (part == 3) col.rgb = iFx.z < 0.5 ? vec3(0.13, 0.16, 0.22) : vec3(0.24, 0.24, 0.26);
-    col.a = 0.45 + 0.55 * clamp(aPos.y / 1.2, 0.0, 1.0);
+    col.a = (0.45 + 0.55 * clamp(aPos.y / 1.2, 0.0, 1.0)) * aCol.a;
+    if (uClose.w > 0.0 && distance(iPos, uClose.xyz) < uClose.w) p = vec3(0.0);
     mat = M_PAINT;
   } else if (uKind == 2) {
     p *= iFx.y * 24.0; // metres tall
@@ -310,7 +329,7 @@ void main() {
   vec3 toEye = uEye - vPos;
   float dist = length(toEye);
   vec3 v = toEye / dist;
-  if (dot(n, v) < 0.0) n = -n;
+  if (dot(n, v) < 0.0 && vMat != M_BLADE && vMat != M_LAWN) n = -n;
   vec3 c = vCol.rgb * vCol.rgb;
   float ao = vCol.a, spec = 0.02, gloss = 12.0, alpha = 1.0;
   vec3 glow = vec3(0.0);
@@ -319,7 +338,8 @@ void main() {
   vec4 nz = texture(uNoise, vPos.xz * 0.021 + vPos.y * 0.017);
   vec4 nf = texture(uNoise, uv * 0.13);
   int m = vMat;
-  bool takesSnow = true;
+  bool takesSnow = true, blade = m == M_BLADE || m == M_LAWN;
+  if (blade) m = m == M_BLADE ? M_PITCH : M_TURF;
 
   if (m == M_PITCH || m == M_TURF) {
     takesSnow = false;
@@ -375,6 +395,14 @@ void main() {
       n = normalize(n + vec3(rp.x, 0.0, rp.y) + (1.0 - hollow) * vec3(fine.g - 0.5, 0.0, fine.r - 0.5) * 0.16);
     } else spec = 0.03;
     n = normalize(n + vec3(fine.g - 0.5, 0.0, fine.b - 0.5) * 0.22 * close * (1.0 - uSnow * 0.6));
+    if (blade) {
+      // Dark at the root, a little sun through the tip, some of it dry
+      c *= 0.92 + 0.36 * vUV.x;
+      c = mix(c, c * vec3(1.5, 1.2, 0.8), pow(fract(vUV.x * 17.3), 5.0) * 0.6);
+      c *= mix(0.70, 1.30, vUV.y);
+      mirror *= 0.25;
+      ao = 1.0;
+    }
   } else if (m == M_CONCRETE || m == M_STEP) {
     c *= 0.84 + 0.20 * nz.r + 0.16 * (nf.g - 0.5);
     if (m == M_CONCRETE) {
@@ -510,7 +538,29 @@ void main() {
   } else if (m == M_LEAF) {
     vec4 lf = texture(uNoise, vec2(vPos.x + vPos.z * 0.7, vPos.y + vPos.z * 0.3) * 0.19);
     c *= 0.50 + 1.0 * lf.g;
+    vec3 flat3 = abs(n);
+    float rim = abs(dot(n, v));
     n = normalize(n + (lf.rgb - 0.5) * 1.1);
+    float lnear = clamp(1.6 - dist / 34.0, 0.0, 1.0);
+    if (lnear > 0.0) {
+      // Close to it's leaves: each its own green and its own way round, gaps between them, and a ragged edge
+      vec2 lp = (flat3.y > 0.62 ? vPos.xz : flat3.x > flat3.z ? vPos.zy : vPos.xy) * vec2(6.5, 7.5);
+      lp.x += 0.5 * mod(floor(lp.y), 2.0);
+      vec2 cell = floor(lp);
+      float best = 9.0, own = 0.0;
+      for (int i = 0; i < 9; i++) {
+        vec2 o = cell + vec2(float(i % 3) - 1.0, float(i / 3) - 1.0);
+        float h = hash2(o + 3.7), a = h * 6.2832;
+        vec2 e = lp - o - 0.5 - (vec2(hash2(o + 11.3), hash2(o + 29.1)) - 0.5) * 0.7;
+        e = vec2(e.x * cos(a) + e.y * sin(a), (e.y * cos(a) - e.x * sin(a)) * 1.9);
+        float q = dot(e, e);
+        if (q < best) { best = q; own = h; }
+      }
+      if (max(flat3.x, max(flat3.y, flat3.z)) < 0.985 && rim < 0.42 * lnear && best > 0.10 + 1.1 * rim) discard;
+      c *= mix(1.0, (0.62 + 0.80 * own) * (1.0 - 0.62 * smoothstep(0.22, 0.62, best)), lnear);
+      c = mix(c, c * vec3(1.35, 1.12, 0.7), lnear * smoothstep(0.7, 1.0, own) * 0.6);
+      n = normalize(n + vec3(cos(own * 40.0), sin(own * 23.0), sin(own * 40.0)) * 0.45 * lnear);
+    }
   } else if (m == M_CLEAR) {
     vec3 r = reflect(-v, n);
     float fr = 0.08 + 0.92 * pow(1.0 - max(dot(n, v), 0.0), 3.0);
@@ -880,44 +930,133 @@ void main() {
  * Players: one smooth body bent by its joints (figure.js). aB = two joints
  * and how much of the second; aPart says shirt, skin, sock…
  */
-export const BODY_JOINTS = 14;
+export const BODY_JOINTS = 22;
 const BODY_IN = `
-layout(location=0) in vec3 aPos;
-layout(location=1) in vec3 aNrm;
-layout(location=2) in vec4 aB;   // joint a, joint b, weight of b (0..255), part
-layout(location=3) in vec2 aUV;
+layout(location=0) in vec3 aPos;  // 1/8000 m, as he was modelled
+layout(location=1) in vec2 aAt;   // along the limb (or the strand), how open to the sky
+layout(location=2) in vec4 aNrm;  // normal, part
+layout(location=3) in vec4 aJ;
+layout(location=4) in vec4 aW;
 uniform vec4 uJ[${BODY_JOINTS * 3}];
+uniform vec4 uB[${BODY_JOINTS * 3}];
 uniform mat4 uVP;
+vec3 atRest(int j, vec4 p) { return vec3(dot(uB[j * 3], p), dot(uB[j * 3 + 1], p), dot(uB[j * 3 + 2], p)); }
 vec3 bend(int j, vec4 p) { return vec3(dot(uJ[j * 3], p), dot(uJ[j * 3 + 1], p), dot(uJ[j * 3 + 2], p)); }
+/** A point (or a way, k = 0) of the body: where it is, and where it rests. */
+vec3 skin(vec3 at, float k, out vec3 rest) {
+  vec3 o = vec3(0.0);
+  rest = vec3(0.0);
+  float all = aW.x + aW.y + aW.z + aW.w; // (a share that got lost would pull him towards the middle of the world)
+  for (int i = 0; i < 4; i++) {
+    float w = aW[i] / all;
+    if (w < 0.0001) continue;
+    int j = int(aJ[i] + 0.5);
+    vec3 r = atRest(j, vec4(at, k));
+    rest += r * w;
+    o += bend(j, vec4(r, k)) * w;
+  }
+  return o;
+}
 `;
-export const BODY_VS = `${HEAD}${BODY_IN}
+/** The body's vertex shader. grow: GLSL that moves `p` (as modelled) before it's bent. */
+export const bodyVS = (grow = "") => `${HEAD}${BODY_IN}
+uniform vec4 uGrow4;
 out vec3 vPos;
 out vec3 vNrm;
-out vec2 vUV;
+out vec3 vRest; // the point on him standing at rest: what's painted where
+out vec3 vRestN;
+out vec2 vAt;
 flat out int vPart;
-out float vSide; // + his left, − his right
 void main() {
-  vSide = aPos.x;
-  int a = int(aB.x + 0.5), b = int(aB.y + 0.5);
-  float k = aB.z / 255.0;
-  vec3 p = mix(bend(a, vec4(aPos, 1.0)), bend(b, vec4(aPos, 1.0)), k);
-  vNrm = mix(bend(a, vec4(aNrm, 0.0)), bend(b, vec4(aNrm, 0.0)), k);
-  vPos = p;
-  vUV = aUV;
-  vPart = int(aB.w + 0.5);
-  gl_Position = uVP * vec4(p, 1.0);
+  vPart = int(aNrm.w + 0.5);
+  vec3 p = aPos / 8000.0, n = normalize(aNrm.xyz);
+  ${grow}
+  vPos = skin(p, 1.0, vRest);
+  vNrm = skin(n, 0.0, vRestN);
+  vAt = aAt;
+  gl_Position = uVP * vec4(vPos, 1.0);
 }`;
+// (a base layer of long sleeves, a sock with its top turned over, gloves: a little proud of the skin)
+export const BODY_VS = bodyVS("if (vPart == 1) p += n * uGrow4.x * step(aAt.x, 0.965); if (vPart == 4) p += n * uGrow4.y * smoothstep(uGrow4.z - 0.01, uGrow4.z + 0.02, aAt.x); if (vPart == 2) p += n * uGrow4.w; if (vPart == 3) p -= n * 0.014 * smoothstep(0.865, 0.90, p.y);");
 export const BODY_DEPTH_VS = `${HEAD}${BODY_IN}
 void main() {
-  int a = int(aB.x + 0.5), b = int(aB.y + 0.5);
-  gl_Position = uVP * vec4(mix(bend(a, vec4(aPos, 1.0)), bend(b, vec4(aPos, 1.0)), aB.z / 255.0), 1.0);
+  vec3 r;
+  gl_Position = uVP * vec4(skin(aPos / 8000.0, 1.0, r), 1.0);
 }`;
-export const BODY_FS = `${HEAD}
+/** What the fragment shaders of players and of people in their own clothes share: the face, cloth, skin, light. */
+export const BODY_PAINT = `
 in vec3 vPos;
 in vec3 vNrm;
-in vec2 vUV; // round the body (0 front … 0.5 back), up it (0..1)
+in vec3 vRest;
+in vec3 vRestN;
+in vec2 vAt;
 flat in int vPart;
-in float vSide;
+${LIGHT}
+/** The surface pushed in and out by h (metres) at each point. */
+vec3 bumped(vec3 n, vec3 p, float h) {
+  vec3 a = dFdx(p), b = dFdy(p), r = cross(b, n), q = cross(n, a);
+  float d = dot(a, r);
+  vec3 g = sign(d) * (dFdx(h) * r + dFdy(h) * q);
+  return normalize(abs(d) * n - g + n * 1e-9);
+}
+float soft(vec3 p) { return texture(uNoise, p.xy * 0.9 + p.z * 0.37).r; }
+/** Folds of loose cloth: long soft ones hanging from what holds it, tighter where it's pulled in. */
+float folds(vec3 p, float loose) {
+  float a = soft(p * vec3(1.0, 0.45, 1.0)), b = soft(p.zyx * vec3(1.3, 0.8, 1.3) + 3.1);
+  float f = sin(p.x * 46.0 + a * 9.0 + p.y * 17.0) * 0.5 + sin(p.y * 58.0 - abs(p.x) * 42.0 + b * 8.0) * 0.5 + sin(p.z * 52.0 + a * 7.0 - p.y * 21.0) * 0.4;
+  return f * loose * (0.35 + 0.9 * b);
+}
+/** The face, painted on the head as it rests. at: across, up and out from between the eyes. bc: beard colour and how (0 none … 5). */
+vec3 faceOf(vec3 skin, vec3 hair, vec3 bc, float beard, inout float spec, inout float gloss) {
+  vec3 p = vRest - vec3(0.0, 1.6877, 0.0);
+  float ax = abs(p.x), front = smoothstep(0.075, 0.11, p.z);
+  vec3 c = skin;
+  // colour lies unevenly on a face: warmer on cheeks, nose and ears, darker round the eyes
+  float warm = smoothstep(0.034, 0.0, length(vec2(ax - 0.040, p.y + 0.045))) * 0.5 + smoothstep(0.018, 0.0, length(vec2(ax, p.y + 0.036))) * 0.6 * step(0.14, p.z) + smoothstep(0.070, 0.085, ax) * 0.5;
+  c = mix(c, c * vec3(1.10, 0.86, 0.82), warm * 0.55 * front + warm * 0.2);
+  c *= 1.0 - 0.20 * smoothstep(0.021, 0.008, length(vec2((ax - 0.0305) * 0.85, (p.y - 0.004) * 1.25))) * front;
+  // lashes
+  vec2 e = vec2(ax - 0.0304, p.y);
+  float lid = length(vec2(e.x / 0.0165, e.y / 0.0082));
+  c = mix(c, vec3(0.05, 0.03, 0.03), smoothstep(1.24, 1.04, lid) * smoothstep(-0.002, 0.004, e.y) * 0.62 * front);
+  // brows
+  float bx = (ax - 0.032) / 0.020, by = (p.y - 0.0185 - 0.0035 * (1.0 - bx * bx) + max(0.0, bx) * 0.002) / (0.0042 - 0.0016 * bx);
+  float brow = smoothstep(1.15, 0.6, abs(by)) * smoothstep(1.1, 0.85, abs(bx)) * front;
+  c = mix(c, hair * 0.8, brow * 0.78);
+  // lips
+  float ly = p.y + 0.0745, lw = 0.0245, k = clamp(1.0 - (p.x * p.x) / (lw * lw), 0.0, 1.0), up = 0.0062 * sqrt(k) * (1.0 - 0.28 * exp(-p.x * p.x * 40000.0)), dn = 0.0078 * sqrt(k);
+  float lips = front * step(ax, lw) * smoothstep(0.0016, -0.0010, ly > 0.0 ? ly - up : -ly - dn);
+  c = mix(c, mix(skin, vec3(0.62, 0.24, 0.22), 0.42) * (ly > 0.0 ? 0.80 : 0.94), lips * 0.85);
+  c = mix(c, vec3(0.16, 0.05, 0.05), front * step(ax, lw * 1.02) * smoothstep(0.0017, 0.0003, abs(ly + 0.0006 - 60.0 * p.x * p.x * 0.02)) * 0.8);
+  if (beard > 0.5) {
+    float jaw = smoothstep(-0.030 - 0.045 * smoothstep(0.075, 0.030, ax), -0.040 - 0.045 * smoothstep(0.075, 0.030, ax), p.y) * smoothstep(-0.135, -0.120, p.y);
+    float lip = front * smoothstep(0.034, 0.029, ax) * smoothstep(-0.052, -0.056, p.y) * smoothstep(-0.0690, -0.0665, p.y);
+    float chin = front * smoothstep(0.030, 0.022, ax) * smoothstep(-0.086, -0.090, p.y) * smoothstep(-0.135, -0.125, p.y);
+    float ring = front * smoothstep(0.036, 0.032, ax) * smoothstep(0.024, 0.027, ax) * smoothstep(-0.055, -0.062, p.y) * smoothstep(-0.13, -0.12, p.y);
+    float side = jaw * smoothstep(0.036, 0.046, ax);
+    float m = beard < 1.5 ? jaw * 0.42 + lip * 0.4 * (1.0 - jaw) : beard < 2.5 ? max(jaw, lip) : beard < 3.5 ? lip : beard < 4.5 ? max(max(lip, chin), ring) : side;
+    m *= 1.0 - lips;
+    m *= 0.80 + 0.35 * texture(uNoise, vRest.xy * 21.0 + vRest.z * 9.0).r;
+    c = mix(c, bc, clamp(m, 0.0, 0.93));
+  }
+  spec = 0.055 + 0.05 * lips; gloss = 20.0;
+  return c;
+}
+/** An eye: white, iris and pupil, wet. */
+vec3 eyeOf(inout float spec, inout float gloss) {
+  float d = length(vec2(abs(vRest.x) - 0.0300, vRest.y - 1.6872));
+  spec = 0.7; gloss = 90.0;
+  vec3 c = mix(vec3(0.86, 0.83, 0.81), vec3(0.24, 0.13, 0.07), smoothstep(0.0066, 0.0056, d));
+  c = mix(c, vec3(0.02), smoothstep(0.0031, 0.0024, d));
+  return c * (vRest.y > 1.6920 ? 0.72 : 1.0);
+}
+/** Lit skin: light creeps round it, and what comes back out is red. */
+vec3 skinLight(vec3 L, vec3 n, vec3 v) {
+  float t = dot(n, uSunDir);
+  return L + uSunCol * vec3(0.16, 0.055, 0.035) * smoothstep(-0.35, 0.10, t) * smoothstep(0.55, 0.05, t) + vec3(0.03, 0.008, 0.004) * (uSunCol + uSky);
+}
+`;
+export const BODY_FS = `${HEAD}
 uniform vec3 uShirt;
 uniform vec3 uShirt2;
 uniform vec3 uSleeve;
@@ -939,7 +1078,7 @@ uniform vec3 uTape;
 uniform vec3 uBeard;
 uniform sampler2D uGlyph;
 out vec4 outCol;
-${LIGHT}
+${BODY_PAINT}
 float glyph(float cell, vec2 q) {
   if (cell < 0.0 || q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) return 0.0;
   vec2 o = vec2(mod(cell, 8.0), floor(cell / 8.0)) * vec2(32.0, 42.0);
@@ -947,10 +1086,10 @@ float glyph(float cell, vec2 q) {
   float f = max(fwidth(d), 0.01);
   return smoothstep(0.52 - f, 0.52 + f, d);
 }
-/** Ink on skin: bands and leaves round the arm or the leg. */
+/** Ink on skin: bands and leaves round the arm or the leg. a: round it, y: along it */
 vec3 inked(vec3 c, float a, float y) {
   float k = sin(a * 12.5664 + sin(y * 34.0) * 2.2) * 0.6 + sin(y * 61.0 + sin(a * 18.85) * 1.4) * 0.6;
-  return mix(c, vec3(0.07, 0.10, 0.13), smoothstep(0.05, 0.35, k) * 0.72);
+  return mix(c, vec3(0.07, 0.10, 0.13), smoothstep(0.05, 0.35, k) * 0.66);
 }
 bool pattern(int k, float x, float y, float a) {
   // x −1..1 across the chest (or back), y 0..1 up the shirt
@@ -976,66 +1115,119 @@ void main() {
   vec3 toEye = uEye - vPos;
   float dist = length(toEye);
   vec3 v = toEye / dist;
-  if (dot(n, v) < 0.0) n = -n;
-  vec3 c = uShirt;
-  float spec = 0.03, gloss = 10.0;
-  float x = sin(vUV.x * 6.2831853), back = step(0.25, vUV.x) * step(vUV.x, 0.75);
+  float near = smoothstep(34.0, 9.0, dist);
+  vec3 c = uShirt, p = vRest;
+  float spec = 0.03, gloss = 10.0, t = vAt.x, h = 0.0, fuzz = 0.0;
+  bool flesh = false;
+  float sg = p.x > 0.0 ? 1.0 : -1.0;
   if (vPart == 0) { // shirt
-    if (pattern(uLook.x, back > 0.5 ? -x : x, vUV.y, back)) c = uShirt2;
-    if (vUV.y > 0.955) c = uCollar;
-    if (back > 0.5) {
-      // The number, on a plain panel when the shirt is patterned
-      vec2 q = vec2(-x * 0.62 + 0.5, (vUV.y - 0.30) / 0.46);
-      float two = uDigit.y >= 0.0 ? 1.0 : 0.0;
-      if (uLook.x > 0 && uLook.x != 9 && uLook.x != 8 && q.x > mix(0.24, 0.02, two) && q.x < mix(0.76, 0.98, two) && q.y > 0.02 && q.y < 0.98) c = uShirt;
-      float g = two > 0.5 ? max(glyph(uDigit.x, vec2(q.x * 1.75, q.y)), glyph(uDigit.y, vec2(q.x * 1.75 - 0.75, q.y))) : glyph(uDigit.x, vec2(q.x * 1.5 - 0.25, q.y));
-      c = mix(c, uNum, g);
-    }
-    // folds
-    c *= 0.93 + 0.07 * sin(vUV.y * 21.0 + x * 5.0) * smoothstep(0.7, 0.1, vUV.y);
-  } else if (vPart == 1) { // arm: sleeve, then skin (vUV.y 0 shoulder … 1 wrist)
-    float end = uWear.y == 3 || (uLook.y == 1 && uWear.y == 0) ? 0.97 : 0.44;
-    int mine = vSide > 0.0 ? 1 : 2;
-    c = vUV.y < end ? (vUV.y > end - 0.05 ? uCuff : uSleeve) : uWear.y == 1 ? vec3(0.93) : uWear.y == 2 ? vec3(0.08) : uSkin;
-    if ((uWear.w & mine) != 0 && uWear.y != 1 && uWear.y != 2 && vUV.y > max(end, 0.46)) c = inked(c, vUV.x, vUV.y);
-    if ((uWear.z & mine) != 0 && vUV.y > 0.87) c = uTape;
-  } else if (vPart == 2) c = uLook.w == 1 ? uSock2 * 0.5 + 0.4 : uGlove.w > 0.5 ? uGlove.xyz : uSkin; // hand or glove
-  else if (vPart == 3) c = vUV.y > 0.93 || abs(abs(x) - 1.0) < 0.10 ? uShorts2 : uShorts; // shorts
-  else if (vPart == 4) { // leg: skin to below the knee, then sock
-    float top = uWear.x == 1 ? 0.80 : uWear.x == 2 ? 0.40 : 0.56;
-    if (vUV.y < top) c = (uWear.w & 4) != 0 && vSide > 0.0 ? inked(uSkin, vUV.x, vUV.y) : uSkin;
+    float back = p.z < 0.026 ? 1.0 : 0.0, x = clamp(p.x / 0.178, -1.0, 1.0), y = clamp((p.y - 0.855) / 0.63, 0.0, 1.0);
+    float sleeve = max(smoothstep(0.02, 0.16, t), smoothstep(0.150, 0.176, abs(p.x)) * smoothstep(1.34, 1.40, p.y));
+    if (sleeve > 0.5) c = t > 0.735 ? uCuff : uSleeve;
     else {
+      if (pattern(uLook.x, back > 0.5 ? -x : x, y, back)) c = uShirt2;
+      if (back > 0.5) {
+        // The number, on a plain panel when the shirt is patterned
+        vec2 q = vec2(-p.x / 0.27 + 0.5, (p.y - 1.115) / 0.245);
+        float two = uDigit.y >= 0.0 ? 1.0 : 0.0;
+        if (uDigit.x >= 0.0 && uLook.x > 0 && uLook.x != 9 && uLook.x != 8 && q.x > mix(0.24, 0.02, two) && q.x < mix(0.76, 0.98, two) && q.y > -0.05 && q.y < 1.05) c = uShirt;
+        float g = two > 0.5 ? max(glyph(uDigit.x, vec2(q.x * 1.75, q.y)), glyph(uDigit.y, vec2(q.x * 1.75 - 0.75, q.y))) : glyph(uDigit.x, vec2(q.x * 1.5 - 0.25, q.y));
+        c = mix(c, uNum, g);
+      }
+      if (p.y < 0.868) c *= 0.86; // the hem's stitching
+    }
+    // The collar: a band round the neck
+    float nk = length((p - vec3(0.0, 1.534, 0.004)) * vec3(1.0, 1.0, 0.92)) - (p.z > 0.0 ? 0.094 : 0.094 - 0.022 * smoothstep(0.0, -0.05, p.z));
+    if (t < 0.2 && nk < 0.016) { c = uCollar; h = 0.0012 * smoothstep(0.016, 0.013, nk); }
+    float loose = 0.0058 * mix(1.15 - 0.72 * smoothstep(0.95, 1.36, p.y), 0.5 + t * 0.55, smoothstep(0.0, 0.3, t));
+    h += folds(p, loose);
+    fuzz = 0.5;
+  } else if (vPart == 1) { // arm (t 0 shoulder … 1 wrist)
+    bool sleeved = uWear.y == 3 || (uLook.y == 1 && uWear.y == 0);
+    int mine = p.x > 0.0 ? 1 : 2;
+    float a = atan(p.x - sg * 0.196, p.z - 0.019) / 6.2831853;
+    if (sleeved && t < 0.965) { c = t > 0.925 ? uCuff : uSleeve; h = folds(p, 0.0014); fuzz = 0.5; }
+    else if ((uWear.y == 1 || uWear.y == 2) && t < 0.965) { c = vec3(uWear.y == 1 ? 0.93 : 0.08); fuzz = 0.3; }
+    else {
+      c = uSkin;
+      flesh = true;
+      if ((uWear.w & mine) != 0) c = inked(c, a, t);
+      c *= 1.0 - 0.10 * smoothstep(0.035, 0.0, abs(t - 0.5)); // the crease of the elbow
+    }
+    if ((uWear.z & mine) != 0 && t > 0.88) { c = uTape; flesh = false; }
+  } else if (vPart == 2) { // hand or glove
+    if (uLook.w == 1) { c = uSock2 * 0.5 + 0.4; if (p.y < 0.79 && p.z < 0.03) c *= 0.8; h = 0.0011 * sin(p.y * 300.0) * step(0.8, p.y); fuzz = 0.3; }
+    else if (uGlove.w > 0.5) { c = uGlove.xyz; fuzz = 0.4; }
+    else {
+      flesh = true;
+      c = mix(uSkin, uSkin * vec3(1.06, 0.88, 0.84), smoothstep(0.76, 0.72, p.y) * 0.7);
+    }
+  } else if (vPart == 3) { // shorts: a stripe down the side, a hem
+    float side = abs(p.x) - 0.10;
+    c = p.y < 0.662 || (abs(p.z - 0.018) < 0.018 && side > 0.055 && t > 0.05) ? uShorts2 : uShorts;
+    // his number, small, on the left leg
+    if (uDigit.x >= 0.0 && p.z > 0.04 && p.x > 0.0) {
+      vec2 q = vec2((p.x - 0.082) / 0.062, (p.y - 0.70) / 0.062);
+      float two = uDigit.y >= 0.0 ? 1.0 : 0.0;
+      c = mix(c, uShorts2, two > 0.5 ? max(glyph(uDigit.x, vec2(q.x * 1.75, q.y)), glyph(uDigit.y, vec2(q.x * 1.75 - 0.75, q.y))) : glyph(uDigit.x, vec2(q.x * 1.5 - 0.25, q.y)));
+    }
+    h = folds(p, 0.0060);
+    fuzz = 0.5;
+  } else if (vPart == 4) { // leg: skin to below the knee, then sock
+    float top = uWear.x == 1 ? 0.80 : uWear.x == 2 ? 0.44 : 0.585;
+    float a = atan(p.x - sg * 0.098, p.z) / 6.2831853;
+    if (t < top) {
+      c = uSkin;
+      flesh = true;
+      if ((uWear.w & 4) != 0 && p.x > 0.0) c = inked(c, a, t);
+      c = mix(c, c * vec3(1.05, 0.88, 0.84), smoothstep(0.06, 0.0, length(vec2(p.x - sg * 0.098, p.y - 0.535))) * step(0.0, p.z) * 0.6); // knees
+    } else {
       c = uSock;
-      if (uLook.z == 1 && vUV.y < top + 0.08) c = uSock2;
-      if (uLook.z == 2 && mod(floor(vUV.y * 16.0), 2.0) > 0.5) c = uSock2;
+      if (uLook.z == 1 && t < top + 0.07) c = uSock2;
+      if (uLook.z == 2 && mod(floor((t - top) * 17.0), 2.0) < 0.5) c = uSock2;
+      if (t < top + 0.022) c *= 0.88;
+      h = 0.0006 * sin(a * 6.2831853 * 26.0) * near + (uWear.x == 1 ? 0.0022 * sin(p.y * 210.0 + a * 9.0) : 0.0) + folds(p, 0.0009) * smoothstep(0.9, 1.0, t);
+      fuzz = 0.4;
     }
-  } else if (vPart == 5) { c = uBoot; spec = 0.3; gloss = 40.0; }
-  else if (vPart == 6) { // head: a hint of brow, eyes, mouth, and a beard
-    c = uSkin;
-    if (back < 0.5) {
-      float ex = abs(abs(x) - 0.42);
-      if (vUV.y > 0.50 && vUV.y < 0.56 && ex < 0.11) c = mix(uSkin, vec3(0.03), 0.85);
-      if (vUV.y > 0.60 && vUV.y < 0.635 && ex < 0.20) c = mix(uSkin, uHair, 0.7);
-      if (vUV.y > 0.275 && vUV.y < 0.30 && abs(x) < 0.26) c = mix(uSkin, vec3(0.35, 0.10, 0.09), 0.6);
+  } else if (vPart == 5) { // boot: upper, a flash along the side, laces, soleplate
+    c = uBoot;
+    spec = 0.24; gloss = 38.0;
+    float lum = dot(uBoot, vec3(0.3, 0.59, 0.11));
+    vec3 other = lum > 0.45 ? uBoot * 0.28 : mix(uBoot, vec3(0.92), 0.82);
+    if (p.y < 0.017) { c = other; spec = 0.35; }
+    else {
+      float w = abs(p.x - sg * 0.112);
+      if (w > 0.022 && abs(fract((p.z * 0.8 + p.y * 1.1) * 13.0) - 0.5) < 0.15 && p.z > 0.02 && p.z < 0.10) c = mix(c, other, 0.8);
+      if (w < 0.014 && p.z > 0.055 && p.z < 0.135 && fract(p.z * 70.0) < 0.42) { c = lum > 0.45 ? vec3(0.95) : other; h = 0.001; }
     }
-    if (uDigit.z > 2.5) { // 3 moustache, 4 round the mouth and the chin, 5 the sides
-      float ax = abs(x);
-      bool lip = vUV.y > 0.305 && vUV.y < 0.37 && ax < 0.36, chin = vUV.y < 0.25 && vUV.y > 0.02 && ax < 0.42;
-      if ((back < 0.5 || ax > 0.8) && (uDigit.z < 3.5 ? lip : uDigit.z < 4.5 ? lip || chin || (ax > 0.28 && ax < 0.42 && vUV.y < 0.36 && vUV.y > 0.02) : ax > 0.55 && vUV.y < 0.52 && vUV.y > 0.10)) c = mix(uBeard, uSkin, 0.12);
-    } else if (uDigit.z > 0.5 && (back < 0.5 || abs(x) > 0.8) && vUV.y < 0.36 - 0.10 * (1.0 - abs(x)) * step(abs(x), 0.34) && vUV.y > 0.02) c = mix(uBeard, uSkin, uDigit.z > 1.5 ? 0.12 : 0.55);
-    spec = 0.06; gloss = 16.0;
-  } else if (vPart == 7) { c = uHair; spec = 0.10; gloss = 24.0; }
-  else if (vPart == 8) c = uSkin;
-  else if (vPart == 9) c = uBoot; // what they carry, in its own colour
+    if (p.y > 0.092) c *= 0.75;
+  } else if (vPart == 6) {
+    c = faceOf(uSkin, uHair, uBeard, uDigit.z, spec, gloss);
+    flesh = true;
+  } else if (vPart == 11) c = eyeOf(spec, gloss);
+  else if (vPart == 7) { // hair: strands, lighter where they catch the light
+    float s = texture(uNoise, vec2(atan(p.x, p.z - 0.05) * 2.3, p.y * 1.6 + p.z)).r, s2 = texture(uNoise, vec2(p.x * 9.0 + p.z * 5.0, p.y * 3.0)).r;
+    c = uHair * (0.62 + 0.55 * s + 0.25 * s2);
+    h = 0.0022 * (s + s2) * near;
+    spec = 0.12; gloss = 26.0;
+    // thins out to nothing at the edge
+    if (vAt.x < 0.22 && vAt.x < 0.22 * fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453)) discard;
+  } else if (vPart == 8) { c = uSkin; flesh = true; }
+  else if (vPart == 9) { c = uBoot; spec = 0.1; } // what they carry, in its own colour
+  if (h != 0.0 && near > 0.01) n = normalize(mix(n, bumped(n, vPos, h), near));
   c *= c;
-  float mud = uDigit.w * smoothstep(0.95, 0.1, vPos.y);
-  c = mix(c, vec3(0.14, 0.10, 0.06), mud * 0.55 * texture(uNoise, vUV * 1.7 + vPos.xz * 0.02).r);
+  float mud = uDigit.w * smoothstep(0.95, 0.1, p.y);
+  c = mix(c, vec3(0.14, 0.10, 0.06), mud * 0.7 * smoothstep(0.25, 0.75, texture(uNoise, p.xy * 1.7 + p.z * 1.3).r));
   if (uWet > 0.0) { c *= 1.0 - 0.18 * uWet; spec += 0.10 * uWet; gloss = max(gloss, 26.0); }
   vec3 shine;
-  float ao = 0.62 + 0.38 * smoothstep(0.0, 0.9, vPos.y);
+  // (his own hollows, and the grass he stands over)
+  float ao = (0.30 + 0.70 * vAt.y) * (0.70 + 0.30 * smoothstep(0.0, 0.9, vPos.y));
   vec3 L = lightOn(vPos, n, v, ao, 1.0, spec, gloss, shine);
-  L += uSky * pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.35; // a rim of sky, so they stand off the grass
-  outCol = vec4(finish(c * L + shine, dist), 1.0);
+  L *= 0.55 + 0.45 * vAt.y;
+  if (flesh) L = skinLight(L, n, v);
+  float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
+  L += uSky * rim * (0.30 + 0.35 * fuzz) * vAt.y; // the sky at his edges, more on cloth: he stands off the grass
+  outCol = vec4(finish(c * L + shine * vAt.y, dist), 1.0);
 }`;
 
 /** The ball: white with dark panels, turning as it rolls. */
@@ -1065,10 +1257,19 @@ void main() {
   vec3 toEye = uEye - vPos;
   float dist = length(toEye);
   vec3 d = abs(normalize(vL));
-  // twelve patches at the corners of an icosahedron
-  float g = 1.618034, k = 1.0 / sqrt(1.0 + g * g);
-  float m = max(max(dot(d, vec3(0.0, 1.0, g) * k), dot(d, vec3(1.0, g, 0.0) * k)), dot(d, vec3(g, 0.0, 1.0) * k));
-  vec3 c = mix(uTone, vec3(0.03, 0.035, 0.05), smoothstep(0.940, 0.952, m));
+  // Twelve dark panels of five sides, twenty white ones of six, sewn together:
+  // whichever face lies furthest out this way, and how near the next one is
+  const float G = 1.618034, K = 0.525731 / 2.32744, H = 0.577350 / 2.26728, I = 0.618034;
+  float five = -1.0, one = -1.0, two = -1.0;
+  vec3 F[13] = vec3[13](vec3(0.0, 1.0, G) * K, vec3(1.0, G, 0.0) * K, vec3(G, 0.0, 1.0) * K, vec3(0.0, -1.0, G) * K, vec3(-1.0, G, 0.0) * K, vec3(G, 0.0, -1.0) * K,
+    vec3(1.0) * H, vec3(0.0, I, G) * H, vec3(I, G, 0.0) * H, vec3(G, 0.0, I) * H, vec3(0.0, -I, G) * H, vec3(-I, G, 0.0) * H, vec3(G, 0.0, -I) * H);
+  for (int i = 0; i < 13; i++) {
+    float s = dot(d, F[i]);
+    if (s > one) { two = one; one = s; five = i < 6 ? 1.0 : 0.0; } else two = max(two, s);
+  }
+  float gap = (one - two) * 6.0, px = max(fwidth(gap), 0.0005), seam = 1.0 - smoothstep(0.010, 0.014 + px, gap), puff = 1.0 - smoothstep(0.0, 0.16, gap);
+  vec3 c = mix(uTone, vec3(0.03, 0.035, 0.05), five);
+  c *= 1.0 - seam * 0.6 * clamp(0.03 / px, 0.0, 1.0) - puff * 0.10;
   vec3 shine;
   vec3 L = lightOn(vPos, n, toEye / dist, 0.75 + 0.25 * n.y, 1.0, 0.25, 40.0, shine);
   outCol = vec4(finish(c * L + shine, dist), 1.0);

@@ -490,10 +490,10 @@ export const nextCamera = (c) => {
 const SKIPS = { walkout: "Skip to kick-off", goal: "Skip", trophy: "Skip" };
 
 const MatchPitch = forwardRef(function MatchPitch(
-  { width: fullW, height: fullH, win = null, star = null, look, homeColor, awayColor, homeKit = null, awayKit = null, paused, speed = 1, camera = "wide", onGoalShown, onCue = null, active = true, standNames = null, conditions = null, minute = 0, clubName = "", score = null, gone = null, mate = null, onStage = null },
+  { width: fullW, height: fullH, win = null, star = null, track = "player", look, homeColor, awayColor, homeKit = null, awayKit = null, paused, speed = 1, camera = "wide", onGoalShown, onCue = null, active = true, standNames = null, conditions = null, minute = 0, clubName = "", score = null, gone = null, mate = null, onStage = null },
   ref,
 ) {
-  // win: the picture is only part of the box it's in (screens/player/PlayerMatchScreen); star: whose head the star is over
+  // win: the picture is only part of the box it's in (screens/player/PlayerMatchScreen); star: whose head the star is over; track: what the camera goes with ("player": him, "ball")
   const width = win ? win.width : fullW, height = win ? win.height : fullH;
   const top = camera === "top";
   const [flat, setFlat] = useState(() => !world3DReady()); // no 3D here (or it gave up)
@@ -502,8 +502,10 @@ const MatchPitch = forwardRef(function MatchPitch(
   const solidRef = useRef(solid);
   solidRef.current = solid;
   const noFlat = useCallback(() => setFlat(true), []);
-  const onBench = camera === "bench"; // (the flat views have a plain bench: a spot off the line)
-  const zoom = onBench ? 2.6 : camera === "broadcast" || camera === "goal" ? 1.75 : 1;
+  // On your own player, on the pitch or by the bench ("eyes": what he sees; the flat views have no eyes, and a plain bench, so they stay close to him)
+  const onBench = camera === "bench" || camera === "eyes";
+  // (a player career's match has him in the middle of the picture, whichever view it is)
+  const zoom = onBench ? 2.6 : camera === "broadcast" || camera === "goal" ? 1.75 : star != null ? 1.45 : 1;
   const cw = width * zoom;
   const ch = height * zoom;
   const P = useMemo(() => (top ? makeTopProjector(cw, ch) : makeProjector(cw, ch)), [cw, ch, top]);
@@ -547,6 +549,10 @@ const MatchPitch = forwardRef(function MatchPitch(
   const seen = useRef({}); // the overlay last rendered (3D)
   const lookRef = useRef(look);
   lookRef.current = look;
+  const starRef = useRef(star);
+  starRef.current = star;
+  const trackRef = useRef(track);
+  trackRef.current = track;
   const placesFor = useRef({ key: null, at: null });
 
   // camera "stands": the match from a seat in the stands (components/stands/StandsView)
@@ -623,14 +629,12 @@ const MatchPitch = forwardRef(function MatchPitch(
 
   useEffect(() => {
     if (!active) return undefined;
-    let raf = null;
-    const loop = (ts) => {
+    let raf = null, bad = 0;
+    const turn = (ts) => {
       const rawDt = lastTs.current ? Math.min(0.05, (ts - lastTs.current) / 1000) : 0.016;
       lastTs.current = ts;
-      if (heldRef.current) {
-        raf = requestAnimationFrame(loop);
-        return;
-      }
+      if (!solidRef.current && S.logRef.current?.length > 40) S.logRef.current.length = 0; // (only the 3D view reads it)
+      if (heldRef.current) return;
       const ov = ovRef.current;
       if (!pausedRef.current) {
         // Between scripts the players keep moving off the ball (never a frozen pitch)
@@ -656,22 +660,21 @@ const MatchPitch = forwardRef(function MatchPitch(
           seen.current = { banner: ov.banner, caption: ov.caption, sub: ov.sub, fl, on };
           setTick((t) => (t + 1) % 1000000);
         }
-        raf = requestAnimationFrame(loop);
         return;
       }
 
-      if (S.logRef.current?.length > 40) S.logRef.current.length = 0;
       const cam = camRef.current;
       if (zoom > 1) {
-        const look = (onBench && seatRef.current) || ballRef.current, bp = P(look.x, look.y, 0);
-        const tx = Math.min(0, Math.max(width - cw, width / 2 - bp.x));
-        const ty = Math.min(0, Math.max(height - ch, height * 0.55 - bp.y));
+        const him = starRef.current != null && (onBench || trackRef.current !== "ball") && !hiddenRef.current.has(starRef.current) ? posRef.current[starRef.current] : null;
+        const look = him || (onBench && seatRef.current) || ballRef.current, bp = P(look.x, look.y, 0), free = top && !!him; // (over the edge of the board, there's grass)
+        const tx = free ? width / 2 - bp.x : Math.min(0, Math.max(width - cw, width / 2 - bp.x));
+        const ty = free ? height / 2 - bp.y : Math.min(0, Math.max(height - ch, height * 0.55 - bp.y));
         if (!cam.init) {
           cam.ox = tx;
           cam.oy = ty;
           cam.init = true;
         } else {
-          const k = Math.min(1, rawDt * 3);
+          const k = Math.min(1, rawDt * (him ? 7 : 3));
           cam.ox += (tx - cam.ox) * k;
           cam.oy += (ty - cam.oy) * k;
         }
@@ -683,20 +686,36 @@ const MatchPitch = forwardRef(function MatchPitch(
         lastRender.current = ts;
         setTick((t) => (t + 1) % 1000000);
       }
+    };
+    // One bad frame never ends the match: it's left out, and a move that keeps failing is over
+    const loop = (ts) => {
       raf = requestAnimationFrame(loop);
+      try {
+        turn(ts);
+        bad = 0;
+      } catch (e) {
+        if (++bad === 1) console.warn("match view:", e?.message || e);
+        if (bad % 5) return;
+        const pl = playRef.current;
+        playRef.current = null;
+        S.stageRef.current = null;
+        pl?.resolve?.();
+      }
     };
     raf = requestAnimationFrame(loop);
     return () => {
       if (raf) cancelAnimationFrame(raf);
       lastTs.current = 0;
     };
-  }, [P, zoom, width, height, cw, ch, S, active, onBench]);
+  }, [P, zoom, width, height, cw, ch, S, active, onBench, top]);
 
   useEffect(() => {
     camRef.current.init = false;
   }, [camera]);
 
   // ── Render ──
+  // The goal's banner and "Skip": well clear of the bottom edge (and of a phone's own bar, when it's the whole screen)
+  const goalUp = { bottom: Math.max(44, Math.round(height * 0.22)) };
   const ctx = ctxRef.current;
   const ov = ovRef.current;
   const sprites = [];
@@ -800,6 +819,7 @@ const MatchPitch = forwardRef(function MatchPitch(
           height={fullH}
           win={win}
           star={star}
+          track={track}
           mate={mate}
           look={look}
           clubName={clubName}
@@ -817,7 +837,7 @@ const MatchPitch = forwardRef(function MatchPitch(
           onFail={noFlat}
         />
       )}
-      <View pointerEvents="box-none" style={win ? { position: "absolute", left: win.x, top: win.y, width, height, overflow: "hidden" } : StyleSheet.absoluteFill}>
+      <View pointerEvents="box-none" style={win ? { position: "absolute", left: win.x, top: win.y, width, height, overflow: "hidden", backgroundColor: top ? "#0E2A1A" : undefined } : [StyleSheet.absoluteFill, top && { backgroundColor: "#0E2A1A" }]}>
       {solid ? null : camera === "stands" ? (
         <StandsView star={star} width={width} height={height} look={look} light={lightLook} homeColor={homeColor} awayColor={awayColor} homeKit={homeKit} awayKit={awayKit} sprites={sprites} ball={ball} refPos={refPos.current} carrier={ov.carrier} standNames={standNames} />
       ) : (
@@ -870,14 +890,14 @@ const MatchPitch = forwardRef(function MatchPitch(
       ) : null}
 
       {SKIPS[S.stageRef.current?.kind] ? (
-        <TouchableOpacity testID="skip-scene" accessibilityRole="button" accessibilityLabel={SKIPS[S.stageRef.current.kind]} hitSlop={8} style={styles.skip} onPress={() => skipScene(S)}>
+        <TouchableOpacity testID="skip-scene" accessibilityRole="button" accessibilityLabel={SKIPS[S.stageRef.current.kind]} hitSlop={8} style={[styles.skip, S.stageRef.current.kind === "goal" && goalUp]} onPress={() => skipScene(S)}>
           <Text style={styles.skipText}>{SKIPS[S.stageRef.current.kind]}</Text>
           <Text style={styles.skipText}>»</Text>
         </TouchableOpacity>
       ) : null}
 
       {ov.banner ? (
-        <View pointerEvents="none" style={[styles.bannerWrap, camera === "bench" && styles.bannerAside]} testID="pitch-banner">
+        <View pointerEvents="none" style={[styles.bannerWrap, camera === "bench" && styles.bannerAside, S.stageRef.current?.kind === "goal" && [styles.bannerLow, goalUp]]} testID="pitch-banner">
           <View
             style={[
               styles.banner,
@@ -956,6 +976,7 @@ const styles = trackStyles({
   subName: { flex: 1, fontSize: 12, fontWeight: "800", color: "#fff" },
   bannerWrap: { position: "absolute", left: 0, right: 0, top: "26%", alignItems: "center" },
   bannerAside: { top: 10, left: 10, alignItems: "flex-start" }, // (the picture is of your own player: not over his face)
+  bannerLow: { top: "auto", left: 12, alignItems: "flex-start" }, // (while they celebrate: not over the scorer)
   banner: {
     paddingHorizontal: 20,
     paddingVertical: 8,

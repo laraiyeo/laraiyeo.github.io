@@ -11,6 +11,7 @@ import { useIsFocused } from "@react-navigation/native";
 import { trackStyles, theme } from "../../styles/theme";
 import { MODAL_ORIENTATIONS, isShortLandscape } from "../../utils/orientation";
 import { useScreenSize } from "../../utils/useScreenSize";
+import { devOn } from "../../utils/developer";
 import { useGame } from "../../context/GameContext";
 import ModalSides, { MODAL_DIM } from "../ModalSides";
 import { PlayerFace, TeamBadge } from "../UI";
@@ -177,12 +178,12 @@ const CARDS = {
       </>
     );
   },
-  unlocked: ({ pc, close, go }) => {
+  unlocked: ({ pc, state, close, go }) => {
     const list = pc.unlocked.map((id) => ACHIEVEMENTS.find((a) => a.id === id)).filter(Boolean);
     return (
       <>
         <Top icon="medal" color={TIER_STYLE[list[0]?.tier]?.color || theme.colors.gold} kicker={list.length === 1 ? "ACHIEVEMENT" : "ACHIEVEMENTS"} title={list.length === 1 ? list[0].name : `${list.length} unlocked`} />
-        {list.map((a) => <Text key={a.id} style={s.text}>{list.length > 1 ? `${a.name}: ` : ""}{a.text} (+{TIER_STYLE[a.tier].xp} XP, {TIER_STYLE[a.tier].coins} coins)</Text>)}
+        {list.map((a) => <Text key={a.id} style={s.text}>{list.length > 1 ? `${a.name}: ` : ""}{a.text} (+{TIER_STYLE[a.tier].xp} XP{devOn(state) ? "" : `, ${TIER_STYLE[a.tier].coins} coins`})</Text>)}
         <Ok onPress={close} label="Nice" />
         <Btn kind="quiet" label="See them all" style={s.wide} onPress={() => go("Transfers", { tab: "honours" })} />
       </>

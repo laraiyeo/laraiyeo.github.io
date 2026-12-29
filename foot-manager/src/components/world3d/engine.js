@@ -15,6 +15,7 @@
 import * as SH from "./shaders";
 import { Geo, STRIDE, rgb } from "./geo";
 import { COPY, Copies, CrowdLists, shapes } from "./crowd";
+import { CloseFans } from "./crowdClose";
 import { glyphAtlas, ATLAS } from "./glyphs";
 import { dot3, frustum, IDENTITY, inView, lookAt, mul, norm3, ortho, perspective, sub3 } from "./mat";
 import { Program } from "./program";
@@ -109,6 +110,7 @@ export class World3D {
     this.makeTextures();
     this.shapes = {};
     Object.entries(shapes()).forEach(([k, list]) => (this.shapes[k] = list.map((g) => this.buffer(g))));
+    this.closeFans = this.low ? null : new CloseFans(this);
     this.quad = this.rawBuffer(new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]));
     this.quadVao = this.vao(() => this.attr(0, 2, gl.FLOAT, false, 8, 0));
     this.fx = new WeatherFx(this);
@@ -281,12 +283,13 @@ export class World3D {
     const old = this.parts.get(d.id);
     if (old) this.dropPart(d.id, old);
     const gl = this.gl;
-    const lists = (c) => (c && c.n ? { vbo: this.rawBuffer(c.bytes()), n: c.n, vaos: [null, null] } : null);
+    const lists = (c, keep) => (c && c.n ? { vbo: this.rawBuffer(c.bytes()), n: c.n, vaos: [null, null], raw: keep ? c.bytes().slice() : null } : null);
+    if (this.closeFans) this.closeFans.stale = true;
     const p = {
       key: d.key,
-      solid: this.buffer(out.solid),
+      solid: (this.lawn?.learn?.(d.id, out.solid), this.buffer(out.solid)),
       clear: this.buffer(out.clear),
-      blocks: out.crowd.blocks.filter((b) => b.seats || b.fans).map((b) => ({ mid: b.mid, r: b.r, kind: b.kind, seat: b.seat, seats: lists(b.seats), fans: lists(b.fans), under: b.under?.n ? { bytes: b.under.bytes().slice(), n: b.under.n } : null })),
+      blocks: out.crowd.blocks.filter((b) => b.seats || b.fans).map((b) => ({ mid: b.mid, r: b.r, kind: b.kind, seat: b.seat, seats: lists(b.seats), fans: lists(b.fans, !!this.closeFans), under: b.under?.n ? { bytes: b.under.bytes().slice(), n: b.under.n } : null })),
       trees: [], lamps: out.lamps, flags: out.flags, shadow: d.shadow !== false, inTop: d.inTop !== false,
       ...bounds(out.solid, out.clear),
     };
@@ -507,14 +510,17 @@ export class World3D {
       gl.drawArrays(gl.TRIANGLES, 0, p.solid.count);
     });
     this.actors?.props?.draw(W);
+    this.lawn?.draw(W);
 
     const Q = this.common(this.pMany.use());
     this.surface(Q);
     Q.f("uAlpha", 1).v2("uHop", this.hop[0], this.hop[1]).v2("uGone", this.gone[0], this.gone[1]);
     // (the seats fans have left are only put on the card once somebody has gone)
+    const close = Math.min(...this.gone) < 1.12 ? this.closeFans : null;
+    close?.pick(shown, eye);
     const left = this.gone[0] > 0.001 || this.gone[1] > 0.001;
     [["seats", 0], ...(Math.min(...this.gone) < 1.12 ? [["fans", 1]] : []), ...(left ? [["under", 3]] : [])].forEach(([what, kind]) => {
-      Q.i("uKind", kind);
+      Q.i("uKind", kind).v4("uClose", ...(close && kind === 1 ? close.at : [0, 0, 0]), close && kind === 1 ? close.reach : 0);
       shown.forEach((p) =>
         p.blocks.length && Q.f("uGrow", p.grow ?? this.grow) &&
         p.blocks.forEach((b) => {
@@ -531,6 +537,11 @@ export class World3D {
         })
       );
     });
+    Q.v4("uClose", 0, 0, 0, 0);
+    if (close?.reach) {
+      Q.i("uKind", 1).f("uGrow", this.grow);
+      close.draw();
+    }
     Q.i("uKind", 2);
     shown.forEach((p) =>
       p.trees.length && Q.f("uGrow", p.grow ?? this.grow) &&

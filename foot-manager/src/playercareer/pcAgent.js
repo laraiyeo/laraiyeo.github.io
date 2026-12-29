@@ -3,7 +3,7 @@
  * requests, the club he dreams of, and sponsors. He never decides who the club
  * signs: only where he plays himself, and for how much.
  */
-import { AGENT, SPONSOR, SPONSORS } from "./pcData";
+import { AGENT, clausePack, SPONSOR, SPONSORS } from "./pcData";
 import { careerTotals, clamp, form, hasPerk, kindOf, money, myClub, myPlayer, overallOf, pcMail, post, roll } from "./pcCore";
 import { clubStrength, renewReady, renewState, ROLES, termsFor, wageAt } from "./pcContract";
 import { clubDirectory, filterClubs } from "../utils/changeClub";
@@ -22,7 +22,6 @@ const roleAt = (ovr, strength, age) => (ovr >= strength + 4 ? "star" : ovr >= st
 const stamp = (state) => state.currentSeason * 100 + state.currentWeek;
 
 export { clubStrength, ROLES };
-const DEFENDS = new Set(["GK", "CB", "FB", "CDM"]);
 /** A club's offer: { id, kind, teamId, …, wage, years, role, fee, signing, the clauses (pcContract.js TERMS), tries, until } */
 export function offerFrom(state, c, kind) {
   const me = myPlayer(state), ovr = overallOf(state.pc), role = kind === "loan" ? (ovr >= c.strength ? "key" : "squad") : roleAt(ovr, c.strength, me?.age || 20), wage = wageAt(state, c.strength, role), key = `${stamp(state)}|${c.teamId}`;
@@ -30,7 +29,7 @@ export function offerFrom(state, c, kind) {
   return {
     id: `of_${key}_${kind}`, kind, teamId: c.teamId, name: c.name, color: c.color, logo: c.logo, league: c.league, country: c.country, flag: c.flag, foreign: !!c.foreign, strength: c.strength, position: c.position, of: c.of, role, wage: w,
     years: kind === "loan" ? 0 : clamp(Math.round(2 + roll(key, "y") * 3 - ((me?.age || 20) > 31 ? 2 : 0)), 1, 5), fee: kind === "transfer" ? Math.round(((me?.value || 1e6) * (0.9 + roll(key, "f") * 0.5)) / 50000) * 50000 : 0, signing: kind === "loan" ? 0 : Math.round((w * (3 + roll(key, "s") * 5)) / 100) * 100,
-    goalBonus: Math.round((w * 0.25) / 50) * 50, assistBonus: Math.round((w * 0.15) / 50) * 50, cleanBonus: DEFENDS.has(kindOf(state.pc)) ? Math.round((w * 0.2) / 50) * 50 : 0, appBonus: 0,
+    pos: kindOf(state.pc), goalBonus: 0, assistBonus: 0, cleanBonus: 0, ...clausePack(kindOf(state.pc), w), appBonus: 0,
     // Most clubs write a win bonus in, and some already a word about titles or good games
     winBonus: Math.round((w * 0.05) / 10) * 10, titleBonus: kind !== "loan" && roll(key, "ti") < 0.45 ? Math.round((w * 2) / 500) * 500 : 0, motmBonus: kind !== "loan" && roll(key, "mo") < 0.4 ? Math.round((w * 0.2) / 50) * 50 : 0, cupBonus: 0, euroBonus: 0, levelBonus: 0, loyalty: 0, raise: 0, up: kind === "loan" ? 0 : 0.2, down: kind === "loan" ? 0 : 0.2, release: 0, tries: 0, until: stamp(state) + (kind === "free" ? 99 : 2),
   };

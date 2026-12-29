@@ -37,7 +37,7 @@ export default function CreatePlayerScreen({ navigation }) {
 
   const next = () => {
     if (step < 3) return setStep(step + 1);
-    return navigation.navigate("LeagueSelect", { playerCareer: { ...me, id: seed, name, age, archetype: arch.id, number: Number(me.number) || 0 }, setup: { difficulty: setup.difficulty, developer: false } });
+    return navigation.navigate("LeagueSelect", { playerCareer: { ...me, id: seed, name, age, archetype: arch.id, number: Number(me.number) || 0 }, setup: { difficulty: setup.difficulty, developer: setup.developer } });
   };
   const back = () => (step ? setStep(step - 1) : navigation.goBack());
 

@@ -11,7 +11,9 @@
 import * as SH from "./shaders";
 import { Program } from "./program";
 import { BANDS, EARRINGS, faceTraits, GLASSES, GLOVES, TAPES } from "../face/traits";
-import { ACTS, Figures, handOf, jointsOf, kitPaint, mixP, POSES, rgb01, zero } from "./figure";
+import { nextKick } from "../../engine/playback";
+import { ACTS, Figures, handOf, jointsOf, KICK_AT, kitPaint, mixP, POSES, rgb01, zero } from "./figure";
+import { Flow, resolve, stride } from "./rig";
 import { SceneProps } from "./props";
 
 const TAU = Math.PI * 2;
@@ -31,7 +33,9 @@ const WARM = [
   { x: 20, v: 5.8, act: null }, { x: 20, v: 2, act: "toes", s: 3 }, { x: 20, v: 2, act: "lunge", s: 3.2 }, { x: 9, v: 3.6, act: null }, { x: 9, v: 2, act: "circles", s: 3 },
 ];
 const LINE_Z = 36.1; // between the touchline and the technical area
-const DUR = { kick: 0.55, header: 0.7, throwin: 0.75, catch: 0.6, dive: 1.0 };
+const DUR = { poke: 0.5, throwin: 0.75 };
+// Seconds from the grass to his feet: from a dive or his side, out of a slide, off his back
+const GETUP = { side: 0.62, slide: 0.42, back: 0.95 };
 
 // Beards as the shader knows them (shaders.js BODY_FS)
 const BEARD_CODE = { stubble: 1, heavyStubble: 1, moustache: 3, handlebar: 3, pencil: 3, horseshoe: 4, goatee: 4, vandyke: 4, balbo: 4, soulpatch: 4, mutton: 5 };
@@ -75,8 +79,15 @@ const MEDIC = paintOf("#2FA56B", "#FFFFFF", "#1D2A24", "#1D2A24", { long: 1 });
 
 class Person {
   constructor(id, look, paint, number) {
-    Object.assign(this, { id, look, number, x: 0, z: 0, yaw: 0, v: 0, ph: (look.seed || 0) / 97, act: null, mud: 0, fresh: true, p: zero(), falls: 0 });
-    this.f = { m: new Float32Array(168), paint, skin: look.skin, hair: look.hair, hairKind: look.hairKind, beard: look.beard, boot: look.boot, number, mud: 0, wear: look.wear, worn: look.worn, beardTone: look.beardTone };
+    Object.assign(this, { id, look, number, x: 0, z: 0, yaw: 0, v: 0, ph: (look.seed || 0) / 97, act: null, mud: 0, fresh: true, p: zero(), falls: 0, flow: new Flow(), tip: [0, 0], eyes: [0, 0] });
+    this.f = { m: new Float32Array(264), paint, skin: look.skin, hair: look.hair, hairKind: look.hairKind, beard: look.beard, boot: look.boot, number, mud: 0, wear: look.wear, worn: look.worn, beardTone: look.beardTone };
+  }
+  /** He does this now (`key`: what it is; a new one flows out of the last). half: seconds for half the difference to go. */
+  does(pose, key, dt, half) {
+    const f = this.flow;
+    // (moved by somebody else meanwhile: on from where he is)
+    if (this.p !== f.now) { f.fresh = false; resolve(this.p, f.now); f.key = null; }
+    this.p = f.step(pose, key, dt, half);
   }
   /** Joints from the current pose. */
   place() {
@@ -273,6 +284,12 @@ export class Cast {
     ["home", "away"].forEach((k, i) => (this.crowd[i] = party === k ? Math.min(1, this.crowd[i] + dt * 4) : Math.max(0.12, this.crowd[i] - dt * 0.35)));
     const b = S.ballRef.current, bx = wx(b.x), bz = wz(b.y);
     this.touches(S, frame);
+    // His leg goes back before the ball goes: whoever is about to play it
+    const nk = pace ? nextKick(S) : null, np = nk && this.people.get(nk.id);
+    if (np && !np.fresh && !np.down && !np.hands && nk.in < KICK_AT[nk.hard ? "shot" : "pass"] * 0.9 && (!np.act || np.act.type === "kick") && (b.z || 0) < 0.8) {
+      if (!np.act || np.act.t > 0.25) np.act = this.kick(np, bx, bz, nk.hard, -nk.in);
+      np.act.wait = 0.4;
+    }
 
     const list = [];
     const seen = new Set();
@@ -281,7 +298,7 @@ export class Cast {
       if (!pos || seen.has(id) || S.hiddenRef.current.has(id)) return;
       seen.add(id);
       const p = this.person(id, player, side);
-      this.move(p, wx(pos.x), wz(pos.y), !!pos.down, t, dt, bx, bz, b, { dive: pos.dive, watch: pos.watch, party, holder: S.holderRef.current, frame, does: st?.who[id] });
+      this.move(p, wx(pos.x), wz(pos.y), !!pos.down, t, dt, bx, bz, b, { dive: pos.dive, tackle: pos.tackle, watch: pos.watch, aims: pos.aims, party, holder: S.holderRef.current, frame, does: st?.who[id] });
       if (this.inTunnel(p)) return;
       list.push(p);
     };
@@ -330,18 +347,19 @@ export class Cast {
         const won = party === q.boss, x = q.home + 1.5 + Math.sin(this.time * 0.13 + q.look.seed) * 3.2;
         if (won && !q.act) q.act = { type: "celebrate", t: 0, dur: 2.5 };
         if (!q.act && ((this.time * 0.1 + q.look.seed) % 1) < dt * 0.1) q.act = { type: q.look.seed % 2 ? "signal" : "clap", t: 0, dur: 1.4 };
-        this.move(q, x, 37.1, false, dt, dt, bx, bz, b, {});
+        // (between times he stands with his arms folded, or tells them about it)
+        this.move(q, x, 37.1, false, dt, dt, bx, bz, b, { still: ["idle", "folded", "talk"][Math.floor(this.time * 0.07 + q.look.seed * 0.37) % 3] });
       } else if (party && q.sits && party === (q.x < 0 ? "home" : "away")) {
         q.p = mixP(q.p, POSES.celebrate(this.time, q.look.seed), 0.2);
         // (up in front of his seat, then back down on it)
         q.seat = q.seat || { y: q.y, z: q.z };
         q.y = 0.12;
         q.z = q.seat.z - 0.5;
-        q.up = true;
+        q.up = 40;
         q.place();
-      } else if (q.up || (i + ((this.time * 20) | 0)) % 9 === 0) {
+      } else if (q.up || (i + (this.beat = (this.beat || 0) + 1)) % (this.e.low ? 5 : 2) === 0) {
         q.p = mixP(q.p, q.sits ? POSES.sit(this.time, q.look.seed) : POSES.idle(this.time, q.look.seed), q.up ? 0.2 : 1);
-        if (q.up && !party) q.up = Math.abs(q.p.y + 0.45) > 0.02;
+        if (q.up && !party) q.up--;
         if (q.seat && !party) (q.y = q.seat.y), (q.z += (q.seat.z - q.z) * (q.up ? 0.2 : 1));
         q.place();
       }
@@ -359,6 +377,11 @@ export class Cast {
     return !!g && (p.x - wx(g.x)) * g.ox + (p.z - wz(g.y)) * g.oy > -0.35 && Math.abs((p.z - wz(g.y)) * g.ox - (p.x - wx(g.x)) * g.oy) < 4;
   }
 
+  /** A swing at the ball. at: seconds from when his boot meets it (before: < 0). */
+  kick(p, bx, bz, hard, at) {
+    const s = Math.cos(p.yaw) * (bx - p.x) - Math.sin(p.yaw) * (bz - p.z);
+    return { type: "kick", t: at, hard: !!hard, side: s > 0.07 && !p.cocked ? -1 : 1, n: (this.swings = (this.swings || 0) + 1) };
+  }
   /** Touches of the ball since the last frame → swings of the leg, headers, throws. */
   touches(S, frame) {
     const log = S.logRef.current;
@@ -370,9 +393,12 @@ export class Cast {
         const z = S.ballRef.current.z || 0;
         const line = e.ball && (e.ball.y < 0.8 || e.ball.y > 67.2) && e.ball.x > 1.5 && e.ball.x < 103.5;
         const type = e.setPiece && line ? "throwin" : z > 1.25 ? "header" : "kick";
-        p.act = { type, t: type === "kick" ? 0.3 : 0.4, dur: DUR[type], hard: e.frameKind === "shot" };
+        const b = S.ballRef.current, was = p.act?.type === "kick" && p.act.t <= 0 ? p.act : null;
+        // (already on its way: straight on through the ball)
+        if (type === "kick") p.act = was && was.t > -0.16 ? { ...was, t: Math.max(was.t, -0.03), wait: 0, hard: was.hard } : this.kick(p, wx(e.ball?.x ?? b.x), wz(e.ball?.y ?? b.y), e.frameKind === "shot", -0.07);
+        else p.act = type === "header" ? { type, t: -0.09 } : { type, t: 0.4, dur: DUR[type] };
         p.hands = false;
-      } else if (p.gk && e.type === "receive" && (frame?.shot || frame?.banner?.kind === "save" || S.ballRef.current.z > 0.4)) {
+      } else if (p.gk && e.type === "receive" && (e.held || frame?.shot || frame?.banner?.kind === "save" || S.ballRef.current.z > 0.4)) {
         p.hands = true;
       }
     });
@@ -387,10 +413,12 @@ export class Cast {
       p.x = x; p.z = z; p.v = 0; p.act = null; p.down = false; p.hands = false;
       p.yaw = Math.atan2(bx - x, bz - z);
       p.p = POSES.idle(this.time, p.look.seed);
+      p.tip = [0, 0];
       p.place();
       return;
     }
     const inst = t > 1e-5 ? d / t : 0;
+    const v0 = p.v, yaw0 = p.yaw;
     if (t > 0) p.v += (Math.min(inst, 12) - p.v) * Math.min(1, t * 9);
     const way = d > 1e-4 ? Math.atan2(dx, dz) : p.yaw;
     // Running: face the way you go. Slow: watch the ball, stepping back if need be
@@ -411,15 +439,16 @@ export class Cast {
       const f = does.face;
       want = f && (p.v < 1.5 || does.act === "flip") ? Math.atan2(wx(f.x) - x, wz(f.y) - z) : p.v > 0.8 ? way : f || Math.hypot(bx - x, bz - z) > 1.5 ? want : p.yaw;
       // (a kick is a single swing, at the start of its key)
-      if (does.act === "kick" && p.doing !== does.n && does.since < 0.5) p.act = { type: "kick", t: 0, dur: DUR.kick + 0.1, hard: true };
+      if (does.act === "kick" && p.doing !== does.n && does.since < 0.5) p.act = this.kick(p, bx, bz, true, -0.3);
       p.doing = does.act === "kick" || doing ? does.n : null;
     }
     // Up onto a board or a platform, and down again
     const lift = does?.h && Math.hypot(d, 0) < 0.4 ? does.h : 0;
     p.y = Math.abs(lift - (p.y || 0)) < 0.004 ? lift : (p.y || 0) + (lift - (p.y || 0)) * Math.min(1, dt * (lift ? 9 : 7));
     const diving = p.act?.type === "dive" || p.act?.type === "slide" || p.act?.type === "fall";
+    // (through the ball, and after it as it goes)
+    if (p.act?.type === "kick" && p.act.t > 0 && Math.hypot(bx - x, bz - z) > 0.6) want = p.yaw + clamp(turn(p.yaw, look), -0.8, 0.8);
     if (!diving && !down) p.yaw += turn(p.yaw, want) * Math.min(1, (t || 0) * (p.runs ? 9 : 5.5));
-    const back = Math.cos(way - p.yaw) < -0.25 ? -1 : 1;
 
     // Down: a keeper's dive, a slide, or felled
     const D = o.dive;
@@ -428,96 +457,146 @@ export class Cast {
       if (p.gk && D) {
         // He faces up the pitch and goes across: which way and how high engine/arcade.js knows
         p.yaw = Math.atan2(-Math.sign(x || 1), 0.0001);
-        p.act = { type: "dive", t: 0, dur: DUR.dive, side: Math.sign(-Math.sin(p.yaw) * D.way) || 1, up: D.up };
+        p.act = { type: "dive", t: 0, s: 0, dur: 1e9, held: 0, side: Math.sign(-Math.sin(p.yaw) * D.way) || 1, up: D.up };
       } else if (p.gk) {
         if (!ball || Math.hypot(bx, 1) > 0) p.yaw = Math.atan2(-Math.sign(x || 1), 0.0001 + (bz - z) * 0.02);
         const left = Math.cos(p.yaw) * dx - Math.sin(p.yaw) * dz;
-        p.act = { type: "dive", t: 0, dur: DUR.dive, side: left >= 0 ? 1 : -1, up: clamp((ball?.z || 0) / 2.2, 0, 1) };
+        p.act = { type: "dive", t: 0, s: 0, dur: 1e9, held: 0, side: left >= 0 ? 1 : -1, up: clamp((ball?.z || 0) / 2.2, 0, 1) };
       } else {
-        if (sp > 1) p.yaw = way;
-        p.act = { type: sp > 5 ? "slide" : "fall", t: 0, dur: 1e9 };
+        // Into a tackle he goes feet first, whatever his pace; anybody else on the grass was brought down
+        const G = o.tackle?.slide ? o.tackle : null;
+        if (G) p.yaw = Math.atan2(G.x, G.y);
+        else if (sp > 1) p.yaw = way;
+        // (the leg nearer the ball goes in)
+        const s = Math.cos(p.yaw) * (bx - x) - Math.sin(p.yaw) * (bz - z);
+        // (running, he goes headlong; standing, he's knocked off his feet, or goes down on his side)
+        p.act = { type: G ? "slide" : "fall", how: sp > 2.6 ? "trip" : (p.falls + p.look.seed) % 2 ? "floored" : "felled", t: 0, s: 0, dur: 1e9, side: s > 0.05 ? -1 : 1 };
       }
       p.falls++;
     }
     if (!down && p.down && diving) {
+      p.up = p.act.type === "slide" ? "slide" : p.act.how === "floored" ? "back" : "side";
+      p.upSide = p.act.side;
       p.act = null;
-      p.rise = 0.7;
+      p.rise = GETUP[p.up];
+    }
+    // A leg stuck out for the ball, on his feet
+    const G = o.tackle;
+    if (G && !G.slide && !down && p.poked !== G.n) {
+      p.poked = G.n;
+      const s = Math.cos(p.yaw) * (bx - x) - Math.sin(p.yaw) * (bz - z);
+      p.act = { type: "poke", t: 0, dur: DUR.poke, side: s > 0.05 ? -1 : 1 };
     }
     p.down = down;
     p.x = x;
     p.z = z;
 
     const T = this.time, s = p.look.seed;
-    let pose, k = 1 - Math.exp(-dt * 15);
+    let pose, key = "go", half = 0.1;
+    // Leaning into a turn, a burst of pace or a stop (the feet stay where they are)
+    if (t > 0) {
+      const f = clamp((p.v - v0) / t, -14, 14) * 0.02, l = clamp((turn(yaw0, p.yaw) / t) * p.v * 0.085, -0.34, 0.34), q = Math.min(1, t * 7);
+      p.tip[0] += (clamp(f, -0.2, 0.15) - p.tip[0]) * q;
+      p.tip[1] += (l - p.tip[1]) * q;
+    }
+    const near = Math.hypot(bx - x, bz - z);
     const gait = () => {
-      const old = p.ph, v = p.v;
-      p.ph = (p.ph + (back * d) / (1.0 + 0.42 * v) + 1) % 1;
+      const old = p.ph, v = p.v, off = v > 0.35 && !p.runs ? turn(p.yaw, course) : 0;
+      const g = stride(v, off, old, T, s, o.still);
+      p.ph = (old + d / g.stride) % 1;
       // a boot comes down as each leg swings through
-      if (v > 0.4 && t > 0) [[0.33, 1], [0.83, -1]].forEach(([at, leg]) => {
-        const crossed = back > 0 ? (old < at && p.ph >= at) || (old > p.ph && (old < at || p.ph >= at)) : (old > at && p.ph <= at) || (old < p.ph && (old > at || p.ph <= at));
-        if (!crossed) return;
+      if (v > 0.4 && t > 0) [[0.06, 1], [0.56, -1]].forEach(([at, leg]) => {
+        if (!((old < at && p.ph >= at) || (old > p.ph && (old < at || p.ph >= at)))) return;
         const c = Math.cos(p.yaw), n = Math.sin(p.yaw), w = 0.1 * leg, f = 0.12 + v * 0.02;
         this.e.fx?.print(x + c * w + n * f, z - n * w + c * f, p.yaw, 0.62 + Math.min(0.3, v * 0.04));
       });
-      const m = POSES.move(p.ph, v);
-      return v < 1.2 ? mixP(o.ready ? POSES.ready(T, s) : POSES.idle(T, s), m, v / 1.2) : m;
+      // His eyes are on the ball
+      const to = turn(p.yaw, look), sees = !o.party && !does && near > 0.3 && Math.abs(to) < 2.2, q = Math.min(1, dt * 6);
+      p.eyes[0] += ((sees ? clamp(to, -1.1, 1.1) * 0.85 : 0) - p.eyes[0]) * q;
+      p.eyes[1] += ((sees ? clamp(Math.atan2(1.55 - (ball?.z || 0), near) * 0.75, -0.5, 0.42) : 0) - p.eyes[1]) * q;
+      return { ...g, tip: p.tip, look: p.eyes };
     };
-    const near = Math.hypot(bx - x, bz - z);
-    if (p.act && p.act.type !== "fall") p.act.t += (t || 0) / p.act.dur;
-    if (p.act && p.act.t >= 1 && p.act.type !== "dive") p.act = null;
+    if (p.act?.s != null) p.act.s = D?.t != null ? Math.max(p.act.s, D.t) : p.act.s + (t || 0); // (seconds of play since he went down)
+    else if (p.act?.type === "kick") {
+      // His foot waits for the ball, then goes through it
+      const k = p.act;
+      if (k.wait > 0) { k.wait -= t || 0; k.t = Math.min(k.t + (t || 0), -0.05); if (k.wait <= 0) p.act = null; } else k.t += t || 0;
+      if (k.t > 0.26 + 0.36 * (1 - clamp(p.v / 5, 0, 1))) p.act = null;
+    } else if (p.act?.type === "header") {
+      p.act.t += t || 0;
+      if (p.act.t > 0.48) p.act = null;
+    } else if (p.act) {
+      p.act.t += (t || 0) / p.act.dur;
+      if (p.act.t >= 1) p.act = null;
+    }
     const a = p.act;
     if (a?.type === "dive") {
-      const q = Math.min(1, a.t);
-      pose = POSES.dive(q, a.side, a.up);
-      k = 1 - Math.exp(-dt * 30);
-      if (t > 0 && q > 0.5 && d > 0.02) this.e.fx?.print(x, z, 0, 0.35, 1, 0.55);
+      // (with the ball in his hands he curls up round it)
+      a.held += clamp((o.holder === p.id ? 1 : 0) - a.held, -(t || 0) * 6, (t || 0) * 3.5);
+      pose = POSES.dive(a.s, a.side, a.up, a.held * clamp((a.s - 0.45) / 0.4, 0, 1));
+      key = `dive${p.falls}`; half = 0.035;
+      if (t > 0 && a.s > 0.6 && d > 0.02) this.e.fx?.print(x, z, 0, 0.35, 1, 0.55);
     } else if (a?.type === "slide") {
-      pose = POSES.slide();
+      pose = POSES.slide(a.s, a.side);
+      key = `slide${p.falls}`; half = 0.045;
       if (t > 0 && d > 0.05) this.e.fx?.print(x, z, 0, 0.3, 1, 0.34);
     } else if (a?.type === "fall") {
-      pose = POSES.down(T, s);
+      // (once he's down he rolls onto his side and holds his shin)
+      const how = a.how === "trip" && a.s > 1.05 ? "felled" : a.how;
+      pose = how === "trip" ? POSES.trip(a.s, a.side) : how === "floored" ? POSES.floored(a.s, a.side) : POSES.felled(a.how === "trip" ? 0.75 + (a.s - 1.05) : a.s, a.side);
+      key = `${how}${p.falls}`; half = a.how === "trip" && how === "felled" ? 0.2 : 0.055;
       if (p.v > 0.3 && t > 0) this.e.fx?.print(x, z, 0, 0.25, 1, 0.5);
     } else if (a) {
       const g = gait();
-      if (a.type === "kick") pose = mixP(g, POSES.kick(a.t), Math.min(1, (1 - a.t) * 3.2));
-      else if (a.type === "header") pose = POSES.header(a.t);
+      if (a.type === "kick") { pose = POSES.kick(a.t, a.hard, a.side); key = `kick${a.n}`; half = a.t > -0.12 ? 0.035 : 0.07; }
+      else if (a.type === "poke") { pose = mixP(g, POSES.poke(a.t, a.side), Math.min(1, a.t * 9, (1 - a.t) * 3.5)); half = 0.05; }
+      else if (a.type === "header") { pose = POSES.header(a.t, 0.95); half = 0.05; }
       else if (a.type === "throwin") pose = POSES.throwin(a.t);
-      else if (a.type === "signal") pose = POSES.signal();
-      else if (a.type === "flag") pose = POSES.flag();
-      else if (a.type === "clap") pose = POSES.clap(T);
+      else if (a.type === "signal") pose = POSES.signal(T);
+      else if (a.type === "flag") pose = POSES.flag(T);
+      else if (a.type === "clap") pose = ACTS.clap(g, T, s);
       else pose = POSES.celebrate(T, s);
-      if (a.type === "kick") k = 1 - Math.exp(-dt * 34);
-    } else if (p.kneels) pose = POSES.kneel();
+      if (a.type !== "kick") key = a.type;
+    } else if (p.kneels) { pose = POSES.kneel(); key = "kneel"; half = 0.12; }
     else if (D?.small) {
       // a shot near enough to him: both hands to it
-      const g = gait(), low = 1 - Math.min(1, D.up * 1.6);
-      pose = mixP(g, { ...POSES.catch(Math.min(1, D.t / 0.5)), y: -0.35 * low, spine: 0.12 + 0.6 * low, la: [1.75 - 1.1 * low, -0.02], ra: [1.75 - 1.1 * low, -0.02] }, Math.min(1, D.t / 0.12));
-      k = 1 - Math.exp(-dt * 24);
-    }
-    else {
-      o.ready = p.gk && near < 38 && !o.party;
+      const g = gait(), low = 1 - Math.min(1, D.up * 1.6), c = POSES.catch(Math.min(1, D.t / 0.5)), arms = { la: [1.75 - 1.0 * low, -0.15], ra: [1.75 - 1.0 * low, -0.15] };
+      pose = mixP(g, low > 0.25 ? { ...c, ...arms, y: -0.34 * low, spine: 0.12 + 0.55 * low, lt: [1.15 * low, 0.16], rt: [1.0 * low, 0.14], ls: 1.5 * low + 0.2, rs: 1.6 * low + 0.2, lb: -0.2 * low, rb: 0.1 } : { ...g, ...arms, spine: 0.1, lf: c.lf, rf: c.rf }, Math.min(1, D.t / 0.12));
+      key = "small"; half = 0.05;
+    } else {
+      o.ready = p.gk && near < 38 && !o.party && !does;
       pose = gait();
+      key = `go${o.still || ""}`;
+      // (a keeper is on his toes: knees bent, hands ready)
+      if (o.ready && !p.hands) { const k = clamp(1 - p.v / 2.2, 0, 1); if (k > 0) pose = { ...mixP(pose, POSES.ready(T, s), k * 0.9), tip: p.tip, look: p.eyes }; }
+      // (picking his spot: weight on the other foot, the leg already going back)
+      p.cocked = clamp((p.cocked || 0) + (o.aims ? dt * 5 : -dt * 7), 0, 1);
+      if (p.cocked > 0 && !doing) pose = { ...mixP(pose, POSES.kick(-0.2, 1, 1), 0.6 * p.cocked), tip: p.tip };
       if (doing) {
         pose.still = p.v < 0.6;
-        pose = ACTS[does.act](pose, T, s, does.since);
-        k = pose.exact ? 1 : 1 - Math.exp(-dt * 11);
-        // (a somersault ends where it began)
-        if (!pose.exact && Math.abs(p.p.lean) > 3) p.p = { ...p.p, lean: 0 };
-      } else if (does) k = 1 - Math.exp(-dt * 10);
-      else if (o.party && p.side) {
-        if (p.side === o.party) pose = p.v > 1.4 ? { ...pose, la: [0.1, 1.45], ra: [0.1, 1.45], lf: 0.15, rf: 0.15, head: -0.3 } : POSES.celebrate(T, s);
-        else if (p.v < 1.6) pose = mixP(pose, POSES.dejected(T, s), 0.9);
-        k = 1 - Math.exp(-dt * 8);
+        const act = ACTS[does.act](pose, T, s, does.since);
+        // (standing about in it he sees nothing but what he's doing)
+        pose = act.look && act !== pose ? { ...act, look: null } : act;
+        key = `act${does.act}`; half = pose.exact ? 0.04 : 0.1;
+      } else if (o.party && p.side) {
+        if (p.side === o.party) { pose = p.v > 1.4 ? { ...pose, la: [0.1, 1.45], ra: [0.1, 1.45], lf: 0.15, rf: 0.15, head: -0.3 } : POSES.celebrate(T, s); key = p.v > 1.4 ? "wheel" : "cheer"; }
+        else if (p.v < 1.6) { pose = POSES.dejected(T, s); key = "down"; }
+        half = 0.14;
       } else if (p.hands) {
         if (o.holder !== p.id) p.hands = false;
-        pose = { ...pose, la: [0.95, -0.06], ra: [0.95, -0.06], lf: 1.0, rf: 1.0 };
+        pose = { ...pose, la: [0.95, -0.17], ra: [0.95, -0.17], lf: 1.0, rf: 1.0 };
+        key = "hands"; half = 0.08;
       }
     }
     if (p.rise > 0) {
-      p.rise -= dt;
-      k = Math.min(k, 1 - Math.exp(-dt * 6));
+      // Up on a knee, then on his feet; a keeper brings the ball up with him
+      if (t > 0) p.rise -= Math.max(dt * 0.5, t);
+      const q = 1 - clamp(p.rise / GETUP[p.up || "side"], 0, 1), up = p.up === "slide" ? POSES.slideUp(q * 0.4, p.upSide) : p.up === "back" ? POSES.rise(q * 1.35, p.upSide) : POSES.getup(q), stand = clamp((q - 0.72) / 0.28 + (p.v > 2.5 ? q * q : 0), 0, 1);
+      const arms = p.hands ? { la: [0.95, -0.17], ra: [0.95, -0.17], lf: 1.2, rf: 1.2 } : null;
+      pose = stand < 1 ? mixP(arms ? { ...up, ...arms } : up, pose, stand * stand * (3 - 2 * stand)) : pose;
+      if (stand < 1) { key = `up${p.falls}`; half = 0.06; }
     }
-    if (t > 0 || !p.p) p.p = mixP(p.p, pose, k);
+    if (t > 0 || !p.p) p.does(pose, key, dt * clamp(t / Math.max(dt, 1e-4), 1, 3), half);
     // Wet grass and snow leave their mark on a kit
     const wet = this.e.fx ? Math.max(this.e.fx.wet * 0.9, 0.1) : 0;
     if (t > 0) p.mud = Math.min(0.9, p.mud + (down ? 0.05 * wet * t * 10 : 0.0012 * wet * d));
@@ -528,12 +607,17 @@ export class Cast {
     const B = this.ball, bx = wx(b.x), bz = wz(b.y);
     const R = 0.115;
     const h = S.holderRef.current && this.people.get(S.holderRef.current);
-    let ox = 0, oz = 0, lift = 0;
+    let ox = 0, oz = 0, lift = 0, grip = false;
     const carrier = this.stage?.held != null && this.people.get(this.stage.held);
     if (carrier && (b.z || 0) > 0.4) {
       // under his arm
       const q = handOf(carrier.f.m, -1);
       ox = q[0] - bx - Math.cos(carrier.yaw) * 0.06; oz = q[2] - bz + Math.sin(carrier.yaw) * 0.06; lift = q[1] - R - (b.z || 0) + 0.08;
+    } else if (h && h.gk && (h.down || h.rise > 0) && Math.hypot(h.x - bx, h.z - bz) < 2.2) {
+      // Caught: it's between his gloves, wherever they are
+      const l = handOf(h.f.m, 1), r = handOf(h.f.m, -1);
+      ox = (l[0] + r[0]) / 2 - bx; oz = (l[2] + r[2]) / 2 - bz; lift = Math.max(0, (l[1] + r[1]) / 2 - R) - (b.z || 0);
+      grip = true;
     } else if (h && (b.z || 0) < 0.35 && Math.hypot(h.x - bx, h.z - bz) < 1.2 && !h.down) {
       const f = h.hands ? 0.34 : 0.34 + 0.2 * Math.min(1, h.v / 5) * (0.5 + 0.5 * Math.sin(h.ph * TAU * 2));
       // (on the run the ball is played ahead of him, touch by touch, by engine/playback.js)
@@ -542,7 +626,7 @@ export class Cast {
       oz = (h.z + Math.cos(h.yaw) * f - bz) * near;
       lift = h.hands ? 1.02 : 0;
     }
-    const k = 1 - Math.exp(-dt * 14);
+    const k = 1 - Math.exp(-dt * (grip ? 32 : 14));
     B.off[0] += (ox - B.off[0]) * k;
     B.off[1] += (oz - B.off[1]) * k;
     B.lift += (lift - B.lift) * k;
@@ -564,7 +648,7 @@ export class Cast {
 
   // ── What the engine asks of its actors ─────────────────────────────────────
   makeBall() {
-    const e = this.e, gl = e.gl, v = [], N = e.low ? 10 : 16;
+    const e = this.e, gl = e.gl, v = [], N = e.low ? 16 : 36;
     const p = (i, j) => {
       const a = (i / N) * TAU, c = (j / (N / 2)) * Math.PI;
       return [Math.sin(c) * Math.cos(a), Math.cos(c), Math.sin(c) * Math.sin(a)];
@@ -605,12 +689,14 @@ export class Cast {
     }
   }
   draw() {
-    const e = this.e, eye = e.eye, far = e.low ? 26 : 48, z = Math.tan(e.fovY / 2) * 2.4;
+    const e = this.e, eye = e.eye, near = e.low ? 11 : 24, far = e.low ? 30 : 62, z = Math.tan(e.fovY / 2) * 2.4;
     // Close-ups: nobody walks through the camera or stands right in front of it
     const shot = this.still ? null : this.stage?.shot, room = !shot ? this.room || 0 : shot.type === "star" ? 4.4 : 3.3, star = shot ? shot.who : this.keep;
     (this.shown || []).forEach((p) => {
       const d = Math.hypot(p.x - eye[0], p.z - eye[2]);
-      p.f.far = Math.hypot(d, eye[1]) * z > far;
+      // (how big he is in the picture says how much of him there is to draw)
+      const size = Math.hypot(d, eye[1]) * z;
+      p.f.far = size > far ? 2 : size > near ? 1 : 0;
       p.f.hide = (d < room && String(p.id) !== String(star)) || (this.unseen != null && String(p.id) === String(this.unseen));
     });
     this.fig.draw();

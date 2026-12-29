@@ -1,7 +1,8 @@
 /**
  * ArcadeStage — a chance you play yourself, on the whole screen: one finger
- * and the ring round the player (hands.js), which is also how much running is
- * left in him; the line of the kick; the view from behind the ball (BallView,
+ * and the ring on the grass round the player (hands.js; drawn in the 3D world
+ * by world3d/groundMarks.js), which is also how much running is left in him;
+ * the line of the kick; the view from behind the ball (BallView,
  * MatchView.ballShot); and what's marked over the picture.
  *
  * The picture comes from `pitch` (a MatchPitch ref: the match's own ground
@@ -21,10 +22,11 @@ import { world3DReady } from "../world3d/glView";
 import { createPitchRefs } from "../../engine/playback";
 import { arcadeDone, closing, heroBall, intent, kickLine, stepArcade, toWorld, writeRefs } from "../../engine/arcade";
 import { DRILL_PLAY } from "../../engine/arcadeDrills";
-import { ballBox, cameraFor, clearHands, createHands, handDown, handMove, handUp, isDead, isKeeperKind, keyDown, keyUp, LOOK_MS, neverMind, pointed, pullOf, readHands, ringSize, screenToPitch, strikeWords, switchKick } from "./hands";
+import { ballBox, cameraFor, clearHands, createHands, groundAt, handDown, handMove, handUp, isDead, isKeeperKind, keyDown, keyUp, LOOK_MS, neverMind, pointed, pullOf, readHands, ringSize, strikeWords, switchKick } from "./hands";
 import { loadPlayView, playView, savePlayView } from "./playPrefs";
 import BallView from "./BallView";
 import FlatPitch, { flatPoint } from "./FlatPitch";
+import { MARK_TONE } from "../world3d/groundMarks";
 import { trackStyles } from "../../styles/theme";
 
 const READY = 1.1; // seconds of "here it comes" before the clock of a chance starts
@@ -116,38 +118,80 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
     return project(w.x, w.y, z);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** The ring: round him and the ball, and what a pull in it would do. */
+  /** The ring: on the grass round him and the ball (the same when it's a dead one: it takes in both of them), and what a pull in it would do. */
   const ringNow = (A) => {
-    const L = live.current, h = A.heroP, b = A.ball, dead = A.phase === "aim", with1 = b.owner === h.id && !h.gk;
+    const L = live.current, h = A.heroP, dead = A.phase === "aim";
     // (while the camera is down behind the ball the ring stays as it was)
     if (L.ring && (H.current.look || L.fly)) {
       L.ring.job = jobOf(A);
       return L.ring;
     }
-    const u = dead ? A.spot.u : with1 ? (h.u + b.u) / 2 : h.u, v = dead ? A.spot.v : with1 ? (h.v + b.v) / 2 : h.v;
-    const p = point(u, v, dead ? 0.1 : 0.9), c = L.ring || (L.ring = { cx: L.width / 2, cy: L.height * 0.6 });
+    const c = L.ring || (L.ring = { cx: L.width / 2, cy: L.height * 0.6, r: 0, du: 0, dv: 0 });
+    c.job = jobOf(A);
+    const [u, v] = ringAt(A, c), p = point(u, v, 0), g = groundAt((a, d) => point(a, d, 0), u, v);
     if (p) {
       // (never off the screen, however far the camera is behind)
-      const x = Math.max(24, Math.min(L.width - 24, p[0])), y = Math.max(24, Math.min(L.height - 24, p[1]));
-      const k = L.ringSet ? 0.45 : 1;
+      const x = Math.max(24, Math.min(L.width - 24, p[0])), y = Math.max(24, Math.min(L.height - 24, p[1])), k = L.ringSet ? 0.6 : 1;
       c.cx += (x - c.cx) * k;
       c.cy += (y - c.cy) * k;
-      L.ringSet = true;
     }
-    c.job = jobOf(A);
-    c.toPitch = screenToPitch((a, d) => point(a, d, 0), u, v);
+    // As many metres as make it the usual size on the screen; lying down, it's wider than it's tall
+    if (g.scale > 0) {
+      const size = H.current.R / g.scale, r = Math.max(dead ? Math.hypot(h.u - A.spot.u, h.v - A.spot.v) / 2 + 0.8 : 1.15, Math.min(dead ? 3.6 : 5.2, size));
+      c.r = L.ringSet && c.r ? c.r + (r - c.r) * (dead === c.dead ? 0.12 : 0.3) : r;
+      c.dead = dead;
+      c.rim = (dx, dy) => Math.max(12, c.r / (g.metres(dx, dy) || 1e-3));
+      L.ringSet = !!p;
+    }
+    c.toPitch = g.toPitch;
     return c;
+  };
+
+  /** What lies on the grass (world3d/groundMarks.js) and stands on it (cones), in world metres. */
+  const onGrass = (A, c) => {
+    const L = live.current, G = H.current, list = [], cones = [], at3 = (u, v) => {
+      const w = toWorld(A, u, v);
+      return { x: w.x - 52.5, z: w.y - 34 };
+    };
+    if (!A.result && c.r) {
+      const [u, v] = ringAt(A, c), run = G.mode === "run" && c.toPitch(c.cx - G.x, c.cy - G.y);
+      list.push({ type: "ring", ...at3(u, v), r: c.r, stam: A.stam, on: G.mode === "pull", way: run && L.wait <= 0 ? [run.x * A.dir, run.y * A.dir] : null });
+    }
+    const b = A.ball;
+    if (A.phase === "live" && !A.result && b.drop && b.z > 0.4) list.push({ type: "drop", ...at3(b.drop.u, b.drop.v), t: Math.max(0, Math.min(1, (b.drop.t - A.t) / 1.6)) });
+    (A.props || []).forEach((p) => {
+      if (p.type === "man") {
+        const m = A.byId[p.id];
+        if (m) list.push({ type: "zone", ...at3(m.u, m.v), r: p.gold ? 1.15 : 0.85, w: p.gold ? 0.16 : 0.08, color: p.gold ? MARK_TONE.next : [1, 1, 1], fill: p.gold ? 0.25 : 0 });
+      } else if (p.type === "zone") list.push({ type: "zone", ...at3(p.u, p.v), r: p.r, w: 0.16, color: MARK_TONE[p.state] || [1, 1, 1], fill: 0.2 });
+      else if (p.type === "line") {
+        const a = at3(p.u, p.v0), z = at3(p.u, p.v1);
+        list.push({ type: "line", x0: a.x, z0: a.z, x1: z.x, z1: z.z });
+      } else if (p.type === "gate") {
+        const a = at3(p.u, p.v - p.w / 2), z = at3(p.u, p.v + p.w / 2);
+        cones.push({ ...a, state: p.state }, { ...z, state: p.state });
+        if (p.state) list.push({ type: "line", x0: a.x, z0: a.z, x1: z.x, z1: z.z, w: 0.1, a: p.state === "next" ? 0.9 : 0.35, color: MARK_TONE[p.state] });
+      }
+    });
+    return { marks: list, cones };
+  };
+  /** His own men near him, by name, while he looks for somebody. */
+  const mates = (A, c) => {
+    const h = A.heroP;
+    if (A.result || c.job !== "ball" || H.current.look || live.current.fly || A.drill) return [];
+    return A.ps.filter((p) => p.side === "us" && p !== h && !p.gk && Math.hypot(p.u - h.u, p.v - h.v) < 34).map((p) => ({ id: p.id, name: String(p.name || "").split(" ").slice(-1)[0], u: p.u, v: p.v }));
   };
 
   /** Everything drawn over the picture. */
   const marks = (A, c) => {
-    const L = live.current, h = A.heroP, b = A.ball, W = L.width, Hh = L.height, G = H.current, out = { ring: { x: c.cx, y: c.cy, job: c.job }, stam: A.stam, chip: G.chip, kick: c.job === "ball" || c.job === "dead", dim: A.result || G.look || L.fly ? 0 : Math.max(0, 1 - (A.slow ?? 1)) * (h.gk && !out0(G) ? 0 : 1) };
+    const L = live.current, h = A.heroP, b = A.ball, W = L.width, Hh = L.height, G = H.current, rim = (dx, dy) => (c.rim ? c.rim(dx, dy) : G.R), out = { ring: { x: c.cx, y: c.cy, rx: rim(1, 0), ry: rim(0, 1), job: c.job }, stam: A.stam, chip: G.chip, kick: c.job === "ball" || c.job === "dead", dim: A.result || G.look || L.fly ? 0 : Math.max(0, 1 - (A.slow ?? 1)) * (h.gk && !out0(G) ? 0 : 1) };
     out.hero = L.flat || !L.run ? point(h.u, h.v, 2.1) : null;
+    out.top = (point(h.u, h.v, 2.9) || [0, c.cy - G.R])[1]; // (over his head, and the star on it)
     out.own = b.owner === h.id;
     if (!A.result && (G.mode === "pull" || G.look)) {
       const p = G.look ? { ...G.look } : pullOf(G, c), way = G.look || pointed(p, c);
       const free = G.from || { x: c.cx, y: c.cy };
-      out.pull = G.look ? null : { ax: free.x, ay: free.y, x: G.keyPull ? c.cx - p.dx * p.power * G.R : G.x, y: G.keyPull ? c.cy - p.dy * p.power * G.R : G.y, power: p.power, on: p.on, dx: p.dx, dy: p.dy };
+      out.pull = G.look ? null : { ax: free.x, ay: free.y, x: G.keyPull ? c.cx - p.dx * p.power * (c.job === "dead" ? G.R : rim(p.dx, p.dy)) : G.x, y: G.keyPull ? c.cy - p.dy * p.power * (c.job === "dead" ? G.R : rim(p.dx, p.dy)) : G.y, power: p.power, on: p.on, dx: p.dx, dy: p.dy };
       if (out.kick && (p.on || G.look)) {
         const it = intent(A, way.du, way.dv, p.power, G.chip), s = G.look?.spot || { sx: 0, sy: 0 }, pts = kickLine(A, it, s.sx, s.sy);
         out.label = `${it.label} · ${Math.round(p.power * 100)}%`;
@@ -159,7 +203,7 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
       } else if (PULLS[c.job] && p.on) out.label = PULLS[c.job](p.power);
       else if (out.pull && !p.on) out.label = "Let go: never mind";
     }
-    if (!A.result && G.mode === "run") {
+    if (!A.result && G.mode === "run" && L.flat) {
       // The way he's off, from the ring
       const dx = c.cx - G.x, dy = c.cy - G.y, d = Math.hypot(dx, dy) || 1;
       out.way = { dx: dx / d, dy: dy / d, x: G.x, y: G.y };
@@ -174,12 +218,10 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
       const pulse = 0.55 + 0.45 * Math.sin(now() / 260);
       out.edges = Object.entries(edges).map(([side, k]) => ({ side, o: (0.12 + 0.4 * k) * pulse }));
     }
-    // Who's who among his own while he looks for somebody
-    if (!A.result && c.job === "ball" && !G.look && !L.fly && !A.drill) {
-      out.names = A.ps.filter((p) => p.side === "us" && p !== h && !p.gk && Math.hypot(p.u - h.u, p.v - h.v) < 34).map((p) => ({ id: p.id, name: String(p.name || "").split(" ").slice(-1)[0], at: point(p.u, p.v, 0) })).filter((p) => p.at && p.at[0] > 20 && p.at[0] < W - 20 && p.at[1] > 60 && p.at[1] < Hh - 10);
-    }
+    // Who's who among his own while he looks for somebody (in 3D the names are part of the picture)
+    if (L.flat) out.names = mates(A, c).map((p) => ({ id: p.id, name: p.name, at: point(p.u, p.v, 0) })).filter((p) => p.at && p.at[0] > 20 && p.at[0] < W - 20 && p.at[1] > 60 && p.at[1] < Hh - 10);
     if (A.phase === "live" && !A.result) {
-      if (b.drop && b.z > 0.4) {
+      if (L.flat && b.drop && b.z > 0.4) {
         const d = point(b.drop.u, b.drop.v, 0);
         if (d) out.drop = { x: d[0], y: d[1], t: Math.max(0, Math.min(1, (b.drop.t - A.t) / 1.6)) };
       }
@@ -191,7 +233,7 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
       const f = 3.2 + (A.h.composure || 60) / 40;
       out.focus = A.focus != null && A.focus < f - 0.05 ? A.focus / f : null;
     }
-    if (A.props) out.props = A.props.map((p) => propAt(A, p, point)).filter(Boolean);
+    if (A.props && L.flat) out.props = A.props.map((p) => propAt(A, p, point)).filter(Boolean);
     if (A.tally) out.tally = { good: A.tally.good, of: A.tally.of, clock: A.tally.clock ?? null, left: A.tally.left ?? null, last: A.tally.last && A.t - A.tally.last.t < 0.7 ? A.tally.last.ok : null };
     out.fly = !!L.fly;
     out.wait = L.wait > 0;
@@ -199,14 +241,12 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
     return out;
   };
 
-  const tick = useCallback((t) => {
+  const step = (t) => {
     const L = live.current, A = L.A;
-    L.raf = requestAnimationFrame(tick);
-    if (!A) return;
     const dt = Math.min(0.05, Math.max(0.001, (t - (L.last || t)) / 1000));
     L.last = t;
     const refs = S();
-    if (L.flat) L.box = { w: L.width, h: L.height, u: L.box ? L.box.u + ((A.ball.u * 0.5 + A.heroP.u * 0.5) - L.box.u) * 0.16 : A.heroP.u, A, n: (L.box?.n || 0) + 1 };
+    if (L.flat) L.box = { w: L.width, h: L.height, u: A.heroP.u, A, n: (L.box?.n || 0) + 1 };
     const c = ringNow(A);
     if (L.wait > 0) L.wait -= dt;
     else {
@@ -219,7 +259,7 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
     }
     writeRefs(A, refs);
     const spot = A.spot ? toWorld(A, A.spot.u, A.spot.v) : null;
-    refs.focusRef.current = { id: A.heroP.id, hero: refs.posRef.current[A.heroP.id], spot, ball: L.flat ? null : ballView(A, H.current.look, L.fly), corner: A.kind === "corner", dir: A.dir, middle: A.middle ? toWorld(A, A.middle.u, A.middle.v) : null };
+    refs.focusRef.current = { id: A.heroP.id, hero: refs.posRef.current[A.heroP.id], spot, ball: L.flat ? null : ballView(A, H.current.look, L.fly), corner: A.kind === "corner", dir: A.dir, middle: A.middle ? toWorld(A, A.middle.u, A.middle.v) : null, ...(L.flat ? null : { ...onGrass(A, c), names: mates(A, c) }) };
     if (!L.flat) draw(dt, L.wait > 0 ? 0.001 : A.slow || 1);
     if (A.result && !L.settled) {
       L.settled = true;
@@ -227,12 +267,36 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
       setNote(L.onResult?.(A) || null);
     }
     L.beat = (L.beat || 0) + dt;
-    if (L.beat > 0.028) {
+    // (what moves with him is in the 3D picture; over it only what a finger is doing has to be quick)
+    if (L.beat > (H.current.mode === "pull" || H.current.look ? 0.03 : 0.05)) {
       L.beat = 0;
       setHud(marks(A, c));
     }
     if (arcadeDone(A)) finish(A);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  };
+  const doing = useRef(step);
+  doing.current = step;
+  const tick = useCallback((t) => {
+    const L = live.current;
+    L.raf = requestAnimationFrame(tick);
+    if (!L.A) return;
+    try {
+      doing.current(t);
+      L.bad = 0;
+    } catch (err) {
+      // One picture that went wrong isn't the end of the match; if it stays that way, the chance is over and the match goes on
+      if (__DEV__) console.warn("Chance:", err?.message);
+      L.bad = (L.bad || 0) + 1;
+      if (L.bad < 5) return;
+      L.A.result = L.A.result || { type: "time", t: L.A.t };
+      try {
+        finish(L.A);
+      } catch (e) {
+        L.settled = true;
+        finish(L.A);
+      }
+    }
+  }, [finish]);
 
   useImperativeHandle(ref, () => ({
     begin(A, { roster = {}, home: hs, away: as, formations, onResult } = {}) {
@@ -246,7 +310,7 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
       refs.yard = !!A.drill;
       refs.playRef.current = null;
       writeRefs(A, refs);
-      Object.assign(L, { A, settled: false, onResult, last: 0, beat: 1, box: null, ring: null, ringSet: false, fly: null, look: null, wait: isDead(A.kind) ? 0.35 : A.drill ? 0.8 : READY });
+      Object.assign(L, { A, settled: false, onResult, last: 0, beat: 1, box: null, ring: null, ringSet: false, fly: null, look: null, bad: 0, wait: isDead(A.kind) ? 0.35 : A.drill ? 0.8 : READY });
       setNote(null);
       setRun({ A, kind: A.kind });
       onCamera?.(cameraFor(A.kind, playView(landscape), drillCam(A)));
@@ -359,6 +423,19 @@ const ArcadeStage = forwardRef(function ArcadeStage({ width, height, landscape =
   );
 });
 
+/** The middle of the ring on the pitch: him, and the ball if he has it (it's played ahead of him in touches: the ring doesn't go to and fro with it). */
+function ringAt(A, c) {
+  const h = A.heroP, b = A.ball;
+  if (A.phase === "aim") return [(A.spot.u + h.u) / 2, (A.spot.v + h.v) / 2];
+  const has = b.owner === h.id && !h.gk;
+  if (c.t !== A.t) {
+    c.t = A.t;
+    c.du += ((has ? (b.u - h.u) / 2 : 0) - c.du) * 0.1;
+    c.dv += ((has ? (b.v - h.v) / 2 : 0) - c.dv) * 0.1;
+  }
+  return [h.u + c.du, h.v + c.dv];
+}
+
 /** Whether he has his mind on the ball or the ring just now. */
 const out0 = (G) => G.mode === "pull" || !!G.look;
 /** For the camera behind the ball: which way on the real pitch, and whether it has gone. */
@@ -427,8 +504,9 @@ const powerColor = (p) => (p > 0.86 ? "#F0526B" : p > 0.55 ? "#FF9F43" : "#22C55
 
 const legsColor = (s) => (s > 0.5 ? "#22C55E" : s > 0.22 ? "#FFC94A" : "#F0526B");
 
-/** The ring round him, filled as far as his legs are. */
-function Ring({ x, y, R, stam, on }) {
+/** The ring round him, filled as far as his legs are, on the flat pitch. In 3D it's on the grass: here only where it is. */
+function Ring({ x, y, rx, ry, R, stam, on, flat }) {
+  if (!flat) return <View testID="arcade-ring" style={{ position: "absolute", left: x - rx, top: y - ry, width: rx * 2, height: ry * 2 }} />;
   const c = 2 * Math.PI * R, n = R + 5;
   return (
     <View testID="arcade-ring" style={{ position: "absolute", left: x - n, top: y - n, width: n * 2, height: n * 2, borderRadius: n, backgroundColor: on ? "rgba(10,14,20,0.22)" : "transparent" }}>
@@ -469,9 +547,9 @@ const Marks = memo(function Marks({ hud, R, flat, width, height, top }) {
       ) : null}
       {!look ? (
         <>
-          {hud.fly ? null : <Ring x={ring.x} y={ring.y} R={R} stam={hud.stam} on={on} />}
-          {hud.way ? <Way ring={ring} way={hud.way} R={R} /> : null}
-          {focus != null ? <View style={[styles.focus, { left: ring.x - 36, top: ring.y + R + 8 }]}><View style={{ width: `${Math.round(focus * 100)}%`, height: 4, borderRadius: 2, backgroundColor: "#4DA3FF" }} /></View> : null}
+          {hud.fly ? null : <Ring x={ring.x} y={ring.y} rx={ring.rx} ry={ring.ry} R={(ring.rx + ring.ry) / 2} stam={hud.stam} on={on} flat={flat} />}
+          {hud.way ? <Way ring={ring} way={hud.way} R={ring.rx} /> : null}
+          {focus != null ? <View style={[styles.focus, { left: ring.x - 36, top: ring.y + ring.ry + 10 }]}><View style={{ width: `${Math.round(focus * 100)}%`, height: 4, borderRadius: 2, backgroundColor: "#4DA3FF" }} /></View> : null}
         </>
       ) : null}
       {pull ? <Sling p={pull} /> : null}
@@ -480,7 +558,7 @@ const Marks = memo(function Marks({ hud, R, flat, width, height, top }) {
         <View key={i} style={[styles.dot, { left: p[0] - 3.5, top: p[1] - 3.5, opacity: 0.98 - (i / dots.length) * 0.4 }]} />
       ))}
       {end ? <View style={[styles.target, { left: end[0] - 12, top: end[1] - 12 }]} /> : null}
-      {label && !look ? <Text asWritten style={[styles.label, { left: ring.x - 110, top: Math.max(100, ring.y - R - 28) }]} numberOfLines={1}>{label}</Text> : null}
+      {label && !look ? <Text asWritten style={[styles.label, { left: ring.x - 110, top: Math.max(100, Math.min(ring.y - ring.ry, hud.top) - 26) }]} numberOfLines={1}>{label}</Text> : null}
       {flat && hero && !look ? <HeroStar x={hero[0]} y={hero[1]} size={17} /> : null}
       {off ? (
         <View style={{ position: "absolute", left: off.x - 11, top: off.y - 11, width: 22, height: 22, alignItems: "center", justifyContent: "center", transform: [{ rotate: `${off.a}rad` }] }}>

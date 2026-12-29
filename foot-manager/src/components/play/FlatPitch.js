@@ -8,7 +8,7 @@ import { StyleSheet, View } from "react-native";
 const ACROSS = 58; // metres of pitch across the picture
 const scaleOf = (b) => Math.max(b.w / ACROSS, b.h / 95);
 const across = (b) => {
-  const s = scaleOf(b), half = b.w / 2 / s, v = b.A?.ball ? b.A.ball.v * 0.5 + b.A.heroP.v * 0.5 : 34;
+  const s = scaleOf(b), half = b.w / 2 / s, v = b.A?.heroP ? b.A.heroP.v : 34;
   return half >= 37 ? 34 : Math.max(half - 3, Math.min(71 - half, v));
 };
 const up = (b) => {

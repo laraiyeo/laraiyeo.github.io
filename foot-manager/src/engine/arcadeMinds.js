@@ -170,6 +170,7 @@ function close(A, p, own, dt, first) {
   if (first && !wait && p.tack <= 0 && d < 2.1 && dist(p, b) < 1.45 && b.z < 0.6) {
     // A leg out for it: he only wins it if he gets to the ball
     p.lunge = { t: 0.3 };
+    p.leg = { at: A.t, slide: false, du: (b.u - p.u) / (dist(p, b) || 1), dv: (b.v - p.v) / (dist(p, b) || 1) };
     note(A, "tackle", p);
   }
 }
@@ -218,6 +219,7 @@ function tackle(A, p, o) {
   if (hero && r() < (front < -0.1 ? 0.13 : 0.07) * (box ? 0.6 : 1)) {
     p.stun = 1;
     o.down = 1.2;
+    o.leg = null;
     end(A, "foul", { by: p.id, spot: { u: o.u, v: o.v }, pen: box, card: r() < 0.3 ? "yellow" : null });
     return;
   }

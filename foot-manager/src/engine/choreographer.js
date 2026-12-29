@@ -69,6 +69,23 @@ export function fromWorldX(dir, x) {
   return dir > 0 ? x : PITCH_L - x;
 }
 
+/** Where a straight line from `from` to (PITCH_L + past, y) crosses the goal line, and the y that makes it cross at `want`. */
+const throughLine = (dir, from, past, y, want) => {
+  const x = Math.min(fromWorldX(dir, from.x), PITCH_L - 0.2), k = (PITCH_L - x) / (PITCH_L + past - x);
+  return { at: from.y + (y - from.y) * k, y: from.y + (want - from.y) / k };
+};
+/** A spot in the net that a ball from `from` gets to between the posts, not through the side of it. */
+function inside(dir, from, past, y) {
+  const c = throughLine(dir, from, past, y, 0), side = Math.sign(c.at - CY) || 1;
+  if (Math.abs(c.at - CY) <= 3.35) return toWorld(dir, PITCH_L + past, y);
+  return toWorld(dir, PITCH_L + past, clamp(throughLine(dir, from, past, y, CY + side * 3.3).y, CY - 3.4, CY + 3.4));
+}
+/** A spot behind the line beside the goal that a ball from `from` gets to round the outside of the post. */
+function beside(dir, from, past, y) {
+  const side = y > CY ? 1 : -1, c = throughLine(dir, from, past, y, CY + side * 4.8);
+  return toWorld(dir, PITCH_L + past, (c.at - CY) * side >= 4.7 ? y : c.y);
+}
+
 // ── Tactical shape ───────────────────────────────────────────────────────────
 /**
  * Build a per-side slot table: playerId → { ox, oy, role } in own-normalised
@@ -635,8 +652,11 @@ function buildAttack(b, m) {
   const goalY = CY + (rng() - 0.5) * 6.4;
   switch (m.outcome) {
     case "goal": {
-      const target = toWorld(dir, PITCH_L + 1.2, goalY);
-      const dive = { x: gkSet.x, y: clamp(goalY + (goalY > CY ? -3 : 3), 28, 40), down: true };
+      // The keeper goes for it, the right way, and it's just out of his reach
+      const room = 1.9, way = goalY >= gkSet.y ? 1 : -1, right = Math.abs(gkSet.y + way * room - CY) < 3.3 ? way : -way;
+      const inY = way === right && Math.abs(goalY - gkSet.y) > room ? goalY : gkSet.y + right * room;
+      const target = inside(dir, shotSpot, 1.2, inY);
+      const dive = { x: gkSet.x, y: inY - right * 1.55, down: true };
       b.frame({ d: 420, ball: { ...target, z: 0.4 + rng() * 1.6 }, arc: m.finish === "long" ? 2.6 : 0.8, poss: side, over: { [shooter]: shotSpot, ...(gk ? { [gk]: dive } : {}) }, ...shot, to: null });
       addCelebration(b, side, dir, shooter, m.scorerName, m.assistName);
       break;
@@ -646,7 +666,7 @@ function buildAttack(b, m) {
       const saveAt = toWorld(dir, PITCH_L - 1.2, goalY);
       b.frame({ d: 420, ball: { ...saveAt, z: 0.7 }, arc: 0.6, poss: side, over: { [shooter]: shotSpot, ...(gk ? { [gk]: { ...saveAt, down: true } } : {}) }, ...shot, to: gk || null, banner: { kind: "save", label: "SAVED!" } });
       if (m.outcome === "parried") {
-        const out = toWorld(dir, PITCH_L + 2, m.cornerSide === "top" ? 24 : m.cornerSide === "bottom" ? PITCH_W - 24 : goalY < CY ? 26 : 42);
+        const out = beside(dir, saveAt, 2, m.cornerSide === "top" ? 24 : m.cornerSide === "bottom" ? PITCH_W - 24 : goalY < CY ? 26 : 42);
         b.frame({ d: 500, ball: { ...out, z: 0.5 }, arc: 2, poss: null, over: gk ? { [gk]: { ...saveAt, down: true } } : {}, caption: "Corner", deflect: true, to: null });
       } else {
         b.hold(700, { poss: opp, over: gk ? { [gk]: saveAt } : {}, carrier: gk, caption: "Keeper gathers" });
@@ -683,7 +703,7 @@ function buildAttack(b, m) {
     default: {
       // wide → goal kick
       const wideY = goalY > CY ? 40 + rng() * 4 : 28 - rng() * 4;
-      const out = toWorld(dir, PITCH_L + 3, wideY);
+      const out = beside(dir, shotSpot, 3, wideY);
       b.frame({ d: 520, ball: { ...out, z: 1.2 + rng() * 2 }, arc: 2.2, poss: side, over: shotOver, ...shot, to: null, caption: "Wide" });
       b.hold(400, { poss: null, caption: "Goal kick" });
       buildGoalKick(b, { side: opp, players: { gk } });
@@ -749,7 +769,7 @@ function buildCorner(b, m) {
 
   const goalY = CY + (rng() - 0.5) * 5;
   if (m.outcome === "goal") {
-    const target = toWorld(dir, PITCH_L + 1.1, goalY);
+    const target = inside(dir, header, 1.1, goalY);
     b.frame({ d: 330, ball: { ...target, z: 1.2 }, arc: 0.4, poss: side, over: { ...crossOver, ...(gk ? { [gk]: { ...toWorld(dir, PITCH_L - 1, goalY + 2.5), down: true } } : {}) }, shot: true, kick: targetId, to: null });
     addCelebration(b, side, dir, targetId, m.scorerName, m.assistName);
   } else if (m.outcome === "saved") {
@@ -758,7 +778,7 @@ function buildCorner(b, m) {
     b.hold(600, { poss: opp, over: gk ? { [gk]: saveAt } : {}, carrier: gk });
     b.frame({ d: 900, ball: { ...toWorld(odir, 25, rng() < 0.5 ? 10 : 58), z: 0 }, arc: 7, poss: opp, kick: gk, flex: true, adapt: true });
   } else if (m.outcome === "wide") {
-    const out = toWorld(dir, PITCH_L + 3, goalY > CY ? 42 : 26);
+    const out = beside(dir, header, 3, goalY > CY ? 42 : 26);
     b.frame({ d: 450, ball: { ...out, z: 3 }, arc: 1.4, poss: side, over: crossOver, shot: true, kick: targetId, to: null, caption: "Over the bar" });
     buildGoalKick(b, { side: opp, players: { gk } });
   } else {
@@ -807,8 +827,8 @@ function buildFreeKick(b, m) {
   if (gk) wallReady[gk] = over[gk];
   const strike = { kick: takerId, setPiece: true, ready: wallReady, shot: true };
   if (m.outcome === "goal") {
-    const target = toWorld(dir, PITCH_L + 1, topCorner);
-    b.frame({ d: 750, ball: { ...target, z: 2.1 }, arc: 3.4, mode: "set", poss: side, over: { ...over, ...(gk ? { [gk]: { ...toWorld(dir, PITCH_L - 1, topCorner - (topCorner - CY) * 0.5), down: true } } : {}) }, ...strike, to: null });
+    const target = inside(dir, spot, 1, topCorner);
+    b.frame({ d: 750, ball: { ...target, z: 1.8 }, arc: 3.2, mode: "set", poss: side, over: { ...over, ...(gk ? { [gk]: { ...toWorld(dir, PITCH_L - 1, topCorner - (topCorner - CY) * 0.5), down: true } } : {}) }, ...strike, to: null });
     addCelebration(b, side, dir, takerId, m.scorerName, null);
   } else if (m.outcome === "saved") {
     const saveAt = toWorld(dir, PITCH_L - 1, topCorner);
@@ -820,7 +840,7 @@ function buildFreeKick(b, m) {
     const loose = { x: clamp(wallC.x - dir * 12, 3, PITCH_L - 3), y: clamp(wallC.y + (rng() - 0.5) * 20, 6, 62) };
     b.frame({ d: 700, ball: { ...loose, z: 0 }, arc: 4, poss: opp, deflect: true, flex: true });
   } else {
-    const out = toWorld(dir, PITCH_L + 3, spot.y < CY ? 41 : 27);
+    const out = beside(dir, spot, 3, spot.y < CY ? 41 : 27);
     b.frame({ d: 720, ball: { ...out, z: 2.4 }, arc: 3, mode: "set", poss: side, over, ...strike, to: null, caption: "Just wide" });
     buildGoalKick(b, { side: opp, players: { gk } });
   }
@@ -853,7 +873,9 @@ function buildFoul(b, m, quick = false) {
   const near = { x: spot.x - dir * 1.2, y: spot.y + 0.8 };
   const ref = { x: spot.x - dir * 3, y: spot.y + 3 };
   const over = { ...(victim ? { [victim]: down } : {}), ...(fouler ? { [fouler]: near } : {}) };
-  b.hold(quick ? 700 : 1100, { mode: "set", poss: null, over, ref, caption: "Foul", whistle: true });
+  // (worth a card: he went to ground for it)
+  const went = fouler && m.card ? { ...over, [fouler]: { ...near, down: true, slide: true } } : over;
+  b.hold(quick ? 700 : 1100, { mode: "set", poss: null, over: went, ref, caption: "Foul", whistle: true });
 
   if (m.card) {
     const red = m.card === "red" || m.card === "second_yellow";

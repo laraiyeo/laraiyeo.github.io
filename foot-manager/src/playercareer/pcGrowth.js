@@ -71,11 +71,16 @@ export function noteRecords(state, line) {
   const run = { ...(state.pc.runs || { scoring: 0, good: 0 }) };
   run.scoring = line.goals > 0 ? run.scoring + 1 : 0;
   run.good = line.rating >= 7 ? run.good + 1 : 0;
+  run.shut = line.them === 0 && line.minutes >= 60 ? (run.shut || 0) + 1 : 0;
+  put("won", line.stats?.won || 0, `against ${line.opp}`);
+  put("keyPasses", line.stats?.keyPasses || 0, `against ${line.opp}`);
+  put("shut", run.shut, "clean sheets in a row");
   put("scoring", run.scoring, "matches in a row with a goal");
   put("good", run.good, "matches in a row at 7.0 or better");
   return setPc(state, { records: r, runs: run });
 }
-export const RECORDS = [["rating", "Best rating", (v) => v.toFixed(1)], ["goals", "Most goals in a match"], ["saves", "Most saves in a match"], ["scoring", "Longest scoring run"], ["good", "Longest good run"], ["win", "Biggest win"]];
+// [id, label, format, who it's for (pcData.js isFor)]
+export const RECORDS = [["rating", "Best rating", (v) => v.toFixed(1)], ["goals", "Most goals in a match", null, "field"], ["saves", "Most saves in a match", null, "GK"], ["shut", "Clean sheets in a row", null, "back"], ["won", "Most balls won in a match", null, "field"], ["keyPasses", "Most chances created in a match", null, "field"], ["scoring", "Longest scoring run", null, "field"], ["good", "Longest good run"], ["win", "Biggest win"]];
 
 // ── Badges ───────────────────────────────────────────────────────────────────
 const TIER_ADD = { bronze: 1, silver: 1, gold: 2, diamond: 3 };

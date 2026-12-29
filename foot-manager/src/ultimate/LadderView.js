@@ -121,7 +121,7 @@ function LadderMatchModal({ match, clubName, onClose }) {
 }
 
 export default function LadderView() {
-  const { ut, dispatch, pool } = useUT();
+  const { ut, dispatch, pool, showCard } = useUT();
   const day = todayKey();
   const st = ladderStatus(ut.ladder, day);
   const valid = (list) => (Array.isArray(list) && list.length === 3 && list.every((u) => ut.cards[u]) ? list : null);
@@ -132,7 +132,10 @@ export default function LadderView() {
   const rung = Math.min(LADDER_TOP, st.nextRung);
   const oppRating = ladderOpponentRating(ut.division, rung);
   const oppSeed = ladderOpponentSeed(st);
-  const opp = useMemo(() => ladderOpponentCached(pool, oppRating, oppSeed), [pool, oppRating, oppSeed]);
+  const opp = useMemo(() => {
+    const o = ladderOpponentCached(pool, oppRating, oppSeed);
+    return o && { ...o, cards: o.cards.map(showCard) };
+  }, [pool, oppRating, oppSeed, showCard]);
   const trioKey = picked.join("|");
   const chance = useMemo(
     () => (trioCards.length === 3 && opp ? ladderWinChanceCached(trioCards, opp.cards, 160) : null),

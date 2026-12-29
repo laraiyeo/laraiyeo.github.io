@@ -1,0 +1,7 @@
+data/
+work/
+__pycache__/
+*.png
+*.pkl
+human.json
+motion.json

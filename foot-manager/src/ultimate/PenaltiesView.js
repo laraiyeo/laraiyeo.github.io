@@ -106,7 +106,7 @@ function Shootout({ game, st, onDone, onClose, onAgain, result }) {
 
 /** Penalty shootouts, three a day: every kick and every save is yours. */
 export default function PenaltiesView() {
-  const { ut, dispatch, pool } = useUT();
+  const { ut, dispatch, pool, showCard } = useUT();
   const [game, setGame] = useState(null);
   const [result, setResult] = useState(null);
   const day = todayKey(), st = pensStatus(ut, day);
@@ -118,7 +118,7 @@ export default function PenaltiesView() {
     const seed = (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0, opp = makeOpponent(pool, ut.division, seed);
     dispatch({ type: "PENS_START", day });
     setResult(null);
-    setGame({ seed, pens: createPens({ mine: squad, theirs: opp.cards, seed }), color: utColor(ut), oppColor: changeKit(utColor(ut), opp.color), oppName: opp.name, clubName: ut.clubName, reward });
+    setGame({ seed, pens: createPens({ mine: squad, theirs: opp.cards.map(showCard), seed }), color: utColor(ut), oppColor: changeKit(utColor(ut), opp.color), oppName: opp.name, clubName: ut.clubName, reward });
   };
   const done = (win, gf, ga, left = false) => {
     dispatch({ type: "PENS_RESULT", win, gf, ga });

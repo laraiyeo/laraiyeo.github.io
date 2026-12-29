@@ -12,7 +12,7 @@ import { Meter, Section } from "../../components/InsightBits";
 import { Btn, pcStyles as P } from "../../components/play/bits";
 import { skillReadout } from "../../engine/arcadeSkills";
 import { ARCHETYPE, ATTR_GROUPS, ATTR_LABEL, BOOTS } from "../../playercareer/pcData";
-import { activePerks, attrCap, attrCost, isKeeper, keyAttrs, xpNeed } from "../../playercareer/pcCore";
+import { activePerks, attrCap, attrCost, isKeeper, keyAttrs, spentNow, xpNeed } from "../../playercareer/pcCore";
 import { PC } from "../../playercareer/pcReducer";
 
 /** His attributes as he takes them onto the pitch: with his boots on. */
@@ -24,6 +24,7 @@ export const withBoots = (pc) => {
 export default function SkillsView({ pc, act, split }) {
   const [open, setOpen] = useState(null);
   const keys = keyAttrs(pc), top = new Set(keys.slice(0, 4)), boots = BOOTS.find((b) => b.id === pc.boots)?.bonus || {};
+  const spent = spentNow(pc), into = spent.reduce((o, x) => ({ ...o, [x.k]: (o[x.k] || 0) + 1 }), {}), back = spent.reduce((t, x) => t + x.cost, 0);
   const groups = ATTR_GROUPS.filter((g) => isKeeper(pc) || g.id !== "keeping");
   return (
     <>
@@ -40,6 +41,12 @@ export default function SkillsView({ pc, act, split }) {
           <Btn testID="auto-spend" small label="Spend for me" icon="flash" kind="quiet" disabled={!pc.points} onPress={() => act(PC.AUTO_SPEND, {})} style={{ flex: 1 }} />
           <Btn testID="auto-keep" small label={pc.autoSpend ? "Always: on" : "Always: off"} icon="repeat" kind={pc.autoSpend ? "main" : "quiet"} onPress={() => act(PC.AUTO_SPEND, { keep: !pc.autoSpend })} style={{ flex: 1 }} />
         </View>
+        {spent.length ? (
+          <View style={[P.across, { marginTop: 10 }]}>
+            <Text style={[P.dim, { flex: 1 }]}>{back} point{back === 1 ? "" : "s"} spent this week. You can take {back === 1 ? "it" : "them"} back until the week ends.</Text>
+            <Btn testID="undo-spend" small label="Undo all" icon="arrow-undo" kind="quiet" onPress={() => act(PC.UNSPEND, {})} />
+          </View>
+        ) : null}
       </View>
       <Text style={P.dim}>Tap a skill to see what it does on the pitch. ★ counts most for a {pc.role}. The faint bar is as far as a {ARCHETYPE[pc.archetype]?.name.replace(/^The /, "")} can take it.</Text>
       <View style={split ? { flexDirection: "row", flexWrap: "wrap", gap: 12, alignItems: "flex-start" } : { gap: 12 }}>
@@ -56,6 +63,12 @@ export default function SkillsView({ pc, act, split }) {
                       <View style={{ flex: 1, height: 6, flexDirection: "row" }}><Meter value={v / 99} ghost={cap / 99} color={g.color} height={6} /></View>
                       <Text style={s.attrV}>{v}{boots[k] ? <Text style={{ color: theme.colors.success, fontSize: 10 }}>+{boots[k]}</Text> : null}</Text>
                     </TouchableOpacity>
+                    {into[k] ? (
+                      <TouchableOpacity testID={`down-${k}`} style={s.down} onPress={() => act(PC.UNSPEND, { k })} accessibilityRole="button" accessibilityLabel={`Take one step of ${ATTR_LABEL[k]} back`}>
+                        <Ionicons name="arrow-undo" size={12} color={theme.colors.textSecondary} />
+                        <Text style={s.downText}>{into[k]}</Text>
+                      </TouchableOpacity>
+                    ) : null}
                     <TouchableOpacity testID={`up-${k}`} disabled={!can} style={[s.up, can && { backgroundColor: theme.colors.accent }]} onPress={() => act(PC.SPEND, { k })} accessibilityLabel={`Raise ${ATTR_LABEL[k]} for ${cost} points`}>
                       <Text style={[s.upText, can && { color: "#FFFFFF" }]}>{full ? "Max" : `+1 · ${cost}`}</Text>
                     </TouchableOpacity>
@@ -98,6 +111,8 @@ const s = trackStyles({
   attrName: { width: 98, fontSize: 12, fontWeight: "700", color: theme.colors.textSecondary },
   attrV: { minWidth: 34, textAlign: "right", fontSize: 13, fontWeight: "900", color: theme.colors.textPrimary },
   up: { width: 58, alignItems: "center", paddingVertical: 7, borderRadius: 8, backgroundColor: theme.colors.surfaceSecondary },
+  down: { flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 8, paddingVertical: 7, borderRadius: 8, borderWidth: 1, borderColor: theme.colors.cardBorder, backgroundColor: theme.colors.surfaceSecondary },
+  downText: { fontSize: 11, fontWeight: "900", color: theme.colors.textSecondary },
   upText: { fontSize: 11, fontWeight: "900", color: theme.colors.textTertiary },
   read: { marginLeft: 5, paddingLeft: 12, paddingVertical: 4, borderLeftWidth: 2, gap: 5 },
   line: { flexDirection: "row", alignItems: "center", gap: 8, paddingBottom: 3, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder },

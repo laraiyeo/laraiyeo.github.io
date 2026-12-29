@@ -12,18 +12,22 @@
  */
 import { World3D } from "../world3d/engine";
 import { Geo, rnd } from "../world3d/geo";
+import { Meadow } from "../world3d/grass";
 import { Labels } from "../world3d/labels";
 import { place } from "../world3d/mat";
 import { Program } from "../world3d/program";
 import { FLAT_FS, FLAT_VS } from "../world3d/shaders";
 import { car, CAR_PAINT } from "../world3d/kit";
-import { jointsOf, mixP, POSES, zero } from "../world3d/figure";
+import { jointsOf, POSES } from "../world3d/figure";
+import { Flow, stride } from "../world3d/rig";
 import { along, makePath } from "../world3d/traffic";
 import { bodyLook } from "../world3d/cast";
 import { CAR, CLOTHES, PLACE } from "../../playercareer/lifeData";
 import { BUILDINGS, baysOf, carPosts, doorsOf, gardenOf, gardenSolids, groundY, insideSolids, lanes, PADDOCK, planOf, siteOf, STANDING, strolls, townSolids } from "../../playercareer/lifeTown";
 import { crosses, drive, driver, freeNear, nearest, sight, Solids, stepOut, turn, walk, walker } from "../../playercareer/lifeWalk";
-import { carModel, seatOf, wheelMesh, wheelRadius, wheelSpots } from "./carModels";
+import { M } from "../world3d/materials";
+import { atWheel, onBike, PEDAL } from "./seated";
+import { carModel, wheelMesh, wheelRadius, wheelSpots } from "./carModels";
 import { Dressed, dressOf } from "./dressed";
 import { homePart, petModel, toysPart } from "./homes";
 import { pieceModel } from "./pieces";
@@ -114,8 +118,13 @@ class Actors {
     this.things = [];
     this.fig.list = [];
     const put = (m, x, y, z, yaw) => m && this.things.push([m, place(x, y, z, yaw), x, z]);
-    const body = (o, pose, y, x = o.x, z = o.z, yaw = o.yaw) => { const d = Math.hypot(x - eye[0], (eye[1] || 0) - 1, z - eye[2]); if (d < (e.low ? 120 : 200)) this.fig.list.push({ m: Float32Array.from(jointsOf(pose, x, y, z, yaw, o.look.size, o.look.wide)), dress: o.dress, far: d > (e.low ? 9 : 16), hide: o.hide }); };
-    const go = (ph, sp, t2, s) => mixP(POSES.idle(t2, s), POSES.move(ph % 1, sp), clamp(sp / 0.7, 0, 0.95));
+    const body = (o, pose, y, x = o.x, z = o.z, yaw = o.yaw) => { const d = Math.hypot(x - eye[0], (eye[1] || 0) - 1, z - eye[2]); if (d < (e.low ? 120 : 200)) this.fig.list.push({ m: Float32Array.from(jointsOf(typeof pose === "function" ? pose() : pose, x, y, z, yaw, o.look.size, o.look.wide)), dress: o.dress, far: d > (e.low ? 9 : 16), hide: o.hide }); };
+    // Standing, walking or running (more: what goes on top of it), one flowing into the next. His feet cover the ground he does.
+    const go = (o, v, s, still = "idle", more = null) => {
+      const g = stride(v, 0, o.gait ?? s, t, s, still);
+      o.gait = ((o.gait ?? s) + (v * dt) / (g.stride * (o.look?.size || 1))) % 60;
+      return (o.flow ||= new Flow()).step(more ? { ...g, ...more } : g, still, dt, 0.11);
+    };
     if (!inside) {
       const cs = this.cars;
       cs.forEach((c) => {
@@ -138,10 +147,9 @@ class Actors {
         w.v += clamp((shy ? 0 : w.speed) - w.v, -dt * 5, dt * 2);
         w.d += w.v * w.dir * dt;
         if (!w.path.closed0 && (w.d > w.path.len - 0.5 || w.d < 0.5) && Math.hypot(w.path.P[0][0] - w.path.P[w.path.P.length - 1][0], w.path.P[0][1] - w.path.P[w.path.P.length - 1][1]) > 1) { w.dir *= -1; w.d = clamp(w.d, 0.6, w.path.len - 0.6); }
-        w.ph += (w.v * dt) / 1.45;
         w.yaw += clamp(turn(w.yaw, yaw), -dt * 4, dt * 4);
         w.x = x; w.z = z;
-        body(w, go(w.ph, w.v, t, w.ph), 0);
+        body(w, () => go(w, w.v, w.ph), 0);
       });
     }
     // People to talk to: they look at him when he's near
@@ -149,8 +157,10 @@ class Actors {
       if (!!p.inside !== inside) return;
       const near = v.me && (inside || v.mode === "walk") && Math.hypot(v.me.x - p.x, v.me.z - p.z) < 3.2, want = near ? Math.atan2(v.me.x - p.x, v.me.z - p.z) : p.face;
       p.yaw += clamp(turn(p.yaw, want), -dt * 3, dt * 3);
-      const talk = v.talking === p.id, base = POSES.idle(t, p.ph * 9);
-      body(p, talk ? { ...base, ra: [0.75 + 0.3 * Math.sin(t * 5), 0.25], rf: 1.15 + 0.3 * Math.sin(t * 6.3), head: 0.06 * Math.sin(t * 7), headY: 0 } : near ? { ...base, headY: 0 } : base, 0);
+            // (his feet follow a little later: his eyes are there at once)
+      p.eyes = p.eyes || [0, 0];
+      p.eyes[0] += ((near ? clamp(turn(p.yaw, want), -1.1, 1.1) : 0) - p.eyes[0]) * (1 - Math.exp(-dt * 6));
+      body(p, () => go(p, 0, p.ph * 9, v.talking === p.id ? "talk" : p.ph > 0.6 && !near ? "folded" : "idle", { look: p.eyes }), 0);
     });
     v.pets.forEach((p) => p.x != null && !!p.inside === inside && put(this.model(`pet:${p.id}`, (g) => petModel(g, p.id)), p.x, 0, p.z, p.yaw));
     // Himself
@@ -158,25 +168,35 @@ class Actors {
     if (L && v.mode === "drive") {
       const c = v.wheel, y = groundY(c.x, c.z), id = c.car.id, r = wheelRadius(id), body3 = place(c.x, y, c.z, c.yaw), roll = c.roll * (c.car.bike ? 3.4 : -1);
       if (Math.abs(roll) > 0.002) { const cs = Math.cos(roll), sn = Math.sin(roll), a = [...body3]; for (let i = 0; i < 3; i++) { body3[i] = a[i] * cs + a[4 + i] * sn; body3[4 + i] = a[4 + i] * cs - a[i] * sn; } }
-      this.things.push([this.model(`d:${id}:${c.paint}`, (g) => carModel(g, id, c.paint, { wheels: false })), body3, c.x, c.z]);
+      this.things.push([this.model(`d:${id}:${c.paint}`, (g) => carModel(g, id, c.paint, { wheels: false, pedals: false })), body3, c.x, c.z]);
       const wheel = this.model(`w:${id}`, (g) => wheelMesh(g, id));
       wheelSpots(id).forEach(([x, z, front]) => {
         const X = c.x + Math.cos(c.yaw) * x + Math.sin(c.yaw) * z, Z = c.z - Math.sin(c.yaw) * x + Math.cos(c.yaw) * z, m = place(X, y + r, Z, c.yaw - (front ? c.steer * 0.45 : 0) + (x < 0 ? Math.PI : 0)), a = ((c.spin / r) % 6.28319) * (x < 0 ? -1 : 1), cs = Math.cos(a), sn = Math.sin(a), q = [...m];
         for (let i = 0; i < 3; i++) { m[4 + i] = q[4 + i] * cs + q[8 + i] * sn; m[8 + i] = q[8 + i] * cs - q[4 + i] * sn; }
         this.things.push([wheel, m, X, Z]);
       });
+      const ride = (s, roll = 0) => { const X = s.dx - Math.sin(roll) * 0.96; body({ ...L, x: c.x + Math.cos(c.yaw) * X + Math.sin(c.yaw) * s.dz, z: c.z - Math.sin(c.yaw) * X + Math.cos(c.yaw) * s.dz, yaw: c.yaw }, s.pose, y + s.dy); };
       if (c.car.bike) {
-        const ph = (c.spin * 1.1) % 6.28319, th = (o) => 1.05 + 0.42 * Math.sin(ph + o), kn = (o) => 1.25 - 0.45 * Math.sin(ph + o + 0.6);
-        body({ ...L, x: c.x - Math.sin(c.yaw) * 0.22, z: c.z - Math.cos(c.yaw) * 0.22, yaw: c.yaw }, { ...zero(), y: -0.05, roll: -roll * 0.9, spine: 0.5, head: -0.2, la: [1.05, 0.12], ra: [1.05, 0.12], lf: 0.25, rf: 0.25, lt: [th(0), 0.03], ls: kn(0), rt: [th(Math.PI), 0.03], rs: kn(Math.PI) }, y);
+        const ph = (c.spin * 1.1) % 6.28319, pedal = this.model("pedal", (g) => { g.use(M.PAINT, "#1B1E22"); g.box(-0.045, -0.01, -0.05, 0.045, 0.01, 0.05, { bottom: true }); });
+        [1, -1].forEach((k) => {
+          const a = ph + (k > 0 ? 0 : Math.PI), px = k * 0.12, py = PEDAL.y + Math.cos(a) * PEDAL.r, pz = PEDAL.z + Math.sin(a) * PEDAL.r, m = [...body3];
+          for (let i = 0; i < 3; i++) m[12 + i] = body3[12 + i] + body3[i] * px + body3[4 + i] * py + body3[8 + i] * pz;
+          this.things.push([pedal, m, c.x, c.z]);
+        });
+        ride(onBike(ph, roll * 0.9, L.look.size), roll);
       } else {
-        const s = seatOf(id);
         // (behind glass he'd only show through the roof)
-        if (c.car.open) body({ ...L, x: c.x + Math.cos(c.yaw) * s[0] + Math.sin(c.yaw) * s[2], z: c.z - Math.sin(c.yaw) * s[0] + Math.cos(c.yaw) * s[2], yaw: c.yaw }, { ...POSES.sit(t, 1), y: s[1], headY: -c.steer * 0.4, la: [1.05 + c.steer * 0.12, 0.05], ra: [1.05 - c.steer * 0.12, 0.05], lf: 0.45, rf: 0.45, spine: -0.05 }, y);
+        if (c.car.open) ride(atWheel(id, clamp(c.steer, -1, 1), L.look.size));
       }
     } else if (L && v.mode !== "map") {
-      const m = v.me, sp = m.pace || 0, pose = go(m.step / (1.35 + sp * 0.22), sp, t, 2);
-      m.shown = m.shown ? mixP(m.shown, pose, 1 - Math.exp(-dt / 0.06)) : pose;
-      body({ ...L, x: m.x, z: m.z, yaw: m.yaw, hide: v.tight }, m.shown, inside ? 0 : groundY(m.x, m.z));
+      const m = v.me, sp = m.pace || 0, tip = (m.tip ||= [0, 0]), q = 1 - Math.exp(-dt * 7);
+      // He leans into a start and a bend, and back when he stops
+      if (dt > 0) {
+        tip[0] += (clamp((sp - (m.was ?? sp)) / dt, -6, 5) * 0.022 - tip[0]) * q;
+        tip[1] += (clamp((turn(m.faced ?? m.yaw, m.yaw) / dt) * sp * 0.03, -0.16, 0.16) - tip[1]) * q;
+      }
+      m.was = sp; m.faced = m.yaw; m.look = L.look;
+      body({ ...L, x: m.x, z: m.z, yaw: m.yaw, hide: v.tight }, go(m, sp, 2, "idle", { tip }), inside ? 0 : groundY(m.x, m.z));
     }
   }
   each(prog, only) {
@@ -238,10 +258,16 @@ class Glow {
   }
 }
 
+/** Two bits of wall on one line, no more than `gap` apart. */
+const inLine = (a, b, gap) => {
+  const same = (p, q) => Math.abs(a[p + 0] + a[p + 1] - b[p + 0] - b[p + 1]) < 0.3 && Math.max(a[q + 0], b[q + 0]) - Math.min(a[q + 1], b[q + 1]) < gap;
+  return a !== b && (same("z", "x") || same("x", "z"));
+};
 export class LifeView {
   constructor(gl, { low = false, soften = false, finer = 1 } = {}) {
     const e = (this.e = new LifeEngine(gl, { low, soften, finer }));
     e.labels = new Labels();
+    if (!low) e.lawn = new Meadow(e); // grass on the lawns and verges
     e.overlay = this.glow = new Glow(e);
     e.bowl = [190, 170];
     e.turf = { a: [0.06, 0.09, 0.024], b: [0.072, 0.126, 0.034], mow: 0, wear: 0.2, sheen: 0 };
@@ -288,7 +314,7 @@ export class LifeView {
       let at = STANDING[p.id];
       if (p.id === "joan") { const r = planOf(o.home).rooms.find((q) => q.type === "joan"); at = r && [r.cx + (r.side === "n" ? 1 : -1) * 0.9, r.cz + (r.side === "n" ? 1 : -1) * -0.55, r.yaw]; }
       const old = this.act.people.find((q) => q.id === p.id);
-      return at && { id: p.id, name: p.name, inside: p.id === "joan", x: at[0], z: at[1], face: at[2], yaw: old?.yaw ?? at[2], ph: rnd(p.id.length, p.id.charCodeAt(0)), look: L, dress: dressOf(ROLE[p.id] || wardrobe(p.id.length), L) };
+      return at && { id: p.id, name: p.name, inside: p.id === "joan", x: at[0], z: at[1], face: at[2], yaw: old?.yaw ?? at[2], flow: old?.flow, gait: old?.gait, eyes: old?.eyes, ph: rnd(p.id.length, p.id.charCodeAt(0)), look: L, dress: dressOf(ROLE[p.id] || wardrobe(p.id.length), L) };
     }).filter(Boolean);
     // The cat keeps to the house; the dog waits by the door (or indoors, when he is)
     const d = this.doors[0], S = planOf(o.home).start;
@@ -550,8 +576,9 @@ export class LifeView {
     e.nearMost = 0.22;
     e.view = { eye, at: a, fov: dr ? 0.92 + fast * 0.16 : inside ? 0.86 : 0.9 };
     this.act.at = [m.x, 0, m.z]; this.act.reach = inside ? 9 : dr ? 26 : 16;
+    if (this.jump) this.cut = null;
     this.jump = false;
-    if (inside) this.cutAway(eye, m);
+    if (inside) this.cutAway(eye, m, dt);
     return { x: m.x, z: m.z, R: inside ? 14 : dr ? 95 : 55 };
   }
   frameMirror(dt) {
@@ -563,20 +590,39 @@ export class LifeView {
     e.nearMost = 0.22;
     e.view = { eye, at: a, fov: 0.9 };
     this.act.at = [m.x, 0, m.z]; this.act.reach = 9; this.tight = false;
-    if (inside) this.cutAway(eye, m);
+    if (inside) this.cutAway(eye, m, dt);
     return { x: m.x, z: m.z, R: inside ? 14 : 55 };
   }
-  /** Leaves out the walls between the camera and him. */
-  cutAway(eye, m) {
-    const hide = new Set(), f = [m.x - eye[0], m.z - eye[2]], L = Math.hypot(f[0], f[1]) || 1;
-    this.inParts.forEach((q) => {
+  /**
+   * Sinks the walls between the camera and him into the floor. One that has
+   * gone stays away until it's well clear, for about a second: on the line
+   * between the two it would come and go with every step. The short end beside
+   * a doorway goes with its wall, and the frame of the doorway with either.
+   */
+  cutAway(eye, m, dt = 0) {
+    const hide = new Set(), f = [m.x - eye[0], m.z - eye[2]], L = Math.hypot(f[0], f[1]) || 1, first = !this.cut, cut = (this.cut ||= new Map()), now = new Set();
+    const walls = this.inParts.filter((q) => q.wall), short = (w) => Math.max(w.x1 - w.x0, w.z1 - w.z0) < 1.6;
+    walls.forEach((q) => {
       const w = q.wall;
-      if (!w) return;
+      if (w.frame) return;
       // Seen from above every wall on the near side of him would hide the floor he walks on
       const s = [-f[1] / L, f[0] / L];
-      // (a stump of wall beside a doorway goes a little sooner, or it's left standing alone)
-      const wide = Math.max(w.x1 - w.x0, w.z1 - w.z0) < 1.6 ? 3 : 1.5;
-      if ([-wide, 0, wide].some((k) => crosses(eye[0] + s[0] * k * 0.4, eye[2] + s[1] * k * 0.4, m.x + s[0] * k, m.z + s[1] * k, w))) hide.add(q.id);
+      const away = cut.has(q.id), wide = away ? 2.1 : 1.5, on = away ? 0.55 : 0, bx = m.x + (f[0] / L) * on, bz = m.z + (f[1] / L) * on, ax = eye[0] - (f[0] / L) * on, az = eye[2] - (f[1] / L) * on;
+      if ((away ? [-wide, -wide / 2, 0, wide / 2, wide] : [-wide, 0, wide]).some((k) => crosses(ax + s[0] * k * 0.4, az + s[1] * k * 0.4, bx + s[0] * k, bz + s[1] * k, w))) now.add(q);
+    });
+    const goes = (q) => now.has(q) || (short(q.wall) && !q.wall.frame && [...now].some((o) => !short(o.wall) && inLine(q.wall, o.wall, 1.5)));
+    walls.forEach((q) => {
+      if (q.wall.frame) return;
+      if (goes(q)) cut.set(q.id, 0.9);
+      else if (cut.has(q.id)) { const left = cut.get(q.id) - dt; if (left > 0) cut.set(q.id, left); else cut.delete(q.id); }
+    });
+    const down = (this.down = first || !this.down ? new Map() : this.down);
+    walls.forEach((q) => {
+      const gone = q.wall.frame ? walls.some((o) => cut.has(o.id) && !o.wall.frame && inLine(q.wall, o.wall, 0.2)) : cut.has(q.id), was = down.get(q.id) ?? (gone ? 1 : 0);
+      const k = clamp(was + (gone ? dt / 0.2 : -dt / 0.34), 0, 1), p = this.e.parts?.get(q.id);
+      down.set(q.id, k);
+      if (p) p.grow = 1 - k * k * (3 - 2 * k);
+      if (k > 0.97) hide.add(q.id);
     });
     this.e.hidden = hide;
   }

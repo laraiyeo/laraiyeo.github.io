@@ -684,6 +684,26 @@ function lookahead(S, pl) {
 
 const settleMs = (f) => (f.mode === "set" ? SETTLE_MS : QUICK_SETTLE_MS);
 
+/**
+ * Who plays the ball next, and in how many seconds of play: { id, in, hard }, or
+ * null when nobody is about to. For whoever draws it: a leg has to go back
+ * before it can come through.
+ */
+export function nextKick(S) {
+  const pl = S.playRef.current, f = pl?.script?.frames[pl.idx], b = S.ballRef.current;
+  if (!f || !pl.phase || f.scene) return null;
+  if (pl.phase === "gate" && pl.kicker) {
+    const q = S.posRef.current[pl.kicker], wait = f.setPiece ? settleMs(f) - (pl.near?.id === pl.kicker ? pl.near.ms : 0) : 0;
+    return q ? { id: pl.kicker, in: Math.max(0, (dist(q, b) - KICK_R) / 4.5, wait / 1000), hard: !!f.shot } : null;
+  }
+  const g = pl.script.frames[pl.idx + 1], left = pl.phase === "run" ? (pl.dur - pl.t) / 1000 : pl.phase === "wait" ? 0.1 : 9;
+  if (!g || left > 0.6 || !f.ball || !g.ball || g.scene || g.place || g.deflect || g.run || g.setPiece || (g.mode && g.mode !== "play")) return null;
+  const far = dist(f.ball, g.ball);
+  if (far < 0.8 || (far < 9 && !(g.arc > 1) && !g.shot && !g.kick)) return null; // (he carries it on)
+  const id = g.kick || pl.plan?.receiver || pl.plan?.dribbler;
+  return id ? { id, in: Math.max(0, left), hard: !!g.shot } : null;
+}
+
 function gateTargets(S, pl, f) {
   const over = {};
   const kicker = pl.kicker;
@@ -869,6 +889,7 @@ function movePlayers(S, pl, f, plan, remaining, dt) {
       x: d > 0.001 ? cur.x + (dx / d) * step : cur.x,
       y: d > 0.001 ? cur.y + (dy / d) * step : cur.y,
       down: !!(f.over?.[pid]?.down && d < 3),
+      ...(f.over?.[pid]?.slide ? { tackle: { slide: true, n: S.playRef.current?.idx || 0, x: d > 0.05 ? dx / d : cur.tackle?.x || 0, y: d > 0.05 ? dy / d : cur.tackle?.y || 1 } } : null),
     };
   }
 }

@@ -6,7 +6,8 @@
  * other two tabs. What it shows is worked out in heroNow.js.
  */
 import React from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Text, View } from "react-native";
+import Svg, { Circle, Defs, G, Line, RadialGradient, Rect, Stop } from "react-native-svg";
 import { Ionicons } from "@expo/vector-icons";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles, theme } from "../../styles/theme";
@@ -15,7 +16,7 @@ import { Gauge, pcStyles as P, rateColor } from "../play/bits";
 import { MATCH_AIMS } from "../../playercareer/pcData";
 import { money } from "../../playercareer/pcCore";
 import { distanceOf, heroRating, minutesOf } from "../../playercareer/pcMatch";
-import { bonusesNow, didSoFar, directRival, dutyList, HEAT_COLS, heatMap, managerNow, MOMENT, ratingMoves, rivalWord } from "./heroNow";
+import { bonusesNow, didSoFar, directRival, dutyList, HEAT_COLS, HEAT_ROWS, heatMap, managerNow, MOMENT, ratingMoves, rivalWord } from "./heroNow";
 
 const other = (s) => (s === "home" ? "away" : "home");
 const signed = (v) => `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}`;
@@ -168,26 +169,70 @@ function Rival({ title, p, eng, side, word, testID }) {
 }
 
 /** Where he's been, his side attacking to the right, with a dot where each of his moments was. */
+const PITCH = [105, 68];
+// What came of a shot: how its line is drawn, and the word for it
+const SHOT = { goal: ["#22C55E", "Goal"], saved: ["#4DA3FF", "Saved"], blocked: ["#F0526B", "Blocked"], wide: ["#FFFFFF", "Off target"], post: ["#FFC94A", "Post"] };
+const shotOf = (how) => SHOT[how] || SHOT.wide;
+const WARM = ["#FFE04A", "#FBBF24", "#F98A1E", "#F0452B"];
+const LINE = { stroke: "rgba(255,255,255,0.42)", strokeWidth: 0.45, fill: "none" };
+
+/** Soft spots, warmer where he was for longer, and over them his moments: a dot, and a line for each shot. */
 function Heat({ heat, spots, color }) {
-  const map = heatMap(heat);
+  const map = heatMap(heat), [w, h] = PITCH, sx = w / HEAT_COLS, sy = h / HEAT_ROWS, blobs = [];
+  map.forEach((v, i) => v > 0.06 && blobs.push({ i, v, x: ((i % HEAT_COLS) + 0.5) * sx, y: (Math.floor(i / HEAT_COLS) + 0.5) * sy }));
+  blobs.sort((p, q) => p.v - q.v); // (the warmest on top)
+  const list = spots || [], shots = list.flatMap((q) => q.shots || []), kinds = Object.keys(SHOT).filter((k) => shots.some((s) => shotOf(s.how) === SHOT[k]));
   return (
     <View style={P.card} testID="you-heat">
       <Text style={P.h}>Where you've been</Text>
       <View style={st0.pitch}>
-        <View style={st0.cells}>
-          {map.map((v, i) => <View key={i} style={{ width: `${100 / HEAT_COLS}%`, height: "10%", backgroundColor: v < 0.12 ? "transparent" : theme.alpha(v > 0.8 ? "#F0452B" : v > 0.55 ? "#F59E0B" : "#FFE04A", 0.12 + v * 0.62) }} />)}
-        </View>
-        <View style={[st0.mark, { left: "50%", top: 0, bottom: 0, width: 1 }]} />
-        <View style={[st0.box, { left: -1, borderLeftWidth: 0 }]} />
-        <View style={[st0.box, { right: -1, borderRightWidth: 0 }]} />
-        <View style={st0.circle} />
-        {(spots || []).map((q, i) => <View key={i} style={[st0.dot, { left: `${q.x * 100}%`, top: `${q.y * 100}%`, backgroundColor: q.tone === "goal" || q.tone === "win" ? "#22C55E" : q.tone === "bad" ? "#F0526B" : "#FFFFFF" }]} />)}
+        <Svg width="100%" height="100%" viewBox={`0 0 ${w} ${h}`}>
+          <Defs>
+            {WARM.map((c, i) => (
+              <RadialGradient key={c} id={`heat${i}`} cx="50%" cy="50%" r="50%">
+                <Stop offset="0" stopColor={c} stopOpacity={0.5} />
+                <Stop offset="0.45" stopColor={c} stopOpacity={0.28} />
+                <Stop offset="1" stopColor={c} stopOpacity={0} />
+              </RadialGradient>
+            ))}
+          </Defs>
+          {blobs.map((q) => <Circle key={q.i} cx={q.x} cy={q.y} r={sx * (1.5 + q.v * 0.5)} fill={`url(#heat${Math.min(3, Math.floor(q.v * 4))})`} opacity={Math.min(1, 0.35 + q.v)} />)}
+          <Line x1={w / 2} y1={0} x2={w / 2} y2={h} {...LINE} />
+          <Circle cx={w / 2} cy={h / 2} r={9.15} {...LINE} />
+          <Rect x={-1} y={13.8} width={17.5} height={40.4} {...LINE} />
+          <Rect x={w - 16.5} y={13.8} width={17.5} height={40.4} {...LINE} />
+          <Rect x={-1} y={24.8} width={6.5} height={18.4} {...LINE} />
+          <Rect x={w - 5.5} y={24.8} width={6.5} height={18.4} {...LINE} />
+          {[0, w].map((x) => <Line key={x} x1={x} y1={h / 2 - 3.66} x2={x} y2={h / 2 + 3.66} stroke="#FFFFFF" strokeWidth={1.4} />)}
+          {shots.map((s, i) => {
+            const at = { x1: s.x * w, y1: s.y * h, x2: s.tx * w, y2: s.ty * h }, c = shotOf(s.how)[0];
+            return (
+              <G key={`s${i}`} testID="heat-shot">
+                <Line {...at} stroke="rgba(0,0,0,0.6)" strokeWidth={1.7} strokeLinecap="round" />
+                <Line {...at} stroke={c} strokeWidth={0.9} strokeLinecap="round" />
+                <Circle cx={at.x2} cy={at.y2} r={0.95} fill={c} stroke="rgba(0,0,0,0.6)" strokeWidth={0.35} />
+                <Circle cx={at.x1} cy={at.y1} r={1.6} fill={c} stroke="rgba(0,0,0,0.65)" strokeWidth={0.4} />
+              </G>
+            );
+          })}
+          {list.map((q, i) => (q.shots?.length ? null : <Circle key={`d${i}`} testID="heat-dot" cx={q.x * w} cy={q.y * h} r={1.6} fill={q.tone === "goal" || q.tone === "win" ? "#22C55E" : q.tone === "bad" ? "#F0526B" : "#FFFFFF"} stroke="rgba(0,0,0,0.65)" strokeWidth={0.4} />))}
+        </Svg>
       </View>
       <View style={[P.across, { marginTop: 5 }]}>
-        <Text style={[P.dim, { flex: 1 }]}>{spots?.length ? "Dots: your moments" : " "}</Text>
+        <Text style={[P.dim, { flex: 1 }]}>{list.length ? (shots.length ? "Dots: your moments. Lines: your shots" : "Dots: your moments") : " "}</Text>
         <Text style={P.dim}>Attacking</Text>
         <Ionicons name="arrow-forward" size={12} color={color ? theme.legible(color) : theme.colors.textTertiary} />
       </View>
+      {kinds.length ? (
+        <View style={st0.keys}>
+          {kinds.map((k) => (
+            <View key={k} style={P.across}>
+              <View style={[st0.key, { backgroundColor: SHOT[k][0] }]} />
+              <Text style={P.dim}>{SHOT[k][1]}</Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -213,9 +258,6 @@ const st0 = trackStyles({
   flash: { padding: 10, borderRadius: 10, borderWidth: 1.5, backgroundColor: theme.colors.surfaceSecondary },
   // (a pitch is a pitch in both modes)
   pitch: { marginTop: 8, width: "100%", aspectRatio: 1.54, borderRadius: 6, overflow: "hidden", backgroundColor: "#1D6B39", borderWidth: 1, borderColor: "rgba(255,255,255,0.55)" },
-  cells: { ...StyleSheet.absoluteFillObject, flexDirection: "row", flexWrap: "wrap" },
-  mark: { position: "absolute", backgroundColor: "rgba(255,255,255,0.4)" },
-  box: { position: "absolute", top: "20%", height: "60%", width: "16%", borderWidth: 1, borderColor: "rgba(255,255,255,0.4)" },
-  circle: { position: "absolute", left: "41.3%", top: "36.6%", width: "17.4%", aspectRatio: 1, borderRadius: 999, borderWidth: 1, borderColor: "rgba(255,255,255,0.4)" },
-  dot: { position: "absolute", width: 9, height: 9, marginLeft: -4.5, marginTop: -4.5, borderRadius: 5, borderWidth: 1, borderColor: "rgba(0,0,0,0.6)" },
+  keys: { flexDirection: "row", flexWrap: "wrap", gap: 12, marginTop: 4 },
+  key: { width: 14, height: 3, borderRadius: 2, borderWidth: 0.5, borderColor: "rgba(0,0,0,0.5)" },
 });

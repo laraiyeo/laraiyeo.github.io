@@ -8,6 +8,8 @@ import { gameActions } from "../utils/gameState";
 import { formatMoney } from "../utils/clubSystems";
 import { unpaidCoins, coinsToMoney, exchangeLeft } from "../utils/coinRewards";
 import { onCoinPurchase } from "../services/purchases";
+import { rememberLicence, useLicence } from "../utils/licenceDevice";
+import { setCardLogos } from "./UTCard";
 
 export { reducer };
 
@@ -100,15 +102,19 @@ export function UTProvider({ children }) {
     return true;
   }, [state]);
 
-  // Cards carry look-alike names; only a career started with the licence code
-  // (state.realNames === true) shows the real names stored on each card.
+  // Cards carry look-alike names beside the real ones. The real ones show once
+  // the licence code has been accepted on this device, with any career open or
+  // none, or while a career that uses them is.
   let game = null;
   try {
     game = useGame();
   } catch {
     game = null;
   }
-  const realNames = !!(game?.state?.initialized && game.state.realNames === true);
+  const licensed = useLicence(), careerReal = !!(game?.state?.initialized && game.state.realNames === true);
+  const realNames = licensed || careerReal;
+  // (a career licensed before devices kept the flag)
+  useEffect(() => void (careerReal && rememberLicence()), [careerReal]);
 
   // UT top-3 / promotion finishes also pay the career club. Rewards wait in
   // UT state until a career is loaded, then go through the game's ledger.
@@ -193,6 +199,8 @@ export function UTProvider({ children }) {
       live = false;
     };
   }, [realNames]);
+  // (the little crest on the cards themselves)
+  useEffect(() => setCardLogos(realNames ? logos : null), [realNames, logos]);
   const clubLogo = useCallback((clubId) => (realNames && logos && clubId != null ? logos[String(clubId)] || null : null), [realNames, logos]);
   // Fresh cards (pack openings) in the names the manager sees everywhere else
   const showCard = useCallback((c) => (realNames ? realNameCard(c) : c), [realNames]);

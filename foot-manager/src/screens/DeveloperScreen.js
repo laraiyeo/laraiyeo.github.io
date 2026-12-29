@@ -3,6 +3,8 @@
  * on (utils/developer.js). Six tabs that change everything about the club:
  * money and board, every player, the academy, the staff, the ground, and the
  * fans and sponsors. Every change is saved with the career at once.
+ * In a player career the first two are about him (DevPlayerTabs.js), and the
+ * things only a manager has are left out.
  */
 import React, { useEffect, useMemo, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Switch, Alert, BackHandler } from "react-native";
@@ -19,6 +21,8 @@ import { BUILDINGS, STAND_KEYS, STAND_DEFS, STAND_ROOFS, STAND_TYPES, MAX_ROWS, 
 import { SEGMENTS, overallMood } from "../utils/fans";
 import { sponsorSlots, SPONSOR_GROUPS } from "../utils/sponsors";
 import { ROLES, NATIONS, nationFlag } from "../utils/customSquad";
+import { PC } from "../playercareer/pcReducer";
+import { CareerTab, YouTab } from "./DevPlayerTabs";
 import { DEV_EDIT, devOn, ATTRS, PLAYER_LIMITS, SQUAD_OPS } from "../utils/developer";
 
 const TABS = [
@@ -29,6 +33,7 @@ const TABS = [
   { id: "ground", label: "Ground", icon: "construct" },
   { id: "fans", label: "Fans & deals", icon: "heart" },
 ];
+const PLAYER_TABS = [{ id: "you", label: "You", icon: "person" }, { id: "career", label: "Career", icon: "trending-up" }, ...TABS.filter((t) => ["club", "players", "ground"].includes(t.id))];
 const POS_COLOR = () => ({ GK: theme.colors.goalkeeper, DEF: theme.colors.defender, MID: theme.colors.midfielder, FWD: theme.colors.forward });
 
 /** A number: − / + buttons, or tap it to type one in. */
@@ -121,14 +126,17 @@ const Card = ({ title, children }) => (
   </View>
 );
 
+const UI = { Num, Words, Pick, Act, Card };
+
 export default function DeveloperScreen({ navigation }) {
-  const { state, dispatch } = useGame();
+  const { state, dispatch } = useGame(), pc = state.pc && !state.pc.retired ? state.pc : null;
   const { headerTop, compact, split } = useScreenSize();
   const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
-  const [tab, setTab] = useState("club");
+  const [tab, setTab] = useState(pc ? "you" : "club");
   const [picked, setPicked] = useState(null); // a player being edited: { kid, id }
   const team = state.teams.find((t) => t.id === state.playerTeam);
   const edit = (op, payload = {}) => dispatch({ type: DEV_EDIT, payload: { op, ...payload } });
+  const editMe = (op, payload = {}) => dispatch({ type: PC.DEV, payload: { op, ...payload } });
 
   // Android's back button leaves the player being edited first
   useEffect(() => {
@@ -167,15 +175,15 @@ export default function DeveloperScreen({ navigation }) {
           ))}
         </View>
         <Num testID="dev-reputation" label="Reputation" value={team.reputation ?? 60} min={1} max={99} onChange={(v) => edit("club", { patch: { reputation: v } })} />
-        <Num testID="dev-trust" label="Board confidence" hint="60 or more also ends a board review" value={Math.round(state.managerTrust ?? 65)} min={1} max={100} step={5} onChange={(v) => edit("office", { patch: { trust: v } })} />
-        <Num label="Helpers' energy" value={state.calendar?.energy ?? 0} min={0} max={20} onChange={(v) => edit("office", { patch: { energy: v } })} />
+        {pc ? null : <Num testID="dev-trust" label="Board confidence" hint="60 or more also ends a board review" value={Math.round(state.managerTrust ?? 65)} min={1} max={100} step={5} onChange={(v) => edit("office", { patch: { trust: v } })} />}
+        {pc ? null : <Num label="Helpers' energy" value={state.calendar?.energy ?? 0} min={0} max={20} onChange={(v) => edit("office", { patch: { energy: v } })} />}
       </Card>
       <Card title="Identity">
         <Words testID="dev-name" label="Club name" value={team.name} onChange={(v) => v && edit("club", { patch: { name: v } })} />
         <Words label="Short name" value={team.shortName} max={14} onChange={(v) => v && edit("club", { patch: { shortName: v } })} />
         <Words label="Home colour" value={team.teamColor} max={7} placeholder="#C8102E" onChange={(v) => edit("club", { patch: { teamColor: v } })} />
         <Words label="Away colour" value={team.teamAwayColor} max={7} placeholder="#FFFFFF" onChange={(v) => edit("club", { patch: { teamAwayColor: v } })} />
-        <Act label="Badge, kits and patterns: Club Look" icon="color-palette" onPress={() => navigation.navigate("ClubLook")} />
+        {pc ? null : <Act label="Badge, kits and patterns: Club Look" icon="color-palette" onPress={() => navigation.navigate("ClubLook")} />}
       </Card>
       <Card title={`League table: ${row.points ?? 0} points from ${row.played ?? 0} games`}>
         {[["won", "Won"], ["drawn", "Drawn"], ["lost", "Lost"], ["goalsFor", "Goals for"], ["goalsAgainst", "Goals against"]].map(([k, l]) => (
@@ -196,7 +204,7 @@ export default function DeveloperScreen({ navigation }) {
         </View>
       </Card>
       {sorted.map((p) => (
-        <TouchableOpacity key={p.id} testID={`dev-player-${p.id}`} style={[styles.player, chosen?.id === p.id && { borderColor: theme.colors.accent }]} activeOpacity={0.8} onPress={() => setPicked({ kid, id: p.id })}>
+        <TouchableOpacity key={p.id} testID={`dev-player-${p.id}`} style={[styles.player, chosen?.id === p.id && { borderColor: theme.colors.accent }]} activeOpacity={0.8} onPress={() => (p.isHero && pc ? setTab("you") : setPicked({ kid, id: p.id }))}>
           <PlayerFace playerId={p.id} name={p.name} size={34} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.playerName} numberOfLines={1}>{p.fullName || p.name}</Text>
@@ -302,7 +310,7 @@ export default function DeveloperScreen({ navigation }) {
         <View style={styles.row}>
           <View style={{ flex: 1 }}>
             <Text style={styles.label}>Everything free</Text>
-            <Text style={styles.hint}>Building, hiring and every other club bill cost nothing. The full ground designer is under Club → The Ground.</Text>
+            <Text style={styles.hint}>{pc ? "Building and every other club bill cost nothing." : "Building, hiring and every other club bill cost nothing. The full ground designer is under Club → The Ground."}</Text>
           </View>
           <Switch testID="dev-free" value={free} onValueChange={(on) => edit("free", { on })} trackColor={{ true: theme.colors.accent, false: theme.colors.surfaceTertiary }} />
         </View>
@@ -383,7 +391,7 @@ export default function DeveloperScreen({ navigation }) {
 
   const people = tab === "players" || tab === "academy";
   const kid = tab === "academy";
-  const body = tab === "club" ? clubEl : tab === "staff" ? staffEl : tab === "ground" ? groundEl : tab === "fans" ? fansEl : null;
+  const body = tab === "you" && pc ? <YouTab state={state} edit={editMe} ui={UI} /> : tab === "career" && pc ? <CareerTab state={state} edit={editMe} ui={UI} navigation={navigation} /> : tab === "club" ? clubEl : tab === "staff" ? staffEl : tab === "ground" ? groundEl : tab === "fans" ? fansEl : null;
   const scroll = (children, key) => (
     <ScrollView key={key} showsVerticalScrollIndicator={false} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">{children}</ScrollView>
   );
@@ -400,12 +408,12 @@ export default function DeveloperScreen({ navigation }) {
         <TeamBadge teamName={team.name} teamColor={team.teamColor} logoUrl={team.teamLogoUrl} size={compact ? 24 : 30} />
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={[styles.title, compact && { fontSize: 16 }]} numberOfLines={1}>Developer</Text>
-          {compact ? null : <Text style={styles.hint} numberOfLines={1}>{team.name} · {state.developer.edits || 0} change{state.developer.edits === 1 ? "" : "s"} made</Text>}
+          {compact ? null : <Text style={styles.hint} numberOfLines={1}>{pc ? pc.short : team.name} · {state.developer.edits || 0} change{state.developer.edits === 1 ? "" : "s"} made</Text>}
         </View>
       </View>
       <View style={styles.tabs}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 6, paddingHorizontal: 12 }}>
-          {TABS.map((t) => (
+          {(pc ? PLAYER_TABS : TABS).map((t) => (
             <TouchableOpacity key={t.id} testID={`dev-tab-${t.id}`} style={[styles.tab, tab === t.id && styles.tabOn]} onPress={() => { setTab(t.id); setPicked(null); }}>
               <Ionicons name={t.icon} size={13} color={tab === t.id ? "#FFFFFF" : theme.colors.textSecondary} />
               <Text style={[styles.tabText, tab === t.id && { color: "#FFFFFF" }]}>{t.label}</Text>

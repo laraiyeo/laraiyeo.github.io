@@ -1,5 +1,5 @@
-import React, { memo, useMemo, useRef } from "react";
-import { View, Text, StyleSheet, Animated, PanResponder, Easing, Platform } from "react-native";
+import React, { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { View, Text, Image, StyleSheet, Animated, PanResponder, Easing, Platform } from "react-native";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles } from "../styles/theme";
 import { LinearGradient } from "expo-linear-gradient";
@@ -16,6 +16,24 @@ const SIZES = {
   md: { w: 98, h: 136, ovr: 22, name: 10.5, face: 44, stats: true },
   lg: { w: 156, h: 216, ovr: 34, name: 15, face: 72, stats: true },
 };
+
+// Real club crests, once the licence code is in (UTContext): team id → address, or null
+let logos = null;
+const onLogos = new Set();
+export function setCardLogos(map) {
+  if (map === logos) return;
+  logos = map;
+  onLogos.forEach((fn) => fn());
+}
+const watchLogos = (fn) => {
+  onLogos.add(fn);
+  return () => onLogos.delete(fn);
+};
+function CardCrest({ clubId, size }) {
+  const uri = useSyncExternalStore(watchLogos, () => logos?.[String(clubId)] || null, () => null), [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [uri]);
+  return uri && !failed ? <Image testID="card-crest" source={{ uri }} style={{ width: size, height: size, marginTop: size * 0.12 }} resizeMode="contain" onError={() => setFailed(true)} /> : null;
+}
 
 const NAT_ABBR = (n) => (n || "").slice(0, 3).toUpperCase();
 
@@ -83,6 +101,7 @@ function UTCard({ card, size = "sm", width, chem, dim, selected, testID }) {
             <Text asWritten style={[styles.ovr, { fontSize: S.ovr, color: st.text }]}>{ovr}</Text>
             <Text asWritten style={[styles.pos, { fontSize: S.ovr * 0.42, color: st.text }]}>{pos}</Text>
             {!small && <Text asWritten style={[styles.nat, { fontSize: S.ovr * 0.34, color: st.text }]}>{NAT_ABBR(card.nat)}</Text>}
+            {!small && card.clubId ? <CardCrest clubId={card.clubId} size={Math.round(S.ovr * 0.72)} /> : null}
             {small && card.level > 0 ? <Text asWritten style={[styles.level, { fontSize: S.ovr * 0.34, color: st.text }]}>{"★".repeat(card.level)}</Text> : null}
           </View>
           <View style={{ flex: 1, alignItems: "center", justifyContent: "center", marginLeft: S.w * 0.05, marginTop: S.h * 0.03 }}>

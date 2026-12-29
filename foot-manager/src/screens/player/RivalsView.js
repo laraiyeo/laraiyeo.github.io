@@ -20,7 +20,7 @@ const RESULT = (r) => (r.win == null ? ["Undecided", theme.colors.textTertiary] 
 
 /** Both players' season, line by line, and the matches between their clubs. */
 function Compare({ mine, theirs, h2h, kind }) {
-  const cols = [["Matches", "apps"], ...(kind === "GK" ? [] : [["Goals", "goals"], ["Assists", "assists"]]), ...(DEF.includes(kind) ? [["Clean sheets", "cleanSheets"]] : []), ["Man of the match", "motm"], ["Rating", "rating"]];
+  const cols = [["Matches", "apps"], ...(kind === "GK" ? [] : [["Goals", "goals"], ["Assists", "assists"]]), ...(DEF.includes(kind) ? [["Clean sheets", "cleanSheets"]] : []), ...(kind === "GK" && (mine?.saves != null || theirs?.saves != null) ? [["Saves", "saves"]] : []), ["Man of the match", "motm"], ["Rating", "rating"]];
   return (
     <>
       {cols.map(([label, k]) => {

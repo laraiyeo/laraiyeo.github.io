@@ -7,7 +7,7 @@
  * line-ups, stats and awards treat him like anybody else. What `pc.attrs`
  * says always wins: applyHero() rewrites that player after every action.
  */
-import { ARCHETYPE, ATTRS, GK_ATTRS, KIND_LINE, ORIGIN, PERK_TIERS, ROLE_KIND, ROLE_WEIGHTS, TRAIT_IDS, GROWTHS, GROWTH_FITS, BOOTS, SLOT_LEVELS } from "./pcData";
+import { ARCHETYPE, ATTRS, clausePack, GK_ATTRS, KIND_LINE, ORIGIN, PERK_TIERS, ROLE_KIND, ROLE_WEIGHTS, TRAIT_IDS, GROWTHS, GROWTH_FITS, BOOTS, SLOT_LEVELS } from "./pcData";
 import { bodyOf, createCustomPlayer, createdPositionRatings, playerValue, playerWage, roleGroup } from "../utils/customSquad";
 import { diff } from "../utils/difficulty";
 
@@ -37,7 +37,41 @@ export const activePerks = (pc) => [...(pc?.perks || []), ...(pc?.slots || []).f
 export const hasPerk = (pc, id) => !!pc && (!!pc.perks?.includes(id) || !!pc.slots?.includes(id));
 /** Attributes that came later: an older save gets them from what he was already good at. */
 export const curlFrom = (a) => Math.round((a.finishing ?? 50) * 0.4 + (a.setPieces ?? 50) * 0.6);
-export const mended = (pc) => (!pc?.attrs || pc.attrs.curl != null ? pc : { ...pc, attrs: { ...pc.attrs, curl: curlFrom(pc.attrs) } });
+export function mended(pc) {
+  if (!pc?.attrs) return pc;
+  let p = pc.attrs.curl != null ? pc : { ...pc, attrs: { ...pc.attrs, curl: curlFrom(pc.attrs) } };
+  // Clauses for his position (contracts from before that paid every position by the goal)
+  const kind = kindOf(p);
+  if (p.contract && p.contract.pos !== kind) p = { ...p, contract: fitClauses(p.contract, kind) };
+  if ((p.offers || []).some((o) => o.pos !== kind)) p = { ...p, offers: p.offers.map((o) => (o.pos === kind ? o : { ...fitClauses(o, kind), ...(o.open ? { open: fitClauses(o.open, kind) } : {}) })) };
+  // What the squad's statistics don't count for him, from the matches still in his log
+  if (!p.tally) p = { ...p, tally: tallyOf(p.log || []) };
+  if (p.nation && !p.nation.line) p = { ...p, nation: { ...p.nation, line: (p.log || []).filter((l) => l.nation && l.played).reduce(countLine, {}) } };
+  return p;
+}
+/** The bonuses only some positions get, and which. */
+export const CLAUSE_FOR = { goalBonus: ["CM", "CAM", "W", "ST"], hatBonus: ["CAM", "W", "ST"], assistBonus: ["CB", "FB", "CDM", "CM", "CAM", "W", "ST"], keyBonus: ["CDM", "CM", "CAM", "W"], ballBonus: ["CB", "FB", "CDM", "CM"], cleanBonus: ["GK", "CB", "FB"], saveBonus: ["GK"], penSaveBonus: ["GK"] };
+export const clauseFits = (id, kind) => !CLAUSE_FOR[id] || CLAUSE_FOR[id].includes(kind);
+/** The same paper for another position: what doesn't fit goes, and its usual clauses come in for it. */
+export function fitClauses(c, kind) {
+  const out = { ...c, pos: kind }, gone = Object.keys(CLAUSE_FOR).filter((id) => out[id] > 0 && !clauseFits(id, kind));
+  if (!gone.length) return out;
+  gone.forEach((id) => (out[id] = 0));
+  Object.entries(clausePack(kind, c.wage)).forEach(([id, v]) => !out[id] && (out[id] = v));
+  return out;
+}
+const COUNTED = ["won", "keyPasses", "dribbles", "onTarget", "conceded", "penSaves"];
+/** One match (a line of pc.log) added to a set of numbers. */
+export const countLine = (t, l) => ({
+  ...Object.fromEntries(COUNTED.map((k) => [k, (t[k] || 0) + (k === "conceded" ? l.stats?.against ?? l.them ?? 0 : l.stats?.[k] || 0)])),
+  cleanSheets: (t.cleanSheets || 0) + (l.them === 0 && l.minutes >= 60 ? 1 : 0), saves: (t.saves || 0) + (l.saves || 0),
+});
+/** { season: numbers } of his club matches in the log (a full log has lost the start of its oldest season: left out). */
+function tallyOf(log) {
+  const out = {}, first = log.length >= 80 ? log[log.length - 1].s : null;
+  log.forEach((l) => l.played && !l.nation && l.comp !== "Friendly" && l.s !== first && (out[l.s] = countLine(out[l.s] || {}, l)));
+  return out;
+}
 
 // ── Overall ──────────────────────────────────────────────────────────────────
 /** His overall in a role from his attributes (one decimal). */
@@ -143,13 +177,13 @@ export function createHero(spec, team, { season = 1, week = 1 } = {}) {
     role, secondary: [], origin, archetype: arche, attrs, ceiling: o.ceiling, level: 1, xp: 0, points: 6, perks: [ARCHETYPE[arche].signature], tiers: {},
     manager: o.manager, team: 50, followers: o.fans, traits, cash: o.cash, home: "digs", goods: [], boots: "worn", bootsOwned: ["worn"], sponsors: [], sponsorOffers: [],
     agent: "uncle", aim: null, offers: [], request: null, loan: null, contract: null, week: { key: `${season}:${week}`, drills: 0, acts: 0 }, edge: 0,
-    log: [], seasons: [], clubs: [], crowd: o.id === "academy" ? 60 : o.id === "family" ? 46 : 50, media: o.id === "wonderkid" || o.id === "family" ? 58 : 50, sharp: 70, nation: { caps: 0, goals: 0, assists: 0, called: false, won: 0 }, rivals: [], mentor: null, captain: false, duties: { pens: false, fks: false, corners: false },
-    feed: [], event: null, press: null, done: {}, drillBest: {}, honours: [], golden: 0, hats: 0, number: Number(spec.number) || 0, started: { season, week, teamId: team.id, age }, flags: {},
+    log: [], seasons: [], clubs: [], crowd: o.id === "academy" ? 60 : o.id === "family" ? 46 : 50, media: o.id === "wonderkid" || o.id === "family" ? 58 : 50, sharp: 70, nation: { caps: 0, goals: 0, assists: 0, called: false, won: 0, line: {} }, rivals: [], mentor: null, captain: false, duties: { pens: false, fks: false, corners: false },
+    tally: {}, feed: [], event: null, press: null, done: {}, drillBest: {}, honours: [], golden: 0, hats: 0, number: Number(spec.number) || 0, started: { season, week, teamId: team.id, age }, flags: {},
   };
   const overall = overallOf(pc);
   const base = createCustomPlayer({ name, nationality: pc.nationality, age, role, overall, potential: pc.ceiling, foot: pc.foot, look: spec.look || undefined }, { id: pc.heroId });
   const weekly = Math.max(600, Math.round(playerWage({ overall, age }) * 0.55 / 50) * 50);
-  pc.contract = { teamId: team.id, wage: weekly, until: season + 2, role: "prospect", goalBonus: Math.round(weekly * 0.25), release: 0, signed: season };
+  pc.contract = { teamId: team.id, wage: weekly, until: season + 2, role: "prospect", pos: kindOf(pc), ...clausePack(kindOf(pc), weekly), release: 0, signed: season };
   pc.clubs = [{ teamId: team.id, name: team.name, color: team.teamColor || "", logo: team.teamLogoUrl || "", from: season, apps: 0, goals: 0, assists: 0 }];
   const used = new Set((team.players || []).map((p) => Number(p.jerseyNumber)));
   if (!pc.number || used.has(pc.number)) pc.number = [spec.number, 9, 7, 10, 11, 17, 19, 20, 21, 23, 27, 29, 33, 37, 39, 41, 44, 47, 77, 88].map(Number).find((n) => n > 0 && !used.has(n)) || 99;
@@ -194,15 +228,28 @@ export function addXp(state, pc, amount, { training = false } = {}) {
   return { pc: { ...pc, level, xp, points }, gained, ups };
 }
 
+/**
+ * What he put his points into this week, oldest first: [{ k, cost }]. It can be
+ * taken back until the week is over (undoSpend).
+ */
+export const spentNow = (pc) => (pc?.spent && pc.spent.key === pc.week?.key ? pc.spent.list : []);
 /** Put points into an attribute. */
 export function raiseAttr(pc, k, times = 1) {
   let p = pc;
   for (let i = 0; i < times; i++) {
     const v = p.attrs[k], cost = attrCost(p, k);
     if (v == null || v >= attrCap(p, k) || p.points < cost) break;
-    p = { ...p, points: p.points - cost, attrs: { ...p.attrs, [k]: v + 1 } };
+    p = { ...p, points: p.points - cost, attrs: { ...p.attrs, [k]: v + 1 }, spent: { key: p.week?.key, list: [...spentNow(p), { k, cost }] } };
   }
   return p;
+}
+/** The last step of one attribute taken back, or (no k) everything of this week: each at the price he paid. */
+export function undoSpend(pc, k = null) {
+  const list = spentNow(pc), last = k ? list.map((x) => x.k).lastIndexOf(k) : -1;
+  if (!list.length || (k && last < 0)) return pc;
+  const back = k ? [list[last]] : list, attrs = { ...pc.attrs };
+  back.forEach((x) => (attrs[x.k] = Math.max(1, attrs[x.k] - 1)));
+  return { ...pc, attrs, points: pc.points + back.reduce((t, x) => t + x.cost, 0), spent: { key: pc.week?.key, list: k ? list.filter((_, i) => i !== last) : [] } };
 }
 /** Spends every point where it helps his position most. */
 export function autoSpend(pc) {
@@ -254,11 +301,12 @@ export const shiftTraits = (traits, o = {}) => {
 /** Season line from the squad's own statistics. */
 export function seasonLine(state, season = state.currentSeason) {
   const s = myPlayer(state)?.statistics?.[season] || {};
-  const n = s.matchRatingCount || 0;
-  return { apps: s.appearances || 0, goals: s.goals || 0, assists: s.assists || 0, cleanSheets: s.cleanSheets || 0, motm: s.motm || 0, saves: s.saves || 0, yellow: s.yellowCards || 0, red: s.redCards || 0, minutes: s.minutesPlayed || 0, rating: n ? s.matchRating / n : 0 };
+  const n = s.matchRatingCount || 0, own = state.pc?.tally?.[season];
+  const more = own ? Object.fromEntries(COUNTED.map((k) => [k, own[k] || 0])) : { won: (s.tackles || 0) + (s.interceptions || 0), keyPasses: s.keyPasses || 0, dribbles: s.successfulDribbles || 0, onTarget: s.shotsOnTarget || 0, conceded: s.goalsAgainst || 0, penSaves: s.penaltySaves || 0 };
+  return { ...more, apps: s.appearances || 0, goals: s.goals || 0, assists: s.assists || 0, cleanSheets: s.cleanSheets || 0, motm: s.motm || 0, saves: s.saves || 0, yellow: s.yellowCards || 0, red: s.redCards || 0, minutes: s.minutesPlayed || 0, rating: n ? s.matchRating / n : 0 };
 }
 export function careerTotals(state) {
-  const st = myPlayer(state)?.statistics || {}, t = { apps: 0, goals: 0, assists: 0, cleanSheets: 0, motm: 0, saves: 0 };
+  const st = myPlayer(state)?.statistics || {}, t = { apps: 0, goals: 0, assists: 0, cleanSheets: 0, motm: 0, saves: 0, won: 0, keyPasses: 0, dribbles: 0, onTarget: 0, conceded: 0, penSaves: 0 };
   Object.keys(st).forEach((k) => {
     const l = seasonLine(state, k);
     Object.keys(t).forEach((x) => (t[x] += l[x] || 0));

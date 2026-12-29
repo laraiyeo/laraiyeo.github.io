@@ -1,0 +1,6 @@
+const fs=require('fs'),D=process.cwd()+'/',O=process.argv[2]||__dirname+'/../../src/components/world3d/body';
+const H=JSON.parse(fs.readFileSync(D+'human.json')),M=JSON.parse(fs.readFileSync(D+'motion.json'));
+const j=(v)=>JSON.stringify(v);
+fs.writeFileSync(O+'/human.js',`/** Made by scripts/figure (see its README): the body, its hair and how it hangs on its joints. Not for editing by hand. */\nexport const PIVOT = ${j(H.pivot)};\nexport const BIND = ${j(H.bind.map(r=>r.map(v=>+v.toFixed(5))))};\n// name: [vertices (20 bytes each), triangles (16 bit)], base64\nexport const MESH = {\n${Object.entries(H.mesh).map(([k,[v,i]])=>`  ${j(k)}: [${j(v)}, ${j(i)}],`).join('\n')}\n};\n`);
+fs.writeFileSync(O+'/motion.js',`/** Made by scripts/figure (see its README): recorded movement on our joints. Not for editing by hand. */\n// n frames at fps · loop · stride: metres in one round · at: when the boot (or the head) meets the ball · d: per frame the hips (x, y, z) × 8000 and 21 turns × 32767, 16 bit, base64\nexport const MOTION = {\n${Object.entries(M).map(([k,c])=>`  ${k}: ${j(c)},`).join('\n')}\n};\n`);
+for(const f of['human.js','motion.js'])console.log(f,fs.statSync(O+'/'+f).size>>10,'KB');

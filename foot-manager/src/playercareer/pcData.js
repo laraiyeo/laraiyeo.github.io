@@ -147,6 +147,29 @@ export const PERK_TIERS = [
 ];
 export const KIND_LINE = { GK: "GK", CB: "D", FB: "D", CDM: "M", CM: "M", CAM: "M", W: "A", ST: "A" };
 
+// ── What his position is measured by ─────────────────────────────────────────
+/** The bonuses a club writes in without being asked, in weeks of his wage: what his position is paid for. */
+const PACKS = {
+  GK: { cleanBonus: 0.3, saveBonus: 0.04 }, CB: { cleanBonus: 0.25, ballBonus: 0.06, assistBonus: 0.1 }, FB: { cleanBonus: 0.22, ballBonus: 0.05, assistBonus: 0.14 },
+  CDM: { ballBonus: 0.06, assistBonus: 0.15, keyBonus: 0.1 }, CM: { assistBonus: 0.2, keyBonus: 0.12, goalBonus: 0.18 }, CAM: { assistBonus: 0.2, keyBonus: 0.1, goalBonus: 0.2 },
+  W: { goalBonus: 0.22, assistBonus: 0.18, hatBonus: 0.5 }, ST: { goalBonus: 0.25, assistBonus: 0.1, hatBonus: 0.6 },
+};
+export const clausePack = (kind, wage) => Object.fromEntries(Object.entries(PACKS[kind] || PACKS.CM).map(([k, x]) => {
+  const v = (wage || 0) * x, p = v >= 400 ? 50 : 10;
+  return [k, Math.max(p, Math.round(v / p) * p)];
+}));
+/** The numbers of a season, a career or his caps, most telling first. */
+export const FIGURE = { goals: "Goals", assists: "Assists", cleanSheets: "Clean sheets", saves: "Saves", conceded: "Conceded", penSaves: "Penalties saved", won: "Balls won", keyPasses: "Chances created", onTarget: "Shots on target", dribbles: "Men beaten" };
+const FIGURES = {
+  GK: ["cleanSheets", "saves", "conceded", "penSaves"], CB: ["cleanSheets", "won", "goals", "assists"], FB: ["cleanSheets", "won", "assists", "goals"],
+  CDM: ["won", "assists", "keyPasses", "cleanSheets", "goals"], CM: ["assists", "keyPasses", "goals", "won"], CAM: ["assists", "goals", "keyPasses", "dribbles"],
+  W: ["goals", "assists", "keyPasses", "dribbles"], ST: ["goals", "assists", "onTarget", "dribbles"],
+};
+/** [[key, label]] for his position, the first `n` of them. */
+export const figuresFor = (kind, n = 9) => (FIGURES[kind] || FIGURES.CM).slice(0, n).map((k) => [k, FIGURE[k]]);
+const ONE = { goals: "goal", assists: "assist", cleanSheets: "clean sheet", saves: "save", won: "ball won", keyPasses: "chance created" }, MANY = { cleanSheets: "clean sheets", won: "balls won", keyPasses: "chances created" };
+export const figureWord = (k, v) => `${v} ${v === 1 ? ONE[k] || FIGURE[k].toLowerCase() : MANY[k] || FIGURE[k].toLowerCase()}`;
+
 // ── Badges (utils/badgeSystem.js) ─ what each lifts on match day ─────────────
 export const BADGE_ATTRS = {
   POWER: ["power"], ACCURACY: ["longShots", "curl"], FINISHER: ["finishing"], HAT_TRICK_HERO: ["composure"], PLAYMAKER: ["vision"], PASSER: ["shortPass"], CREATOR: ["crossing", "vision"],
@@ -322,23 +345,31 @@ export const MATCH_AIMS = [
 ];
 
 // ── Achievements ─────────────────────────────────────────────────────────────
-// have(t): t = { apps, goals, assists, cleanSheets, motm, trophies, caps, intlGoals, hats, followers, cash, ovr, clubs, seasons, pc }
+// have(t): t = { apps, goals, assists, cleanSheets, motm, trophies, caps, intlGoals, hats, followers, cash, ovr, clubs, seasons, pc, … }
+// who: the positions it's for ("field": everyone but keepers, "back": those with clean sheets), everyone when left out
 export const ACHIEVEMENTS = [
   ["debut", "First steps", "Play a senior match", "bronze", (t) => t.apps >= 1],
-  ["goal1", "Off the mark", "Score a senior goal", "bronze", (t) => t.goals >= 1],
-  ["assist1", "Unselfish", "Set up a goal", "bronze", (t) => t.assists >= 1],
-  ["clean1", "Nothing gets past", "Keep a clean sheet", "bronze", (t) => t.cleanSheets >= 1],
+  ["goal1", "Off the mark", "Score a senior goal", "bronze", (t) => t.goals >= 1, "field"],
+  ["assist1", "Unselfish", "Set up a goal", "bronze", (t) => t.assists >= 1, "field"],
+  ["clean1", "Nothing gets past", "Keep a clean sheet", "bronze", (t) => t.cleanSheets >= 1, "back"],
   ["motm1", "Star of the show", "Be man of the match", "bronze", (t) => t.motm >= 1],
-  ["hat", "Match ball", "Score a hat-trick", "silver", (t) => t.hats >= 1],
+  ["hat", "Match ball", "Score a hat-trick", "silver", (t) => t.hats >= 1, "field"],
   ["apps50", "Regular", "50 appearances", "bronze", (t) => t.apps >= 50],
   ["apps200", "Pillar", "200 appearances", "silver", (t) => t.apps >= 200],
   ["apps500", "Iron man", "500 appearances", "gold", (t) => t.apps >= 500],
-  ["goals25", "On the scoresheet", "25 goals", "bronze", (t) => t.goals >= 25],
-  ["goals100", "Centurion", "100 goals", "silver", (t) => t.goals >= 100],
-  ["goals300", "All-time great", "300 goals", "gold", (t) => t.goals >= 300],
-  ["goals500", "Beyond belief", "500 goals", "legend", (t) => t.goals >= 500],
-  ["assists100", "Provider", "100 assists", "silver", (t) => t.assists >= 100],
-  ["cs100", "Lockdown", "100 clean sheets", "gold", (t) => t.cleanSheets >= 100],
+  ["goals25", "On the scoresheet", "25 goals", "bronze", (t) => t.goals >= 25, "field"],
+  ["goals100", "Centurion", "100 goals", "silver", (t) => t.goals >= 100, "field"],
+  ["goals300", "All-time great", "300 goals", "gold", (t) => t.goals >= 300, "field"],
+  ["goals500", "Beyond belief", "500 goals", "legend", (t) => t.goals >= 500, "field"],
+  ["assists100", "Provider", "100 assists", "silver", (t) => t.assists >= 100, "field"],
+  ["cs25", "Shut the door", "25 clean sheets", "silver", (t) => t.cleanSheets >= 25, "back"],
+  ["cs100", "Lockdown", "100 clean sheets", "gold", (t) => t.cleanSheets >= 100, "back"],
+  ["saves100", "Safe hands", "100 saves", "bronze", (t) => t.saves >= 100, "GK"],
+  ["saves500", "The wall", "500 saves", "silver", (t) => t.saves >= 500, "GK"],
+  ["saves1500", "Nothing to see here", "1,500 saves", "gold", (t) => t.saves >= 1500, "GK"],
+  ["pen1", "Read the taker", "Save a penalty", "silver", (t) => t.penSaves >= 1, "GK"],
+  ["csrun5", "Five shut out", "Five clean sheets in a row", "silver", (t) => (t.pc.records?.shut?.v || 0) >= 5, "back"],
+  ["won250", "Ball winner", "Win the ball 250 times", "silver", (t) => t.won >= 250, "field"],
   ["ovr75", "Established", "Reach 75 overall", "bronze", (t) => t.ovr >= 75],
   ["ovr85", "World class", "Reach 85 overall", "silver", (t) => t.ovr >= 85],
   ["ovr92", "One of one", "Reach 92 overall", "gold", (t) => t.ovr >= 92],
@@ -363,14 +394,16 @@ export const ACHIEVEMENTS = [
   ["badgeD", "Cut and polished", "Take a badge to diamond", "gold", (t) => Object.values(t.pc.badgesSeen || {}).some((l) => String(l).toLowerCase() === "diamond")],
   ["duel1", "Settled on the pitch", "Win a rival's challenge", "bronze", (t) => (t.pc.challenges?.won || 0) >= 1],
   ["duel10", "Undisputed", "Win ten challenges", "gold", (t) => (t.pc.challenges?.won || 0) >= 10],
-  ["run5", "Can't stop", "Score in five matches in a row", "silver", (t) => (t.pc.records?.scoring?.v || 0) >= 5],
+  ["run5", "Can't stop", "Score in five matches in a row", "silver", (t) => (t.pc.records?.scoring?.v || 0) >= 5, "field"],
   ["perfect", "Out of ten", "A rating of 9.5 or better", "silver", (t) => (t.pc.records?.rating?.v || 0) >= 9.5],
   ["strapped", "Strapped up", "Play through an injury", "bronze", (t) => !!t.pc.flags?.hero],
   ["loved", "One of our own", "Supporters at 90 or more", "silver", (t) => (t.pc.crowd || 0) >= 90],
   ["drillsA", "Top of the class", "Grade A in five different drills", "silver", (t) => Object.values(t.pc.drillBest || {}).filter((v) => v >= 3).length >= 5],
   ["level25", "Master of the craft", "Archetype level 25", "silver", (t) => t.pc.level >= 25],
   ["level50", "Nothing left to learn", "Archetype level 50", "gold", (t) => t.pc.level >= 50],
-].map(([id, name, text, tier, have]) => ({ id, name, text, tier, have }));
+].map(([id, name, text, tier, have, who]) => ({ id, name, text, tier, have, who }));
+/** Is there anything in it for this position? */
+export const isFor = (who, kind) => !who || who === kind || (who === "field" && kind !== "GK") || (who === "back" && ["GK", "CB", "FB", "CDM"].includes(kind));
 export const TIER_STYLE = { bronze: { color: "#C98A4B", xp: 60, coins: 100 }, silver: { color: "#B8C2CF", xp: 140, coins: 250 }, gold: { color: "#FFC94A", xp: 300, coins: 600 }, legend: { color: "#E83E8C", xp: 700, coins: 1500 } };
 
 /** After the last match. */

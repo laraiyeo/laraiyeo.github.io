@@ -7,6 +7,7 @@
 import { leaderOf } from "../../engine/matchEvents";
 import { PITCH_L, PITCH_W } from "../../engine/choreographer";
 import { winPay } from "../../playercareer/pcContract";
+import { clauseFits } from "../../playercareer/pcCore";
 import { ROLE_KIND } from "../../playercareer/pcData";
 import { heroRating, minutesOf, ratingParts } from "../../playercareer/pcMatch";
 import { diff } from "../../utils/difficulty";
@@ -16,24 +17,65 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const LIVE = ["1H", "2H", "ET1", "ET2"];
 
 // ── Where he has been ────────────────────────────────────────────────────────
-export const HEAT_COLS = 15, HEAT_ROWS = 10;
-export const newHeat = () => ({ cells: new Array(HEAT_COLS * HEAT_ROWS).fill(0), n: 0, last: null });
-/** He was at (x, y) for a while (`w`); dir: which way his side attacks. Kept as if they always attacked to the right. */
+// (squares of about three and a half metres)
+export const HEAT_COLS = 30, HEAT_ROWS = 20;
+export const newHeat = () => ({ cells: new Array(HEAT_COLS * HEAT_ROWS).fill(0), n: 0, seen: [], at: 0 });
+/**
+ * Where (x, y) is on a pitch his side attacks to the right on, 0..1 each way; dir: which way they really attack.
+ * (The match keeps every man on the same touchline in both halves, engine/choreographer.js toWorld: only x turns round.)
+ */
+export const onMap = (x, y, dir) => ({ x: clamp((dir > 0 ? x : PITCH_L - x) / PITCH_L, 0, 1), y: clamp(y / PITCH_W, 0, 1) });
+/** He was at (x, y) for a while (`w`, in minutes of the match). */
 export function heatAt(heat, x, y, dir, w = 1) {
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return heat;
-  const u = clamp((dir > 0 ? x : PITCH_L - x) / PITCH_L, 0, 1) * HEAT_COLS - 0.5, v = clamp((dir > 0 ? y : PITCH_W - y) / PITCH_W, 0, 1) * HEAT_ROWS - 0.5;
-  const c0 = Math.round(u), r0 = Math.round(v);
-  for (let c = c0 - 1; c <= c0 + 1; c++) for (let r = r0 - 1; r <= r0 + 1; r++) {
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !(w > 0)) return heat;
+  const at = onMap(x, y, dir), u = at.x * HEAT_COLS - 0.5, v = at.y * HEAT_ROWS - 0.5, c0 = Math.round(u), r0 = Math.round(v), near = [];
+  let sum = 0;
+  for (let c = c0 - 2; c <= c0 + 2; c++) for (let r = r0 - 2; r <= r0 + 2; r++) {
     if (c < 0 || r < 0 || c >= HEAT_COLS || r >= HEAT_ROWS) continue;
-    heat.cells[r * HEAT_COLS + c] += w * Math.exp(-((c - u) ** 2 + (r - v) ** 2) * 0.9);
+    const k = Math.exp(-((c - u) ** 2 + (r - v) ** 2) * 0.55);
+    near.push([r * HEAT_COLS + c, k]);
+    sum += k;
   }
+  near.forEach(([i, k]) => (heat.cells[i] += (w * k) / sum)); // (by the touchline it all still counts)
   heat.n += w;
+  return heat;
+}
+/** Somewhere he was seen since the clock last moved on. */
+export const heatSeen = (heat, x, y, dir) => {
+  if (Number.isFinite(x) && Number.isFinite(y)) heat.seen.push([x, y, dir]);
+};
+/**
+ * The clock has got to `minute`: the time since it last moved is shared out
+ * over where he was seen in it, so ten seconds shown slowly don't count for
+ * more than five minutes that flew by.
+ */
+export function heatMinute(heat, minute) {
+  const gone = clamp(minute - heat.at, 0, 6);
+  if (gone > 0 && heat.seen.length) {
+    heat.seen.forEach(([x, y, dir]) => heatAt(heat, x, y, dir, gone / heat.seen.length));
+    heat.seen = [];
+  }
+  if (gone > 0 || minute < heat.at) heat.at = minute;
   return heat;
 }
 /** 0..1 for each cell. */
 export function heatMap(heat) {
-  const top = Math.max(...heat.cells, 1e-6);
-  return heat.cells.map((v) => Math.sqrt(v / top));
+  // (one spot he stood on doesn't make the rest of the pitch look empty)
+  const top = [...heat.cells].sort((a, b) => b - a)[3] || 0;
+  return heat.cells.map((v) => (top > 0 ? Math.min(1, v / top) : 0));
+}
+
+// ── His moments, on that same pitch ──────────────────────────────────────────
+/**
+ * What one of them leaves on the map: { x, y, tone, shots: [{ x, y, tx, ty, how }] },
+ * 0..1 each way, attacking to the right. A: engine/arcade.js, over; its u runs
+ * towards the goal he attacks.
+ */
+export function spotOf(A, tone) {
+  const f = (p) => ({ x: clamp(p.u / PITCH_L, 0, 1), y: clamp(p.v / PITCH_W, 0, 1) });
+  const shots = (A?.tries || []).filter((t) => t.to).map((t) => ({ ...f(t), tx: f(t.to).x, ty: f(t.to).y, how: t.how }));
+  const at = shots.length ? shots[shots.length - 1] : A?.acted || A?.heroP ? f(A.acted || A.heroP) : null;
+  return at ? { x: at.x, y: at.y, tone, shots } : null;
 }
 
 // ── The man against him ──────────────────────────────────────────────────────
@@ -124,11 +166,12 @@ export function bonusesNow(m, state, nation = false) {
   const h = m.hero, c = state?.pc?.contract, k = diff(state, "income");
   if (!c || nation) return [];
   const played = h.onAt != null, st = h.stats, them = m.score[other(h.side)], us = m.score[h.side], pay = (v) => Math.round((v || 0) * k);
+  const each = (term, id, label, n = 0) => ({ id, label, each: clauseFits(term, h.kind) ? pay(c[term]) : 0, got: n * pay(c[term]), n });
   return [
     { id: "app", label: "For playing", each: pay(c.appBonus), got: played ? pay(c.appBonus) : 0, open: !played },
-    { id: "goal", label: "A goal", each: pay(c.goalBonus), got: st.goals * pay(c.goalBonus), n: st.goals },
-    { id: "assist", label: "An assist", each: pay(c.assistBonus), got: st.assists * pay(c.assistBonus), n: st.assists },
-    { id: "clean", label: "A clean sheet", note: "60 minutes or more", each: pay(c.cleanBonus), got: 0, open: them === 0, lost: them > 0 },
+    each("goalBonus", "goal", "A goal", st.goals), each("saveBonus", "save", "A save", st.saves), each("penSaveBonus", "penSave", "A penalty saved", st.penSaves), each("ballBonus", "ball", "A ball won back", st.won),
+    each("assistBonus", "assist", "An assist", st.assists), each("keyBonus", "key", "A chance created", st.keyPasses), each("hatBonus", "hat", "A hat-trick", st.goals >= 3 ? 1 : 0),
+    { id: "clean", label: "A clean sheet", note: "60 minutes or more", each: clauseFits("cleanBonus", h.kind) ? pay(c.cleanBonus) : 0, got: 0, open: them === 0, lost: them > 0 },
     { id: "win", label: "A win", each: pay(winPay(c)), got: 0, open: us > them },
     { id: "motm", label: "Man of the match", each: pay(c.motmBonus), got: 0, open: played },
   ].filter((b) => b.each > 0);
@@ -168,6 +211,6 @@ export { minutesOf };
 export const kindOfRole = (role) => ROLE_KIND[role] || "CM";
 /** What each of his moments was (engine/arcade.js kinds). */
 export const MOMENT = {
-  through: "Through on goal", box: "Ball in the box", cross: "Cross coming in", counter: "On the break", create: "On the ball", press: "Closing down", wing: "Out wide", defend: "Defending", keeper: "Shot to stop", keeperOne: "One against one",
-  keeperPen: "Penalty to stop", penalty: "Penalty", freekick: "Free kick", corner: "Your corner", cornerIn: "Corner coming in", pass: "A simple ball", shootout: "Shootout",
+  through: "Through on goal", box: "Ball in the box", cross: "Chance in the box", counter: "On the break", create: "On the ball", press: "Won it high up", wing: "Out wide", defend: "Won it at the back", keeper: "Shot to stop", keeperOne: "One against one",
+  keeperPen: "Penalty to stop", penalty: "Penalty", freekick: "Free kick", corner: "Your corner", cornerIn: "Ball in from a corner", pass: "A simple ball", shootout: "Shootout",
 };

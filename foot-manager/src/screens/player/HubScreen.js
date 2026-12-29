@@ -18,8 +18,8 @@ import { aimState } from "../../playercareer/pcAim";
 import { relations, levelWord } from "../../playercareer/pcPeople";
 import { todayOf } from "../../playercareer/pcGrowth";
 import { Btn, PcHeader, share, pcStyles as P, rateColor, Row } from "../../components/play/bits";
-import { ARCHETYPE, HOMES } from "../../playercareer/pcData";
-import { count, money, myClub, myPlayer, overallOf, perksWaiting, seasonLine, xpNeed } from "../../playercareer/pcCore";
+import { ARCHETYPE, figuresFor, figureWord, HOMES } from "../../playercareer/pcData";
+import { count, kindOf, money, myClub, myPlayer, overallOf, perksWaiting, seasonLine, xpNeed } from "../../playercareer/pcCore";
 import { ACTS_A_WEEK, drillsAWeek, goalProgress, weekOf } from "../../playercareer/pcLife";
 import { rivalTable } from "../../playercareer/pcRivals";
 import { heroDay, isBigMatch, leadersOf, opponentOf } from "../../playercareer/pcMatch";
@@ -79,9 +79,9 @@ function Hub({ navigation, state, act }) {
         </View>
       </LinearGradient>
       <View style={{ flexDirection: "row", gap: 8 }}>
-        <Pill icon="wallet" text={money(pc.cash)} />
-        <Pill icon="people" text={`${count(pc.followers)} followers`} />
-        <Pill icon="home" text={HOMES.find((h) => h.id === pc.home)?.name} />
+        <Pill testID="hub-money" icon="wallet" text={money(pc.cash)} label={`${money(pc.cash)} in the bank. Open the shop`} onPress={() => navigation.navigate("Club", { tab: "shop" })} />
+        <Pill testID="hub-followers" icon="people" text={`${count(pc.followers)} followers`} label={`${count(pc.followers)} followers. Open sponsors`} onPress={() => navigation.navigate("Club", { tab: "sponsors" })} />
+        <Pill testID="hub-home" icon="home" text={HOMES.find((h) => h.id === pc.home)?.name} label="Your home" onPress={() => navigation.navigate("Club", { tab: "home" })} />
       </View>
       {next ? <NextMatch next={next} pc={pc} navigation={navigation} /> : null}
       {todo.length ? (
@@ -120,11 +120,10 @@ function Hub({ navigation, state, act }) {
       <Section icon="stats-chart" title={`Season ${state.currentSeason}`} right="Your progress" onRight={() => navigation.navigate("Transfers", { tab: "stats", view: "charts" })}>
         <View style={{ flexDirection: "row", gap: 6 }}>
           <StatTile value={line.apps} label="Matches" />
-          {pc.role === "GK" ? <StatTile value={line.cleanSheets} label="Clean sheets" /> : <StatTile value={line.goals} label="Goals" />}
-          {pc.role === "GK" ? <StatTile value={line.saves} label="Saves" /> : <StatTile value={line.assists} label="Assists" />}
+          {figuresFor(kindOf(pc), 2).map(([k, label]) => <StatTile key={k} value={line[k] || 0} label={label} />)}
           <StatTile value={line.rating ? line.rating.toFixed(2) : "–"} label="Rating" color={line.rating ? rateColor(line.rating) : undefined} />
         </View>
-        {(pc.log || []).filter((l) => l.played).slice(0, 5).map((l) => <LogRow key={`${l.id}`} l={l} />)}
+        {(pc.log || []).filter((l) => l.played).slice(0, 5).map((l) => <LogRow key={`${l.id}`} l={l} kind={kindOf(pc)} />)}
       </Section>
       {aim ? (
         <Section icon="navigate" title={aim.name} right="What they want" onRight={() => navigation.navigate("Transfers", { tab: "contract" })} testID="pc-aim">
@@ -159,6 +158,7 @@ function Hub({ navigation, state, act }) {
     <View style={P.screen} testID="pc-hub">
       <PcHeader title={club?.displayName || club?.name || pc.short} sub={`Season ${state.currentSeason} · Week ${state.currentWeek}${pc.loan ? ` · on loan from ${pc.loan.from.name}` : ""}`} navigation={navigation}
         right={<View style={{ flexDirection: "row", gap: 8 }}>
+          {state.developer?.on ? <Round icon="code-slash" label="Developer" testID="hub-developer" onPress={() => navigation.navigate("Developer")} /> : null}
           <Round icon="list" label="League table" testID="hub-table" onPress={() => navigation.navigate("LeagueTable")} />
           <Round icon="settings-sharp" label="Settings" testID="hub-settings" onPress={() => navigation.navigate("Settings")} />
         </View>} />
@@ -197,9 +197,11 @@ function NextMatch({ next, navigation }) {
     </TouchableOpacity>
   );
 }
-export function LogRow({ l }) {
+export function LogRow({ l, kind = "ST" }) {
   const r = l.won ? ["W", theme.colors.success] : l.drew ? ["D", theme.colors.warning] : ["L", theme.colors.error];
-  const did = [l.goals && `${l.goals} goal${l.goals === 1 ? "" : "s"}`, l.assists && `${l.assists} assist${l.assists === 1 ? "" : "s"}`, l.saves && `${l.saves} save${l.saves === 1 ? "" : "s"}`].filter(Boolean).join(", ");
+  // (a goal is always worth a word; the rest is what his position is measured by)
+  const all = { ...l.stats, goals: l.goals, assists: l.assists, saves: l.saves, cleanSheets: l.them === 0 && l.minutes >= 60 ? 1 : 0 }, keys = figuresFor(kind, 3).map(([k]) => k).filter((k) => k !== "conceded");
+  const did = [...new Set(["goals", "assists", ...keys])].filter((k) => all[k] > 0).map((k) => (k === "cleanSheets" ? "clean sheet" : figureWord(k, all[k]))).slice(0, 3).join(", ");
   return (
     <View style={[P.across, { paddingVertical: 5 }]}>
       <Text style={{ width: 14, fontSize: 12, fontWeight: "900", color: r[1] }}>{r[0]}</Text>
@@ -229,11 +231,11 @@ export function Post({ f }) {
     </View>
   );
 }
-const Pill = ({ icon, text }) => (
-  <View style={s.pill}>
+const Pill = ({ icon, text, label, onPress, testID }) => (
+  <TouchableOpacity testID={testID} style={s.pill} activeOpacity={0.75} onPress={onPress} accessibilityRole="button" accessibilityLabel={label}>
     <Ionicons name={icon} size={12} color={theme.colors.accent} />
     <Text style={s.pillText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{text}</Text>
-  </View>
+  </TouchableOpacity>
 );
 const Round = ({ icon, onPress, label, testID }) => (
   <TouchableOpacity testID={testID} style={s.round} onPress={onPress} accessibilityLabel={label}>

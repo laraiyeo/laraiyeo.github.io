@@ -8,6 +8,8 @@ import { Cast } from "./cast";
 import { cornerRun, placesOf, specOfModel, standRun } from "./spec";
 import { plainSurround, stadiumParts } from "./world";
 import { Labels } from "./labels";
+import { Lawn } from "./grass";
+import { GroundMarks } from "./groundMarks";
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -56,6 +58,8 @@ export class MatchView {
     this.seat = "south";
     this.ready = false;
     this.e.labels = new Labels();
+    this.e.overlay = this.marks = new GroundMarks(); // what's marked on the grass round your own player
+    if (!this.e.low) this.e.lawn = new Lawn(this.e); // blades of it, when the camera is down there
     this.away = { home: 0, away: 0 }; // the share of each side's fans on their way out
     this.setGround(o);
     this.cast = new Cast(this.e, o);
@@ -152,74 +156,114 @@ export class MatchView {
     return { eye: [p.x + side, sit ? 1.42 : 1.7, p.z - back], at: [p.x + (sit ? side * 0.12 : 0), sit ? 1.2 : 0.95, p.z], fov: 0.62 };
   }
 
-  /** Where the camera wants to be. */
+  /**
+   * Through your own player's eyes, wherever he is: his head, and what he's
+   * looking at. He follows the ball as people do, his head a moment behind it;
+   * with it at his feet he looks up the way he's facing.
+   */
+  eyesShot(dt = 0) {
+    const p = this.heroId != null && this.cast.whereIs(this.heroId);
+    if (!p) return (this.gaze = null);
+    const m = p.f.m, at0 = (r) => m[24 + r * 4] * 0 + m[24 + r * 4 + 1] * 1.688 + m[24 + r * 4 + 2] * 0.12 + m[24 + r * 4 + 3];
+    const b = this.cast.ball, head = [at0(0) - p.x, at0(1), at0(2) - p.z], g = this.gaze && !this.cut ? this.gaze : null;
+    const off = g ? g.off.map((v, i) => v + (head[i] - v) * (1 - Math.exp(-dt * 9))) : head;
+    const eye = [p.x + off[0], Math.max(0.35, off[1]), p.z + off[2]];
+    const dx = b.x - eye[0], dz = b.z - eye[2], d = Math.hypot(dx, dz), own = d < 1.7 && p.v > 0.3 && !p.sits;
+    let yaw = own || d < 0.35 ? p.yaw : Math.atan2(dx, dz), pitch = own ? -0.2 : clamp(Math.atan2(b.y - eye[1], Math.max(d, 2.4)), -0.5, 0.45);
+    if (!own && d > 16) pitch = Math.max(pitch, -0.1) + 0.015;
+    if (g) {
+      const q = 1 - Math.exp(-dt * (own ? 4.5 : 6)), t = yaw - g.yaw;
+      yaw = g.yaw + Math.atan2(Math.sin(t), Math.cos(t)) * q;
+      pitch = g.pitch + (pitch - g.pitch) * q;
+    }
+    this.gaze = { yaw, pitch, off };
+    const c = Math.cos(pitch) * 8;
+    return { eye, at: [eye[0] + Math.sin(yaw) * c, eye[1] + Math.sin(pitch) * 8, eye[2] + Math.cos(yaw) * c], fov: (this.e.aspect || 1.6) < 1 ? 0.82 : 0.92, now: true };
+  }
+
+  /** The picture's half width for a half height of 1, at the angle `fov` stands for (engine.js camera). */
+  widthOf() {
+    const a = this.e.aspect || 1.6;
+    return a < 1 ? a / Math.max(0.62, a) : a;
+  }
+  /** Looking from eye to at: how wide the angle must be to have all these places in the picture too ([x, y, z]), between two limits. */
+  fit(eye, at, places, least, most) {
+    const f = [at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]], n = Math.hypot(...f) || 1, F = f.map((v) => v / n), k = Math.hypot(F[0], F[2]) || 1e-6, R = [-F[2] / k, 0, F[0] / k], U = [-F[1] * F[0] / k, k, -F[1] * F[2] / k];
+    let t = Math.tan(least / 2);
+    places.forEach((p) => {
+      const d = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]], z = d[0] * F[0] + d[1] * F[1] + d[2] * F[2];
+      if (z < 1) return;
+      t = Math.max(t, (Math.abs(d[0] * R[0] + d[2] * R[2]) / z / this.widthOf()) * 1.1, (Math.abs(d[0] * U[0] + d[1] * U[1] + d[2] * U[2]) / z) * 1.1);
+    });
+    return Math.min(most, 2 * Math.atan(t));
+  }
+
+  /** Where the camera wants to be. lock: whoever is kept in the middle of the picture, to the inch (frame). */
   shot() {
-    const onHim = this.camera === "bench" ? this.benchShot() : null;
+    const onHim = this.camera === "bench" ? this.benchShot() : this.camera === "eyes" ? this.eyesShot(this.dt) : null;
     if (onHim) return onHim;
     if (this.focus) return this.playShot(this.focus);
-    const b = this.cast.ball, f = this.follow, sp = this.spec, wide = clamp((this.e.aspect || 1.6) / 1.6, 0.75, 1.6);
+    // Your own player in the match: he's the middle of the picture, and it opens up to have the ball in it
+    // (unless you'd rather have it follow the ball, as for anybody else)
+    const me = this.heroId != null && this.track !== "ball" && this.cast.whereIs(this.heroId), mid = me && !me.mate && !me.sits ? me : null;
+    const b = this.cast.ball, f = mid ? [mid.x, 0, mid.z] : this.follow, sp = this.spec, wide = clamp((this.e.aspect || 1.6) / 1.6, 0.75, 1.6);
+    const on = (s, most = 0.95) => {
+      if (!mid) return s;
+      const at = [mid.x, 0.95, mid.z];
+      return { eye: s.eye, at, fov: this.fit(s.eye, at, [[b.x, b.y, b.z]], s.fov, most), lock: mid, slow: true };
+    };
     if (Math.abs(b.x) > 7) this.end = Math.abs(this.end) < 1 || Math.sign(b.x) !== this.end ? (Math.abs(b.x) > (this.camera === "goal" ? 14 : 7) ? Math.sign(b.x) : this.end) : this.end;
     if (this.camera === "stands") {
-      const eye = seatAt(sp, this.seat), d = Math.hypot(b.x - eye[0], b.z - eye[2]);
-      return { eye, at: [f[0], 0.6, f[2]], fov: clamp(1.15 - d * 0.0085, 0.36, 0.9) };
+      const eye = seatAt(sp, this.seat), d = Math.hypot(f[0] - eye[0], f[2] - eye[2]);
+      return on({ eye, at: [f[0], 0.6, f[2]], fov: clamp(1.15 - d * 0.0085, 0.36, 0.9) }, 1.05);
     }
     if (this.camera === "goal") {
       const s = this.end;
-      return { eye: [s * (52.5 + 12.5), 7.6 + 1.5 / wide, f[2] * 0.22], at: [f[0] * 0.45 + s * 8, 0, f[2] * 0.55], fov: 0.74 };
+      return on({ eye: [s * (52.5 + 12.5), 7.6 + 1.5 / wide, f[2] * 0.22], at: [f[0] * 0.45 + s * 8, 0, f[2] * 0.55], fov: mid ? 0.6 : 0.74 }, 1.1);
     }
     if (this.camera === "free") {
-      const q = this.free, c = Math.cos(q.el) * q.dist;
-      return { eye: [f[0] * 0.8 + Math.sin(q.az) * c, Math.max(1.2, 1 + Math.sin(q.el) * q.dist), f[2] * 0.6 + Math.cos(q.az) * c], at: [f[0] * 0.8, 1, f[2] * 0.6], fov: 0.66 };
+      const q = this.free, c = Math.cos(q.el) * q.dist, k = mid ? 1 : 0.8, z = mid ? 1 : 0.6;
+      return { eye: [f[0] * k + Math.sin(q.az) * c, Math.max(1.2, 1 + Math.sin(q.el) * q.dist), f[2] * z + Math.cos(q.az) * c], at: [f[0] * k, 1, f[2] * z], fov: 0.66 };
     }
-    if (this.camera === "broadcast") return { eye: [f[0] * 0.72, 17.5, 34 + 30], at: [f[0] * 0.97, 0.4, f[2] * 0.74 + 1], fov: 0.42 / Math.min(1.12, wide) };
-    return { eye: [f[0] * 0.5, 27, 34 + 44], at: [f[0] * 0.72, 0, f[2] * 0.3 + 1.5], fov: 0.50 / Math.min(1.25, wide) };
+    if (this.camera === "broadcast") return on({ eye: [f[0] * 0.72, 17.5, 34 + 30], at: [f[0] * 0.97, 0.4, f[2] * 0.74 + 1], fov: 0.42 / Math.min(1.12, wide) });
+    return on({ eye: [f[0] * 0.5, 27, 34 + 44], at: [f[0] * 0.72, 0, f[2] * 0.3 + 1.5], fov: 0.50 / Math.min(1.25, wide) });
   }
 
   /**
    * The cameras of a chance you play yourself (engine/arcade.js; the hero's
-   * side always attacks towards x = +52.5):
-   *   play    from the side and close, moving with the ball and the hero
-   *   behind  over his shoulder, looking up the pitch
+   * side always attacks towards x = +52.5). He's always the middle of the
+   * picture; it opens up for the ball, and for the goal once he's near it:
+   *   play    from the side and close
+   *   behind  from behind him, looking up the pitch
    *   keeper  from behind his own goal, looking out
-   *   dead    behind a dead ball, looking where it's going
+   *   dead    behind a dead ball and its taker, looking where it's going
    *   yard    from up high behind him: the whole circle of a drill
    */
   playShot(foc0) {
     if (foc0.ball) return this.ballShot(foc0.ball);
     this.ballEye = null;
     // Whichever end he attacks, it's filmed as if it were x = +52.5: turned half round before, and back again after
-    if (foc0.dir < 0) {
-      const turn = (p) => (p ? { ...p, x: 105 - p.x, y: 68 - p.y } : p), f = this.follow, half = (v) => [-v[0], v[1], -v[2]];
-      this.follow = half(f);
-      const s = this.playShot({ ...foc0, dir: 1, hero: turn(foc0.hero), spot: turn(foc0.spot), middle: turn(foc0.middle) });
-      this.follow = f;
-      return { ...s, eye: half(s.eye), at: half(s.at) };
-    }
-    const foc = foc0;
-    const f = this.follow, a = this.e.aspect || 1.6, tall = clamp(1.25 / a, 0, 2); // > 1: an upright picture
-    if (this.camera === "dead" && foc.spot) {
-      const sx = foc.spot.x - 52.5, sz = foc.spot.y - 34, corner = foc.corner;
+    const s0 = foc0.dir < 0 ? -1 : 1, him = this.cast.whereIs(foc0.id), hx = s0 * (him ? him.x : foc0.hero ? foc0.hero.x - 52.5 : 0), hz = s0 * (him ? him.z : foc0.hero ? foc0.hero.y - 34 : 0);
+    const turned = (p) => (p ? [s0 * (p.x - 52.5), s0 * (p.y - 34)] : null), spot = turned(foc0.spot), middle = turned(foc0.middle), b = this.cast.ball, ball = [s0 * b.x, b.y, s0 * b.z];
+    const a = this.e.aspect || 1.6, tall = clamp(1.25 / a, 0, 2), wide = this.widthOf(); // tall > 1: an upright picture
+    const out = (eye, at, fov, lock = [hx, hz]) => ({ eye: [s0 * eye[0], eye[1], s0 * eye[2]], at: [s0 * at[0], at[1], s0 * at[2]], fov, lock: { x: s0 * lock[0], z: s0 * lock[1] } });
+    if (this.camera === "dead" && spot) {
+      // (he and the ball he's standing over, with the goal, or the box at a corner, over his head)
+      const [sx, sz] = spot, corner = foc0.corner, near = Math.hypot(hx - sx, hz - sz) < 4, mx = near ? (hx + sx) / 2 : hx, mz = near ? (hz + sz) / 2 : hz;
       const tx = corner ? 45.5 : 52.5, tz = corner ? 0 : sz * 0.12, d = Math.hypot(tx - sx, tz - sz) || 1, ux = (tx - sx) / d, uz = (tz - sz) / d;
-      const back = corner ? 10 : d < 13 ? 6.2 : 7.6, up = corner ? 7 : d < 13 ? 2.5 : 3.1, off = corner || d < 13 ? 0 : tall > 1 ? 0.25 : 1.5; // (a step to the side: the ball in sight past the taker, who has to fit in an upright picture too)
-      return { eye: [sx - ux * back - uz * off, up, sz - uz * back + ux * off], at: [lerp(sx, tx, 0.8), corner ? 0.8 : 1.35, lerp(sz, tz, 0.8)], fov: corner ? 0.72 : 0.62 };
+      const back = corner ? 10 : d < 13 ? 7.4 : 8.6, up = corner ? 7.4 : d < 13 ? 3.3 : 3.9;
+      return out([mx - ux * back, up, mz - uz * back], [mx, 0.95, mz], corner ? 0.92 : 0.8, [mx, mz]);
     }
-    if (this.camera === "keeper") {
-      const hz = foc.hero ? foc.hero.y - 34 : 0;
-      return { eye: [-52.5 - 6.4 - tall * 1.2, 4.7 + tall * 0.8, hz * 0.6], at: [-40 + clamp((f[0] + 40) * 0.3, 0, 9), 0.7, f[2] * 0.22 + hz * 0.45], fov: 0.86 };
-    }
-    // The hero always fits: the picture follows the ball only as far as he stays in it, and opens up while it's a long way off
-    const hx = foc.hero ? foc.hero.x - 52.5 : f[0], hz = foc.hero ? foc.hero.y - 34 : f[2], open = clamp((Math.hypot(...(this.apart || [0, 0])) - 14) / 50, 0, 0.3);
+    // (low enough to have his head under the crossbar, and who's coming over it)
+    if (this.camera === "keeper") return out([Math.min(-52.5 - 6.4 - tall * 1.2, hx - 8.6), 4.5, hz], [hx, 0.95, hz], 0.9);
     if (this.camera === "yard") {
-      const c = foc.middle ? [foc.middle.x - 52.5, foc.middle.y - 34] : [hx, hz], far = tall > 1 ? 1 : 0.62;
-      return { eye: [c[0] - 27 * far, 26 * far, c[1]], at: [c[0] + (tall > 1 ? 0.5 : 1.5), 0, c[1]], fov: 0.62 };
+      // Far enough off for everybody in the circle, wherever in it he is
+      const need = Math.max((Math.abs((middle?.[1] ?? hz) - hz) + 10.6) / (12 * wide), (Math.abs((middle?.[0] ?? hx) - hx) + 12) / (17 / Math.min(1, wide))), k = clamp(need, 0.72, 1.75);
+      return out([hx - 27 * k, 26 * k, hz], [hx, 0.6, hz], 0.62);
     }
-    if (this.camera === "behind") {
-      const up = 8.2 + tall * 3.4, back = 13.5 + tall * 3.5, side = tall > 1 ? 5 : 11;
-      const x = Math.min(f[0], hx + 6), z = clamp(f[2], hz - side, hz + side);
-      return { eye: [Math.min(x - back, 34), up, z * 0.95], at: [Math.min(x + 9.5, 54), 0.4, z * 0.88], fov: (tall > 1 ? 0.65 : 0.72) + open * 0.6 };
-    }
-    const half = tall > 1 ? 7 : 14, lead = tall > 1 ? 1.5 : 3.5, x = clamp(Math.min(f[0] + lead, 49), hx - half, hx + half), z = Math.max(f[2], hz - 5);
-    return { eye: [x - lead - f[0] * 0.1, 11.5 + tall * 3, z * 0.55 + 25 + tall * 3], at: [x, 0.6, z * 0.9 - 1], fov: 0.54 + open };
+    const goal = 52.5 - hx < 27 ? [[52.5, 1, -3], [52.5, 1, 3]] : [], from = (eye, least, most) => out(eye, [hx, 0.95, hz], this.fit(eye, [hx, 0.95, hz], [ball, ...goal], least, most));
+    if (this.camera === "behind") return from([hx - 13.8 - tall * 3.3, 9 + tall * 3.2, hz], tall > 1 ? 0.66 : 0.76, 1.0);
+    return from([hx, 13 + tall * 3, hz + 24 + tall * 3], 0.54, 0.95);
   }
 
   /**
@@ -288,25 +332,24 @@ export class MatchView {
    */
   frame(S, dt, pace, w, h, carrier, win = null) {
     const e = this.e;
+    this.dt = dt;
     const more = e.pump(this.ready ? 8 : 24);
     if (!more) this.ready = true;
     this.cast.step(S, dt, pace);
     // A chance being played (S.focusRef: { hero, spot, corner }): the camera minds the hero as well as the ball
-    const foc = (this.focus = PLAY_CAMS.has(this.camera) ? S.focusRef?.current || null : null), ball = this.cast.ball;
-    const b = foc?.hero && this.camera !== "dead" ? { x: ball.x * 0.55 + (foc.hero.x - 52.5) * 0.45, z: ball.z * 0.55 + (foc.hero.y - 34) * 0.45 } : ball;
+    const foc = (this.focus = PLAY_CAMS.has(this.camera) ? S.focusRef?.current || null : null), b = this.cast.ball, eyes = this.camera === "eyes";
+    this.marks.list = (foc && !foc.ball && foc.marks) || [];
+    if (this.cast.props) this.cast.props.cones = foc?.cones || [];
     // Nobody runs through a dead ball's camera, and at a corner the linesman doesn't stand in front of the taker
     this.cast.room = foc?.ball ? 1.5 : this.camera === "dead" && foc ? (foc.corner ? 9 : 2.6) : 0;
     this.cast.keep = foc?.id ?? null;
     // On your own player on the bench: whatever is being filmed on the pitch, it stays on him
-    this.cast.still = this.camera === "bench";
-    if (this.cast.still) Object.assign(this.cast, { room: 2.3, keep: this.heroId ?? null });
-    this.cast.unseen = foc?.ball ? foc.id : null; // (he's standing over it, where the camera is)
-    if (foc?.hero) {
-      const gap = [ball.x - (foc.hero.x - 52.5), ball.z - (foc.hero.y - 34)], q = this.apart ? 1 - Math.exp(-dt * 2.5) : 1;
-      this.apart = gap.map((v, i) => (q === 1 ? v : this.apart[i] + (v - this.apart[i]) * q));
-    } else this.apart = null;
+    this.cast.still = this.camera === "bench" || (eyes && this.heroId != null && !!this.cast.whereIs(this.heroId));
+    if (this.cast.still) Object.assign(this.cast, { room: eyes ? 0.75 : 2.3, keep: this.heroId ?? null });
+    // (he's standing over it, where the camera is; and nobody sees himself)
+    this.cast.unseen = foc?.ball ? foc.id : eyes && this.cast.still ? this.heroId : null;
     const f = this.follow;
-    const far = Math.hypot(b.x - f[0], b.z - f[2]) > 45 || this.cut || !this.cam;
+    const far = (Math.hypot(b.x - f[0], b.z - f[2]) > 45 && !foc) || this.cut || !this.cam;
     const k = far ? 1 : 1 - Math.exp(-dt * (foc ? 4.4 : this.camera === "stands" ? 3.2 : 2.6) * Math.max(1, Math.min(2.4, pace || 1)));
     f[0] += (clamp(b.x, -54, 54) - f[0]) * k;
     f[2] += (clamp(b.z, -36, 36) - f[2]) * k;
@@ -333,13 +376,17 @@ export class MatchView {
       if (q >= 1) this.swing = null;
     } else if (film) {
       this.cam = { eye: s.eye.slice(), at: s.at.slice(), fov: s.fov };
-    } else if (far || this.camera === "free") this.cam = { eye: s.eye, at: s.at, fov: s.fov };
+    } else if (far || s.now || this.camera === "free") this.cam = { eye: s.eye, at: s.at, fov: s.fov };
     else {
-      const q = 1 - Math.exp(-dt * (foc?.ball ? 11 : 5)), c = this.cam;
+      const c = this.cam, was = this.locked;
+      // It goes with him, step for step; only where it's filmed from takes its time
+      if (s.lock && was) [c.eye, c.at].forEach((v) => ((v[0] += s.lock.x - was.x), (v[2] += s.lock.z - was.z)));
+      const q = 1 - Math.exp(-dt * (foc?.ball ? 11 : foc ? 6 : 5)), z = s.lock ? 1 - Math.exp(-dt * (s.slow ? 1.6 : 3)) : q;
       c.eye = c.eye.map((v, i) => v + (s.eye[i] - v) * q);
       c.at = c.at.map((v, i) => v + (s.at[i] - v) * q);
-      c.fov += (s.fov - c.fov) * q;
+      c.fov += (s.fov - c.fov) * z;
     }
+    this.locked = !film && s.lock ? { x: s.lock.x, z: s.lock.z } : null;
     this.cut = false;
     this.clearView(this.cam.eye, this.cam.at, this.cam.fov);
     e.view = this.cam;
@@ -350,10 +397,15 @@ export class MatchView {
     this.cast.focusAt = [clamp(this.cam.at[0], -50, 50), 0, clamp(this.cam.at[2], -32, 32)];
     const p = carrier && this.cast.people.get(carrier.id);
     e.labels.list = p && !st && carrier.name && !foc && Math.hypot(p.x - b.x, p.z - b.z) < 6 ? [{ p: [p.x, 2.0 * p.look.size, p.z], text: carrier.name, size: 6.5 }] : [];
+    // His team-mates' names, while he looks for one of them
+    if (foc && !foc.ball) (foc.names || []).forEach((n) => {
+      const q = this.cast.whereIs(n.id);
+      if (q) e.labels.list.push({ p: [q.x, 1.98 * q.look.size, q.z], text: n.name, size: 5.4, back: [0.03, 0.04, 0.06, 0.4] });
+    });
     // The star over your own player's head (player career), wherever he is
     const hero = this.heroId != null && this.cast.whereIs(this.heroId); // (on the bench too)
     // (not over the taker of a dead ball, who stands right in front of the camera)
-    if (hero && !foc?.ball && this.camera !== "dead") e.labels.list.push({ p: [hero.x, hero.mate || hero.sits ? this.cast.headOf(hero) + 0.2 : (hero.y || 0) + (e.labels.list.length && carrier?.id === this.heroId ? 2.75 : 2.15) * hero.look.size, hero.z], star: true, size: this.starSize || 7 });
+    if (hero && !foc?.ball && this.camera !== "dead" && !(eyes && this.cast.still)) e.labels.list.push({ p: [hero.x, hero.mate || hero.sits ? this.cast.headOf(hero) + 0.2 : (hero.y || 0) + (e.labels.list.length && carrier?.id === this.heroId ? 2.75 : 2.15) * hero.look.size, hero.z], star: true, size: this.starSize || 7 });
     e.render(w, h, dt, win?.x || 0, win?.y || 0, win?.full || null);
     return this.ready;
   }

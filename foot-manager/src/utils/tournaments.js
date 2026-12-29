@@ -1667,6 +1667,27 @@ export function openEdition(state, key, year) {
   return { ...T, phase: "play", round: 1, groups: draw.groups, matches: groupFixtures(T, draw.groups, state.currentSeason) };
 }
 const editionTeams = (T, squads) => T.entrants.map((e) => ({ id: e.id, name: e.name, nation: e.nation || "", teamColor: e.color || "", teamLogoUrl: e.logo || "", players: squads.get(e.id) || [] }));
+/**
+ * Everybody a national coach can pick for one place in the squad (`position`:
+ * GK / DEF / MID / FWD), best first, the hero of a player career left out:
+ * [{ id, name, overall, age, club, roles, p }] — `p` is the full player for
+ * the ones in the career's own squads.
+ */
+export function nationMen(state, nation, position) {
+  const real = state.realNames !== false, retired = new Set((state.retiredIds || []).map(str)), have = new Set(), out = [], years = Math.max(0, state.currentSeason - 1);
+  for (const t of state.teams || []) for (const p of t.players || []) {
+    if (have.has(str(p.id))) continue;
+    have.add(str(p.id));
+    if (p.nationality === nation && p.position === position && !p.isHero && !t.guest && !retired.has(str(p.id))) out.push({ id: str(p.id), name: p.name, overall: p.overall || 60, age: p.age || 25, club: t.name, roles: String(p.originalPositions || ""), p });
+  }
+  for (const raw of (worldPoolReady() && worldPool()?.rows) || []) {
+    if (raw.nationality !== nation || (raw.position || "MID") !== position || have.has(str(raw.player_id)) || retired.has(str(raw.player_id))) continue;
+    const r = ageDbRow(raw, years), name = r.short_name || r.long_name || "Player";
+    if (r.retired_season != null && state.currentSeason > r.retired_season) continue;
+    out.push({ id: str(r.player_id), name: real || Number(r.player_id) >= 9000000 ? name : fakePlayerName(name, r.nationality), overall: r.overall || 60, age: r.age || 25, club: r.team_name || "", roles: String(r.original_positions || r.player_positions || r.positions || "") });
+  }
+  return out.sort((a, b) => b.overall - a.overall);
+}
 /** The two sides of a match of nations: full players where the career has them, light ones otherwise. */
 export function nationSides(state, T, ids) {
   const squads = editionSquads(state, { ...T, entrants: T.entrants.filter((e) => ids.includes(e.id)) });

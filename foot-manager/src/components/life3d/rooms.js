@@ -44,6 +44,8 @@ function wallPart(out, w, home, sky) {
   // Ends and top
   g.use(M.PAINT, "#F4F3EE"); g.floor(w.x0, w.z0, w.x1, w.z1, WALL_H);
   if (along) { g.quad([w.x1, 0, w.z1], [w.x1, 0, w.z0], [w.x1, WALL_H, w.z0], [w.x1, WALL_H, w.z1], { n: [1, 0, 0] }); g.quad([w.x0, 0, w.z0], [w.x0, 0, w.z1], [w.x0, WALL_H, w.z1], [w.x0, WALL_H, w.z0], { n: [-1, 0, 0] }); }
+  // (a wall between two rooms ends inside the ones across it: seen when those are left out of the picture)
+  else { const a = w.z0 + 0.02, b = w.z1 - 0.02; g.quad([w.x0, 0, b], [w.x1, 0, b], [w.x1, WALL_H, b], [w.x0, WALL_H, b], { n: [0, 0, 1] }); g.quad([w.x1, 0, a], [w.x0, 0, a], [w.x0, WALL_H, a], [w.x1, WALL_H, a], { n: [0, 0, -1] }); }
   // Windows in this wall
   planOf(home).windows.forEach((q) => {
     if (!along || Math.abs(q.z - cz) > 0.3 || q.x < w.x0 || q.x > w.x1) return;
@@ -65,9 +67,8 @@ function floors(out, home) {
   lay(tasteOf(home, "hall"), p.hall.x0, p.hall.z0, p.hall.x1, p.hall.z1);
   p.rooms.forEach((r) => {
     lay(tasteOf(home, r.type), r.x0, r.z0, r.x1, r.z1);
-    // The doorway: its frame and threshold
+    // The threshold
     const [x, z] = r.door;
-    g.use(M.PAINT, "#F4F3EE"); [-1, 1].forEach((k) => g.box(x + k * (DOOR_W / 2) - 0.03, 0, z - WALL_T / 2 - 0.02, x + k * (DOOR_W / 2) + 0.03, 2.2, z + WALL_T / 2 + 0.02));
     g.use(M.WOOD, "#8A6242"); g.floor(x - DOOR_W / 2, z - WALL_T / 2, x + DOOR_W / 2, z + WALL_T / 2, 0.006);
   });
   // The foot of every wall: the rooms keep their outline where a wall is left out of the picture
@@ -98,6 +99,10 @@ function joan(out, r) {
 export function insideParts(home, house, honours, sky) {
   const p = planOf(home), still = { shadow: false, inTop: false }, parts = [{ id: "in:floor", key: home, ...still, build: (out) => floors(out, home) }];
   p.walls.forEach((w, i) => parts.push({ id: `in:wall${i}`, key: `${home}${sky}`, ...still, wall: w, build: (out) => wallPart(out, w, home, sky) }));
+  p.rooms.forEach((r) => { // (the frame of a doorway comes and goes with the wall it's in)
+    const [x, z] = r.door, w = { x0: x - DOOR_W / 2, x1: x + DOOR_W / 2, z0: z - WALL_T / 2, z1: z + WALL_T / 2, frame: true };
+    parts.push({ id: `in:frame-${r.id}`, key: home, ...still, wall: w, build: (out) => { out.solid.use(M.PAINT, "#F4F3EE"); [w.x0, w.x1].forEach((q) => out.solid.box(q - 0.03, 0, w.z0 - 0.02, q + 0.03, 2.2, w.z1 + 0.02)); } });
+  });
   // Cabinets fill up in their order of rooms: the best things in the first
   let from = 0;
   const share = {};

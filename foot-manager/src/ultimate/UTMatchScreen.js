@@ -19,6 +19,7 @@ import UTCard from "./UTCard";
 import MatchPitch, { CAMERA_LABEL, nextCamera } from "../components/match/MatchPitch";
 import { createLiveMatch, stepMinute, simulateToEnd, buildMatchResult } from "../engine/liveMatchEngine";
 import { buildScript, buildTrophyScript, attackDir, shouldShowMoment } from "../engine/choreographer";
+import { groupGoals } from "../utils/matchContext";
 import { trophyLook } from "../engine/scenes";
 import ShootoutHud, { teamCode } from "../components/match/ShootoutHud";
 import { cupNext, cupReward, CUP_NAME, CUP_ROUNDS, draftNext, draftBench, DRAFT_NAME, DRAFT_ROUNDS, DRAFT_REWARDS } from "./utModes";
@@ -47,7 +48,8 @@ const USER_ID = "ut_me";
 const OPP_ID = "ut_opp";
 const RES_COLOR = { w: "#22C55E", d: "#F5B942", l: "#F0526B" };
 const ratingColor = (r) => (r >= 8 ? "#22C55E" : r >= 7 ? "#9BE15D" : r >= 6 ? "#F5B942" : "#F0526B");
-const minuteLabel = (g) => `${g.minute}${g.added ? `+${g.added}` : ""}'`;
+/** One row a scorer: { player, minutes: "12', 45' (P.)", assists: "Y. Name" | "" }. */
+const byScorer = (goals) => groupGoals(goals.map((g) => ({ ...g, playerId: g.pid })), { short: false }).map((r) => ({ key: r.key, player: r.name, minutes: r.minutes, assists: [...new Set(goals.filter((g) => (g.pid != null ? `id:${g.pid}` : `n:${g.player}`) === r.key.replace(/:og$/, "") && g.assist).map((g) => g.assist))].join(", ") }));
 
 /** Two-sided stat bar: user's share on the left in accent, the opponent's on the right. */
 function StatBar({ label, home, away, mine, color, fmtVal = (v) => v }) {
@@ -101,7 +103,7 @@ export default function UTMatchScreen({ navigation, route }) {
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH, compact, edge } = useScreenSize();
   const headerEdge = useHeaderEdge(); // landscape: bar buttons clear the rounded corner away from the notch
-  const { ut, dispatch, pool } = useUT();
+  const { ut, dispatch, pool, showCard } = useUT();
   const [seed] = useState(() => (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0);
   // Frozen at mount: the league moves on to the next round once the result is recorded
   const [fixture, setFixture] = useState(() => fixtureOf(ut, event));
@@ -143,11 +145,11 @@ export default function UTMatchScreen({ navigation, route }) {
       id: USER_ID,
       name: ut.clubName,
       formation: club.squad.formation,
-      xiCards: xi.map((e) => e.card),
-      benchCards: club.squad.bench.map((u) => club.cards[u]),
+      xiCards: xi.map((e) => showCard(e.card)),
+      benchCards: club.squad.bench.map((u) => showCard(club.cards[u])),
       color: utColor(ut),
     });
-    const away = toEngineTeam({ id: OPP_ID, name: opp.name, formation: opp.formation, xiCards: opp.cards, color: changeKit(utColor(ut), opp.color) });
+    const away = toEngineTeam({ id: OPP_ID, name: opp.name, formation: opp.formation, xiCards: opp.cards.map(showCard), color: changeKit(utColor(ut), opp.color) });
     const roster = {};
     [...home.players, ...away.players].forEach((p) => (roster[p.id] = p));
     rosterRef.current = roster;
@@ -161,7 +163,7 @@ export default function UTMatchScreen({ navigation, route }) {
       homeEdge: -1,
       seed,
     });
-  }, [ut, club, opp, strength, seed, event]);
+  }, [ut, club, opp, strength, seed, event, showCard]);
 
   // Leaving after full time (either button, or a swipe back): the ad, if one is due
   useEffect(() => () => void (done.current && setTimeout(showAdIfDue, 400)), []);
@@ -464,8 +466,8 @@ export default function UTMatchScreen({ navigation, route }) {
   const posAfter = lr.position || myPos || 0;
   const moved = posBefore && posAfter ? posBefore - posAfter : 0;
   const zone = posAfter ? positionZone(posAfter, division) : null;
-  const myGoals = final.goals.filter((g) => g.mine);
-  const theirGoals = final.goals.filter((g) => !g.mine);
+  const myGoals = byScorer(final.goals.filter((g) => g.mine));
+  const theirGoals = byScorer(final.goals.filter((g) => !g.mine));
   // Objectives this match moved forward (compared with the snapshot taken at full time)
   const progressed = (ut.daily?.list || [])
     .map((o) => {
@@ -498,20 +500,18 @@ export default function UTMatchScreen({ navigation, route }) {
           {final.goals.length > 0 && (
             <View style={styles.scorers} testID="utm-scorers">
               <View style={{ flex: 1 }}>
-                {myGoals.map((g, i) => (
-                  <Text asWritten key={i} style={styles.scorer} numberOfLines={2}>
-                    ⚽ {g.player} {minuteLabel(g)}
-                    {g.how === "penalty" ? " (P.)" : ""}
-                    {g.assist ? <Text asWritten style={styles.assist}>{`\n   assist ${g.assist}`}</Text> : null}
+                {myGoals.map((g) => (
+                  <Text asWritten key={g.key} style={styles.scorer}>
+                    ⚽ {g.player} {g.minutes}
+                    {g.assists ? <Text asWritten style={styles.assist}>{`\n   assist ${g.assists}`}</Text> : null}
                   </Text>
                 ))}
               </View>
               <View style={{ flex: 1, alignItems: "flex-end" }}>
-                {theirGoals.map((g, i) => (
-                  <Text asWritten key={i} style={[styles.scorer, { textAlign: "right" }]} numberOfLines={2}>
-                    {minuteLabel(g)} {g.player}
-                    {g.how === "penalty" ? " (P.)" : ""} ⚽
-                    {g.assist ? <Text asWritten style={styles.assist}>{`\n${g.assist} assist   `}</Text> : null}
+                {theirGoals.map((g) => (
+                  <Text asWritten key={g.key} style={[styles.scorer, { textAlign: "right" }]}>
+                    {g.player} {g.minutes} ⚽
+                    {g.assists ? <Text asWritten style={styles.assist}>{`\n${g.assists} assist   `}</Text> : null}
                   </Text>
                 ))}
               </View>

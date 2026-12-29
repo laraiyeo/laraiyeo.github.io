@@ -10,7 +10,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { trackStyles, theme } from "../../styles/theme";
 import { Meter, Section } from "../../components/InsightBits";
 import { Btn, pcStyles as P } from "../../components/play/bits";
-import { money } from "../../playercareer/pcCore";
+import { clauseFits, kindOf, money } from "../../playercareer/pcCore";
 import { outlook, paidSum, RENEW_OF, renewState, ROUNDS, showTerm, stepTerm, TERMS, termsFor, winPay } from "../../playercareer/pcContract";
 import { diff } from "../../utils/difficulty";
 
@@ -45,7 +45,7 @@ export function Renewal({ state }) {
 /** Every clause he has, what it has paid so far, and the last payments. */
 export function Clauses({ state }) {
   const pc = state.pc, c = pc.contract || {}, k = diff(state, "income"), [open, setOpen] = useState(false);
-  const list = TERMS.filter((t) => t.clause).map((t) => ({ ...t, each: t.id === "winBonus" ? winPay(c) : c[t.id] || 0, paid: c.paid?.[t.id] })).filter((t) => t.each > 0 || t.paid), log = pc.clauseLog || [], old = pc.oldDeals || [];
+  const list = TERMS.filter((t) => t.clause).map((t) => ({ ...t, each: t.id === "winBonus" ? winPay(c) : c[t.id] || 0, paid: c.paid?.[t.id] })).filter((t) => (t.each > 0 && clauseFits(t.id, kindOf(pc))) || t.paid), log = pc.clauseLog || [], old = pc.oldDeals || [];
   if (!list.length && !log.length) return null;
   return (
     <Section icon="cash" title="What your clauses pay" right={`${money(paidSum(c))} so far`} testID="pc-clauses">
@@ -80,7 +80,7 @@ export function Clauses({ state }) {
 
 /** "$500 an assist, $1K a win": the clauses of an offer in one line. */
 export function clauseLine(c) {
-  const list = TERMS.filter((t) => t.clause && c?.[t.id]).map((t) => `${money(c[t.id])} ${{ levelBonus: "for promotion or staying up", loyalty: "for each season seen out", motmBonus: "for man of the match" }[t.id] || t.per}`);
+  const list = TERMS.filter((t) => t.clause && c?.[t.id] && (!c.pos || clauseFits(t.id, c.pos))).map((t) => `${money(c[t.id])} ${{ levelBonus: "for promotion or staying up", loyalty: "for each season seen out", motmBonus: "for man of the match" }[t.id] || t.per}`);
   if (c?.raise) list.push(`+${Math.round(c.raise * 100)}% every summer`);
   if (c?.up) list.push(`+${Math.round(c.up * 100)}% if promoted`);
   if (c?.down) list.push(`−${Math.round(c.down * 100)}% if relegated`);

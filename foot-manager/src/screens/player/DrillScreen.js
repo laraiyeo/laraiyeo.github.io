@@ -44,10 +44,15 @@ export default function DrillScreen({ navigation, route }) {
     setStage("go");
     let got = [];
     for (let i = 0; i < GOES && alive.current; i++) {
-      const t = trainingArcade(state, id, seed.current++, i);
-      const A = await arcade.current.begin(t.A, { roster: t.roster, home: t.home, away: t.away, formations: t.formations, onResult: (done) => noteFor(done, i, GOES) });
+      let mark = 0;
+      try {
+        const t = trainingArcade(state, id, seed.current++, i);
+        mark = drillScore(await arcade.current.begin(t.A, { roster: t.roster, home: t.home, away: t.away, formations: t.formations, onResult: (done) => noteFor(done, i, GOES) }));
+      } catch (e) {
+        console.warn("drill:", e?.message || e); // (that go is lost; the session isn't)
+      }
       if (!alive.current) return;
-      got = [...got, drillScore(A)];
+      got = [...got, mark];
       setMarks(got);
     }
     setStage("done");

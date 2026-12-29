@@ -12,7 +12,7 @@
  *       freeAgentOffers decide with exactly this.
  */
 import { AGENT } from "./pcData";
-import { clamp, form, hasPerk, isKeeper, kindOf, money, myClub, myPlayer, overallOf, pcMail, roll, seasonLine } from "./pcCore";
+import { clamp, clauseFits, form, hasPerk, kindOf, money, myClub, myPlayer, overallOf, pcMail, roll, seasonLine } from "./pcCore";
 import { squadRating } from "../utils/world";
 import { getSeasonLength } from "../utils/weekFlow";
 import { playerWage } from "../utils/customSquad";
@@ -46,9 +46,15 @@ const tidy = (v) => {
 export const TERMS = [
   { id: "wage", icon: "cash", label: "Wage", per: "a week", step: 0.04, min: 0.6, max: 2 },
   { id: "signing", icon: "gift", label: "Signing bonus", per: "once, on the day", step: 1, max: 30 },
-  { id: "goalBonus", icon: "football", label: "Per goal", per: "a goal", step: 0.1, max: 1.5, clause: true, field: true },
+  // (the ones his position is paid for: pcCore.js CLAUSE_FOR)
+  { id: "goalBonus", icon: "football", label: "Per goal", per: "a goal", step: 0.1, max: 1.5, clause: true },
+  { id: "hatBonus", icon: "flame", label: "Hat-trick", per: "a hat-trick", step: 0.25, max: 4, clause: true },
   { id: "assistBonus", icon: "git-network", label: "Per assist", per: "an assist", step: 0.1, max: 1.2, clause: true },
-  { id: "cleanBonus", icon: "shield-checkmark", label: "Per clean sheet", per: "a clean sheet", step: 0.1, max: 1.2, clause: true, def: true },
+  { id: "keyBonus", icon: "key", label: "Per chance created", per: "a chance created", step: 0.04, max: 0.5, clause: true },
+  { id: "cleanBonus", icon: "shield-checkmark", label: "Per clean sheet", per: "a clean sheet", step: 0.1, max: 1.2, clause: true },
+  { id: "saveBonus", icon: "hand-left", label: "Per save", per: "a save", step: 0.02, max: 0.25, clause: true },
+  { id: "penSaveBonus", icon: "disc", label: "Penalty saved", per: "a penalty saved", step: 0.25, max: 3, clause: true },
+  { id: "ballBonus", icon: "footsteps", label: "Per ball won back", per: "a ball won back", step: 0.02, max: 0.3, clause: true },
   { id: "motmBonus", icon: "star", label: "Man of the match", per: "each time", step: 0.2, max: 2, clause: true },
   { id: "winBonus", icon: "thumbs-up", label: "Per win", per: "a win", step: 0.05, max: 0.6, clause: true },
   { id: "appBonus", icon: "shirt", label: "Per appearance", per: "a match", step: 0.05, max: 0.6, clause: true },
@@ -63,14 +69,14 @@ export const TERMS = [
   { id: "role", icon: "person", label: "Role", role: true },
 ];
 export const TERM = Object.fromEntries(TERMS.map((t) => [t.id, t]));
-const NEW = ["motmBonus", "titleBonus", "cupBonus", "euroBonus", "levelBonus", "loyalty", "raise"];
+const NEW = ["hatBonus", "keyBonus", "saveBonus", "penSaveBonus", "ballBonus", "motmBonus", "titleBonus", "cupBonus", "euroBonus", "levelBonus", "loyalty", "raise"];
 /** Contracts from before win bonuses had a line of their own paid a twentieth of a week's wage. */
 export const winPay = (c) => c?.winBonus ?? Math.round((c?.wage || 0) * 0.05);
 const read = (o, id) => (id === "winBonus" ? winPay(o) : id === "role" ? o.role : o[id] || 0);
 /** The terms this offer has on the table (the league's clause carries its name). */
 export function termsFor(state, o) {
-  const { level } = standing(state, o.teamId), def = DEFENDS.has(kindOf(state.pc));
-  return TERMS.filter((t) => (!t.def || def) && !(t.field && isKeeper(state.pc)) && !(t.id === "signing" && o.years < 1)).map((t) => (t.id === "levelBonus" ? { ...t, label: level > 1 ? "Promotion" : "Staying up", per: level > 1 ? "when you go up" : "each season you stay up" } : t));
+  const { level } = standing(state, o.teamId), kind = kindOf(state.pc);
+  return TERMS.filter((t) => clauseFits(t.id, kind) && !(t.id === "signing" && o.years < 1)).map((t) => (t.id === "levelBonus" ? { ...t, label: level > 1 ? "Promotion" : "Staying up", per: level > 1 ? "when you go up" : "each season you stay up" } : t));
 }
 const ROLE_LADDER = ["prospect", "squad", "key", "star"];
 const RELEASES = [0, 3, 2.4, 1.9, 1.5, 1.2];
@@ -106,13 +112,14 @@ export function standing(state, teamId) {
   return { rank: 1 + list.findIndex((x) => same(x.id, teamId)), of: list.length, level: w.meta?.[key]?.level || 1 };
 }
 const G90 = { ST: 0.42, W: 0.28, CAM: 0.26, CM: 0.16, CDM: 0.07, FB: 0.06, CB: 0.06 }, A90 = { ST: 0.12, W: 0.2, CAM: 0.22, CM: 0.16, CDM: 0.09, FB: 0.15, CB: 0.03 };
+const WON90 = { CB: 2.2, FB: 1.9, CDM: 1.6, CM: 1.2 }, KEY90 = { CDM: 0.25, CM: 0.4, CAM: 0.6, W: 0.4 }, HAT90 = { ST: 0.025, W: 0.012, CAM: 0.008 };
 /** What a season with him should bring: how often each clause would be paid (his own numbers count for more the more of them there are). */
 export function expectOf(state, o) {
   const pc = state.pc, kind = kindOf(pc), len = getSeasonLength(state), at = standing(state, o.teamId), top = 1 - (at.rank - 1) / Math.max(1, at.of - 1);
   const lines = [seasonLine(state), ...(pc.seasons || []).slice(0, 2).filter((r) => r.season !== state.currentSeason).map((r) => r.line)].filter(Boolean), sum = (k) => lines.reduce((a, l) => a + (l[k] || 0), 0), games = sum("apps");
   const rate = (k, usual) => (sum(k) + usual * 14) / (games + 14), apps = len * { star: 0.84, key: 0.76, squad: 0.55, prospect: 0.38 }[o.role];
   return {
-    len, apps, goalBonus: apps * rate("goals", G90[kind] || 0), assistBonus: apps * rate("assists", A90[kind] || 0), cleanBonus: apps * rate("cleanSheets", 0.16 + top * 0.18), motmBonus: apps * rate("motm", 0.08), appBonus: apps, winBonus: apps * (0.24 + top * 0.36),
+    len, apps, goalBonus: apps * rate("goals", G90[kind] || 0), assistBonus: apps * rate("assists", A90[kind] || 0), cleanBonus: apps * rate("cleanSheets", 0.16 + top * 0.18), saveBonus: apps * rate("saves", 1.9), penSaveBonus: apps * rate("penSaves", 0.02), ballBonus: apps * rate("won", WON90[kind] || 0), keyBonus: apps * rate("keyPasses", KEY90[kind] || 0), hatBonus: apps * ((HAT90[kind] || 0) * 14 + (pc.hats || 0) * 0.5) / (14 + games), motmBonus: apps * rate("motm", 0.08), appBonus: apps, winBonus: apps * (0.24 + top * 0.36),
     titleBonus: [0.5, 0.24, 0.12, 0.06, 0.03][at.rank - 1] ?? 0.008, cupBonus: at.level > 1 ? 0.01 : [0.2, 0.15, 0.1, 0.08, 0.06][at.rank - 1] ?? 0.03, euroBonus: o.strength >= 84 ? 0.14 : o.strength >= 80 ? 0.07 : o.strength >= 76 ? 0.03 : 0.004,
     levelBonus: at.level > 1 ? [0.6, 0.5, 0.35, 0.25, 0.18, 0.12][at.rank - 1] ?? 0.05 : at.rank > at.of - 3 ? 0.45 : at.rank > at.of - 6 ? 0.7 : 0.95, loyalty: 1,
   };
@@ -120,7 +127,8 @@ export function expectOf(state, o) {
 /** What the whole package should cost the club in a season. { total, parts: { termId: sum } } */
 export function costOf(state, o, x = expectOf(state, o)) {
   const parts = { wage: o.wage * x.len, signing: (o.signing || 0) / Math.max(1, o.years || 1) };
-  TERMS.filter((t) => t.clause).forEach((t) => (parts[t.id] = read(o, t.id) * (x[t.id] || 0)));
+  const kind = kindOf(state.pc);
+  TERMS.filter((t) => t.clause && clauseFits(t.id, kind)).forEach((t) => (parts[t.id] = read(o, t.id) * (x[t.id] || 0)));
   parts.raise = o.wage * x.len * (o.raise || 0) * Math.max(0, (o.years || 1) - 1) * 0.5;
   // (a low release clause is a club that can be robbed)
   parts.release = o.release ? o.wage * x.len * 0.08 * clamp((myPlayer(state)?.value || 1e6) / o.release, 0.1, 1) : 0;
@@ -193,7 +201,7 @@ export function propose(state, offerId, terms) {
 
 /** An offer becomes a contract. */
 export const contractFrom = (state, o, season = state.currentSeason) => ({
-  teamId: o.teamId, name: o.name, wage: o.wage, until: season + o.years - (o.kind === "renew" && !state.pc.mustSign ? 0 : 1), role: o.role, goalBonus: o.goalBonus || 0, assistBonus: o.assistBonus || 0, cleanBonus: o.cleanBonus || 0, appBonus: o.appBonus || 0, winBonus: winPay(o),
+  teamId: o.teamId, name: o.name, pos: kindOf(state.pc), wage: o.wage, until: season + o.years - (o.kind === "renew" && !state.pc.mustSign ? 0 : 1), role: o.role, goalBonus: o.goalBonus || 0, assistBonus: o.assistBonus || 0, cleanBonus: o.cleanBonus || 0, appBonus: o.appBonus || 0, winBonus: winPay(o),
   ...Object.fromEntries(NEW.map((k) => [k, o[k] || 0])), up: o.up || 0, down: o.down || 0, release: o.release || 0, signed: season, signedW: state.currentWeek, paid: {}, paidKeys: [],
 });
 /** The old contract goes into the drawer with what its clauses paid. */
@@ -215,9 +223,9 @@ function pay(state, entries, why) {
 }
 /** After a match for his club that counts (friendlies pay nothing). `h`: finishHero().hero */
 export function payMatch(state, h) {
-  const c = state.pc.contract, st = h.stats || {}, clean = DEFENDS.has(kindOf(state.pc)) && h.them === 0 && h.minutes >= 60;
+  const c = state.pc.contract, st = h.stats || {}, kind = kindOf(state.pc), clean = h.them === 0 && h.minutes >= 60;
   if (!c || !h.played) return { state, sum: 0, lines: [] };
-  return pay(state, [["goalBonus", st.goals || 0], ["assistBonus", st.assists || 0], ["cleanBonus", clean ? 1 : 0], ["motmBonus", h.motm ? 1 : 0], ["winBonus", h.won ? 1 : 0], ["appBonus", 1]].map(([id, n]) => ({ id, n, each: read(c, id) })), `${h.us}-${h.them} against ${h.opponent || "them"}`);
+  return pay(state, [["goalBonus", st.goals || 0], ["hatBonus", (st.goals || 0) >= 3 ? 1 : 0], ["assistBonus", st.assists || 0], ["keyBonus", st.keyPasses || 0], ["cleanBonus", clean ? 1 : 0], ["saveBonus", st.saves || 0], ["penSaveBonus", st.penSaves || 0], ["ballBonus", st.won || 0], ["motmBonus", h.motm ? 1 : 0], ["winBonus", h.won ? 1 : 0], ["appBonus", 1]].filter(([id]) => clauseFits(id, kind)).map(([id, n]) => ({ id, n, each: read(c, id) })), `${h.us}-${h.them} against ${h.opponent || "them"}`);
 }
 /** A clause that can only be earned once for `key` (a title, a season seen out). */
 export function payOnce(state, id, key, why, subject) {

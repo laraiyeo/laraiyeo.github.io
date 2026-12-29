@@ -532,7 +532,7 @@ export const DRILL_PLAY = {
 
 /** One go at a drill (0, 1, 2…). o: as createArcade. */
 export function createDrill(id, o, n = 0) {
-  const D = DRILL_PLAY[id], A = createArcade({ ...o, kind: D.kind, loc: D.loc ? D.loc(n) : null, dir: 1, usKey: "home" });
+  const D = DRILL_PLAY[id], A = createArcade({ ...o, drill: true, kind: D.kind, loc: D.loc ? D.loc(n) : null, dir: 1, usKey: "home" });
   A.drill = id;
   A.calm = true;
   A.def = { ...A.def, title: D.title, tip: D.tip };

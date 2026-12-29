@@ -7,7 +7,8 @@ import { Geo, hashStr, rnd } from "./geo";
 import { place } from "./mat";
 import { car, CAR_PAINT } from "./kit";
 import { craneJib, craneMast } from "./site";
-import { Figures, jointsOf, kitPaint, mixP, POSES } from "./figure";
+import { Figures, jointsOf, kitPaint } from "./figure";
+import { stride } from "./rig";
 import { bodyLook } from "./cast";
 
 const TAU = Math.PI * 2;
@@ -102,8 +103,8 @@ export class Traffic {
     this.people.forEach((w) => {
       const p = along(w.path, w.off + t * w.speed), back = w.speed < 0, x = p.x + Math.cos(p.yaw) * w.side, z = p.z - Math.sin(p.yaw) * w.side, d = Math.hypot(x - eye[0], eye[1], z - eye[2]);
       if (d > far) return;
-      const L = w.look, v = Math.abs(w.speed), pose = mixP(POSES.idle(t, w.phase * 9), POSES.move((t * v / (1 + 0.42 * v) + w.phase) % 1, v), 0.95);
-      this.fig.list.push({ skin: L.skin, hair: L.hair, hairKind: L.hairKind, beard: L.beard, boot: L.boot, mud: 0, m: Float32Array.from(jointsOf(pose, x, 0.04, z, p.yaw + (back ? Math.PI : 0), L.size, L.wide)), paint: w.paint, far: d > 40, x, z });
+      const L = w.look, v = Math.abs(w.speed), round = (w.round ||= stride(v).stride * L.size), pose = stride(v, 0, (t * v) / round + w.phase);
+      this.fig.list.push({ skin: L.skin, hair: L.hair, hairKind: L.hairKind, beard: L.beard, boot: L.boot, mud: 0, m: Float32Array.from(jointsOf(pose, x, 0.04, z, p.yaw + (back ? Math.PI : 0), L.size, L.wide)), paint: w.paint, far: d > 45 ? 2 : d > 16, x, z });
     });
   }
   focus() {

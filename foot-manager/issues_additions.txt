@@ -1,9 +1,6 @@
-- For player view, I meant you will be watching the game through your players eyes
-- For the circle for movement and shoot mechanics, it should be skewed to follow the pitch ground (circle should be under ball but smaller when in dead ball positions like penalty, free kick, goal kick, corner, etc.), not a drawn on circle on the screen
-- For next moment, it should skip to my own players next moment (not the next key moment. Also, get rid of the full/key aspect for career mode)
-- For my moments, I should always start with the ball
-- For goalkeepers, make their diving movements more fluid. Same for slide tackling. For goalie dives, depending on shot speed/difficulty, they should be able to catch the ball. 
-- Add rigidity to the net, when I shoot, shots sometimes go through the net
-- For dribbling gates exercise, gates should be cones physically on the field. As well, as I'm navigating through the gates, and reaching the end, the app starts to lag and then crashes
-- The app also crashes at different times randomly when playing career
-- My player should always be center of the screen for drills, matches, etc.
+- For shooting, the goalie seems to always jump after the ball goes in the net. The cpu goalie should be jumping as soon as the ball is released in the location of the shot
+- For the score text and next button after a goal is scored, they are too close to the bottom of the screen. Move them up more
+- For the score text above the speed buttons and all, it should group player scorers (as well as in the post match view, each player gets their own line in post match view. Match sim, all players on the same line, wrapped). As well, add a button beside Wide/TV/etc. to change what is being tracked (Only when in pitch view) from player to ball
+- For the Where you've been heatmap, it's not accurate. As well, for the dots for my moments, a line should be drawn showing the shot that was taken
+- There are times where I shoot the ball, it bounces off someone or the post, my teammate shoots and scores and I'm credited with the assist. This shouldn't be the case
+- While using developer mode for any save (player or main game), I shouldn't earn coins for awards and all

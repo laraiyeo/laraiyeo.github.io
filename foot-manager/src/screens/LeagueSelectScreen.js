@@ -514,7 +514,7 @@ export default function LeagueSelectScreen({ navigation, route }) {
         edition: LATEST_EDITION,
         // How the career is played (CareerSetup.js)
         difficulty: setup.difficulty,
-        developer: hero ? false : setup.developer,
+        developer: setup.developer,
         ...(hero ? { playerCareer: hero } : {}),
       },
     });

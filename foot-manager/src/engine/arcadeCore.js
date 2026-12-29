@@ -114,6 +114,7 @@ export function strike(A, p, vu, vv, vz, o = {}) {
   if (b.owner === p.id || b.z < 0.3) b.z = Math.max(b.z, 0.05);
   Object.assign(b, { owner: null, last: p.id, vu, vv, vz, curl: o.curl || 0, shot: o.shot || null, air: vz > 2, target: o.target || null, cross: !!o.cross, drop: null });
   p.cool = o.cool || 0.4;
+  if (p.hero) A.acted = { u: b.u, v: b.v };
   if (p.side === "us") A.passer = o.shot ? A.passer : { id: p.id, t: A.t };
   note(A, "kick", p, { shot: !!o.shot, head: !!o.head });
 }
@@ -181,7 +182,10 @@ export function shootAt(A, p, aim, { power = 0.6, sigma = 0.6, head = false, cur
   const T = time || D / speed, z0 = Math.max(b.z, 0.1), du = goalU - b.u, dv = tv - b.v, dd = hyp(du, dv) || 1, nu = -dv / dd, nv = du / dd;
   const vz = ground ? 0 : (tz - z0) / T + 0.5 * G * T;
   strike(A, p, (du / dd) * (dd / T) - 0.5 * curl * nu * T, (dv / dd) * (dd / T) - 0.5 * curl * nv * T, vz, { shot: { by: p.id, side: p.side, tv, tz, T, at: A.t, D, head, chip: time > 0 }, curl, head, cool: 0.7 });
-  if (p.hero) A.stats.shots++;
+  if (p.hero) {
+    A.stats.shots++;
+    A.tries.push({ u: b.u, v: b.v, to: null, how: null });
+  }
   b.shot.on = Math.abs(tv - GOAL_V) < POST && tz < BAR;
   b.shot.v0 = { u: b.u, v: b.v, vu: b.vu, vv: b.vv, vz, z: z0, curl, nu, nv };
   const g = keeper(A, p.side === "us" ? "them" : "us");
@@ -211,7 +215,35 @@ export function readShot(A, g, curl = 0) {
   const react = pen ? 0.02 : 0.37 - 0.14 * q + r() * 0.12 + Math.abs(curl) * 0.002 + (A.byId[b.shot.by]?.hero && A.perks.has("knuckle") && Math.abs(curl) < 1.6 && !b.shot.chip && !b.shot.head ? 0.11 : 0) + (A.kind === "freekick" ? 0.22 + (A.byId[b.shot.by]?.hero ? clamp((A.h.setPieces - 60) / 40, -0.4, 1) * 0.16 : 0) : 0) + (b.shot.head ? -0.13 : 0);
   // From the spot he has to guess
   if (pen && r() > 0.38 + q * 0.12) v = 2 * g.v - v - Math.sign(v - g.v || 1) * 0.6;
-  dive(A, g, v, z, { at: A.t + react, speed: (pen ? 2.7 : 3.3) + q * 1.5, read: true });
+  const speed = (pen ? 2.7 : 3.3) + q * 1.5;
+  dive(A, g, v, z, { speed, read: true });
+  // He's off as it leaves the boot, towards where it's going. His reactions say how far he gets:
+  // what he'd have covered had he stood there taking it in is what he covers by the time it arrives.
+  const d = g.dive, late = Math.max(0, c.t - react);
+  if (d.small) return void (d.go = Math.min(d.go, 3.2 * late));
+  const a = (c.v - g.v) * d.way, got = late > 0.013 ? covered(late, speed, d.go) : null;
+  const most = got ? got.done + got.ext * ARMS : 0, beaten = a > (got ? Math.max(0.66, most + 0.52) : 0.66);
+  let by = clamp(most - ARMS, 0.15, 2.5); // (how far his body goes)
+  if (beaten) {
+    d.past = true;
+    by = clamp(a - ARMS - 0.55, 0.15, Math.max(by, speed * 0.75 * c.t));
+    const along = a - by;
+    if (along <= ARMS + 0.33) {
+      // Not wide of him, so under him or over him
+      const f = clamp(along / ARMS, 0, 1), miss = (h) => Math.abs(c.z - lerp(0.35 + h * 0.35, h, f)), over = clamp(c.z + 0.95, 1.2, 1.85);
+      d.h = c.z > 0.85 && miss(0.12) > miss(over) ? 0.12 : over;
+
+    }
+  }
+  // (at full stretch as it gets there; one from a long way off he takes a step or two to first)
+  const T = Math.max(0.12, c.t - 0.02), leap = Math.min(T, 0.7), wait = T - leap, steps = clamp(2.4 * wait, 0, by - 0.15);
+  Object.assign(d, { at: A.t + 0.02 + wait, plan: { leap, full: clamp(leap * 1.7, 0.2, 0.38), by: by - steps, step: wait > 0 ? steps / wait : 0 } });
+}
+/** How far a dive has got t seconds after he went. */
+function covered(t, speed, go) {
+  let done = 0;
+  for (let k = 0; k < t; k += 1 / 60) done += Math.min(Math.max(0, go - done), (k < 0.55 ? speed * clamp(0.55 + k * 4, 0, 1) : speed * Math.exp(-(k - 0.55) * 6)) / 60);
+  return { done, ext: clamp(t / 0.26, 0, 1) };
 }
 /** Off he goes: his hands to (v, z). Near him he only shifts and catches. */
 export function dive(A, g, v, z, { at = A.t, speed = 4.5, read = false } = {}) {
@@ -220,8 +252,15 @@ export function dive(A, g, v, z, { at = A.t, speed = 4.5, read = false } = {}) {
 }
 /** A keeper on his way: a push, through the air, a slide along the grass, and up again. */
 export function moveDive(A, g, dt) {
-  const d = g.dive, t = A.t - d.at;
-  if (t < 0) return false;
+  const d = g.dive, pl = d.plan, r = A.t - d.at;
+  if (r < 0) {
+    if (!pl?.step) return false;
+    g.v += d.way * pl.step * dt;
+    g.vu = g.vv = 0;
+    return true;
+  }
+  // (t: how far through it he is; with a plan it's in time with the ball)
+  const t = (d.t = pl ? (r < pl.leap ? (r / pl.leap) * pl.full : pl.full + r - pl.leap) : r);
   if (d.small) {
     // a step across, hands to the ball
     const left = d.go - d.done, s = Math.min(left, 3.2 * dt);
@@ -232,7 +271,15 @@ export function moveDive(A, g, dt) {
     if (t > 0.7) g.dive = null;
     return true;
   }
-  d.ext = clamp(t / 0.26, 0, 1);
+  d.ext = clamp(t / (pl ? Math.min(0.26, pl.full * 0.9) : 0.26), 0, 1);
+  if (pl) {
+    const x = Math.min(1, r / pl.leap), s = r < pl.leap ? Math.max(0, pl.by * Math.pow(x, 1.4) - d.done) : ((1.4 * pl.by) / pl.leap) * Math.exp(-(r - pl.leap) * 8) * dt;
+    if (Math.abs(g.v + d.way * s - GOAL_V) < POST - 0.3 || (g.v - GOAL_V) * d.way < 0) g.v += d.way * s;
+    d.done += s;
+    g.vu = g.vv = 0;
+    if (t > 1.35) g.dive = null;
+    return true;
+  }
   const air = t < 0.55, sp = air ? d.speed * clamp(0.55 + t * 4, 0, 1) : d.speed * Math.exp(-(t - 0.55) * 6);
   const left = d.go - d.done, s = Math.min(Math.max(0, left), sp * dt) + (air || left > 0 ? 0 : sp * 0.35 * dt);
   g.v += d.way * s;
@@ -250,6 +297,7 @@ export function keeperTouches(g, b) {
   const along = dv * d.way, reach = d.ext * ARMS;
   if (along < -0.42 || along > reach + 0.33) return false; // (his gloves and the ball itself)
   if (Math.abs(along) < 0.3 && d.ext < 0.6) return z < 1.95;
+  if (d.past && along > 0.35) return false; // (he's going to be just too late: readShot)
   if (high > 2.5 && along < 0.75 && z > 1.6 && z < high) return true;
   const f = clamp(along / Math.max(0.3, reach), 0, 1), body = lerp(0.35 + d.h * 0.35, d.h, f);
   return Math.abs(z - body) < 0.5 || (d.h < 0.7 && z < 0.8);
@@ -265,12 +313,26 @@ export function end(A, type, o = {}) {
       o = { by: was.by, shooter: was.shooter };
     }
   }
+  tryEnds(A, type === "goal" ? "goal" : type === "saved" || type === "claimed" ? "saved" : type === "post" ? "post" : type === "wide" || type === "out" ? "wide" : "blocked");
+  if (!A.acted && A.heroP) A.acted = { u: A.heroP.u, v: A.heroP.v };
   A.result = { type, t: A.t, ...o };
   A.over = A.t;
   A.phase = "over";
 }
 
 /** Somebody has it. A.got tells the hero's side of things that it has reached him. */
+/**
+ * A shot is over (a save, a block, the post, a goal, wide): nobody set up what
+ * comes of the rebound, and the hero's own is kept with where it ended.
+ */
+export function shotOver(A, by, how) {
+  A.passer = null;
+  if (by === A.heroP?.id) tryEnds(A, how);
+}
+export function tryEnds(A, how) {
+  const x = A.tries[A.tries.length - 1];
+  if (x && !x.to) Object.assign(x, { to: { u: A.ball.u, v: A.ball.v }, how });
+}
 export function takeBall(A, p, won = false) {
   const b = A.ball, from = b.last && A.byId[b.last];
   if (b.offside && !A.drill && b.offside === p.id && p.side === from?.side) return end(A, "offside", { by: p.id });
@@ -286,6 +348,9 @@ export function takeBall(A, p, won = false) {
     if (!won && from && from.side !== "us") A.stats.interceptions++;
     A.got = true;
   }
+  if (p.side === "them") A.passer = null;
+  if (p.hero) A.acted = { u: p.u, v: p.v };
+  if (!p.gk) tryEnds(A, "blocked");
   give(A, p);
   p.think = 0.25 + A.rng() * 0.25;
   b.offside = null;

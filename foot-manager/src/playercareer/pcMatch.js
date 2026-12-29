@@ -69,9 +69,9 @@ export function heroDay(state, match) {
   return { ...base, slot: "bench", minute: on ? minute : null, why: fit < 62 ? "On the bench: he looks tired" : who ? `On the bench: ${who} starts` : "On the bench" };
 }
 
-/** The club's team sheet with him in it (or not): the best eleven the manager has. */
-export function heroLineup(state, how) {
-  const team = myClub(state), me = myPlayer(state), pc = state.pc;
+/** The club's team sheet with him in it (or not): the best eleven the manager has. (`team`: another side he's in, his country's) */
+export function heroLineup(state, how, team = myClub(state)) {
+  const me = myPlayer(state), pc = state.pc;
   const formation = team.pcShape || team.formation || "4-3-3";
   const pool = team.players.filter((p) => !(p.injured > 0) && !(p.suspended > 0) && !p.loanedOut && p.id !== me.id);
   const fresh = pool.filter((p) => (p.fitness ?? 100) >= 62), use = fresh.length >= 14 && fresh.some((p) => p.position === "GK") ? fresh : pool;
@@ -111,20 +111,22 @@ export function leadersOf(state) {
 }
 
 // ── What comes his way ───────────────────────────────────────────────────────
-// n: chances in ninety minutes of an even game; mix: what they are (a = attacking, d = defending)
+// n: chances in ninety minutes of an even game (for a 70 overall, where that counts); mix: what they are.
+// What the matchup and his overall make of n: chanceRate
 export const CHANCE_PLAN = {
-  ST: { n: 2.9, mix: { through: 26, box: 27, cross: 22, counter: 13, create: 5, press: 7 } },
-  W: { n: 4.3, mix: { wing: 33, counter: 19, through: 14, box: 15, create: 11, press: 8 } },
-  CAM: { n: 4.3, mix: { create: 38, box: 21, through: 11, counter: 10, wing: 9, press: 11 } },
-  CM: { n: 4.5, mix: { create: 45, box: 7, counter: 7, wing: 5, press: 23, defend: 13 } },
-  CDM: { n: 4.3, mix: { press: 35, defend: 28, create: 27, box: 10 } },
-  FB: { n: 4.3, mix: { defend: 34, wing: 25, press: 20, create: 13, counter: 8 } },
+  ST: { n: 2.75, mix: { through: 26, box: 27, cross: 22, counter: 13, create: 5, press: 7 } },
+  W: { n: 3.15, mix: { wing: 33, counter: 19, through: 14, box: 15, create: 11, press: 8 } },
+  CAM: { n: 3.15, mix: { create: 38, box: 21, through: 11, counter: 10, wing: 9, press: 11 } },
+  CM: { n: 3.25, mix: { create: 45, box: 7, counter: 7, wing: 5, press: 23, defend: 13 } },
+  CDM: { n: 3.8, mix: { press: 35, defend: 28, create: 27, box: 10 } },
+  FB: { n: 4.0, mix: { defend: 34, wing: 25, press: 20, create: 13, counter: 8 } },
   CB: { n: 4.1, mix: { defend: 56, press: 34, create: 10 } },
-  GK: { n: 4.6, mix: { keeper: 68, keeperOne: 32 } },
+  GK: { n: 4.4, mix: { keeper: 68, keeperOne: 32 } },
 };
 const DEFENDING = new Set(["defend", "press", "keeper", "keeperOne", "keeperPen"]);
-// The part of the team's own goals (and the other side's) his chances stand for
-const SHARE = { ST: [0.58, 1], W: [0.56, 0.98], CAM: [0.58, 0.97], CM: [0.68, 0.9], CDM: [0.84, 0.78], FB: [0.82, 0.76], CB: [0.93, 0.7], GK: [1, 0.36] };
+// The goals one of his chances stands for, at either end: that much is taken off what the engine scores by itself
+const WORTH = { ST: [0.206, 0], W: [0.15, 0.06], CAM: [0.14, 0.09], CM: [0.12, 0.08], CDM: [0.13, 0.1], FB: [0.13, 0.11], CB: [0.17, 0.11], GK: [0, 0.19] };
+const BACKS = new Set(["CB", "FB", "GK"]);
 
 /** Match objectives: more of them, and harder ones, as the difficulty goes up. */
 export function pickAims(state, match) {
@@ -142,7 +144,7 @@ export function pickAims(state, match) {
   return out;
 }
 
-const HERO_STATS = () => ({ goals: 0, assists: 0, shots: 0, onTarget: 0, keyPasses: 0, passes: 0, passesOk: 0, dribbles: 0, won: 0, saves: 0, conceded: 0, yellow: 0, red: 0, fouled: 0, fouls: 0, chances: 0, wasted: 0, errors: 0, pens: 0, distance: 0, tackles: 0, interceptions: 0, lost: 0 });
+const HERO_STATS = () => ({ goals: 0, assists: 0, shots: 0, onTarget: 0, keyPasses: 0, passes: 0, passesOk: 0, dribbles: 0, won: 0, saves: 0, penSaves: 0, conceded: 0, yellow: 0, red: 0, fouled: 0, fouls: 0, chances: 0, wasted: 0, errors: 0, pens: 0, distance: 0, tackles: 0, interceptions: 0, lost: 0 });
 
 // ── The match ────────────────────────────────────────────────────────────────
 /** A side that can't put eleven out (a guest whose squad isn't loaded) gets stand-ins. */
@@ -171,6 +173,12 @@ export function createHeroMatch(state, match, opts = {}) {
   const how = day.slot === "start" ? "start" : day.slot === "bench" ? "bench" : "out";
   if (!opts.teams) {
     const sheet = heroLineup(state, how), mine = { ...myClub(state), formation: sheet.formation, savedLineup: sheet.savedLineup };
+    if (how === "out") mine.players = mine.players.filter((p) => p.id !== pc.heroId);
+    if (side === "home") homeTeam = mine;
+    else awayTeam = mine;
+  } else if (opts.teams[side]?.players?.some((p) => p.id === pc.heroId)) {
+    // His country: the same word of the coach, so "in the starting eleven" means he's in it
+    const team = opts.teams[side], sheet = heroLineup(state, how, { ...team, pcShape: (CLUB_SHAPES[pc.role] || ["4-3-3"])[0] }), mine = { ...team, formation: sheet.formation, savedLineup: sheet.savedLineup };
     if (how === "out") mine.players = mine.players.filter((p) => p.id !== pc.heroId);
     if (side === "home") homeTeam = mine;
     else awayTeam = mine;
@@ -210,7 +218,9 @@ function comesOn(m, minute) {
 }
 /** While he's on, part of the goals is left for him; when he isn't, the team plays without him. */
 function scaleTeam(m) {
-  const h = m.hero, [a, d] = SHARE[h.kind], k = h.on ? 1 : 0;
+  // (past the usual number every further chance of a good player is worth more than the last)
+  const h = m.hero, c = chanceRate(m), k = h.on ? 1 : 0, sum = (def) => Object.entries(c).reduce((t, [kind, v]) => t + (DEFENDING.has(kind) === def ? v * 93 : 0), 0), [wa, wd] = WORTH[h.kind], n = sum(false), n0 = CHANCE_PLAN[h.kind].n;
+  const a = clamp(1 - (Math.min(n, n0) * wa + Math.max(0, n - n0) * wa * 1.6) / Math.max(0.2, c.us), 0.3, 1), d = clamp(1 - (sum(true) * wd) / Math.max(0.2, c.them), 0.12, 1);
   m.heroScale = { [h.side]: { goal: 1 - (1 - a) * k, shot: 1 - (1 - a) * 0.5 * k }, [other(h.side)]: { goal: 1 - (1 - d) * k, shot: 1 } };
 }
 const goesOff = (m) => {
@@ -244,7 +254,7 @@ function heroTakes(m, side, kind, loc) {
     return true;
   }
   if (kind === "corner" && side === h.side) {
-    const mine = h.duties.corners ? 0.5 : h.kind === "CB" ? 0.08 : h.kind === "ST" ? 0.07 : 0;
+    const mine = h.duties.corners ? 0.36 : h.kind === "CB" ? 0.08 : h.kind === "ST" ? 0.07 : 0;
     if (h.rng() >= mine) return false;
     m.stats.corners[side === "home" ? 0 : 1]++;
     pushEvent(m, side, "corner", {});
@@ -374,22 +384,31 @@ function maybeBooked(m) {
   say(m, `${me.name} goes into the book for a late challenge.`, "card", h.side);
 }
 
-/** Does something fall to him this minute? */
+/**
+ * What falls to him a minute, by kind (and, not listed, the goals the engine
+ * expects at either end: us, them). Up front it goes by his own overall and by
+ * the matchup: the better he is and the weaker they are, the more he gets. At
+ * the back it's the other way round: the stronger they are, the more there is
+ * to stop, and how good he is himself has nothing to do with it.
+ */
 export function chanceRate(m) {
   const h = m.hero, plan = CHANCE_PLAN[h.kind], r = computeRates(m), us = h.side === "home" ? r.xgHome : r.xgAway, them = h.side === "home" ? r.xgAway : r.xgHome;
   const s = m[h.side], perk = (id) => h.perks.includes(id), mates = s.onPitch.filter((p) => p.id !== h.id), level = clamp((h.overall - avgOf(mates)) / 55, -0.2, 0.22);
-  const att = clamp(0.42 + (us / 1.35) * 0.58, 0.55, 1.6) * (1 + level) * (1 + clamp((h.form - 6.8) * 0.12, -0.15, 0.2)) * (1 + clamp((h.trait.heart - 30) / 400, 0, 0.14)) * (perk("magnet") ? 1.18 : 1) * (!h.started && perk("supersub") ? 1.45 : 1);
-  const def = clamp(0.35 + (them / 1.35) * 0.65, 0.6, 1.6) * (perk("interceptor") ? 1.25 : 1) * (h.kind === "GK" ? 1 : 1 + level * 0.5);
-  const out = {};
-  const tot = Object.values(plan.mix).reduce((a, b) => a + b, 0), tired = (s.fitness[h.id] ?? 100) < 50 ? 0.8 : 1;
-  Object.entries(plan.mix).forEach(([k, v]) => (out[k] = ((plan.n * v) / tot / 93) * (DEFENDING.has(k) ? def : att * h.rate) * tired * (perk("poacher") && (k === "box" || k === "cross") ? 1.55 : 1)));
+  // 1 = fifteen overall points better than them (home edge, a man sent off and everything else included)
+  const gap = clamp(((h.side === "home" ? 1 : -1) * (r.qh - r.qa)) / 15, -1.2, 1.4), back = BACKS.has(h.kind);
+  const att = (back ? 1 + gap * 0.25 : (1 + gap * 0.5) * clamp(1 + (h.overall - 70) / 36, 0.72, 1.7) * (1 + level * 0.4)) * (1 + clamp((h.form - 6.8) * 0.12, -0.15, 0.2)) * (1 + clamp((h.trait.heart - 30) / 400, 0, 0.14)) * (perk("magnet") ? 1.18 : 1) * (!h.started && perk("supersub") ? 1.45 : 1);
+  const def = (1 - gap * 0.46) * (perk("interceptor") ? 1.25 : 1);
+  const out = Object.defineProperties({}, { us: { value: us }, them: { value: them } }), stops = (k) => DEFENDING.has(k) && (k !== "press" || back || h.kind === "CDM"); // (winning it high up is part of attacking)
+  const tot = Object.values(plan.mix).reduce((a, b) => a + b, 0), tired = ((s.fitness[h.id] ?? 100) < 50 ? 0.8 : 1) * (h.duties.fks ? 0.88 : 1); // (the set pieces are his as well)
+  Object.entries(plan.mix).forEach(([k, v]) => (out[k] = ((plan.n * v) / tot / 93) * (stops(k) ? def : att * h.rate) * tired * (perk("poacher") && (k === "box" || k === "cross") ? 1.55 : 1)));
   return out;
 }
 function chanceFor(m) {
   const h = m.hero;
   if (m.minute - h.last < 4 || (m.period === "1H" && m.minute > 47)) return;
   const rates = chanceRate(m);
-  let u = h.rng() * 0.92; // (the gap after each chance costs a few minutes; this wins them back)
+  // (nothing else falls to him for four minutes after one: this wins them back)
+  let u = h.rng() * clamp(1 - Object.values(rates).reduce((a, b) => a + b, 0) * 3.7, 0.5, 1);
   for (const [k, v] of Object.entries(rates)) {
     if (u < v) {
       queue(m, k);
@@ -443,7 +462,7 @@ function settle(m, A) {
     h.history.push(note);
     return note;
   };
-  const mine = shooter ? r.shooter === h.id : (as.shots || 0) > 0;
+  const mine0 = (as.shots || 0) > 0, mine = shooter ? r.shooter === h.id : (as.shots || 0) > 0;
   const shot = (on) => {
     const who = mine ? me : shooter || me;
     m.stats.shots[i]++;
@@ -477,26 +496,26 @@ function settle(m, A) {
   switch (r.type) {
     case "goal": {
       const scorer = r.by === h.id || !by ? me : by, assister = r.assist && r.assist !== scorer.id ? nameOf(m, r.assist) : null;
-      const how = ch.kind === "penalty" ? "penalty" : r.how || "open";
+      const how = ch.kind === "penalty" && !r.loose ? "penalty" : r.how || "open"; // (a rebound is a goal like any other)
       scoreGoal(m, side, scorer, how === "penalty" || how === "free_kick" ? null : assister, how);
       m.stats.xg[i] += ch.kind === "penalty" ? 0.76 : 0.35;
       if (scorer.id === h.id) {
         st.goals++;
         st.onTarget++;
         if (!as.shots) st.shots++;
-        if (ch.kind === "penalty") st.pens++;
+        if (how === "penalty") st.pens++;
         add(m, st.goals === 1 ? 1.15 : 0.85);
         const lines = how === "penalty" ? [`GOAL! ${me.name} sends ${gk?.name} the wrong way from the spot!`] : how === "free_kick" ? [`GOAL! ${me.name} bends the free kick in! ${gk?.name} never moved!`] : how === "header" ? [`GOAL! ${me.name} climbs highest and heads it home!`] : (r.D || 0) > 21 ? [`GOAL! ${me.name} from ${Math.round(r.D)} metres! What a strike!`] : [`GOAL! ${me.name} finishes past ${gk?.name}!`, `GOAL! ${me.name} makes no mistake!`, `GOAL! It had to be ${me.name}!`];
         return out("goal", st.goals === 3 ? "HAT-TRICK!" : "GOAL!", lines[Math.floor(h.rng() * lines.length)], "goal");
       }
-      if (assister?.id === h.id || dead) {
+      if (assister?.id === h.id) {
         st.assists++;
         st.keyPasses++;
         add(m, 0.8);
         return out("goal", "ASSIST!", `GOAL! ${me.name} picks out ${scorer.name}, who does the rest!`, "goal");
       }
       add(m, 0.2);
-      return out("goal", "GOAL!", `GOAL! ${scorer.name} finishes a move ${me.name} was part of!`, "goal");
+      return out("goal", "GOAL!", r.loose && mine0 ? `GOAL! ${scorer.name} puts away the rebound from ${me.name}'s shot!` : `GOAL! ${scorer.name} finishes a move ${me.name} was part of!`, "goal");
     }
     case "saved": {
       const who = shot(true);
@@ -550,6 +569,7 @@ function settle(m, A) {
         add(m, 0.32);
         pushEvent(m, side, as.interceptions && !as.tackles ? "interception" : "tackle_won", { player: me.name, playerId: me.id });
         pushEvent(m, side, "ball_recovery", { player: me.name, playerId: me.id });
+        if (r.out) return out("win", "Won it, kept it!", `${me.name} wins the ball for ${m[side].name} and plays it out of trouble.`, "info");
         return out("win", as.interceptions && !as.tackles ? "Read it!" : "Won it!", `${me.name} wins the ball back for ${m[side].name}.`, "info");
       }
       add(m, 0.08);
@@ -591,6 +611,7 @@ function settle(m, A) {
       if (keeper) pushEvent(m, side, "save", { player: keeper.name, playerId: keeper.id, ...(ch.kind === "keeperPen" ? { penaltySave: true } : {}) });
       if (h.kind === "GK") {
         st.saves++;
+        if (ch.kind === "keeperPen") st.penSaves++;
         add(m, ch.kind === "keeperPen" ? 1.1 : ch.kind === "keeperOne" ? 0.55 : 0.4);
         return out("win", ch.kind === "keeperPen" ? "PENALTY SAVED!" : r.held ? "Held!" : "What a save!", `${me.name} ${ch.kind === "keeperPen" ? "saves the penalty! Incredible!" : `denies ${who?.name || "the striker"}!`}`);
       }
@@ -688,6 +709,8 @@ export function minutesOf(m) {
 /** Everything after the whistle: the result for FINALIZE_MATCHDAY and his own line. */
 export function finishHero(m) {
   const h = m.hero, us = m.score[h.side], them = m.score[other(h.side)], rating = heroRating(m), minutes = minutesOf(m), played = h.onAt != null;
+  // Goals against while he was on the pitch (a keeper who came on at half-time didn't let the first two in)
+  const behind = m.events.filter((e) => e.type === "goal" && String(e.teamId) !== String(m[h.side].teamId) && played && e.minute >= h.onAt && (h.offAt == null || e.minute <= h.offAt)).length;
   const so = m.shootout, won = us > them || (so && us === them && (so[h.side]?.length ? false : (so[h.side] ?? 0) > (so[other(h.side)] ?? 0)));
   const ctx = { against: them, rating: rating || 0, won };
   const aims = h.aims.map((id) => MATCH_AIMS.find((a) => a.id === id)).filter(Boolean).map((a) => ({ id: a.id, xp: a.xp, done: played && !!a.done(h.stats, ctx) }));
@@ -703,7 +726,7 @@ export function finishHero(m) {
   const motm = played && rating >= 7.6 && rating >= Math.max(0, ...Object.values(rivals));
   return {
     result: buildMatchResult(m),
-    hero: { matchId: m.matchId, slot: h.day.slot, why: h.day.why, started: h.started, played, minutes, rating, stats: { ...h.stats }, aims, us, them, won, drew: us === them && !won, motm, big: h.big, side: h.side, energy: Math.round(m[h.side].fitness[h.id] ?? 100), hurt: !!h.hurt, history: h.history, opponent: m[other(h.side)].name, opponentId: m[other(h.side)].teamId },
+    hero: { matchId: m.matchId, slot: h.day.slot, why: h.day.why, started: h.started, played, minutes, rating, stats: { ...h.stats, against: Math.min(them, behind) }, aims, us, them, won, drew: us === them && !won, motm, big: h.big, side: h.side, energy: Math.round(m[h.side].fitness[h.id] ?? 100), hurt: !!h.hurt, history: h.history, opponent: m[other(h.side)].name, opponentId: m[other(h.side)].teamId },
   };
 }
 

@@ -12,7 +12,7 @@
 import React, { useContext, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, AppState, Platform, StyleSheet, View } from "react-native";
 import { NavigationContext } from "@react-navigation/native";
-import { glView, LOW, SHARPNESS, SOFTEN } from "../world3d/glView";
+import { createPacer, glView, LOW, SHARPNESS, SOFTEN } from "../world3d/glView";
 import { trackStyles } from "../../styles/theme";
 
 /** Is this screen the one showing (and the app in front)? */
@@ -29,8 +29,8 @@ export function useShowing() {
 }
 
 export default function GlStage({ make, step, onView, onFail, calm = false, back = "#0E131C", testID }) {
-  const View3D = glView(), { showing } = useShowing();
-  const [ready, setReady] = useState(false), [canvas, setCanvas] = useState(0), [box, setBox] = useState({ w: 0, h: 0 });
+  const View3D = glView(), { showing, focused } = useShowing();
+  const [ready, setReady] = useState(false), [canvas, setCanvas] = useState(0), [box, setBox] = useState({ w: 0, h: 0 }), [away, setAway] = useState(false);
   const view = useRef(null), gl = useRef(null), made = useRef(null), kept = useRef(null), live = useRef({});
   live.current = { make, step, onView, onFail, calm, box };
 
@@ -71,30 +71,40 @@ export default function GlStage({ make, step, onView, onFail, calm = false, back
     return () => clearTimeout(id);
   }, [stale, box.w, box.h]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Under another screen for a while (a match, a drill): its canvas is given back, and made again on the way back.
+  // Two 3D worlds in memory at once are more than many phones have
+  useEffect(() => {
+    if (focused) {
+      setAway(false);
+      return undefined;
+    }
+    const id = setTimeout(() => {
+      letGo();
+      gl.current = null;
+      setReady(false);
+      setAway(true);
+    }, 1500);
+    return () => clearTimeout(id);
+  }, [focused]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     if (!ready || !showing) return undefined;
-    let raf = 0, last = 0, stop = false, since = 0, n = 0, gap = 0;
+    let raf = 0, last = 0, stop = false;
+    const pacer = createPacer();
     const tick = () => {
       if (stop) return;
       raf = requestAnimationFrame(tick);
       const v = view.current, ctx = gl.current;
       if (!v || !ctx) return;
       const now = Date.now(), dt = Math.min(90, now - (last || now - 16));
-      if (last && now - last < Math.max(gap, live.current.calm && !v.moving ? 31 : 0)) return;
+      if ((last && now - last < (live.current.calm && !v.moving ? 31 : 0)) || !pacer.ok(now)) return;
       last = now;
       try {
         live.current.step?.(v, dt / 1000);
         v.render(ctx.drawingBufferWidth, ctx.drawingBufferHeight, dt / 1000);
         ctx.endFrameEXP?.();
-        // Frames are only queued here: every so often wait for the queue, to see whether it keeps up
-        n++; since++;
-        if (n === 2 || since >= 20) {
-          const t = Date.now();
-          ctx.getError?.();
-          const wait = Date.now() - t;
-          gap = wait > 160 ? Math.min(300, (wait / since) * 1.2) : 0;
-          since = 0;
-        }
+        pacer.drawn(ctx);
+        if (v.e && pacer.finer < 1) v.e.finer = (v.fine0 = v.fine0 || v.e.finer) * pacer.finer;
       } catch (e) {
         stop = true;
         fail(e);
@@ -107,7 +117,7 @@ export default function GlStage({ make, step, onView, onFail, calm = false, back
   if (!View3D) return null;
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: back }]} pointerEvents="none" testID={testID} onLayout={(e) => { const { width: w, height: h } = e.nativeEvent.layout; if (w > 0 && (Math.abs(w - box.w) > 1 || Math.abs(h - box.h) > 1)) setBox({ w, h }); }}>
-      <View3D key={canvas} style={CANVAS} pointerEvents="none" msaaSamples={4} onContextCreate={onContext} />
+      {away ? null : <View3D key={canvas} style={CANVAS} pointerEvents="none" msaaSamples={4} onContextCreate={onContext} />}
       {!ready || stale ? <View style={[StyleSheet.absoluteFill, styles.wait, { backgroundColor: back }]}><ActivityIndicator size="small" color="#FFFFFF" /></View> : null}
     </View>
   );

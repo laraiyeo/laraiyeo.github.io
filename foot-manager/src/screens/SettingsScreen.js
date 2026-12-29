@@ -28,7 +28,7 @@ import { DrawSettingsCard } from "../components/draw/DrawInvite";
 import { gameActions } from "../utils/gameState";
 import { isRealDataCode, REAL_DATA_CODE } from "../utils/fictional";
 import { collectRealNameIds, usesRealNames } from "../utils/realNames";
-import { isLicenceRemembered, rememberLicence } from "../utils/licenceDevice";
+import { rememberLicence, useLicence } from "../utils/licenceDevice";
 import { fundsColor } from "../utils/money";
 import { THEME_MODES } from "../utils/themeMode";
 import { useTheme } from "../context/ThemeContext";
@@ -204,14 +204,7 @@ function RealNamesSettings({ state, dispatch }) {
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [remembered, setRemembered] = useState(false);
-  useEffect(() => {
-    let live = true;
-    isLicenceRemembered().then((v) => live && setRemembered(v));
-    return () => {
-      live = false;
-    };
-  }, []);
+  const remembered = useLicence();
 
   const unlock = async (useRemembered = false) => {
     if (busy) return;
@@ -230,7 +223,6 @@ function RealNamesSettings({ state, dispatch }) {
       if (!teams?.length) throw new Error("no club data");
       dispatch({ type: gameActions.APPLY_REAL_NAMES, payload: { code: entered, teams, players: players || [] } });
       await rememberLicence();
-      setRemembered(true);
       setCode("");
     } catch (e) {
       setError("Couldn't read the club database. Please try again.");
@@ -329,7 +321,7 @@ function BonusCode() {
     if (!r.ok) return setError(r.message);
     setCode("");
     setError("");
-    return Alert.alert("Code accepted", `Ads are switched off and ${r.coins.toLocaleString("en-US")} coins are in your balance.`);
+    return Alert.alert("Code accepted", `Ads are switched off and ${r.coins.toLocaleString("en-US")} coins are in your balance.${r.names ? " Ultimate Team now shows real players and clubs. For a career, use Real names & logos below." : ""}`);
   };
   return (
     <View style={styles.card} testID="settings-code">
@@ -621,7 +613,7 @@ const SettingsScreen = ({ navigation }) => {
               <Text style={[styles.teamInfo, { marginTop: 4 }]}>Chosen when this career started. It stays the same for the whole career.</Text>
             </View>
             {state.developer?.on ? (
-              <SettingRow icon="code-slash-outline" title="Developer" subtitle="Change anything about your club and its players" onPress={() => navigation.navigate("Developer")} testID="settings-developer" />
+              <SettingRow icon="code-slash-outline" title="Developer" subtitle={state.pc && !state.pc.retired ? "Change anything about your player, your career and your club" : "Change anything about your club and its players"} onPress={() => navigation.navigate("Developer")} testID="settings-developer" />
             ) : null}
             {!state.sacked && !state.pc && (
               <SettingRow

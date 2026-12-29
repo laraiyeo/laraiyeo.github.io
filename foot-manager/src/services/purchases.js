@@ -12,6 +12,8 @@
 import { useEffect, useState } from "react";
 import { Platform, NativeModules } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { rememberLicence } from "../utils/licenceDevice";
+import { isRealDataCode } from "../utils/fictional";
 import { REVENUECAT, COIN_PACKS, NO_ADS_PRODUCT, BONUS_CODE } from "../config/monetization";
 
 const KEY = "fm_store_v1"; // { noAds, code, since }
@@ -63,6 +65,7 @@ const loadSaved = () =>
       owned = !!saved?.noAds;
       store.code = !!saved?.code;
       store.noAds = owned || store.code;
+      if (store.code && isRealDataCode(BONUS_CODE.code)) rememberLicence(); // (used before it opened the names too)
       if (!saved) persist();
       changed();
     } catch (e) {
@@ -82,11 +85,14 @@ export async function redeemCode(text) {
   await loadSaved();
   if (store.code) return { ok: false, message: "This code has already been used on this device." };
   store.code = true;
+  // The same word is the licence code: real names and crests on this device too (utils/fictional.js)
+  const names = isRealDataCode(text);
+  if (names) rememberLicence();
   store.noAds = true;
   handOver([{ id: `code:${plain(BONUS_CODE.code)}`, coins: BONUS_CODE.coins }]);
   await persist();
   changed();
-  return { ok: true, coins: BONUS_CODE.coins };
+  return { ok: true, coins: BONUS_CODE.coins, names };
 }
 
 /** What the customer owns: the entitlement, and coin packs not handed over yet. */

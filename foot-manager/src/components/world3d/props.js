@@ -169,6 +169,20 @@ function conesMesh() {
   return g;
 }
 
+/** A training cone, big enough to steer by, with a white band; its colour says how that gate went. */
+export const CONE_TONES = { next: "#FFC928", good: "#22C55E", bad: "#E5484D", plain: "#FF6A1A" };
+function coneMesh(tone) {
+  const g = new Geo(1024);
+  g.use(M.PAINT, tone);
+  g.box(-0.2, 0, -0.2, 0.2, 0.035, 0.2);
+  const r = (y) => 0.15 - (y - 0.035) * 0.19, seg = (a, b) => g.cyl(0, 0, a, b, r(a), r(b), 14);
+  seg(0.035, 0.27);
+  seg(0.42, 0.66);
+  g.use(M.PAINT, "#F6F7F2");
+  seg(0.27, 0.42);
+  return g;
+}
+
 /** Rotation about y, then to a place, `s` times the size (column by column). */
 const placed = (x, y, z, yaw = 0, s = 1, tilt = 0) => {
   const c = Math.cos(yaw), n = Math.sin(yaw), a = Math.cos(tilt), b = Math.sin(tilt);
@@ -181,6 +195,7 @@ export class SceneProps {
     this.e = engine;
     this.made = new Map();
     this.list = [];
+    this.cones = []; // a drill's gates: [{ x, z, state }]
   }
   get(key, build) {
     let b = this.made.get(key);
@@ -194,7 +209,10 @@ export class SceneProps {
   }
   /** What to draw at this moment of a scene (null: nothing). */
   step(cast, st) {
-    this.list = [];
+    this.list = (this.cones || []).map((c) => {
+      const tone = CONE_TONES[c.state] || CONE_TONES.plain;
+      return [this.get(`cone${tone}`, () => coneMesh(tone)), placed(c.x, 0, c.z)];
+    });
     this.blast = null;
     if (!st) return;
     if (st.kind === "walkout") this.list.push([this.get("cones", conesMesh), HERE]);

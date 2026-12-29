@@ -9,11 +9,12 @@
  */
 import { ARCHETYPE, PATHS, ROLE_KIND } from "./pcData";
 import {
-  addFans, addXp, applyHero, attrCap, autoSpend, careerTotals, clamp, createHero, form, growthOf, hasPerk, isKeeper, kindOf, mended, money, myClub, myPlayer, overallOf, pcMail, pickPerk, post, raiseAttr, roll, seasonLine, shiftTraits,
+  addFans, addXp, applyHero, attrCap, autoSpend, careerTotals, clamp, countLine, createHero, form, growthOf, hasPerk, isKeeper, kindOf, mended, money, myClub, myPlayer, overallOf, pcMail, pickPerk, post, raiseAttr, roll, seasonLine, shiftTraits, undoSpend,
 } from "./pcCore";
 import { CLUB_SHAPES, createHeroMatch, finishHero, heroDay, isBigMatch, simHero } from "./pcMatch";
-import { answerEvent, autoDrillScore, boots, buy, checkAchievements, closeGoals, comforts, doActivity, doDrill, gainXp, matchFans, moveHome, rollEvent, sell, setBigCheck, setGoals, withMe } from "./pcLife";
+import { answerEvent, boots, buy, checkAchievements, closeGoals, comforts, doActivity, doDrill, gainXp, matchFans, moveHome, rollEvent, sell, setBigCheck, setGoals, withMe } from "./pcLife";
 import { lifeAct } from "./lifeActs";
+import { devPc } from "./pcDev";
 import { clubStrength, closeContract, contractFrom, payMatch, paySeason, payTrophies, propose, raiseNow } from "./pcContract";
 import { closeRivals, ensureRivals, leaveRivals } from "./pcRivals";
 import { answerPress, askBefore, askPress, promiseLeft, promisesAfter, promisesEnd } from "./pcPress";
@@ -31,9 +32,9 @@ import { AWARD_DEFS, awardStanding } from "../utils/awards";
 import { clubCaptain } from "../engine/matchEvents";
 
 export const PC = {
-  DRILL: "PC_DRILL", ACTIVITY: "PC_ACTIVITY", SPEND: "PC_SPEND", AUTO_SPEND: "PC_AUTO_SPEND", PERK: "PC_PERK", BUY: "PC_BUY", SELL: "PC_SELL", HOME: "PC_HOME", BOOTS: "PC_BOOTS", SPONSOR: "PC_SPONSOR", AGENT: "PC_AGENT",
+  DRILL: "PC_DRILL", ACTIVITY: "PC_ACTIVITY", SPEND: "PC_SPEND", AUTO_SPEND: "PC_AUTO_SPEND", UNSPEND: "PC_UNSPEND", PERK: "PC_PERK", BUY: "PC_BUY", SELL: "PC_SELL", HOME: "PC_HOME", BOOTS: "PC_BOOTS", SPONSOR: "PC_SPONSOR", AGENT: "PC_AGENT",
   REFUSE: "PC_REFUSE", HAGGLE: "PC_HAGGLE", SIGN: "PC_SIGN", REQUEST: "PC_REQUEST", AIM: "PC_AIM", EVENT: "PC_EVENT", PRESS: "PC_PRESS", NATION: "PC_NATION_RESULT", NATION_SKIP: "PC_NATION_SKIP", RETURN: "PC_RETURN", RETIRE: "PC_RETIRE", POSITION: "PC_POSITION", NUMBER: "PC_NUMBER",
-  CHALLENGE: "PC_CHALLENGE", TREAT: "PC_TREAT", SEEN: "PC_SEEN", LOOK: "PC_LOOK", LIFE: "PC_LIFE", WEAR: "PC_WEAR",
+  CHALLENGE: "PC_CHALLENGE", TREAT: "PC_TREAT", SEEN: "PC_SEEN", LOOK: "PC_LOOK", LIFE: "PC_LIFE", WEAR: "PC_WEAR", DEV: "PC_DEV",
 };
 export const isPcAction = (t) => typeof t === "string" && t.startsWith("PC_");
 
@@ -119,7 +120,7 @@ const compOf = (m) => (m?.isFriendly ? "Friendly" : m?.isCup ? m.competition || 
 export function afterMatch(state, h, { comp = "League", nation = false, opponent } = {}) {
   let s = state;
   const pc = s.pc, st = h.stats, done = h.aims.filter((a) => a.done), league = clubStrength(s);
-  const line = { id: h.matchId, s: s.currentSeason, w: s.currentWeek, opp: opponent || h.opponent, us: h.us, them: h.them, won: h.won, drew: h.drew, started: h.started, played: h.played, minutes: h.minutes, rating: h.rating, goals: st.goals, assists: st.assists, saves: st.saves, stats: { yellow: st.yellow, red: st.red, won: st.won, dribbles: st.dribbles, keyPasses: st.keyPasses, shots: st.shots }, motm: h.motm, comp, why: h.why, ...(nation ? { nation: true } : {}) };
+  const line = { id: h.matchId, s: s.currentSeason, w: s.currentWeek, opp: opponent || h.opponent, us: h.us, them: h.them, won: h.won, drew: h.drew, started: h.started, played: h.played, minutes: h.minutes, rating: h.rating, goals: st.goals, assists: st.assists, saves: st.saves, stats: { yellow: st.yellow, red: st.red, won: st.won, dribbles: st.dribbles, keyPasses: st.keyPasses, shots: st.shots, onTarget: st.onTarget, penSaves: st.penSaves || 0, against: st.against ?? h.them }, motm: h.motm, comp, why: h.why, ...(nation ? { nation: true } : {}) };
   if (!h.played) {
     // Watching teaches a little, and waiting quietly is noticed
     const r = gainXp(s, h.why?.startsWith("Injured") ? 4 : 12);
@@ -137,7 +138,7 @@ export function afterMatch(state, h, { comp = "League", nation = false, opponent
   const hat = st.goals >= 3;
   s = setPc(s, {
     log: [line, ...s.pc.log].slice(0, 80), followers: Math.max(50, s.pc.followers + fans), manager: clamp(s.pc.manager + trust, 0, 100), team: clamp(s.pc.team + (h.rating - 6.7) * 0.8 + st.assists * 0.5, 0, 100),
-    hats: (s.pc.hats || 0) + (hat ? 1 : 0), edge: 0,
+    hats: (s.pc.hats || 0) + (hat ? 1 : 0), edge: 0, ...(nation || comp === "Friendly" ? {} : { tally: { ...s.pc.tally, [line.s]: countLine(s.pc.tally?.[line.s] || {}, line) } }),
   });
   s = withMe(s, (p) => ({ morale: clamp(Math.round((p.morale ?? 75) + (h.rating - 6.6) * 2.4 * (h.rating < 6.6 && hasPerk(pc, "thickskin") ? 0.5 : 1) + (h.won ? 1 : -0.5)), 10, 100) }));
   // The match itself only counts clean sheets for keepers: a defender's is as much his
@@ -429,7 +430,8 @@ function outer(state, action, inner) {
     // (saves from before the press conferences may have an old question waiting)
     return armband(s.pc.press && !s.pc.press.qs ? setPc(s, { press: null }) : s, true);
   }
-  if (state?.pc && mended(state.pc) !== state.pc) state = { ...state, pc: mended(state.pc) };
+  const whole = state?.pc ? mended(state.pc) : null;
+  if (whole && whole !== state.pc) state = { ...state, pc: whole };
   if (!state?.pc || state.pc.retired) return isPcAction(type) ? (type === PC.RETIRE ? afterlife(state, p) : state) : inner(state, action);
 
   if (!isPcAction(type)) {
@@ -460,7 +462,10 @@ function own(state, type, p, inner) {
   const pc = state.pc;
   switch (type) {
     case PC.DRILL: {
-      const s = doDrill(state, p.id, p.auto ? autoDrillScore(state, p.id) : p.score, { auto: p.auto });
+      // Left to the coaches: it goes as well as his best one ever did, and not at all before he has played it
+      const best = pc.drillBest?.[p.id];
+      if (p.auto && best == null) return state;
+      const s = doDrill(state, p.id, p.auto ? best : p.score, { auto: p.auto });
       return s === state ? s : countDrill(s);
     }
     case PC.ACTIVITY:
@@ -469,8 +474,14 @@ function own(state, type, p, inner) {
       return pc.attrs[p.k] < attrCap(pc, p.k) ? { ...state, pc: raiseAttr(pc, p.k, p.times || 1) } : state;
     case PC.AUTO_SPEND:
       return { ...state, pc: p.keep == null ? autoSpend(pc) : { ...(p.keep ? autoSpend(pc) : pc), autoSpend: !!p.keep } };
+    case PC.UNSPEND: {
+      const n = undoSpend(pc, p.k || null);
+      return n === pc ? state : { ...state, pc: n };
+    }
     case PC.PERK:
       return { ...state, pc: pickPerk(pc, p.tier, p.id) };
+    case PC.DEV:
+      return devPc(state, p);
     case PC.WEAR:
       return { ...state, pc: wearPerk(pc, p.i, p.id || null) };
     case PC.BUY:
@@ -527,7 +538,8 @@ function own(state, type, p, inner) {
       const known = pc.secondary.includes(to), cost = known ? 0 : ROLE_KIND[to] === ROLE_KIND[pc.role] ? 2 : 4;
       if (pc.points < cost) return state;
       const arche = ARCHETYPE[pc.archetype].kinds.includes(ROLE_KIND[to]) ? pc.archetype : "allrounder";
-      return setPc(state, { role: to, secondary: [...new Set([...pc.secondary.filter((r) => r !== to), pc.role])].slice(-6), points: pc.points - cost, archetype: arche, goals: [] , ...(pc.goals?.length ? { goals: setGoals(setPc(state, { role: to })).pc.goals } : {}) });
+      const moved = setPc(state, { role: to, secondary: [...new Set([...pc.secondary.filter((r) => r !== to), pc.role])].slice(-6), points: pc.points - cost, archetype: arche, goals: [] , ...(pc.goals?.length ? { goals: setGoals(setPc(state, { role: to })).pc.goals } : {}) });
+      return { ...moved, pc: mended(moved.pc) }; // (the bonuses in his contract move with him)
     }
     case PC.NUMBER: {
       const n = Number(p.n), used = (myClub(state)?.players || []).some((x) => x.id !== pc.heroId && Number(x.jerseyNumber) === n);

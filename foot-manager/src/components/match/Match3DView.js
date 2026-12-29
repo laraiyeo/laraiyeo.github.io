@@ -1,7 +1,7 @@
 import React, { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { PanResponder, StyleSheet, View } from "react-native";
 import { MatchView } from "../world3d/match3d";
-import { glView, LOW, SHARPNESS, SOFTEN } from "../world3d/glView";
+import { createPacer, glView, LOW, SHARPNESS, SOFTEN } from "../world3d/glView";
 import { lastName } from "../../utils/playerName";
 import { legacyLookModel } from "./stadiumModel";
 import { SeatHud, useSeat } from "../stands/StandsView";
@@ -29,6 +29,7 @@ function useView(box, fail, fn, deps) {
  * camera: "wide" | "broadcast" | "goal" | "free" (drag to turn, pinch to
  * zoom) | "stands" (your seat, with arrows to change it), and for a chance you
  * play yourself "play" | "behind" | "keeper" | "dead" (MatchView.playShot).
+ * "eyes": through your own player's (star).
  *
  * win: { x, y, width, height } — the picture fills only that part of the
  * canvas (the canvas stays, so it can go from a strip to the whole screen
@@ -36,9 +37,10 @@ function useView(box, fail, fn, deps) {
  * mate: { id, side, player, up } your own player while he's on the bench (up:
  * warming up); camera "bench" films him there.
  */
-const Match3DView = forwardRef(function Match3DView({ width, height, look, clubName, homeColor, awayColor, homeKit, awayKit, camera, conditions, minute = 0, score = null, standNames, gone = null, hidden = false, onFail, win = null, star = null, mate = null }, ref) {
+const Match3DView = forwardRef(function Match3DView({ width, height, look, clubName, homeColor, awayColor, homeKit, awayKit, camera, conditions, minute = 0, score = null, standNames, gone = null, hidden = false, onFail, win = null, star = null, track = "player", mate = null }, ref) {
   const View3D = glView();
-  const box = useRef({ view: null, gl: null });
+  const box = useRef({ view: null, gl: null }), pacer = useRef(null);
+  if (!pacer.current) pacer.current = createPacer();
   const [ready, setReady] = useState(false);
   const key = look?.model?.key || JSON.stringify([look?.seatColor, look?.standHeight, look?.tiers, look?.roof, look?.floodlights]);
   const model = useMemo(() => look?.model || legacyLookModel(look || {}), [key]);
@@ -56,8 +58,19 @@ const Match3DView = forwardRef(function Match3DView({ width, height, look, clubN
     box.current.view = null;
     live.current.onFail?.();
   };
+  /** The view there was, off the canvas it was on (which may have gone before it). */
+  const letGo = () => {
+    const v = box.current.view;
+    box.current.view = box.current.gl = null;
+    try {
+      v?.destroy();
+    } catch (e) {
+      // the canvas went first
+    }
+  };
   const onContext = (gl) => {
     try {
+      letGo();
       const p = live.current, v = new MatchView(gl, p.opts);
       v.setDay(p.conditions, p.minute);
       v.setCamera(p.camera);
@@ -70,15 +83,8 @@ const Match3DView = forwardRef(function Match3DView({ width, height, look, clubN
     }
   };
   useEffect(
-    () => () => {
-      try {
-        box.current.view?.destroy();
-      } catch (e) {
-        // the canvas went first
-      }
-      box.current = { ...box.current, view: null, gl: null };
-    },
-    [],
+    () => letGo,
+    [], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const first = useRef(true);
   useView(box, fail, (v) => {
@@ -98,18 +104,21 @@ const Match3DView = forwardRef(function Match3DView({ width, height, look, clubN
   useImperativeHandle(ref, () => ({
     frame(S, dt, pace) {
       const { view, gl } = box.current;
-      if (!view) return;
+      if (!view || !pacer.current.ok()) return;
       try {
         const id = S.ovRef.current.carrier, p = id != null ? S.ctxRef.current?.roster?.[id] || [...(S.ctxRef.current?.onPitch?.home || []), ...(S.ctxRef.current?.onPitch?.away || [])].find((q) => q.id === id) : null;
         const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight, k = H / Math.max(1, box.current.h || H), q = box.current.win, who = p ? { id, name: lastName(p.name) } : null;
         view.e.dpr = k;
+        view.e.finer = pacer.current.finer;
         view.heroId = box.current.star;
+        view.track = box.current.track;
         view.cast.mate = box.current.mate;
         if (q) {
           const w = Math.min(W, Math.round(q.width * k)), h = Math.min(H, Math.round(q.height * k));
           view.frame(S, dt, pace, w, h, who, { x: Math.round(q.x * k), y: Math.max(0, H - h - Math.round(q.y * k)), full: [W, H] });
         } else view.frame(S, dt, pace, W, H, who);
         gl.endFrameEXP?.();
+        pacer.current.drawn(gl);
       } catch (err) {
         fail(err);
       }
@@ -134,6 +143,7 @@ const Match3DView = forwardRef(function Match3DView({ width, height, look, clubN
   box.current.w = width;
   box.current.win = win;
   box.current.star = star;
+  box.current.track = track;
   box.current.mate = mate;
 
   // The free camera
@@ -180,12 +190,17 @@ const Match3DView = forwardRef(function Match3DView({ width, height, look, clubN
   }, []);
 
   if (!View3D) return null;
-  const w = Math.round(width * SHARPNESS), h = Math.round(height * SHARPNESS);
+  const w = Math.round(width * SHARPNESS), h = Math.round(height * SHARPNESS), size = `${w}x${h}`;
+  // (another size is another canvas: nothing more is drawn on the one that's going)
+  if (box.current.size !== size) {
+    if (box.current.size) letGo();
+    box.current.size = size;
+  }
   return (
     <View ref={wrap} {...pan.panHandlers} testID={camera === "stands" ? "stands-view" : "match-3d"} style={[StyleSheet.absoluteFill, { overflow: "hidden", backgroundColor: "#0A0F14" }, hidden && { opacity: 0 }]} pointerEvents={hidden ? "none" : "auto"}>
       {/* drawn a little smaller than the screen on very sharp phones, then stretched to fit */}
       <View pointerEvents="none" style={{ position: "absolute", left: (width - w) / 2, top: (height - h) / 2, width: w, height: h, transform: [{ scaleX: width / Math.max(1, w) }, { scaleY: height / Math.max(1, h) }] }}>
-        <View3D key={`${w}x${h}`} style={{ width: w, height: h }} msaaSamples={4} onContextCreate={onContext} />
+        <View3D key={size} style={{ width: w, height: h }} msaaSamples={4} onContextCreate={onContext} />
       </View>
       {camera === "stands" ? (win ? <View pointerEvents="box-none" style={{ position: "absolute", left: win.x, top: win.y, width: win.width, height: win.height }}><SeatHud {...seat} /></View> : <SeatHud {...seat} />) : null}
     </View>

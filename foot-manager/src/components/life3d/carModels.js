@@ -40,8 +40,12 @@ export const wheelSpots = (id) => {
   return [[1, 1], [-1, 1], [1, 0], [-1, 0]].map(([x, f]) => [x * (s.W - 0.1), s.ax[f] * s.L, !!f]);
 };
 export const wheelRadius = (id) => (id === "bike" ? 0.34 : shapeOf(id).r);
-/** Where the driver sits: [x, y of the hips below 0.94, z]. */
-export const seatOf = (id) => { const s = shapeOf(id); return [0.36 * s.W, s.low + 0.14 - 0.62, (s.cabin[0] * 0.35 + s.cabin[3] * 0.65) * s.L - 0.72]; };
+/** A car without a roof: the middle of the steering wheel, and where the hips of whoever is at it go. */
+export function wheelHold(id) {
+  const s = shapeOf(id), [r0, , , f0] = s.cabin, z = (r0 + f0) / 2, i = Math.max(0, s.belt.findIndex((b, k) => k + 1 < s.belt.length && z <= s.belt[k + 1][0])), a = s.belt[i], b = s.belt[i + 1];
+  const y = lerp(a[1], b[1], (z - a[0]) / (b[0] - a[0])) + 0.005, x = s.W * 0.4;
+  return { x, y: y + 0.16, z: (f0 + 0.02) * s.L - 0.24, hips: [x, y - 0.13, (r0 - 0.03) * s.L + 0.36] };
+}
 
 /** One wheel, its middle at the origin, its outside towards +x. */
 export function wheelMesh(g, id, fine = true) {
@@ -72,7 +76,7 @@ function bike(q, paint, o) {
   q.use(M.PAINT, "#1B1E22");
   q.box(-0.07, s[1] - 0.02, s[2] - 0.13, 0.07, s[1] + 0.03, s[2] + 0.13, { bottom: true });
   q.bar([-0.27, h[1] + 0.02, h[2] - 0.05], [0.27, h[1] + 0.02, h[2] - 0.05], 0.016, 5);
-  [-1, 1].forEach((k) => { q.bar([k * 0.27, h[1] + 0.02, h[2] - 0.05], [k * 0.27, h[1] + 0.01, h[2] - 0.18], 0.018, 5); q.box(k * 0.09 - 0.04, 0.27 + k * 0.12, -0.1, k * 0.09 + 0.04, 0.29 + k * 0.12, 0, { bottom: true }); });
+  [-1, 1].forEach((k) => { q.bar([k * 0.27, h[1] + 0.02, h[2] - 0.05], [k * 0.27, h[1] + 0.01, h[2] - 0.18], 0.018, 5); if (o.pedals !== false) q.box(k * 0.12 - 0.045, 0.29 + k * 0.16, -0.11, k * 0.12 + 0.045, 0.31 + k * 0.16, -0.01, { bottom: true }); });
   if (o.wheels !== false) wheelSpots("bike").forEach(([x, z]) => q.at(x, 0.34, z, 0, (w) => wheelMesh(w, "bike")));
 }
 

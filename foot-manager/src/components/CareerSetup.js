@@ -1,6 +1,6 @@
 /**
  * CareerSetup — how a new career is played: the difficulty, and developer
- * mode for manager careers (utils/difficulty.js, utils/developer.js).
+ * mode (utils/difficulty.js, utils/developer.js, playercareer/pcDev.js).
  * Used on the club picker and the player career's creation screen;
  * The difficulty can only be picked here.
  */
@@ -58,7 +58,7 @@ export default function CareerSetup({ value, onChange, player = false, startOpen
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={styles.title}>Career set-up</Text>
           <Text style={styles.sub} numberOfLines={1}>
-            {d.label} difficulty{player ? "" : value.developer ? " · Developer mode on" : " · Developer mode off"}
+            {d.label} difficulty{value.developer ? " · Developer mode on" : " · Developer mode off"}
           </Text>
         </View>
         <Ionicons name={open ? "chevron-up" : "chevron-down"} size={18} color={theme.colors.textTertiary} />
@@ -67,15 +67,13 @@ export default function CareerSetup({ value, onChange, player = false, startOpen
         <View style={styles.body}>
           <DifficultyPicker value={d.id} onChange={(difficulty) => onChange({ ...value, difficulty })} player={player} />
           <Text style={[styles.sub, { marginTop: 6 }]}>It stays like this for the whole career.</Text>
-          {player ? null : (
-            <View style={styles.dev}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.title}>Developer mode</Text>
-                <Text style={styles.sub}>Change anything about your club and its players at any time: funds, ratings, staff, fans, stadium and more. It can't be added later.</Text>
-              </View>
-              <Switch testID="setup-developer" value={!!value.developer} onValueChange={(developer) => onChange({ ...value, developer })} trackColor={{ true: theme.colors.accent, false: theme.colors.surfaceTertiary }} />
+          <View style={styles.dev}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.title}>Developer mode</Text>
+              <Text style={styles.sub}>{player ? "Change anything about your player at any time: skills, energy, money, contract, offers and country, and your club and its players too. It can't be added later, and it earns no coins." : "Change anything about your club and its players at any time: funds, ratings, staff, fans, stadium and more. It can't be added later, and it earns no coins."}</Text>
             </View>
-          )}
+            <Switch testID="setup-developer" value={!!value.developer} onValueChange={(developer) => onChange({ ...value, developer })} trackColor={{ true: theme.colors.accent, false: theme.colors.surfaceTertiary }} />
+          </View>
         </View>
       ) : null}
     </View>

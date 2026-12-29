@@ -18,6 +18,7 @@
  *
  * Everything is in points on the screen. `c`, what the stage last saw:
  *   { cx, cy  the middle of the ring · toPitch(dx, dy) → { x, y } the way on the pitch (engine/arcade.js frame)
+ *     rim(dx, dy)  how far from the middle its edge is that way: it lies on the grass, so it's wider than it's tall
  *     job     "ball" | "tackle" | "dive" | "call" | "dead" }
  */
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -41,6 +42,13 @@ export const ringSize = (w, h) => clamp(Math.min(w, h) * 0.26, 78, 132);
 export const ballBox = (w, h) => ({ x: w / 2, y: h * (h > w ? 0.56 : 0.54), r: clamp(Math.min(w, h) * 0.27, 84, 150) });
 
 /** chip: what a kick is (shot | chip), until a tap changes it. */
+/** From the middle of the ring to its edge, towards (dx, dy). */
+export const rimOf = (H, c, dx, dy) => (c.rim ? c.rim(dx, dy) : H.R);
+/** Where the finger is: `d` from the middle, `over` past the edge (−: inside it). */
+const from = (H, c, x, y) => {
+  const dx = x - c.cx, dy = y - c.cy, d = hyp(dx, dy);
+  return { d, over: d - rimOf(H, c, dx, dy) };
+};
 export const createHands = (R) => ({ R, mode: "idle", key: null, x: 0, y: 0, x0: 0, y0: 0, t0: 0, from: null, run: { x: 0, y: 0 }, chip: false, tapped: -1e9, second: null, look: null, press: [], keys: new Set(), keyPull: null });
 
 export function clearHands(H) {
@@ -69,7 +77,7 @@ export function handDown(H, key, x, y, t, c, box) {
     return;
   }
   Object.assign(H, { key, x, y, x0: x, y0: y, t0: t, from: null });
-  const out = hyp(x - c.cx, y - c.cy) > H.R;
+  const out = from(H, c, x, y).over > 0;
   if (c.job === "dead") {
     H.mode = "pull";
     if (out) H.from = { x, y };
@@ -90,9 +98,9 @@ export function handMove(H, key, x, y, c, box) {
   H.x = x;
   H.y = y;
   if (c.job === "dead") return;
-  const d = hyp(x - c.cx, y - c.cy);
-  if (H.mode === "run" && d < H.R * 0.98) H.mode = "pull";
-  else if ((H.mode === "touch" || H.mode === "pull") && d > H.R * 1.06) H.mode = "run";
+  const over = from(H, c, x, y).over;
+  if (H.mode === "run" && over < -H.R * 0.02) H.mode = "pull";
+  else if ((H.mode === "touch" || H.mode === "pull") && over > H.R * 0.06) H.mode = "run";
 }
 
 /** Finger up. */
@@ -129,7 +137,7 @@ function tap(H, t, c, side = 0) {
 /** The sling as it is: { dx, dy (the way it points, on the screen), power 0..1, on (enough to count) } */
 export function pullOf(H, c) {
   if (H.keyPull) return { dx: H.keyPull.dx, dy: H.keyPull.dy, power: H.keyPull.power, on: true };
-  const dx = (H.from ? H.from.x : c.cx) - H.x, dy = (H.from ? H.from.y : c.cy) - H.y, d = hyp(dx, dy), k = d / H.R;
+  const dx = (H.from ? H.from.x : c.cx) - H.x, dy = (H.from ? H.from.y : c.cy) - H.y, d = hyp(dx, dy), k = d / (c.job === "dead" ? H.R : rimOf(H, c, dx, dy)); // (a dead ball's ring takes in the ball and the man behind it: there the pull has the usual length, whatever size that is)
   return d < 1 ? { dx: 0, dy: -1, power: 0, on: false } : { dx: dx / d, dy: dy / d, power: clamp((k - SOFTEST) / (0.94 - SOFTEST), 0, 1), on: k >= SOFTEST };
 }
 /** Which way that is on the pitch. */
@@ -183,7 +191,7 @@ export function readHands(H, t, c) {
   // (held still in the ring he sets himself; one that's on its way out of it doesn't)
   if (H.mode === "touch" && t - H.t0 > TAP_MS + 60) H.mode = "pull";
   if (H.mode === "run") {
-    const dx = c.cx - H.x, dy = c.cy - H.y, d = hyp(dx, dy) || 1, k = paceAt(d, H.R), q = c.toPitch(dx, dy);
+    const dx = c.cx - H.x, dy = c.cy - H.y, d = hyp(dx, dy) || 1, k = paceAt(d - rimOf(H, c, dx, dy) + H.R, H.R), q = c.toPitch(dx, dy);
     H.run = { x: q.x * k, y: q.y * k };
     Object.assign(out, H.run);
   } else if (H.mode === "pull" || H.mode === "touch" || H.look) {
@@ -269,12 +277,19 @@ function keysInput(H, t, c, out) {
  * `at(u, v)` says where a place on the pitch is on the screen, (u, v) is the
  * player. The local map between the two is turned round.
  */
-export function screenToPitch(at, u, v) {
-  const p = at(u, v), a = at(u + 0.6, v), b = at(u, v + 0.6);
-  if (!p || !a || !b) return (dx, dy) => unit(-dy, dx);
-  const xu = a[0] - p[0], yu = a[1] - p[1], xv = b[0] - p[0], yv = b[1] - p[1], det = xu * yv - xv * yu;
-  if (Math.abs(det) < 1e-6) return (dx, dy) => unit(-dy, dx);
-  return (dx, dy) => unit((dx * yv - dy * xv) / det, (dy * xu - dx * yu) / det);
+export const screenToPitch = (at, u, v) => groundAt(at, u, v).toPitch;
+/** The same, with the scale: { toPitch, metres(dx, dy) of grass per point of screen that way, scale: points per metre where it's widest }. */
+export function groundAt(at, u, v) {
+  const p = at(u, v), a = at(u + 0.6, v), b = at(u, v + 0.6), none = { toPitch: (dx, dy) => unit(-dy, dx), metres: null, scale: 0 };
+  if (!p || !a || !b) return none;
+  const xu = (a[0] - p[0]) / 0.6, yu = (a[1] - p[1]) / 0.6, xv = (b[0] - p[0]) / 0.6, yv = (b[1] - p[1]) / 0.6, det = xu * yv - xv * yu;
+  if (Math.abs(det) < 1e-6) return none;
+  const back = (dx, dy) => [(dx * yv - dy * xv) / det, (dy * xu - dx * yu) / det], s = xu * xu + yu * yu + xv * xv + yv * yv;
+  return {
+    toPitch: (dx, dy) => unit(...back(dx, dy)),
+    metres: (dx, dy) => hyp(...back(dx, dy)) / (hyp(dx, dy) || 1),
+    scale: Math.sqrt((s + Math.sqrt(Math.max(0, s * s - 4 * det * det))) / 2),
+  };
 }
 const unit = (x, y) => {
   const d = hyp(x, y) || 1;

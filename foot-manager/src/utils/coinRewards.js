@@ -16,7 +16,10 @@
  * The reducer only writes the book (coinHooks). The wallet (UTContext) pays
  * every unpaid line into the shared balance and then marks it paid: a line's
  * id is paid once per device, so loading an older save can't pay it twice.
+ * With developer mode on nothing here pays: what's achieved is still written
+ * down, at no coins, so turning up later with it can't be paid either.
  */
+import { devOn } from "./developer";
 import { managerTrophies } from "./managerCareer";
 import { archiveOf, resultOf } from "./headToHead";
 import { academyGraduates } from "./academyInsights";
@@ -259,7 +262,8 @@ export function coinHooks(prev, next, action) {
   }
 
   if (!fresh && !found.length && !stars.length && !grads.length && mark <= book.capacity) return next;
-  const lines = found.map((r) => ({ id: `${book.id}:${r.key}`, key: r.key, title: r.title, coins: r.coins, season: r.season ?? next.currentSeason, week: next.currentWeek, paid: false }));
+  const dev = devOn(next);
+  const lines = found.map((r) => ({ id: `${book.id}:${r.key}`, key: r.key, title: r.title, coins: dev ? 0 : r.coins, season: r.season ?? next.currentSeason, week: next.currentWeek, paid: dev }));
   book = {
     ...book,
     // (paid Team of the Week lines are dropped after a while: the list stays short)
@@ -271,12 +275,12 @@ export function coinHooks(prev, next, action) {
   const out = { ...next, coinBook: book };
   // A save from before there were coins: one letter for everything won so far.
   // (Team of the Week coins come most weeks, next to that week's own mail: no letter)
-  const told = lines.filter((l) => !/^totw/.test(l.key));
+  const told = dev ? [] : lines.filter((l) => !/^totw/.test(l.key));
   return told.length ? { ...out, mailbox: [coinMail(next, told, fresh), ...(next.mailbox || [])].slice(0, 200) } : out;
 }
 
-/** Lines of the book not yet in the wallet. */
-export const unpaidCoins = (state) => (state?.coinBook?.earned || []).filter((e) => !e.paid);
+/** Lines of the book not yet in the wallet (none with developer mode on). */
+export const unpaidCoins = (state) => (devOn(state) ? [] : state?.coinBook?.earned || []).filter((e) => !e.paid);
 
 // ── Coins for budget ─────────────────────────────────────────────────────────
 export const EXCHANGE_STEPS = [5000, 10000, 25000, 50000];

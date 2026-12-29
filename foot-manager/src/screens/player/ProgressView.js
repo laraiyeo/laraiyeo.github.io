@@ -10,9 +10,9 @@ import { theme } from "../../styles/theme";
 import { ChipRow, Section } from "../../components/InsightBits";
 import { pcStyles as P } from "../../components/play/bits";
 import { ColumnChart, Numbers, ThenNow, TrendChart } from "../../components/play/PcCharts";
-import { count, growthOf, isKeeper, money, overallOf } from "../../playercareer/pcCore";
+import { count, growthOf, kindOf, money, overallOf } from "../../playercareer/pcCore";
 import { groupsNow, RECORDS, seasonSeries, todayOf, trackSeries } from "../../playercareer/pcGrowth";
-import { ATTR_GROUPS } from "../../playercareer/pcData";
+import { ATTR_GROUPS, figuresFor, isFor } from "../../playercareer/pcData";
 
 const whole = (v) => String(Math.round(v));
 const short = (v) => money(v).replace(".0M", "M");
@@ -20,7 +20,7 @@ export default function ProgressView({ state, split, views }) {
   const pc = state.pc, [range, setRange] = useState((pc.seasons || []).length ? "career" : "season"), g = growthOf(pc);
   const get = (k) => trackSeries(state, k, range), lines = useMemo(() => ({ o: get("o"), f: get("f"), e: get("e"), v: get("v"), n: get("n") }), [state, range]); // eslint-disable-line react-hooks/exhaustive-deps
   const from = pc.start?.groups, now = groupsNow(pc), gain = lines.o.length > 1 ? lines.o[lines.o.length - 1].value - lines.o[0].value : 0, today = todayOf(state), base = overallOf(pc);
-  const seasonOf = isKeeper(pc) ? [["cleanSheets", "Clean sheets"], ["saves", "Saves"], ["rating", "Rating"], ["apps", "Matches"]] : [["goals", "Goals"], ["assists", "Assists"], ["rating", "Rating"], ["apps", "Matches"]];
+  const seasonOf = [...figuresFor(kindOf(pc), 3), ["rating", "Rating"], ["apps", "Matches"]];
   const [col, setCol] = useState(seasonOf[0][0]), columns = useMemo(() => seasonSeries(state, col), [state, col]), colF = col === "rating" ? (v) => v.toFixed(1) : whole;
   const small = [
     { k: "f", icon: "pulse", title: "Form", sub: "average of the last five ratings", format: (v) => v.toFixed(1) },
@@ -67,13 +67,13 @@ export default function ProgressView({ state, split, views }) {
 
 /** His own bests. */
 export function Records({ pc }) {
-  const r = pc.records || {}, list = RECORDS.filter(([id]) => r[id]), ch = pc.challenges;
+  const r = pc.records || {}, list = RECORDS.filter(([id,,, who]) => r[id] && isFor(who, kindOf(pc))), ch = pc.challenges;
   return (
     <>
       <Section icon="trophy" title="Your records" testID="pc-records">
         {list.length ? list.map(([id, label, f]) => (
           <View key={id} style={[P.across, { paddingVertical: 6 }]}>
-            <View style={{ flex: 1, minWidth: 0 }}><Text style={P.h}>{label}</Text><Text style={P.dim} numberOfLines={1}>{["scoring", "good"].includes(id) ? "" : `${r[id].text} · `}S{r[id].s} W{r[id].w}</Text></View>
+            <View style={{ flex: 1, minWidth: 0 }}><Text style={P.h}>{label}</Text><Text style={P.dim} numberOfLines={1}>{["scoring", "good", "shut"].includes(id) ? "" : `${r[id].text} · `}S{r[id].s} W{r[id].w}</Text></View>
             <Text style={{ fontSize: 18, fontWeight: "900", color: theme.colors.textPrimary }}>{f ? f(r[id].v) : r[id].v}</Text>
           </View>
         )) : <Text style={P.p}>Play a match, and this is where your best ones go.</Text>}

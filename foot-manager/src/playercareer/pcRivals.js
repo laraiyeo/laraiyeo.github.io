@@ -22,7 +22,7 @@ export function duelScore(line, kind) {
 }
 const lineOfPlayer = (p, season) => {
   const s = p?.statistics?.[season] || {}, n = s.matchRatingCount || 0;
-  return { apps: s.appearances || 0, goals: s.goals || 0, assists: s.assists || 0, cleanSheets: s.cleanSheets || 0, motm: s.motm || 0, rating: n ? s.matchRating / n : 0 };
+  return { apps: s.appearances || 0, goals: s.goals || 0, assists: s.assists || 0, cleanSheets: s.cleanSheets || 0, motm: s.motm || 0, saves: s.saves || 0, rating: n ? s.matchRating / n : 0 };
 };
 /** Clean sheets of an outfield rival, whose own statistics don't count them: his club's, for the share of its matches he played. */
 function shutOuts(state, teamId, apps) {

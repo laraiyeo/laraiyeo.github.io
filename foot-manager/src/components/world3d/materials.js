@@ -41,6 +41,8 @@ export const M = {
   GRAVEL: n++,
   FIGURE: n++, // people (own shader)
   METAL: n++, // polished gold and silver
+  BLADE: n++, // a blade of the pitch's grass (grass.js)
+  LAWN: n++, // … and of any other lawn's
 };
 /** Things you can see through: drawn after everything solid, back faces too. */
 export const SEE_THROUGH = new Set([M.CLEAR]);

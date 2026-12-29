@@ -10,12 +10,14 @@ import { Ionicons } from "@expo/vector-icons";
 import { trackStyles, theme } from "../../styles/theme";
 import { useGame } from "../../context/GameContext";
 import { useScreenSize } from "../../utils/useScreenSize";
+import { devOn } from "../../utils/developer";
 import { TeamBadge } from "../../components/UI";
 import { ChipRow, Meter, Section, StatTile, ordinal } from "../../components/InsightBits";
 import { Btn, PcHeader, pcStyles as P, PcTabs, rateColor, Row } from "../../components/play/bits";
-import { ACHIEVEMENTS, AGENT, AGENTS, PATHS, TIER_STYLE } from "../../playercareer/pcData";
-import { careerTotals, form, money, myClub, overallOf, seasonLine } from "../../playercareer/pcCore";
+import { ACHIEVEMENTS, AGENT, AGENTS, clausePack, figuresFor, figureWord, isFor, PATHS, TIER_STYLE } from "../../playercareer/pcData";
+import { careerTotals, form, kindOf, money, myClub, overallOf, seasonLine } from "../../playercareer/pcCore";
 import { ROLES, windowOpen } from "../../playercareer/pcAgent";
+import { TERM } from "../../playercareer/pcContract";
 import { cupGroup, nationStanding, nationTie } from "../../playercareer/pcNation";
 import { canRetire, legacyOf, PC } from "../../playercareer/pcReducer";
 import { nationFlag } from "../../utils/customSquad";
@@ -25,6 +27,7 @@ import { clauseLine, Clauses, Renewal, Talks } from "./ContractView";
 import DreamClub from "./DreamClub";
 import ProgressView, { Records } from "./ProgressView";
 import RivalsView from "./RivalsView";
+import PickCard from "./PickCard";
 import { LogRow } from "./HubScreen";
 import { useMove } from "./useMove";
 
@@ -56,13 +59,15 @@ export default function CareerScreen({ navigation, route }) {
 function Contract({ state, dispatch, act }) {
   const pc = state.pc, c = pc.contract, club = myClub(state), move = useMove(state, dispatch), { split } = useScreenSize();
   const open = windowOpen(state), left = (c?.until || 0) - state.currentSeason;
+  // (the bonus his position lives on: a goal for a striker, a clean sheet for a keeper)
+  const main = Object.keys(clausePack(kindOf(pc), 0)).find((k) => c?.[k] > 0);
   const ask = (kind, title, text) => (pc.request === kind ? act(PC.REQUEST, { kind: null }) : Alert.alert(title, text, [{ text: "Not now", style: "cancel" }, { text: "Do it", onPress: () => act(PC.REQUEST, { kind }) }]));
   const deal = (
     <Section icon="document-text" title={pc.loan ? `Your contract (${pc.loan.from.name})` : "Your contract"} right={ROLES[c?.role]?.name} testID="pc-contract">
       <View style={{ flexDirection: "row", gap: 6 }}>
         <StatTile value={money(c?.wage)} label="a week" />
         <StatTile value={left <= 0 ? "This season" : `${left + 1} seasons`} label={`until S${c?.until}`} color={left <= 0 ? theme.colors.warning : undefined} />
-        <StatTile value={money(c?.goalBonus)} label="a goal" />
+        {main ? <StatTile value={money(c[main])} label={TERM[main].per} /> : null}
         {c?.release ? <StatTile value={money(c.release)} label="release" /> : null}
       </View>
       <Text style={[P.dim, { marginTop: 6 }]}>{ROLES[c?.role]?.text}.</Text>
@@ -156,17 +161,17 @@ function Stats({ state, start }) {
   );
 }
 function Figures({ state }) {
-  const pc = state.pc, t = careerTotals(state), l = seasonLine(state), gk = pc.role === "GK";
+  const pc = state.pc, t = careerTotals(state), l = seasonLine(state), kind = kindOf(pc), own = figuresFor(kind);
   return (
     <>
       <Section icon="stats-chart" title={`Season ${state.currentSeason}`} right={`Form ${form(pc).toFixed(1)}`}>
         <View style={P.wrap}>
-          {[["Matches", l.apps], ["Goals", l.goals], ["Assists", l.assists], ["Clean sheets", l.cleanSheets], gk ? ["Saves", l.saves] : null, ["Best on pitch", l.motm], ["Minutes", l.minutes], ["Yellow", l.yellow], ["Red", l.red], ["Rating", l.rating ? l.rating.toFixed(2) : "–"]].filter(Boolean).map(([k, v]) => <StatTile key={k} value={v} label={k} />)}
+          {[["Matches", l.apps], ...own.map(([k, label]) => [label, l[k] || 0]), ["Best on pitch", l.motm], ["Minutes", l.minutes], ["Yellow", l.yellow], ["Red", l.red], ["Rating", l.rating ? l.rating.toFixed(2) : "–"]].map(([k, v]) => <StatTile key={k} value={v} label={k} />)}
         </View>
       </Section>
       <Section icon="infinite" title="Career">
         <View style={P.wrap}>
-          {[["Matches", t.apps], ["Goals", t.goals], ["Assists", t.assists], ["Clean sheets", t.cleanSheets], ["Hat-tricks", t.hats], ["Best on pitch", t.motm], ["Trophies", t.trophies], ["Caps", t.caps], ["Earned", money(pc.earned || 0)]].map(([k, v]) => <StatTile key={k} value={v} label={k} />)}
+          {[["Matches", t.apps], ...own.map(([k, label]) => [label, t[k] || 0]), ...(isFor("field", kind) && (t.hats || ["W", "ST", "CAM"].includes(kind)) ? [["Hat-tricks", t.hats]] : []), ["Best on pitch", t.motm], ["Trophies", t.trophies], ["Caps", t.caps], ["Earned", money(pc.earned || 0)]].map(([k, v]) => <StatTile key={k} value={v} label={k} />)}
         </View>
       </Section>
       {(pc.seasons || []).length ? (
@@ -176,7 +181,7 @@ function Figures({ state }) {
               <TeamBadge teamName={r.club} teamColor={r.color} logoUrl={r.logo} size={28} />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={P.h} numberOfLines={1}>S{r.season} · {r.club}{r.loan ? " (loan)" : ""}</Text>
-                <Text style={P.dim} numberOfLines={1}>{r.line.apps} matches · {gk ? `${r.line.cleanSheets} clean sheets` : `${r.line.goals} goals · ${r.line.assists} assists`} · {r.ovr} overall</Text>
+                <Text style={P.dim} numberOfLines={1}>{r.line.apps} matches · {figuresFor(kind, 4).filter(([k]) => r.line[k] != null).slice(0, 2).map(([k]) => figureWord(k, r.line[k])).join(" · ")} · {r.ovr} overall</Text>
                 {(r.honours || []).length ? <Text style={[P.dim, { color: theme.colors.gold }]} numberOfLines={2}>{r.honours.map((h) => h.short || h.name).join(", ")}</Text> : null}
               </View>
               <Text style={{ fontSize: 13, fontWeight: "900", color: r.line.rating ? rateColor(r.line.rating) : theme.colors.textTertiary }}>{r.line.rating ? r.line.rating.toFixed(2) : "–"}</Text>
@@ -193,7 +198,7 @@ function Figures({ state }) {
           </View>
         ))}
       </Section>
-      {(pc.log || []).length ? <Section icon="list" title="Recent matches">{pc.log.slice(0, 20).map((x) => <LogRow key={x.id} l={x} />)}</Section> : null}
+      {(pc.log || []).length ? <Section icon="list" title="Recent matches">{pc.log.slice(0, 20).map((x) => <LogRow key={x.id} l={x} kind={kind} />)}</Section> : null}
     </>
   );
 }
@@ -210,8 +215,8 @@ function Awards({ state, navigation, start }) {
   );
 }
 function Honours({ state }) {
-  const { dispatch } = useGame(), pc = state.pc, leg = legacyOf(state), have = pc.achieved || {}, [show, setShow] = useState("open");
-  const list = ACHIEVEMENTS.filter((a) => (show === "done" ? have[a.id] : show === "open" ? !have[a.id] : true));
+  const { dispatch } = useGame(), pc = state.pc, leg = legacyOf(state), have = pc.achieved || {}, all = ACHIEVEMENTS.filter((a) => have[a.id] || isFor(a.who, kindOf(pc))), [show, setShow] = useState("open");
+  const list = all.filter((a) => (show === "done" ? have[a.id] : show === "open" ? !have[a.id] : true));
   const hon = [...(pc.honours || [])].sort((a, b) => b.season - a.season);
   return (
     <>
@@ -223,9 +228,9 @@ function Honours({ state }) {
       <Section icon="trophy" title="Honours" right={`${hon.length}`}>
         {hon.length ? hon.map((h) => <Row key={h.key} icon={h.kind === "trophy" ? "trophy" : "ribbon"} color={/^#[0-9a-f]{6}$/i.test(h.color || "") ? h.color : theme.colors.gold} title={h.name} text={`Season ${h.season}${h.club ? ` · ${h.club}` : ""}`} />) : <Text style={P.p}>The cabinet is empty, for now.</Text>}
       </Section>
-      <Section icon="medal" title="Achievements" right={`${Object.keys(have).length} / ${ACHIEVEMENTS.length}`}>
+      <Section icon="medal" title="Achievements" right={`${Object.keys(have).length} / ${all.length}`}>
         <ChipRow items={[{ key: "open", label: "To do" }, { key: "done", label: "Done" }, { key: "all", label: "All" }]} active={show} onChange={setShow} />
-        {list.map((a) => <Row key={a.id} icon={have[a.id] ? "medal" : "medal-outline"} color={TIER_STYLE[a.tier].color} title={a.name} text={a.text} right={have[a.id] ? `S${have[a.id].s}` : `${TIER_STYLE[a.tier].coins} coins`} />)}
+        {list.map((a) => <Row key={a.id} icon={have[a.id] ? "medal" : "medal-outline"} color={TIER_STYLE[a.tier].color} title={a.name} text={a.text} right={have[a.id] ? `S${have[a.id].s}` : devOn(state) ? "" : `${TIER_STYLE[a.tier].coins} coins`} />)}
       </Section>
     </>
   );
@@ -246,17 +251,19 @@ export function Retire({ dispatch, pc, open: start = false }) {
 
 // ── His country ──────────────────────────────────────────────────────────────
 function Country({ state, act, navigation }) {
-  const pc = state.pc, st = nationStanding(state), n = pc.nation || {}, tie = nationTie(state), group = pc.cup ? cupGroup(pc.cup) : null;
+  const pc = state.pc, st = nationStanding(state), n = pc.nation || {}, tie = nationTie(state), group = pc.cup ? cupGroup(pc.cup) : null, mine = { ...n.line, goals: n.goals || 0, assists: n.assists || 0 };
   const name = (id) => pc.cup?.entrants.find((e) => e.id === id)?.name || id;
   return (
     <>
-      <Section icon="flag" title={`${nationFlag(pc.nationality)} ${pc.nationality}`} right={st.called ? "In the squad" : "Not called up"} testID="pc-country">
+      <Section icon="flag" title={`${nationFlag(pc.nationality)} ${pc.nationality}`} right={(n.pick?.s === state.currentSeason ? n.pick.called : st.called) ? "In the squad" : "Not called up"} testID="pc-country">
         <View style={{ flexDirection: "row", gap: 6 }}>
-          <StatTile value={n.caps || 0} label="Caps" /><StatTile value={n.goals || 0} label="Goals" /><StatTile value={n.assists || 0} label="Assists" /><StatTile value={n.won || 0} label="Cups won" />
+          <StatTile value={n.caps || 0} label="Caps" />{figuresFor(kindOf(pc), 2).map(([k, label]) => <StatTile key={k} value={mine[k] || 0} label={label} />)}<StatTile value={n.won || 0} label="Cups won" />
         </View>
+        <Text style={[P.dim, { marginTop: 6 }]} testID="country-more">{figuresFor(kindOf(pc)).slice(2).map(([k]) => figureWord(k, mine[k] || 0)).join(" · ")}</Text>
         {st.nation ? <Text style={[P.p, { marginTop: 8 }]}>{st.called ? st.starter ? "The coach builds the team around players like you." : "You're in the squad, not yet in the eleven." : `The coach looks for players of about ${Math.ceil(st.need)} overall. You're at ${overallOf(pc)}: form helps too.`}</Text> : <Text style={[P.p, { marginTop: 8 }]}>Your country has no team in this game's internationals.</Text>}
         <Text style={[P.dim, { marginTop: 4 }]}>Squads are named in four breaks a season and before each summer tournament.</Text>
       </Section>
+      <PickCard nation={n} />
       {tie ? (
         <Section icon="football" title={tie.title}>
           <Text style={P.p}>{tie.sub}</Text>
