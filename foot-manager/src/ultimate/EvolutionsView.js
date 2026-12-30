@@ -19,8 +19,8 @@ export default function EvolutionsView() {
   const active = (ut.evo?.active || []).filter((a) => ut.cards[a.uid]);
   const cards = useMemo(() => Object.values(ut.cards).filter(Boolean).sort((a, b) => cardRating(b) - cardRating(a)), [ut.cards]);
   const start = (evo, card) => {
-    if (ut.coins < evo.cost) return Alert.alert("Not enough coins", `${evo.name} costs ${evo.cost.toLocaleString()} coins.`);
-    Alert.alert(`Evolve ${card.name}?`, `${evo.name} costs ${evo.cost.toLocaleString()} coins. He has to play in your team to finish it.`, [
+    if (ut.bux < evo.cost) return Alert.alert("Not enough bux", `${evo.name} costs ${evo.cost.toLocaleString()} bux.`);
+    Alert.alert(`Evolve ${card.name}?`, `${evo.name} costs ${evo.cost.toLocaleString()} bux. He has to play in your team to finish it.`, [
       { text: "Not now", style: "cancel" },
       { text: "Start", onPress: () => { dispatch({ type: "EVO_START", id: evo.id, uid: card.uid }); setOpen(null); } },
     ]);
@@ -55,7 +55,7 @@ export default function EvolutionsView() {
                 ) : (
                   <TouchableOpacity
                     testID="evo-cancel"
-                    onPress={() => Alert.alert("Drop this evolution?", "The coins and the progress are lost.", [{ text: "Keep it", style: "cancel" }, { text: "Drop it", style: "destructive", onPress: () => dispatch({ type: "EVO_CANCEL", uid: a.uid }) }])}
+                    onPress={() => Alert.alert("Drop this evolution?", "The bux and the progress are lost.", [{ text: "Keep it", style: "cancel" }, { text: "Drop it", style: "destructive", onPress: () => dispatch({ type: "EVO_CANCEL", uid: a.uid }) }])}
                   >
                     <Text style={[ms.dim, { color: theme.colors.rose, marginTop: 0 }]}>Drop</Text>
                   </TouchableOpacity>
@@ -79,7 +79,7 @@ export default function EvolutionsView() {
                 <Text style={ms.dim}>{e.tasks.map(([k, n]) => `${EVO_TASK[k]} ${n}`).join(" · ")}</Text>
                 <Text style={[ms.dim, { color: theme.colors.gold }]}>{gains(e)}</Text>
               </View>
-              <Text style={ms.gold}>{e.cost.toLocaleString()}</Text>
+              <Text style={ms.bux}>{e.cost ? `${e.cost.toLocaleString()} bux` : "Free"}</Text>
               <Ionicons name={on ? "chevron-up" : "chevron-down"} size={16} color={theme.colors.textTertiary} />
             </TouchableOpacity>
             {on ? (

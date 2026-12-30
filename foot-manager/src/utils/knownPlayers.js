@@ -11,7 +11,7 @@
  *
  *   state.knownPlayers = { [playerId]: { s, w, y, overall, potential, age,
  *     position, pace, shooting, passing, defending, dribbling, physical,
- *     value, wage, positionRatings } }
+ *     value, wage, lastFee, positionRatings } }
  *     s, w  season and week he left; y  the world's New Years then
  *           (worldPlayers.worldYearsOf)
  *
@@ -40,6 +40,7 @@ export function knownSnapshot(p, state) {
     position: p.position,
     value: p.value,
     wage: p.loan?.fullWage ?? p.wage,
+    ...(p.lastFee ? { lastFee: p.lastFee } : {}),
   };
   ATTRS.forEach((k) => p[k] != null && (out[k] = p[k]));
   if (p.positionRatings && typeof p.positionRatings === "object") out.positionRatings = p.positionRatings;
@@ -148,6 +149,7 @@ export function withKnown(state, player) {
   const out = { ...player, overall: cur.overall, potential: cur.potential ?? player.potential, age: cur.age ?? player.age, known: true };
   if (cur.position) out.position = cur.position;
   if (cur.value) out.value = cur.value;
+  if (rec.lastFee) out.lastFee = rec.lastFee;
   if (cur.wage) out.wage = cur.wage;
   ATTRS.forEach((k) => cur[k] != null && (out[k] = cur[k]));
   if (pr) out.positionRatings = pr;

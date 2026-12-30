@@ -5,11 +5,12 @@ import { trackStyles } from "../styles/theme";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { faceTraits } from "../components/GeneratedFace";
-import UTCard from "./UTCard";
+import UTCard, { useClubLook } from "./UTCard";
+import GeneratedCrest from "../components/GeneratedCrest";
 import Figure, { figureMotion } from "./walkout/Figure";
 import { CELEBRATIONS, celebrationFor, spotOf } from "./walkout/motion";
 import { useNative, useLoop, Soft, Beams, Smoke, Crowd, Flames, Confetti, Burst, Tunnel, Flag, Letters, CountUp, Shine, PositionPitch } from "./walkout/Fx";
-import { cardRating, RARITY_STYLE, styleKey, WALKOUT_STEPS, clubInitials, crestFontSize } from "./utCore";
+import { cardRating, RARITY_STYLE, styleKey, WALKOUT_STEPS } from "./utCore";
 
 const NATION_ISO = {
   Spain: "es", Brazil: "br", Argentina: "ar", France: "fr", England: "gb-eng", Germany: "de", Italy: "it", Portugal: "pt",
@@ -31,7 +32,7 @@ const NATION_ISO = {
 };
 export const nationIso = (nat) => NATION_ISO[nat] || null;
 
-// Club crest: at most 3 initials (clubInitials), sized to fit the inner circle on one line
+// Club crest: the real one, or the club's made-up one (GeneratedCrest)
 const CREST_INNER = 98;
 const CREST_BORDER = 2;
 
@@ -141,8 +142,7 @@ export default function Walkout({ card, onDone, counter = null, logoUrl = null }
   const cardW = narrow ? Math.min(158, winW * 0.42) : low ? 132 : 184;
   const gap = narrow ? 0 : 26;
   const stage = step >= STEP.walk;
-  const crestText = clubInitials(card.club);
-  const crestSize = crestFontSize(crestText, CREST_INNER - CREST_BORDER * 2 - 8);
+  const { color: clubColor } = useClubLook(card.clubId);
   const pose = useMemo(() => celebrationFor(card, faceTraits(card.pid || card.name).hash), [card]);
   const motion = useMemo(() => figureMotion({ step: stride, walk: walking, joy, breath }, pose), [stride, walking, joy, breath, pose]);
 
@@ -294,15 +294,7 @@ export default function Walkout({ card, onDone, counter = null, logoUrl = null }
                 {showLogo ? (
                   <Image testID="walkout-crest-logo" source={{ uri: logoUrl }} style={styles.crestLogo} resizeMode="contain" onError={() => setLogoFailed(true)} />
                 ) : (
-                  <Text asWritten
-                    testID="walkout-crest-text"
-                    style={[styles.crestText, { color: st.text, fontSize: crestSize, letterSpacing: crestSize * 0.03 }]}
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.5}
-                  >
-                    {crestText}
-                  </Text>
+                  <View testID="walkout-crest-drawn"><GeneratedCrest name={card.club || "Free agent"} color={clubColor} size={CREST_INNER - 26} /></View>
                 )}
               </View>
               <Shine width={130} height={130} radius={65} every={1500} />
@@ -394,7 +386,6 @@ const styles = trackStyles({
   walkLabel: { marginTop: 6, fontSize: 12, fontWeight: "900", letterSpacing: 4, color: "rgba(255,255,255,0.6)" },
   crest: { width: 130, height: 130, borderRadius: 65, alignItems: "center", justifyContent: "center", borderWidth: 3, borderColor: "rgba(255,255,255,0.7)" },
   crestInner: { width: CREST_INNER, height: CREST_INNER, borderRadius: CREST_INNER / 2, borderWidth: CREST_BORDER, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
-  crestText: { fontWeight: "900", textAlign: "center", includeFontPadding: false },
   crestLogoWrap: { backgroundColor: "#FFFFFF" },
   crestLogo: { width: CREST_INNER - 22, height: CREST_INNER - 22 },
   flashRating: { fontSize: 64, lineHeight: 72, fontWeight: "900", textShadowColor: "rgba(0,0,0,0.8)", textShadowRadius: 12 },

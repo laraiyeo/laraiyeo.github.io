@@ -94,6 +94,8 @@ export function Talks({ state, o, act }) {
   // (their answer is the new starting point)
   useEffect(() => setAsk({}), [o.tries]);
   const has = (id) => (id === "winBonus" ? winPay(o) : id === "role" ? o.role : o[id] || 0), now = (id) => ask[id] ?? has(id);
+  // What they came with, before any talking
+  const first = (id) => o.open?.[id] ?? has(id);
   const step = (id, d) => {
     const v = stepTerm(state, o, ask, id, d), next = { ...ask, [id]: v };
     if (v === has(id)) delete next[id];
@@ -112,7 +114,10 @@ export function Talks({ state, o, act }) {
             {t.per ? <Text style={P.dim} numberOfLines={1}>{t.per}</Text> : null}
           </View>
           <Step icon="remove" label={`${t.label}: less`} testID={`term-${t.id}-less`} onPress={() => step(t.id, -1)} />
-          <Text testID={`term-${t.id}`} style={[s.termValue, ask[t.id] != null && { color: theme.colors.accent }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{showTerm(t.id, now(t.id))}</Text>
+          <View style={s.termBox}>
+            <Text testID={`term-${t.id}`} style={[s.termValue, ask[t.id] != null && { color: theme.colors.accent }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{showTerm(t.id, now(t.id))}</Text>
+            {now(t.id) !== first(t.id) ? <Text testID={`term-${t.id}-was`} style={s.termWas} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>was {showTerm(t.id, first(t.id))}</Text> : null}
+          </View>
           <Step icon="add" label={`${t.label}: more`} testID={`term-${t.id}-more`} onPress={() => step(t.id, 1)} />
         </View>
       ))}
@@ -139,7 +144,9 @@ const Step = ({ icon, onPress, label, testID }) => (
 
 const s = trackStyles({
   term: { paddingVertical: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.colors.cardBorder },
-  termValue: { width: 72, textAlign: "center", fontSize: 13, fontWeight: "900", color: theme.colors.textPrimary },
+  termBox: { width: 78 },
+  termWas: { textAlign: "center", fontSize: 10.5, fontWeight: "700", color: theme.colors.textTertiary, marginTop: 1 },
+  termValue: { textAlign: "center", fontSize: 13, fontWeight: "900", color: theme.colors.textPrimary },
   step: { width: 36, height: 34, borderRadius: 9, alignItems: "center", justifyContent: "center", backgroundColor: theme.colors.surfaceSecondary },
   sum: { marginTop: 8, padding: 10, borderRadius: 12, backgroundColor: theme.colors.surfaceSecondary },
 });

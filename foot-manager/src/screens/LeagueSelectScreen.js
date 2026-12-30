@@ -15,6 +15,7 @@ import {
   ScrollView,
   TouchableOpacity,
   TextInput,
+  Switch,
   ActivityIndicator,
   Image,
   FlatList,
@@ -56,7 +57,7 @@ import { WORLD_COUNTRIES, countryTiers, tierInEdition } from "../data/worldLeagu
 import { LATEST_EDITION, activeEdition } from "../utils/edition";
 import { resolveTierRows, tierDestinations, generatedSquadRows } from "../utils/world";
 import { isRealDataCode, fictionalizeTeamRows, fictionalizePlayerRow } from "../utils/fictional";
-import { isLicenceRemembered, rememberLicence } from "../utils/licenceDevice";
+import { isLicenceRemembered, rememberLicence, setRealNamesWanted, useRealNamesOff } from "../utils/licenceDevice";
 import { fictionalLeagueName, fictionalLeagueShort } from "../data/worldLeagues";
 import { resetWorldContext, setWorldContext } from "../utils/worldPlayers";
 import SplitPanes from "../components/SplitPanes";
@@ -437,7 +438,9 @@ export default function LeagueSelectScreen({ navigation, route }) {
   // Accepted once on this device (here or in Settings): new careers start licensed
   const [deviceLicence, setDeviceLicence] = useState(false);
   const codeOk = isRealDataCode(code);
-  const realNames = codeOk || (deviceLicence && !code.trim());
+  // … unless real names are switched off (the switch here and the one in Settings are the same)
+  const namesOff = useRealNamesOff();
+  const realNames = codeOk || (deviceLicence && !namesOff && !code.trim());
   useEffect(() => {
     let live = true;
     isLicenceRemembered().then((v) => live && setDeviceLicence(v));
@@ -448,7 +451,9 @@ export default function LeagueSelectScreen({ navigation, route }) {
   useEffect(() => {
     if (codeOk && !deviceLicence) {
       rememberLicence();
+      setRealNamesWanted(true);
       setDeviceLicence(true);
+      setCode("");
       redeemCode(code); // (the same code as in Settings: Pro and its coins too)
     }
   }, [codeOk]);
@@ -678,8 +683,10 @@ export default function LeagueSelectScreen({ navigation, route }) {
   const codeHintEl = (
     <Text style={[styles.codeHint, compact && { marginTop: 4, marginBottom: 2 }]}>
       {realNames
-        ? "Licence accepted: this save will use real club names, player names and logos."
-        : "Without a licence code, clubs and players use look-alike names and generated crests."}
+        ? "This save will use real club names, player names and logos."
+        : deviceLicence
+          ? "This save will use look-alike names and generated crests. You can change it later in Settings."
+          : "Without a licence code, clubs and players use look-alike names and generated crests."}
     </Text>
   );
 
@@ -826,17 +833,30 @@ export default function LeagueSelectScreen({ navigation, route }) {
           <View style={compact ? styles.toolsRow : null}>
             <View style={[styles.codeBox, compact && styles.toolCompact]} testID="licence-box">
               <Ionicons name={realNames ? "lock-open" : "key"} size={16} color={realNames ? theme.colors.accent : theme.colors.textTertiary} />
-              <TextInput
-                testID="licence-code"
-                style={styles.searchInput}
-                placeholder={deviceLicence ? "Licence accepted on this device" : "Licence code (optional)"}
-                placeholderTextColor={theme.colors.textTertiary}
-                value={code}
-                onChangeText={setCode}
-                autoCapitalize="characters"
-                autoCorrect={false}
-              />
-              {realNames ? <Text style={styles.codeOk}>REAL DATA</Text> : null}
+              {deviceLicence ? (
+                <>
+                  <Text style={styles.searchInput}>Real names & logos</Text>
+                  <Switch
+                    testID="licence-switch"
+                    accessibilityLabel="Real names and logos"
+                    value={realNames}
+                    onValueChange={setRealNamesWanted}
+                    trackColor={{ false: theme.colors.surfaceTertiary, true: theme.colors.accent }}
+                    thumbColor="#fff"
+                  />
+                </>
+              ) : (
+                <TextInput
+                  testID="licence-code"
+                  style={styles.searchInput}
+                  placeholder="Licence code (optional)"
+                  placeholderTextColor={theme.colors.textTertiary}
+                  value={code}
+                  onChangeText={setCode}
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                />
+              )}
             </View>
             {compact ? null : codeHintEl}
             <View style={[styles.searchBar, compact && styles.toolCompact]}>
@@ -929,7 +949,6 @@ const styles = trackStyles({
     borderColor: theme.colors.cardBorder,
     backgroundColor: theme.colors.surface,
   },
-  codeOk: { fontSize: 10, fontWeight: "900", letterSpacing: 1, color: theme.colors.success },
   openLine: { marginBottom: 8, marginHorizontal: 2, fontSize: 12.5, lineHeight: 18, color: theme.colors.textSecondary },
   codeHint: { marginHorizontal: 18, marginTop: 6, fontSize: 11, lineHeight: 16, color: theme.colors.textTertiary },
   customBtn: {

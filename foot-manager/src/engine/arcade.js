@@ -17,20 +17,21 @@
  *   striking  he's looking at the ball: time all but stops
  *   resting   no finger on him after a run: slow motion too, to look round in
  *   events    kick { du, dv, power, sx, sy, chip }  a kick that way, hitting the ball right (+) or left of its middle and below (+) or above it; chip: lifted, not driven
- *             skill { y } · lunge { du, dv, power } a tackle, a slide when it's hard · dive { y, z, power } a keeper: across, how high · call
+ *             skill { y } · lunge { du, dv, power } a tackle, a slide when it's hard · dive { y, z, power } a keeper: across, how high; { fwd, du, dv } headlong that way, { jump } straight up · call
+ *             order { id } the captain points at one of his men (arcadeMinds.js order)
  */
 import { buildSlotTable, shapeTarget } from "./choreographer";
-import { ARMS, BAR, clamp, crossing, crossTo, dist, dive, end, G, gauss, give, go, GOAL_V, hyp, inBox, keeper, keeperTouches, L, leadOf, lerp, meet, mkRng, moveDive, note, outfield, passTo, POST, pressure, readShot, ROLL, shootAt, shotOver, shotSpeed, steer, strike, takeBall, W } from "./arcadeCore";
-import { after, botInput, cpu, keep, think } from "./arcadeMinds";
+import { airborne, ARMS, BAR, clamp, crossing, crossTo, dist, dive, end, G, gauss, give, go, GOAL_V, hyp, inBox, jump, keeper, keeperTouches, L, leadOf, lerp, lobTime, meet, mkRng, moveDive, note, outfield, passTo, plunge, POST, pressure, readShot, ROLL, shootAt, shotOver, shotSpeed, steer, strike, takeBall, W } from "./arcadeCore";
+import { after, botInput, cpu, keep, listens, order, orderWay, think } from "./arcadeMinds";
 
-export { BAR, botInput, crossing, end, GOAL_V, L, mkRng, POST, W };
+export { BAR, botInput, crossing, end, GOAL_V, L, listens, mkRng, order, orderWay, POST, W };
 
 /** What each kind of chance is called and asks for. */
 export const CHANCES = {
-  through: { title: "Through on goal", tip: "You're away from the last man. Go, then bring your finger back into the ring to shoot", side: "attack", limit: 13 },
+  through: { title: "Through on goal", tip: "You're away from the last man. Go, then bring your finger back into the ring to shoot. If the keeper comes out, go well round him", side: "attack", limit: 13 },
   counter: { title: "Counter-attack", tip: "Drag out of the ring and he runs the other way. Back into it to pass or shoot", side: "attack", limit: 16 },
   box: { title: "Edge of the box", tip: "Make a yard, then back into the ring. The closer to the middle, the softer the shot", side: "attack", limit: 12 },
-  wing: { title: "Out wide", tip: "Double tap for a trick. Then cross it or cut inside", side: "attack", limit: 14 },
+  wing: { title: "Out wide", tip: "Double tap for a trick. Then cut inside, or tap for a chip and point at a man in the box to cross", side: "attack", limit: 14 },
   cross: { title: "Chance in the box", tip: "It has dropped to your feet. A touch away from him, then back into the ring to shoot", side: "attack", limit: 9 },
   create: { title: "On the ball", tip: "Pull away from a team-mate to find him, or drive forward", side: "attack", limit: 17 },
   freekick: { title: "Free kick", tip: "Pull back to aim, let go, then tap the ball. Hit its right side and it bends left", side: "dead", limit: 25 },
@@ -40,10 +41,10 @@ export const CHANCES = {
   defend: { title: "You've won it", tip: "Play your way out. Pull away from a team-mate to find him, or carry it clear", side: "defend", limit: 14 },
   press: { title: "Won it high up", tip: "They're round you. Find a man, or run it out of there before they take it back", side: "defend", limit: 13 },
   keeper: { title: "Shot coming", tip: "Drag out to get in line. Back in and let go: he dives away from your finger", side: "keeper", limit: 11 },
-  keeperOne: { title: "One on one", tip: "Come out to narrow the goal, then finger into the ring and let go to dive", side: "keeper", limit: 9 },
+  keeperOne: { title: "One on one", tip: "Come out at him. Push up and let go to dive at his feet, pull sideways for a dive to the side", side: "keeper", limit: 9 },
   keeperLong: { title: "Shot from distance", tip: "Get in line with it first. Then into the ring and let go: he dives away from your finger", side: "keeper", limit: 8 },
-  keeperCross: { title: "Cross coming in", tip: "Close to you? Be where it comes down and he takes it. Too far off: stay, and be ready for the header", side: "keeper", limit: 9 },
-  keeperCorner: { title: "Corner against you", tip: "Close to you? Be where it comes down and he takes it. Too far off: stay, and be ready for the header", side: "keeper", limit: 9 },
+  keeperCross: { title: "Cross coming in", tip: "Close to you? Be where it comes down, or drag straight back and let go to jump for it. Too far off: stay", side: "keeper", limit: 9 },
+  keeperCorner: { title: "Corner against you", tip: "Close to you? Be where it comes down, or drag straight back and let go to jump for it. Too far off: stay", side: "keeper", limit: 9 },
   keeperFk: { title: "Free kick to face", tip: "The wall has one side. Cover the other, and dive as it comes over", side: "keeper", limit: 9 },
   keeperPen: { title: "Penalty to face", tip: "Pull back the other way from where you'll dive, and let go as he strikes it", side: "keeper", limit: 9 },
 };
@@ -59,7 +60,7 @@ const topSpeed = (pace) => 5.9 + (pace / 100) * 3.0;
  *              tackling, marking, strength, heading, acceleration, sprint, diving, reflexes, handling, positioning },
  *      perks: Set | [], energy 0..100, help (aim and reactions, 1 = normal), rivals (how sharp they are, 1 = normal),
  *      drill (true: the training ground, which puts everybody in place itself: in a match he always starts with the ball),
- *      takerId (whose chance it is when he's in goal: the penalty, the shot, the header), big (a better chance than most of its kind), shootout (true: a kick of a penalty shootout, the rest on the halfway line and no rebounds), dir (1 | -1), usKey ("home" | "away"), loc, seed, conditions }
+ *      takerId (whose chance it is when he's in goal: the penalty, the shot, the header), big (a better chance than most of its kind), captain (true: he has the armband, and his men do what he says: order), shootout (true: a kick of a penalty shootout, the rest on the halfway line and no rebounds), dir (1 | -1), usKey ("home" | "away"), loc, seed, conditions }
  */
 export function createArcade(o) {
   const rng = mkRng(o.seed ?? 1);
@@ -90,7 +91,7 @@ export function createArcade(o) {
     kind: o.kind, def, t: 0, limit: def.limit, dir: o.dir || 1, usKey: o.usKey || "home", ps, byId: Object.fromEntries(ps.map((p) => [p.id, p])), slots, rng,
     ball: { u: 52, v: 34, z: 0, vu: 0, vv: 0, vz: 0, curl: 0, owner: null, last: null, shot: null, air: false },
     phase: def.side === "dead" ? "aim" : "live", over: 0, result: null, log: [], buf: null, call: 0, skill: 0, skillCool: 0,
-    help: o.help || 1, rivals: o.rivals || 1, h, perks, energy: o.energy ?? 90, stam: 1, gear: 0.3, wet: o.conditions?.weather === "rain" || o.conditions?.weather === "heavyRain", wind: o.conditions?.weather === "wind" ? (rng() - 0.5) * 1.6 : 0,
+    help: o.help || 1, rivals: o.rivals || 1, h, perks, energy: o.energy ?? 90, captain: !!o.captain, stam: 1, gear: 0.3, wet: o.conditions?.weather === "rain" || o.conditions?.weather === "heavyRain", wind: o.conditions?.weather === "wind" ? (rng() - 0.5) * 1.6 : 0,
     tries: [], acted: null, // his shots ({ u, v, to, how }), and where he last did something
     passer: null, themHad: 0, stats: { shots: 0, passes: 0, passesOk: 0, dribbles: 0, tackles: 0, interceptions: 0, touches: 0, distance: 0 }, slow: 1, loc: o.loc || null, note: null, wall: [],
   };
@@ -229,6 +230,14 @@ function setUp(A, o) {
       const free = opp.filter((p) => !A.wall.includes(p.id));
       place(by(free, ["DEF"]), [[94, V(-6)], [94, V(1)], [93, V(8)], [90, V(-13)]]);
       place(att, [[92.5, V(-4)], [92.5, V(3)], [92, V(10)], [88, V(-14)]]);
+      // (his own men keep out of the way of a shot: either side of the lines to the two posts)
+      const kept = [0, 0];
+      mates.filter((p) => !p.gk && p.u > u + 1.2).forEach((p) => {
+        const k = (p.u - u) / (L - u), gap = 1.1 + (p.u - u) * 0.01, lo = v + (GOAL_V - POST - v) * k - gap, hi = v + (GOAL_V + POST - v) * k + gap;
+        if (p.v <= lo || p.v >= hi) return;
+        const side = p.v - lo < hi - p.v ? 0 : 1;
+        at(p, p.u, side ? hi + 1.1 * kept[1]++ : lo - 1.1 * kept[0]++);
+      });
       at(hero, u - 1.6, v - 0.6);
       Object.assign(A.ball, { u, v, owner: null, last: hero.id });
       A.spot = { u, v };
@@ -444,42 +453,47 @@ export function heroBall(A) {
 }
 
 /**
- * What a kick in the direction (du, dv) at this power means: a shot if it's
- * going at the goal, a pass or a cross if a team-mate is there or thereabouts,
- * else just a ball into that space.
- * → { type: shot | pass | cross | space, label, q (the man), a (angle), vg (where it meets the goal line), D, through, chip }
+ * What a kick in the direction (du, dv) at this power means. Right at a
+ * team-mate it's a pass to him, wherever he stands, in front of the goal too;
+ * anywhere else it's a shot that way. Nobody is looked for beside the line.
+ * (to: the man he had in his sights as he let go: it stays his.)
+ * → { type: shot | pass | cross | space (a shot, but not at the goal), label, q (the man), a (angle), vg (where it meets the goal line), D, chip }
  */
-export function intent(A, du, dv, power = 0.5, chip = false) {
+export function intent(A, du, dv, power = 0.5, chip = false, to = null) {
   const f = kickFrom(A), p = A.heroP, n = hyp(du, dv) || 1, x = du / n, y = dv / n, a = Math.atan2(y, x), out = { a, x, y, from: { u: f.u, v: f.v }, power, chip: !!chip };
   const vg = x > 0.05 ? f.v + (y * (L - f.u)) / x : null, D = vg == null ? 99 : hyp(L - f.u, vg - f.v);
-  const goalward = vg != null && A.kind !== "corner" && D < 37 && Math.abs(vg - GOAL_V) < POST + 1.1 + D * 0.1;
-  // The team-mate nearest that way, at about the distance it would travel
-  let mate = null;
-  if (A.kind !== "penalty") {
-    const far = A.kind === "corner" ? 8 + power * 42 : 5 + power * 38;
-    for (const q of A.ps) {
-      if (q.side !== "us" || q === p) continue;
-      for (const ahead of [0, 5]) {
-        const tu = q.u + (ahead && q.vu > 2 ? ahead : 0), d = hyp(tu - f.u, q.v - f.v);
-        if (d < 2 || d > 52 || (q.gk && power < 0.4)) continue;
-        const off = Math.abs(Math.atan2(Math.sin(Math.atan2(q.v - f.v, tu - f.u) - a), Math.cos(Math.atan2(q.v - f.v, tu - f.u) - a)));
-        if (off > 0.42) continue;
-        const k = off / 0.3 + Math.abs(d - far) / 22 + (q.gk ? 0.8 : 0) + (ahead && q.vu <= 2 ? 9 : 0);
-        if (k < 1.9 && (!mate || k < mate.k)) mate = { q, k, off, d, through: ahead > 0 && q.vu > 2 };
-      }
-    }
-  }
-  const layOff = mate && power < 0.42 && mate.off < 0.16 && D > 13 && mate.d < D - 5;
-  if (goalward && !layOff) return { ...out, type: "shot", label: chip ? "Chip" : "Shot", vg, D };
-  const wide = f.u > 74 && Math.abs(f.v - GOAL_V) > 11;
-  if (A.kind === "corner" || (wide && mate && mate.q.u > 87 && Math.abs(mate.q.v - GOAL_V) < 15)) {
-    const d = A.kind === "corner" ? clamp(14 + power * 34, 14, 50) : mate.d, u = clamp(f.u + x * d, 84, 103), v = clamp(f.v + y * d, 14, 54);
-    const near = A.kind === "corner" && mate && hyp(mate.q.u - u, mate.q.v - v) < 6 ? mate.q : A.kind === "corner" ? null : mate.q;
+  const goalward = vg != null && A.kind !== "corner" && D < 60 && Math.abs(vg - GOAL_V) < POST + 1.1 + D * 0.1;
+  if (A.kind === "corner") {
+    // Hung up where the pull says: further is longer. For a man only if he's on the line, about there
+    const d = clamp(14 + power * 34, 14, 50), u = clamp(f.u + x * d, 84, 103), v = clamp(f.v + y * d, 14, 54), q = onLine(A, f, x, y, 1, 0.03, (m) => hyp(m.u - u, m.v - v)), near = q && hyp(q.u - u, q.v - v) < 6 ? q : null;
     return { ...out, type: "cross", label: near ? `Cross: ${last(near.name)}` : "Cross", q: near, u, v };
   }
-  if (mate) return { ...out, type: "pass", label: `${chip ? "Lofted pass" : mate.through ? "Through ball" : "Pass"}: ${last(mate.q.name)}`, q: mate.q, through: mate.through && mate.q.u > 45 };
-  return { ...out, type: "space", label: f.u < 40 && !A.drill ? "Clear it" : "Into space" };
+  // (across the goal a man has to be in the way of it; elsewhere a finger's width beside him will do)
+  const had = to != null && A.byId[to], mate = A.kind === "penalty" ? null : had && had.side === "us" ? had : goalward ? onLine(A, f, x, y, 0.6, 0.01) : onLine(A, f, x, y, 1.1, 0.035);
+  if (mate) {
+    // (from out wide, a lifted one to a man in the box is a cross)
+    const wide = f.u > 74 && Math.abs(f.v - GOAL_V) > 11 && mate.u > 87 && Math.abs(mate.v - GOAL_V) < 15;
+    if (wide && chip) return { ...out, type: "cross", label: `Cross: ${last(mate.name)}`, q: mate };
+    return { ...out, type: "pass", label: `${chip ? "Lofted pass" : "Pass"}: ${last(mate.name)}`, q: mate };
+  }
+  const label = chip ? "Chip" : "Shot";
+  if (goalward) return { ...out, type: "shot", label, vg, D };
+  return { ...out, type: "space", label: f.u < 40 && !A.drill ? "Clear it" : label };
 }
+/** The team-mate a line from f along (x, y) runs into: the first of them, or the best by `rank`. Within `wide` metres of it, and `more` for every metre away. */
+function onLine(A, f, x, y, wide, more, rank = null) {
+  let best = null, least = 1e9;
+  for (const q of A.ps) {
+    if (q.side !== "us" || q === A.heroP) continue;
+    const du = q.u - f.u, dv = q.v - f.v, along = du * x + dv * y;
+    if (along < 1.2 || along > 62 || Math.abs(du * y - dv * x) > wide + along * more) continue;
+    const k = rank ? rank(q) : along;
+    if (k < least) (best = q), (least = k);
+  }
+  return best;
+}
+/** From one angle to another, the short way round. */
+const turned = (to, a) => Math.atan2(Math.sin(to - a), Math.cos(to - a));
 const last = (name) => String(name || "").split(" ").slice(-1)[0];
 
 /** Height at the goal for a strike of this power that hits the ball sy below (+) or above (−) its middle. */
@@ -511,8 +525,8 @@ export function kickLine(A, it, sx = 0, sy = 0) {
     pts.end = see >= 0.8 ? { u: L, v: tv, z: tz } : null;
     return pts;
   }
-  const lob = it.type === "cross" ? it.chip || sy > -0.35 : lofted(it, sy), to = it.type === "cross" ? { u: it.u, v: it.v } : it.q ? leadOf(A, { ...A.heroP, u: f.u, v: f.v }, it.q, { through: it.through, lob, power: it.power }) : { u: f.u + it.x * (8 + it.power * 26), v: f.v + it.y * (8 + it.power * 26) };
-  const d = hyp(to.u - f.u, to.v - f.v), T = clamp(d / 21, 0.75, 2.1) * (it.type === "cross" && it.chip ? HANG : 1), nu = -(to.v - f.v) / (d || 1), nv = (to.u - f.u) / (d || 1), c = lob ? bend(A, sx) * 0.7 : 0;
+  const lob = it.type === "cross" ? it.chip || sy > -0.35 : lofted(it, sy), to = it.type === "cross" ? { u: it.u, v: it.v } : it.q ? leadOf(A, { ...A.heroP, u: f.u, v: f.v }, it.q, { lob, power: it.power }) : { u: f.u + it.x * (8 + it.power * 26), v: f.v + it.y * (8 + it.power * 26) };
+  const d = hyp(to.u - f.u, to.v - f.v), T = it.type === "pass" && lob ? lobTime(d, it.power) : clamp(d / 21, 0.75, 2.1) * (it.type === "cross" && it.chip && A.phase === "aim" ? HANG : 1), nu = -(to.v - f.v) / (d || 1), nv = (to.u - f.u) / (d || 1), c = lob ? bend(A, sx) * 0.7 : 0;
   for (let i = 1; i <= 14; i++) {
     const k = i / 14, t = T * k, side = 0.5 * c * (t * t - T * t);
     pts.push({ u: lerp(f.u, to.u, k) + nu * side, v: lerp(f.v, to.v, k) + nv * side, z: lob ? Math.max(0.05, 0.5 * G * t * (T - t)) : 0.05 });
@@ -521,7 +535,7 @@ export function kickLine(A, it, sx = 0, sy = 0) {
   return pts;
 }
 
-const HANG = 1.28; // how much longer a chipped cross is in the air
+const HANG = 1.28; // how much longer a chipped corner is in the air (in open play every cross is a chip)
 /** Does a pass leave the ground? */
 const lofted = (it, sy) => !!it.chip || sy > 0.35;
 
@@ -536,16 +550,19 @@ function doKick(A, it, sx = 0, sy = 0, head = false) {
     if (dead) b.shot.v0.z = 0.1;
     return;
   }
-  A.stats.passes++;
-  A.heroPass = { t: A.t, to: it.q?.id };
+  if (it.type !== "space") {
+    A.stats.passes++;
+    A.heroPass = { t: A.t, to: it.q?.id };
+  }
   if (A.perks.has("onetwo")) A.burst = { t: 2, k: 1 };
   if (it.type === "cross") {
     const q = it.q, u = q ? clamp(q.u + q.vu * 0.75 + 1, 86, 101.5) : it.u, v = q ? q.v + q.vv * 0.75 : it.v, k = crossSkill(A.h, A.perks, dead);
     if (sy <= -0.35 && q && !it.chip) return passTo(A, p, { ...q, u, v, vu: 0, vv: 0 }, { power: Math.max(0.55, it.power) }); // drilled across the ground
     // (from a dead ball it goes where it was put, not to the man)
-    return crossTo(A, p, dead ? lerp(it.u, u, 0.35) : u, dead ? lerp(it.v, v, 0.35) : v, k, bend(A, sx) * 0.6, it.chip ? HANG : 1);
+    return crossTo(A, p, dead ? lerp(it.u, u, 0.35) : u, dead ? lerp(it.v, v, 0.35) : v, k, bend(A, sx) * 0.6, dead && it.chip ? HANG : 1);
   }
-  if (it.q) return passTo(A, p, it.q, { through: it.through, lob: lofted(it, sy), power: it.power, curl: lofted(it, sy) ? bend(A, sx) * 0.5 : 0 });
+  // (as hard as he pulled, no harder and no softer)
+  if (it.q) return passTo(A, p, it.q, { lob: lofted(it, sy), power: it.power, curl: lofted(it, sy) ? bend(A, sx) * 0.5 : 0 });
   // (into space it leaves as quick as a shot too, and runs as far as its weight says)
   const sp = shotSpeed(A, p, it.power), up = Math.max(it.chip ? 0.7 : 0, sy), roll = (sp * sp) / 2 / (6 + it.power * 10 + it.power ** 2 * 30);
   return strike(A, p, it.x * sp * (1 - up * 0.25), it.y * sp * (1 - up * 0.25), up * (4 + it.power * 7), { curl: bend(A, sx) * 0.4, roll });
@@ -568,7 +585,7 @@ function heroPress(A, e, x, y) {
   const p = A.heroP, b = A.ball, mine = b.owner === p.id;
   if (e.type === "kick") {
     if (p.stun > 0 && mine) return;
-    const it = e.it || intent(A, e.du, e.dv, e.power ?? 0.5, e.chip);
+    const it = e.it || intent(A, e.du, e.dv, e.power ?? 0.5, e.chip, e.to);
     if (mine) {
       const at = it.type === "shot" ? it : { ...it, from: { u: b.u, v: b.v } };
       return void doKick(A, at, e.sx, e.sy);
@@ -617,11 +634,17 @@ function heroPress(A, e, x, y) {
     let v = p.v + y1 * 3.3, z = 0.2 + clamp(e.z ?? 0.3, 0, 1) * 2.1;
     // Near enough where it's going and good hands do the rest
     const c = b.shot && b.shot.side === "them" ? crossing(A, p) : null, sure = diveSure(A.h, A.perks, pen, A.help);
+    if (e.jump) return void jump(A, p, c && Math.abs(c.v - p.v) < 1.3 ? c.v : b.cross && b.drop && Math.abs(b.drop.v - p.v) < 1.3 ? b.drop.v : p.v);
+    // Out in front of him, or down at somebody's feet: to the ball, if that's about the way he goes
+    const foe = !c && !pen && b.z < 0.9 && (b.owner ? A.byId[b.owner].side === "them" : !b.shot), db = dist(p, b), own = foe && b.owner && A.byId[b.owner];
+    const n = hyp(e.du || 0, e.dv || 0) || 1, at = foe && db < 4.2 && (e.fwd ? ((b.u - p.u) * (e.du || 0) + (b.v - p.v) * (e.dv || 0)) / n > db * 0.45 : db < 3.1 && ((b.v - p.v) * y1 > 0 || Math.abs(b.v - p.v) < 0.9));
+    if (at || e.fwd) {
+      const T = 0.1 + db / 14, to = at ? { u: b.u + (own ? own.vu : b.vu) * T, v: b.v + (own ? own.vv : b.vv) * T } : { u: p.u + ((e.du || 1) / n) * (1.5 + pow * 1.9), v: p.v + ((e.dv || 0) / n) * (1.5 + pow * 1.9) };
+      return void plunge(A, p, to.u, to.v, { speed: diveSpeed(A.h, A.perks) * (0.85 + pow * 0.25) });
+    }
     if (c && Math.sign(c.v - p.v) === Math.sign(v - p.v) && Math.abs(c.v - p.v) > 0.5) v = Math.abs(c.v - v) < sure * 1.9 ? c.v : v + Math.sign(c.v - v) * sure;
     if (c && Math.abs(c.v - v) < 0.7 && Math.abs(c.z - z) < sure * 1.3) z = c.z;
-    if (!c && b.owner && dist(p, b) < 3) (v = p.v + Math.sign(y1 || b.v - p.v) * Math.min(1.6, Math.abs(b.v - p.v) + 0.3)), (z = 0.2);
     dive(A, p, v, z, { speed: diveSpeed(A.h, A.perks, pen) * (0.7 + pow * 0.3) });
-    if (!c && b.owner) p.dive.feet = true;
   }
 }
 
@@ -707,13 +730,13 @@ function magnet(A, dt) {
 function contest(A) {
   const b = A.ball;
   if (b.shot || A.result) return shotContact(A);
-  if (b.z > 2.7) return;
+  if (b.z > (A.heroP.gk && airborne(A.heroP) ? 3 : 2.7)) return;
   if (b.z > 1.0) return header(A);
   const sp = hyp(b.vu, b.vv);
   let best = null;
   for (const p of A.ps) {
     if (p.cool > 0 || p.stun > 0 || (p.down > 0 && !p.lunge) || (p.dive && !p.dive.small && p.dive.ext > 0.9 && p.dive.lie)) continue;
-    const d = p.dive && !p.dive.small && p.dive.ext > 0.1 ? (keeperTouches(p, b) && Math.abs(p.u - b.u) < 0.7 ? 0.3 : 9) : dist(p, b);
+    const d = p.dive && !p.dive.small && p.dive.ext > 0.1 ? (keeperTouches(p, b) && (p.dive.fwd || Math.abs(p.u - b.u) < 0.7) ? 0.3 : 9) : dist(p, b);
     const r = p.gk ? (inBox(p) ? 1.15 : 0.9) : p.hero ? (A.perks.has("velcro") ? 1.4 : 1.2) : p.side === "them" ? (b.last && A.byId[b.last].side === "us" ? (b.last === A.heroP.id && A.perks.has("disguise") ? 0.36 : 0.55) : 0.8) : b.last === A.heroP.id ? 1.1 : 0.92;
     if (d > r) continue;
     if (!best || d < best.d) best = { p, d };
@@ -739,7 +762,7 @@ function contest(A) {
 function header(A) {
   const b = A.ball;
   if (b.vz > 0.5) return; // still going up
-  const near = A.ps.filter((p) => p.cool <= 0 && p.stun <= 0 && p.down <= 0 && dist(p, b) < (p.gk ? (p.hero && A.perks.has("command") ? 2.3 : 1.4) : p.hero ? 1.7 : 1.05));
+  const near = A.ps.filter((p) => p.cool <= 0 && p.stun <= 0 && p.down <= 0 && dist(p, b) < (p.gk ? (p.hero && A.perks.has("command") ? 2.3 : 1.4) + (airborne(p) ? 0.5 : 0) : p.hero ? 1.7 : 1.05));
   if (!near.length) return;
   // (he's coming for it, and nobody gets up three metres: a moment later they all go together)
   if (b.z > 2.25 && A.buf && A.buf.until > A.t && !near.some((p) => p.hero) && dist(A.heroP, b.drop || b) < 2.6) return;
@@ -748,7 +771,7 @@ function header(A) {
   const want = hero && A.buf && A.buf.until > A.t;
   const from = b.last && A.byId[b.last], served = b.cross && from ? clamp((from.hero ? A.h.crossing : from.a.pas) - 40, 0, 60) * (from.hero ? 0.55 : 0.28) : 0;
   const k = (p) => p.a.head * 0.9 + p.a.phy * 0.3 - dist(p, b) * 26 + A.rng() * 34 + (from && p.side === from.side ? served : 0) + (p.hero ? (want ? (A.kind === "cornerIn" ? 14 : 20) : -30) + (A.perks.has("aerial") ? 14 : 0) + (A.help - 1) * 22 : p.side === "them" ? (A.kind === "cornerIn" ? 26 : 12) + (A.rivals - 1) * 16 : hero && want ? -9 : 0);
-  if (gk && A.rng() < (0.55 + (gk.hero ? A.h.handling : gk.a.ovr) / 400 + (gk.hero && A.perks.has("command") ? 0.2 : 0)) * (want ? 0.45 : 1)) {
+  if (gk && A.rng() < (0.55 + (gk.hero ? A.h.handling : gk.a.ovr) / 400 + (gk.hero && A.perks.has("command") ? 0.2 : 0) + (airborne(gk) ? 0.3 : 0)) * (want ? 0.45 : 1)) {
     takeBall(A, gk);
     end(A, "claimed", { by: gk.id });
     return;
@@ -816,9 +839,10 @@ function shotContact(A) {
   }
   const g = keeper(A, s.side === "us" ? "them" : "us");
   if (!g || s.met) return;
-  const du = b.u - g.u, step = Math.abs(b.vu) / 60;
-  if (Math.abs(du) > step * 0.6 + 0.3) return;
+  const du = b.u - g.u, step = Math.abs(b.vu) / 60, flat = !!g.dive?.fwd && g.dive.ext > 0.05;
+  if (!flat && Math.abs(du) > step * 0.6 + 0.3) return;
   if (!keeperTouches(g, b)) {
+    if (flat && Math.abs(du) < 1.6) return; // (stretched out along the way it's going: it may still run into him)
     // Past him (a ball driven across the goal may still run into him, level with him as it is)
     if (Math.sign(du) === Math.sign(b.vu) && (Math.abs(b.vu) > Math.abs(b.vv) * 0.6 || Math.abs(du) > 0.45)) s.met = true;
     return;
@@ -855,10 +879,18 @@ function smother(A) {
   const b = A.ball, o = b.owner && A.byId[b.owner];
   if (!o || o.gk || A.result) return;
   const g = keeper(A, o.side === "us" ? "them" : "us"), d = g?.dive;
-  if (!d || !d.feet || A.t < d.at || d.ext < 0.25 || !inBox(g)) return;
-  if (Math.abs(b.u - g.u) > 1.15 || !keeperTouches(g, { ...b, u: g.u })) return;
+  if (!g || !inBox(g)) return;
+  // Run straight into him and he picks it up: he has to be gone round (or beaten with a trick)
+  const du = g.u - o.u, dv = g.v - o.v, far = hyp(du, dv) || 1;
+  if (g.stun <= 0 && !(g.dive && A.t > g.dive.at + 0.5) && far < 1.25 && hyp(b.u - g.u, b.v - g.v) < 0.75 && (o.vu * du + o.vv * dv) / far > 1.6 && !(o.hero && A.skill > 0)) {
+    takeBall(A, g, true);
+    return void end(A, "claimed", { by: g.id });
+  }
+  if (!d || !d.feet || A.t < d.at || d.ext < 0.25) return;
+  if (d.fwd ? !keeperTouches(g, b) : Math.abs(b.u - g.u) > 1.15 || !keeperTouches(g, { ...b, u: g.u })) return;
   d.feet = false;
-  const p = g.hero ? smotherChance(A.h, A.perks) : 0.72;
+  // (a man with quick feet has it past him now and then)
+  const p = g.hero ? smotherChance(A.h, A.perks) : clamp(0.68 + (g.a.ovr - 70) / 160 - ((o.hero ? (A.h.control + A.h.agility) / 2 : o.a.dri) - 70) / 220, 0.4, 0.86);
   if (A.rng() > p || (o.hero && A.skill > 0 && A.rng() < 0.7)) return;
   takeBall(A, g, true);
   end(A, "claimed", { by: g.id });
@@ -930,8 +962,8 @@ function moveBall(A, dt) {
     if (p.gk && p.dive && !p.dive.small) {
       // Between his hands, all the way down to the grass
       const d = p.dive, t = d.t ?? A.t - d.at, low = clamp((t - 0.4) / 0.25, 0, 1), k = 1 - Math.exp(-dt * 26);
-      b.u = lerp(b.u, p.u + p.fu * 0.22, k);
-      b.v = lerp(b.v, p.v + d.way * lerp(d.ext * ARMS * 0.94, 0.5, clamp((t - 0.7) / 0.35, 0, 1)), k);
+      b.u = lerp(b.u, d.fwd ? p.u + d.du * lerp(d.ext * ARMS * 0.94, 0.55, clamp((t - 0.7) / 0.35, 0, 1)) : p.u + p.fu * 0.22, k);
+      b.v = lerp(b.v, p.v + (d.fwd ? d.dv : d.way) * lerp(d.ext * ARMS * 0.94, 0.5, clamp((t - 0.7) / 0.35, 0, 1)), k);
       b.z = lerp(b.z, lerp(d.h, 0.24, low), k);
       p.have += dt;
       return;
@@ -942,13 +974,13 @@ function moveBall(A, dt) {
     const s = d > 0 ? Math.min(1, Math.max(k, 0), (most + p.max * dt) / d) : 0;
     b.u += du * s + p.vu * dt * (1 - k) * (d < 1 ? 1 : 0);
     b.v += dv * s + p.vv * dt * (1 - k) * (d < 1 ? 1 : 0);
-    b.z = p.gk ? lerp(b.z, 1, 1 - Math.exp(-dt * 6)) : Math.max(0, b.z - dt * 5);
+    b.z = p.gk ? lerp(b.z, airborne(p) ? 1.9 + p.dive.hop : 1, 1 - Math.exp(-dt * (airborne(p) ? 14 : 6))) : Math.max(0, b.z - dt * 5);
     p.have += dt;
     // (walked over the line between the posts it's a goal)
     if (!p.gk && !A.result && Math.abs(b.v - GOAL_V) < POST - 0.06 && (p.side === "us" ? b.u >= L : b.u <= 0)) {
       Object.assign(b, { owner: null, vu: p.vu * 0.7, vv: p.vv * 0.7, vz: 0, net: p.side === "us" ? 1 : -1 });
       A.net = { u: p.side === "us" ? L : 0, dir: b.net };
-      end(A, p.side === "us" ? "goal" : "conceded", { by: p.id, assist: p.side === "us" && A.passer && A.passer.id !== p.id && A.t - A.passer.t < 7 ? A.passer.id : null, how: "open", D: 1 });
+      end(A, p.side === "us" ? "goal" : "conceded", { by: p.id, assist: p.side === "us" && A.passer && A.passer.id !== p.id && A.t - A.passer.t < 7 ? A.passer.id : null, how: "walked", D: 1 });
       return;
     }
     if (!p.gk && (b.v < 0 || b.v > W || b.u > L || b.u < 0) && !A.result) end(A, "out", { by: p.id });
@@ -1101,13 +1133,14 @@ const NONE = { x: 0, y: 0, press: [] };
 export const focusFor = (A) => 3.2 + (A.h.composure || 60) / 40;
 
 /** With no finger on him: how slow it all goes, for how many seconds of real time, and what it eases up to after that (nobody stands there for ever). */
-export const REST = 0.22, REST_FOR = 6, REST_END = 0.6;
+export const REST = 0.22, REST_FOR = 8.5, REST_END = 0.6;
 /** Whether letting go slows things down just now: not once it's decided, while a ball is on its way to a goal, or while he waits for a kick to be taken. */
 const restful = (A) => !A.result && A.phase === "live" && !A.ball.shot && !(A.pen && !A.kicked);
 
 /** Move it on by dt seconds (real time; slow motion is taken off here). input: { x, y, press, aiming, striking } */
 export function stepArcade(A, dt, input = NONE) {
   const press = input.press || [];
+  press.forEach((e) => e.type === "order" && order(A, e.id));
   if (A.phase === "aim") {
     A.t += dt;
     const e = press.find((p) => p.type === "kick");
@@ -1189,7 +1222,16 @@ function tick(A, dt, input) {
   if (A.result) return;
   // They've had it too long, or it has fizzled out
   const o = b.owner && A.byId[b.owner];
-  if (A.def.side !== "defend" && A.def.side !== "keeper") {
+  if (chasing(A)) {
+    // Lost: five seconds to win it back, from the moment one of theirs has it until one of his does. Every time anew
+    if (o) A.lost = o.side === "us" ? null : A.lost ?? BACK_IN;
+    if (A.lost != null && (A.lost -= dt) <= 0) end(A, A.saved ? "saved" : A.blocked ? "blocked" : "lost", { by: o?.id || b.last, shooter: A.saved?.shooter || A.blocked?.shooter });
+    // (and won back late, there's still time to do something with it)
+    if (A.lost != null) A.wasLost = true;
+    else if (A.wasLost) (A.wasLost = false), (A.limit = Math.min(A.def.limit + 14, Math.max(A.limit, A.t + 6)));
+    if (A.lost != null) return;
+    if (A.kind === "press" && o?.side === "us" && (A.usHad = (A.usHad || 0) + dt) > 1) end(A, "won", { by: o.id, hero: !!o.hero || A.stats.tackles + A.stats.interceptions > 0 });
+  } else if (A.def.side !== "defend" && A.def.side !== "keeper") {
     A.themHad = o && o.side === "them" ? A.themHad + dt : 0;
     if (A.themHad > 1.5) end(A, A.saved ? "saved" : A.blocked ? "blocked" : "lost", { by: o.id, shooter: A.saved?.shooter || A.blocked?.shooter });
   } else {
@@ -1200,6 +1242,11 @@ function tick(A, dt, input) {
   }
   if (A.t > A.limit) end(A, A.saved ? "saved" : A.blocked ? "blocked" : A.def.side === "defend" ? "held" : A.def.side === "keeper" ? "held" : "time", { shooter: A.saved?.shooter || A.blocked?.shooter, by: A.saved?.by });
 }
+
+/** Seconds he has to win back a ball he has lost while attacking. */
+export const BACK_IN = 5;
+/** Is losing it the start of a countdown? Going forward it is; at the training ground, at a penalty shootout and at the back it isn't. */
+const chasing = (A) => !A.drill && !A.so && (A.def.side === "attack" || A.def.side === "dead" || (A.kind === "press" && !!A.mine && A.heroP.pos === "FWD" && !!A.lostIt));
 
 /** He has won it and has to get it away: a team-mate has it, he's clear of them, or they have it back and come at the goal. */
 function playOut(A, o, dt) {
@@ -1254,7 +1301,7 @@ function lastResort(A) {
   return { du: (to.u - s.u) / d, dv: (to.v - s.v) / d, power: 0.55, sx: 0, sy: A.kind === "corner" ? 0 : 0.1 };
 }
 function deadBall(A, e) {
-  const it = intent(A, e.du, e.dv, e.power ?? 0.5, e.chip);
+  const it = intent(A, e.du, e.dv, e.power ?? 0.5, e.chip, e.to);
   A.t = 0;
   doKick(A, it, e.sx || 0, e.sy || 0);
   A.kicked = true;
@@ -1275,13 +1322,13 @@ export function writeRefs(A, S) {
     const w = toWorld(A, p.u, p.v), q = pos[p.id] || (pos[p.id] = {}), d = p.dive && A.t >= p.dive.at ? p.dive : null;
     q.x = w.x;
     q.y = w.y;
-    q.down = p.down > 0 || (!!d && !d.small);
+    q.down = p.down > 0 || (!!d && !d.small); // (a jump is a small one: he stays on his feet)
     // Which way a keeper goes, how high, and when he only shifts and catches
     // A tackle: feet first along the grass, or a leg stuck out on his feet. (Down without one, he was brought down)
     const g = p.leg, on = g && A.t - g.at < (g.slide ? 2 : 0.5) ? g : null;
     q.tackle = on ? { n: on.at, slide: on.slide, t: A.t - on.at, x: on.du * A.dir, y: on.dv * A.dir } : null;
     q.aims = !!A.aiming && p.hero && b.owner === p.id && !A.result; // (his leg goes back while he picks his spot)
-    q.dive = d ? { way: d.way * A.dir, up: clamp((d.h - 0.2) / 2, 0, 1), small: d.small, t: d.t ?? A.t - d.at } : null;
+    q.dive = d ? { way: d.way * A.dir, up: clamp((d.h - 0.2) / 2, 0, 1), small: d.small, t: d.t ?? A.t - d.at, ...(d.fwd ? { fwd: [d.du * A.dir, d.dv * A.dir] } : d.jump ? { hop: d.hop } : {}) } : null;
     q.watch = p.gk || p.job?.type === "press" || p.job?.type === "cover" || (p.hero && A.def.side === "defend"); // eyes on the ball, on his toes
   });
   const w = toWorld(A, b.u, b.v), B = S.ballRef.current;

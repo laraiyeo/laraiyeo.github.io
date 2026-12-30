@@ -32,6 +32,7 @@ import { choiceCost } from "../utils/letters";
 import { usualWeek, debt } from "../utils/finance";
 import { reportForMail, analyseReport, playerForMail, LINE_LABEL, dataForMail, mailPreview } from "../utils/mailReport";
 import { getBoardObjective } from "../utils/weekFlow";
+import DealMail, { isDealMail } from "../components/play/PcDeals";
 import { MailDataView, MailTypeContext, MAIL_DATA_KINDS } from "../components/MailDetail";
 import ModalSides from "../components/ModalSides";
 
@@ -779,6 +780,8 @@ const MailboxScreen = ({ navigation, route }) => {
 
 /** Context for mail without a visual card: the player, the books, the board, or live club context. */
 function MailContextFallback({ mail: liveMail, state, nav, onPlayer, dispatch }) {
+  // A player career has deals of its own: never the club's sponsors, or whoever the text mentions
+  if (isDealMail(state, liveMail)) return <DealMail mail={liveMail} state={state} nav={nav} dispatch={dispatch} />;
   if (PLAYER_MAIL_TYPES.has(liveMail.type)) {
     const hit = playerForMail(liveMail, state);
     return hit ? <PlayerContext hit={hit} state={state} onOpen={() => onPlayer(hit)} /> : null;

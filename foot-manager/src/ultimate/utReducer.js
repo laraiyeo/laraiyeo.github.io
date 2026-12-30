@@ -30,10 +30,14 @@ import {
 } from "./utCore";
 import { myPlayerReducer, myPlayerAfterRivals, migrateMyPlayer, guardMyPlayerAction } from "./utCareer";
 import { ladderReducer } from "./utLadder";
-import { modesReducer, evoAfterMatch, xpFor, addXp } from "./utModes";
+import { modesReducer, evoAfterMatch, xpFor, addXp, EVO_BY_ID } from "./utModes";
 
+// Two currencies. Bux (state.bux) belong to the club: every match, objective,
+// challenge and sale pays them, and training, evolutions, the market and extra
+// entries cost them. Coins (state.coins) are the app's one balance, earned in
+// careers or bought: here they only buy packs.
+export const STARTER_BUX = 20000;
 /** ids: rewards and purchases already paid in; credited: what they came to. */
-const STARTER_COINS = 20000; // a new club's own
 export const emptyWallet = () => ({ ids: [], credited: 0 });
 export const emptySeason = () => ({ games: 0, pts: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0 });
 
@@ -71,6 +75,19 @@ export function migrate(state) {
     const match = Object.values(next.cards || {}).find((c) => c && (c.name === best.name || c.realName === best.name) && c.ovr <= (best.ovr || 0));
     next = { ...next, stats: { ...next.stats, best: { ...best, card: match ? { ...match, level: 0 } : false } } };
   }
+  // Clubs from when Ultimate Team still ran on coins: they start on bux like a
+  // new club, and the coins they had stay coins
+  if (!Number.isFinite(next.bux)) {
+    const w = next.wallet || emptyWallet(), L = next.ladder;
+    next = { ...next, bux: STARTER_BUX, wallet: { ...w, credited: Math.max(w.credited || 0, next.coins || 0) } };
+    if (L?.totals) next.ladder = { ...L, totals: { ...L.totals, bux: L.totals.coins || 0 }, log: (L.log || []).map((l) => ({ ...l, bux: l.coins || 0 })), last: L.last?.reward ? { ...L.last, reward: { ...L.last.reward, bux: L.last.reward.coins || 0 } } : L.last };
+  }
+  // Evolved before the card kept what it cost
+  const old = Object.values(next.cards || {}).filter((c) => c?.evos?.length && c.evoOvr == null);
+  if (old.length) {
+    const sum = (c, k) => c.evos.reduce((n, id) => n + (EVO_BY_ID[id]?.[k] || 0), 0);
+    next = { ...next, cards: { ...next.cards, ...Object.fromEntries(old.map((c) => [c.uid, { ...c, evoOvr: sum(c, "ovr"), evoSpent: sum(c, "cost") }])) } };
+  }
   return migrateMyPlayer(next);
 }
 
@@ -96,8 +113,9 @@ function reduce(state, actionIn) {
         created: true,
         version: 2,
         clubName: action.clubName || "My Ultimate XI",
-        // (and whatever was waiting in the wallet: career rewards, coins bought)
-        coins: Math.max(0, STARTER_COINS - (state?.wallet?.lent || 0)) + (state?.coins || 0),
+        bux: STARTER_BUX,
+        // Whatever was waiting in the wallet: career rewards, coins bought
+        coins: state?.coins || 0,
         wallet: state?.wallet || emptyWallet(),
         cards,
         squad: autoSquad(cards, "4-3-3"),
@@ -121,11 +139,9 @@ function reduce(state, actionIn) {
     case "IDENTITY":
       return applyIdentity(state, action);
     case "RESET": {
-      // The club goes; coins that were bought or earned in the career stay (never
-      // more than the club still had, and not the starter coins of the next club)
+      // The club and its bux go; the coins are the app's, and stay
       const w = state?.wallet;
-      const keep = Math.max(0, Math.min(state?.coins || 0, w?.credited || 0));
-      return w ? { created: false, coins: keep, wallet: { ...w, credited: keep } } : null;
+      return w || state?.coins > 0 ? { created: false, coins: state.coins || 0, wallet: w || emptyWallet() } : null;
     }
     // Coins from outside Ultimate Team (career rewards, the store): each id once.
     // They wait in the wallet when there is no Ultimate Team club yet.
@@ -151,16 +167,12 @@ function reduce(state, actionIn) {
     case "UNLOCK": {
       const w = state?.wallet || emptyWallet();
       if (!state || !action.key || w.unlocks?.[action.key] || !(action.price > 0) || (state.coins || 0) < action.price) return state;
-      // (an unlock outlasts the club: starter coins spent on one aren't handed out again after a reset)
-      const club = Math.max(0, state.coins - (w.credited || 0)), lent = Math.min(STARTER_COINS, (w.lent || 0) + Math.min(action.price, state.created ? club : 0));
-      return { ...state, coins: state.coins - action.price, wallet: { ...w, ...(lent ? { lent } : {}), unlocks: { ...w.unlocks, [action.key]: action.at || 1 } } };
+      return { ...state, coins: state.coins - action.price, wallet: { ...w, unlocks: { ...w.unlocks, [action.key]: action.at || 1 } } };
     }
     case "ROLL_DAY":
       return { ...state, daily: makeDailies(action.key) };
     case "SPEND":
       return !state || state.coins < action.amount ? state : { ...state, coins: state.coins - action.amount };
-    case "ADD_COINS":
-      return { ...state, coins: state.coins + action.amount };
     case "TAKE_PACK": {
       const i = state.unopened.indexOf(action.packId);
       if (i < 0) return state;
@@ -188,16 +200,16 @@ function reduce(state, actionIn) {
       const cards = { ...state.cards };
       const pile = unassignedCards(state);
       const gone = new Set();
-      let coins = 0;
+      let bux = 0;
       (action.uids || []).forEach((u) => {
         const c = cards[u] || (!gone.has(u) && pile.find((p) => p.uid === u));
         if (!c) return;
         // Always the quick-sell value: market sales go through the transfer list (LIST_CARD)
-        coins += quickSellValue(c);
+        bux += quickSellValue(c);
         delete cards[u];
         gone.add(u);
       });
-      const next = { ...state, cards, coins: state.coins + coins, squad: cleanSquad(state.squad, cards) };
+      const next = { ...state, cards, bux: state.bux + bux, squad: cleanSquad(state.squad, cards) };
       if (pile.length || Array.isArray(state.unassigned)) next.unassigned = pile.filter((p) => !gone.has(p.uid));
       return next;
     }
@@ -244,8 +256,8 @@ function reduce(state, actionIn) {
       const c = state.cards[action.uid];
       if (!c || c.level >= MAX_LEVEL) return state;
       const cost = upgradeCost(c);
-      if (state.coins < cost) return state;
-      return bumpDaily({ ...state, coins: state.coins - cost, cards: { ...state.cards, [c.uid]: { ...c, level: c.level + 1 } } }, "upgrades");
+      if (state.bux < cost) return state;
+      return bumpDaily({ ...state, bux: state.bux - cost, cards: { ...state.cards, [c.uid]: { ...c, level: c.level + 1 } } }, "upgrades");
     }
     case "MERGE": {
       const c = state.cards[action.uid];
@@ -263,7 +275,7 @@ function reduce(state, actionIn) {
         cards,
         squad: cleanSquad(state.squad, cards),
         sbcDone: { ...state.sbcDone, [action.id]: (state.sbcDone[action.id] || 0) + 1 },
-        coins: state.coins + (action.reward.coins || 0),
+        bux: state.bux + (action.reward.bux || 0),
         unopened: action.reward.pack ? [...state.unopened, action.reward.pack] : state.unopened,
       };
       return bumpDaily(next, "sbc");
@@ -274,10 +286,10 @@ function reduce(state, actionIn) {
       // First stock of a new club: free, and doesn't use up the free refresh
       if (action.first) return state.market ? state : { ...state, market: action.market };
       const info = marketRefreshInfo(state);
-      if (state.coins < info.cost) return state;
+      if (state.bux < info.cost) return state;
       return {
         ...state,
-        coins: state.coins - info.cost,
+        bux: state.bux - info.cost,
         market: action.market,
         marketRefresh: { period: info.period, count: info.used + 1 },
       };
@@ -285,14 +297,14 @@ function reduce(state, actionIn) {
     case "MARKET_BUY": {
       const l = state.market?.listings?.[action.index];
       // Club cap: no buying while the club is full or overflow is still waiting
-      if (!l || state.coins < l.price || !canAddCards(state, 1)) return state;
+      if (!l || state.bux < l.price || !canAddCards(state, 1)) return state;
       const listings = state.market.listings.filter((_, i) => i !== action.index);
-      return { ...state, coins: state.coins - l.price, cards: { ...state.cards, [l.card.uid]: l.card }, market: { ...state.market, listings } };
+      return { ...state, bux: state.bux - l.price, cards: { ...state.cards, [l.card.uid]: l.card }, market: { ...state.market, listings } };
     }
     case "CLAIM_DAILY": {
       const o = state.daily.list[action.index];
       if (!o || o.claimed || o.progress < o.target) return state;
-      return { ...state, coins: state.coins + o.reward, daily: { ...state.daily, list: state.daily.list.map((x, i) => (i === action.index ? { ...x, claimed: true } : x)) } };
+      return { ...state, bux: state.bux + o.reward, daily: { ...state.daily, list: state.daily.list.map((x, i) => (i === action.index ? { ...x, claimed: true } : x)) } };
     }
     case "MATCH_RESULT": {
       const { gf, ga, reward } = action;
@@ -328,7 +340,7 @@ function reduce(state, actionIn) {
         ...base,
         cards: back.cards,
         ...(back.unassigned ? { unassigned: back.unassigned } : null),
-        coins: base.coins + reward + tl.coins,
+        bux: base.bux + reward + tl.bux,
         season: s,
         league,
         transferList: tl.list,
@@ -373,7 +385,7 @@ function reduce(state, actionIn) {
         next = {
           ...next,
           pendingCareerRewards: careerReward ? [...(base.pendingCareerRewards || []), careerReward].slice(-10) : base.pendingCareerRewards || [],
-          coins: next.coins + bonus,
+          bux: next.bux + bonus,
           unopened: [...next.unopened, pack],
           division: newDivision,
           season: emptySeason(),

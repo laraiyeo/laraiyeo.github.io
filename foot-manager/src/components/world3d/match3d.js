@@ -250,13 +250,15 @@ export class MatchView {
     const s0 = foc0.dir < 0 ? -1 : 1, him = this.cast.whereIs(foc0.id), hx = s0 * (him ? him.x : foc0.hero ? foc0.hero.x - 52.5 : 0), hz = s0 * (him ? him.z : foc0.hero ? foc0.hero.y - 34 : 0);
     const turned = (p) => (p ? [s0 * (p.x - 52.5), s0 * (p.y - 34)] : null), spot = turned(foc0.spot), middle = turned(foc0.middle), b = this.cast.ball, ball = [s0 * b.x, b.y, s0 * b.z];
     const a = this.e.aspect || 1.6, tall = clamp(1.25 / a, 0, 2), wide = this.widthOf(); // tall > 1: an upright picture
-    const out = (eye, at, fov, lock = [hx, hz]) => ({ eye: [s0 * eye[0], eye[1], s0 * eye[2]], at: [s0 * at[0], at[1], s0 * at[2]], fov, lock: { x: s0 * lock[0], z: s0 * lock[1] } });
+    // Pinched nearer or further away: along the line it looks, the angle stays
+    const back = 1 / Math.max(["keeper", "dead"].includes(this.camera) ? 0.72 : 0.5, foc0.zoom || 1);
+    const out = (eye1, at, fov, lock = [hx, hz], eye = back === 1 ? eye1 : at.map((v, i) => v + (eye1[i] - v) * back)) => ({ eye: [s0 * eye[0], eye[1], s0 * eye[2]], at: [s0 * at[0], at[1], s0 * at[2]], fov, lock: { x: s0 * lock[0], z: s0 * lock[1] } });
     if (this.camera === "dead" && spot) {
       // (he and the ball he's standing over, with the goal, or the box at a corner, over his head)
       const [sx, sz] = spot, corner = foc0.corner, near = Math.hypot(hx - sx, hz - sz) < 4, mx = near ? (hx + sx) / 2 : hx, mz = near ? (hz + sz) / 2 : hz;
       const tx = corner ? 45.5 : 52.5, tz = corner ? 0 : sz * 0.12, d = Math.hypot(tx - sx, tz - sz) || 1, ux = (tx - sx) / d, uz = (tz - sz) / d;
-      const back = corner ? 10 : d < 13 ? 7.4 : 8.6, up = corner ? 7.4 : d < 13 ? 3.3 : 3.9;
-      return out([mx - ux * back, up, mz - uz * back], [mx, 0.95, mz], corner ? 0.92 : 0.8, [mx, mz]);
+      const off = corner ? 10 : d < 13 ? 7.4 : 8.6, up = corner ? 7.4 : d < 13 ? 3.3 : 3.9;
+      return out([mx - ux * off, up, mz - uz * off], [mx, 0.95, mz], corner ? 0.92 : 0.8, [mx, mz]);
     }
     // (low enough to have his head under the crossbar, and who's coming over it)
     if (this.camera === "keeper") return out([Math.min(-52.5 - 6.4 - tall * 1.2, hx - 8.6), 4.5, hz], [hx, 0.95, hz], 0.9);
@@ -392,12 +394,15 @@ export class MatchView {
     }
     this.locked = !film && s.lock ? { x: s.lock.x, z: s.lock.z } : null;
     this.cut = false;
-    this.clearView(this.cam.eye, this.cam.at, this.cam.fov);
-    e.view = this.cam;
+    // Two fingers on a match you watch: nearer or further, by the angle (the free camera and a chance of your own move instead)
+    const near = film || foc || this.camera === "free" ? 1 : this.near || 1;
+    const seen = near === 1 ? this.cam : { ...this.cam, fov: clamp(2 * Math.atan(Math.tan(this.cam.fov / 2) / near), 0.08, 1.35) };
+    this.clearView(seen.eye, seen.at, seen.fov);
+    e.view = seen;
     e.height = h;
     // Sharp shadows where the camera is looking
     const span = Math.hypot(this.cam.eye[0] - this.cam.at[0], this.cam.eye[1], this.cam.eye[2] - this.cam.at[2]);
-    this.cast.reach = clamp(span * this.cam.fov * 0.75, 16, e.low ? 40 : 56);
+    this.cast.reach = clamp(span * seen.fov * 0.75, 16, e.low ? 40 : 56);
     this.cast.focusAt = [clamp(this.cam.at[0], -50, 50), 0, clamp(this.cam.at[2], -32, 32)];
     const p = carrier && this.cast.people.get(carrier.id);
     e.labels.list = p && !st && carrier.name && !foc && Math.hypot(p.x - b.x, p.z - b.z) < 6 ? [{ p: [p.x, 2.0 * p.look.size, p.z], text: carrier.name, size: 6.5 }] : [];

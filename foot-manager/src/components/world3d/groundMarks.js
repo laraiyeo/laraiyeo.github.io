@@ -9,11 +9,14 @@
  *   { type: "ring", x, z, r, stam 0..1, on (being aimed in), way: [x, z] | null }
  *   { type: "zone", x, z, r, color, fill } · { type: "drop", x, z, t 1..0 }
  *   { type: "line", x0, z0, x1, z1, color, w }
+ *   { type: "order", x, z, does: "go" | "stay" | "back", way: [x, z] | null }  under the feet of a man the captain has told something
  * Cones stand on it: props.js draws those ({ type: "cone", x, z, state }).
  */
 const TAU = Math.PI * 2, Y = 0.035, SEG = 56;
 const GOLD = [1, 0.79, 0.16], GREEN = [0.13, 0.77, 0.37], AMBER = [1, 0.72, 0.2], RED = [0.94, 0.3, 0.38], WHITE = [1, 1, 1], DARK = [0.03, 0.05, 0.08];
 export const MARK_TONE = { next: GOLD, good: GREEN, bad: RED };
+/** What a captain's order looks like: at it, stay, away from it. */
+export const ORDER_TONE = { go: GREEN, stay: WHITE, back: AMBER };
 export const legsTone = (s) => (s > 0.5 ? GREEN : s > 0.22 ? AMBER : RED);
 
 /** The triangles of a list of marks, 11 numbers a corner (engine.js billAttrs). */
@@ -53,6 +56,17 @@ export function markTriangles(list, eye = [0, 20, 40]) {
         const [ux, uz] = m.way, k = r * 0.24, f = r + w + k * 0.55, at = (a, b) => [x + ux * a - uz * b, z + uz * a + ux * b];
         [[at(f + k * 1.5, 0), at(f, k * 1.05), at(f + k * 0.45, 0)], [at(f + k * 1.5, 0), at(f + k * 0.45, 0), at(f, -k * 1.05)]].forEach((t) => t.forEach((q) => put(q[0], q[1], Y + 0.006, GOLD, 1)));
       }
+    } else if (m.type === "order") {
+      const { x, z } = m, c = ORDER_TONE[m.does] || GOLD, r = 0.82;
+      disc(x, z, r, DARK, 0.3);
+      band(x, z, r - 0.13, r, c, 0.95);
+      if (m.way) {
+        // An arrow from under his feet, the way he's been sent
+        const [ux, uz] = m.way, at = (a, b) => [x + ux * a - uz * b, z + uz * a + ux * b], y = Y + 0.006;
+        strip(...at(r + 0.1, 0), ...at(r + 1.15, 0), 0.62, DARK, 0.4, y - 0.003);
+        strip(...at(r + 0.1, 0), ...at(r + 1.05, 0), 0.42, c, 1, y);
+        [at(r + 2.25, 0), at(r + 0.95, 0.8), at(r + 0.95, -0.8)].forEach((q) => put(q[0], q[1], y, c, 1));
+      } else [-0.22, 0.22].forEach((k) => strip(x + k, z - 0.36, x + k, z + 0.36, 0.2, c, 0.95)); // (two bars: stay)
     } else if (m.type === "zone") {
       const c = m.color || GOLD, w = m.w || Math.max(0.06, m.r * 0.05);
       if (m.fill) disc(m.x, m.z, m.r, c, m.fill);

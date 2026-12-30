@@ -458,6 +458,8 @@ export class Cast {
         // He faces up the pitch and goes across: which way and how high engine/arcade.js knows
         p.yaw = Math.atan2(-Math.sign(x || 1), 0.0001);
         p.act = { type: "dive", t: 0, s: 0, dur: 1e9, held: 0, side: Math.sign(-Math.sin(p.yaw) * D.way) || 1, up: D.up };
+        // Headlong he goes the way he's looking
+        if (D.fwd) (p.yaw = yaw0 + turn(yaw0, Math.atan2(D.fwd[0], D.fwd[1])) * 0.5), (p.act.fwd = D.fwd);
       } else if (p.gk) {
         if (!ball || Math.hypot(bx, 1) > 0) p.yaw = Math.atan2(-Math.sign(x || 1), 0.0001 + (bz - z) * 0.02);
         const left = Math.cos(p.yaw) * dx - Math.sin(p.yaw) * dz;
@@ -533,7 +535,9 @@ export class Cast {
     if (a?.type === "dive") {
       // (with the ball in his hands he curls up round it)
       a.held += clamp((o.holder === p.id ? 1 : 0) - a.held, -(t || 0) * 6, (t || 0) * 3.5);
-      pose = POSES.dive(a.s, a.side, a.up, a.held * clamp((a.s - 0.45) / 0.4, 0, 1));
+      if (a.fwd) p.yaw += turn(p.yaw, Math.atan2(a.fwd[0], a.fwd[1])) * Math.min(1, (t || 0) * 22);
+      const held = a.held * clamp((a.s - 0.45) / 0.4, 0, 1);
+      pose = a.fwd ? POSES.plunge(a.s, held) : POSES.dive(a.s, a.side, a.up, held);
       key = `dive${p.falls}`; half = 0.035;
       if (t > 0 && a.s > 0.6 && d > 0.02) this.e.fx?.print(x, z, 0, 0.35, 1, 0.55);
     } else if (a?.type === "slide") {
@@ -558,7 +562,11 @@ export class Cast {
       else pose = POSES.celebrate(T, s);
       if (a.type !== "kick") key = a.type;
     } else if (p.kneels) { pose = POSES.kneel(); key = "kneel"; half = 0.12; }
-    else if (D?.small) {
+    else if (D?.hop != null) {
+      // Up for it with both hands
+      pose = POSES.leap(D.t, D.hop);
+      key = "leap"; half = 0.035;
+    } else if (D?.small) {
       // a shot near enough to him: both hands to it
       const g = gait(), low = 1 - Math.min(1, D.up * 1.6), c = POSES.catch(Math.min(1, D.t / 0.5)), arms = { la: [1.75 - 1.0 * low, -0.15], ra: [1.75 - 1.0 * low, -0.15] };
       pose = mixP(g, low > 0.25 ? { ...c, ...arms, y: -0.34 * low, spine: 0.12 + 0.55 * low, lt: [1.15 * low, 0.16], rt: [1.0 * low, 0.14], ls: 1.5 * low + 0.2, rs: 1.6 * low + 0.2, lb: -0.2 * low, rb: 0.1 } : { ...g, ...arms, spine: 0.1, lf: c.lf, rf: c.rf }, Math.min(1, D.t / 0.12));

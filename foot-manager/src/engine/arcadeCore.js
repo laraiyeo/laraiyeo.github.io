@@ -138,17 +138,19 @@ export function weigh(A, p, d, { through = false, power = weightFor(d), pace = 1
 /** What passing and vision come to between them, 0..1: how true his passes are and how far ahead of a runner he plays them. */
 export const passSkill = (h) => clamp(((h.shortPass + h.vision) / 2 - 40) / 59, 0, 1);
 /** How far off a pass goes, in radians (long: over 22 m or lifted). */
-export const passOff = (skill, perks, long = false) => (0.085 - 0.065 * skill) * (perks?.has("incisive") ? 0.6 : 1) * (long && perks?.has("longball") ? 0.5 : 1);
+export const passOff = (skill, perks, long = false) => (0.06 - 0.045 * skill) * (perks?.has("incisive") ? 0.6 : 1) * (long && perks?.has("longball") ? 0.5 : 1);
 /** Metres a ball into space is played ahead of the runner. */
 export const leadFor = (skill) => 4.5 + 3.5 * skill;
 /** Metres a cross drifts from where it was meant. */
 export const crossSd = (skill) => (1 - skill) * 2.4 + 0.35;
+/** Seconds a lifted pass over d metres is in the air: the harder, the flatter. */
+export const lobTime = (d, power = 0.5) => clamp(d / (16 + power * 10), 0.8, 1.8);
 /** Where q will be when a pass from p gets to him (through: into the space ahead of him). */
 export function leadOf(A, p, q, { through = false, lob = false, power, pace = 1 } = {}) {
   const s = p.side === "us" ? 1 : -1, skill = p.hero ? passSkill(A.h) : clamp((p.a.pas - 40) / 55, 0, 1);
   let tu = q.u, tv = q.v, T = 0.5;
   for (let i = 0; i < 3; i++) {
-    T = lob ? clamp(hyp(tu - p.u, tv - p.v) / 21, 0.8, 1.8) : weigh(A, p, hyp(tu - p.u, tv - p.v), { through, power, pace }).T;
+    T = lob ? lobTime(hyp(tu - p.u, tv - p.v), power) : weigh(A, p, hyp(tu - p.u, tv - p.v), { through, power, pace }).T;
     tu = q.u + q.vu * T * 0.9 + (through ? s * leadFor(skill) * clamp((s > 0 ? L - q.u : q.u) / 26, 0.35, 1) : 0); // (less, the nearer the goal: the keeper is there)
     tv = q.v + q.vv * T * 0.9 + (through ? clamp(GOAL_V - q.v, -3, 3) * 0.4 : 0);
   }
@@ -219,7 +221,7 @@ export const ARMS = 1.05; // how far his hands are from his middle at full stret
 /** A computer keeper sees the shot: when he goes, which way, and how well he has read it. */
 export function readShot(A, g, curl = 0) {
   const c = crossing(A, g), b = A.ball;
-  if (!c) return;
+  if (!c || (g.dive?.fwd && A.t - g.dive.at < 1.35)) return; // (he's down at somebody's feet: what's past him is past him)
   const q = clamp((g.a.ovr - 45) / 48, 0, 1.08) * (0.9 + 0.1 * A.rivals), pen = A.kind === "penalty", r = A.rng;
   g.dive = null;
   if (Math.abs(b.shot.tv - GOAL_V) > POST + 1.1 || b.shot.tz > 3.2) return; // he can see it's going wide
@@ -262,9 +264,35 @@ export function dive(A, g, v, z, { at = A.t, speed = 4.5, read = false } = {}) {
   const need = v - g.v, far = Math.abs(need), way = Math.sign(need) || 1, small = far < 0.62;
   g.dive = { at, way, speed, read, small, h: clamp(z, 0.12, 2.35), go: small ? far : clamp(far - ARMS, 0.25, 2.5), from: g.v, ext: 0, done: 0, lie: 0 };
 }
+/** Down at a man's feet, or out in front of him: headlong towards (u, v), hands first. */
+export function plunge(A, g, u, v, { speed = 5 } = {}) {
+  const du = u - g.u, dv = v - g.v, far = hyp(du, dv) || 1;
+  g.dive = { at: A.t, fwd: true, feet: true, du: du / far, dv: dv / far, way: Math.sign(dv) || 1, speed, read: false, small: false, h: 0.2, go: clamp(far - ARMS + 0.15, 0.3, 2.7), from: g.v, ext: 0, done: 0, lie: 0 };
+}
+/** Straight up, arms and all, and a step to the side (v) if he needs one: for what's too high for a man on the ground. */
+export const HOP = 0.55, HOP_FOR = 0.78;
+export function jump(A, g, v = g.v) {
+  const need = clamp(v - g.v, -0.75, 0.75);
+  g.dive = { at: A.t, jump: true, small: true, way: Math.sign(need) || 1, speed: 0, read: false, h: 2.4, go: Math.abs(need), from: g.v, ext: 0, done: 0, lie: 0, hop: 0 };
+}
+/** Is he up in the air just now? */
+export const airborne = (g) => !!g.dive?.jump && g.dive.hop > 0.08;
+
 /** A keeper on his way: a push, through the air, a slide along the grass, and up again. */
 export function moveDive(A, g, dt) {
   const d = g.dive, pl = d.plan, r = A.t - d.at;
+  if (d.jump) {
+    d.t = r;
+    d.hop = HOP * Math.max(0, Math.sin((Math.PI * clamp(r - 0.09, 0, HOP_FOR - 0.16)) / (HOP_FOR - 0.16)));
+    const s = Math.min(d.go - d.done, 2.4 * dt);
+    g.v += d.way * s;
+    d.done += s;
+    d.ext = Math.min(0.35, r * 2);
+    g.vu *= Math.exp(-dt * 3);
+    g.vv *= Math.exp(-dt * 3);
+    if (r > HOP_FOR) g.dive = null;
+    return true;
+  }
   if (r < 0) {
     if (!pl?.step) return false;
     g.v += d.way * pl.step * dt;
@@ -294,7 +322,8 @@ export function moveDive(A, g, dt) {
   }
   const air = t < 0.55, sp = air ? d.speed * clamp(0.55 + t * 4, 0, 1) : d.speed * Math.exp(-(t - 0.55) * 6);
   const left = d.go - d.done, s = Math.min(Math.max(0, left), sp * dt) + (air || left > 0 ? 0 : sp * 0.35 * dt);
-  g.v += d.way * s;
+  if (d.fwd) g.u = clamp(g.u + d.du * s, 0.2, L - 0.2);
+  g.v += (d.fwd ? d.dv : d.way) * s;
   d.done += s;
   g.vu = g.vv = 0;
   if (t > 1.35) g.dive = null;
@@ -305,6 +334,12 @@ export function keeperTouches(g, b) {
   const dv = b.v - g.v, d = g.dive, z = b.z;
   // (a high one over his head he goes up for; a chip is meant to beat that)
   const high = d && d.h > 1.9 && !b.shot?.chip ? 2.72 : 2.35;
+  if (d?.jump) return Math.abs(dv) < 0.72 && z < 2.45 + d.hop && z > d.hop * 0.7;
+  // (headlong: anywhere from his hips to his gloves, and as wide as his arms are apart)
+  if (d?.fwd && d.ext > 0.05) {
+    const du = b.u - g.u, on = du * d.du + dv * d.dv, off = Math.abs(du * d.dv - dv * d.du);
+    return on > -0.3 && on < d.ext * ARMS + 0.35 && off < 0.5 && z < (d.t < 0.2 ? 1.5 : 0.85);
+  }
   if (!d || d.small || d.ext <= 0.05) return Math.abs(dv) < 0.62 && z < (d?.small || !d ? high : 1.9);
   const along = dv * d.way, reach = d.ext * ARMS;
   if (along < -0.42 || along > reach + 0.33) return false; // (his gloves and the ball itself)

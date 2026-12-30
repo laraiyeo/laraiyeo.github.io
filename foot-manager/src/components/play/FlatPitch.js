@@ -6,14 +6,14 @@ import React from "react";
 import { StyleSheet, View } from "react-native";
 
 const ACROSS = 58; // metres of pitch across the picture
-const scaleOf = (b) => Math.max(b.w / ACROSS, b.h / 95);
+const scaleOf = (b) => Math.max(b.w / ACROSS, b.h / 95) * Math.max(0.75, b.zoom || 1);
 const across = (b) => {
   const s = scaleOf(b), half = b.w / 2 / s, v = b.A?.heroP ? b.A.heroP.v : 34;
   return half >= 37 ? 34 : Math.max(half - 3, Math.min(71 - half, v));
 };
 const up = (b) => {
   const half = b.h / 2 / scaleOf(b);
-  return Math.max(-5 + half, Math.min(110 - half, b.u));
+  return half > 57 ? 52.5 : Math.max(-5 + half, Math.min(110 - half, b.u));
 };
 /** (u, v, z) → [x, y] on that picture. */
 export function flatPoint(b, u, v, z = 0) {

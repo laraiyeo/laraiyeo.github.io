@@ -24,6 +24,7 @@ import { ACTS_A_WEEK, drillsAWeek, goalProgress, weekOf } from "../../playercare
 import { rivalTable } from "../../playercareer/pcRivals";
 import { hereLine } from "../../playercareer/pcSpells";
 import { heroDay, isBigMatch, leadersOf, opponentOf } from "../../playercareer/pcMatch";
+import { managerAsks } from "../../playercareer/pcTalk";
 import { nationTie } from "../../playercareer/pcNation";
 import { getUserMatchForWeek } from "../../utils/weekFlow";
 import { nationFlag } from "../../utils/customSquad";
@@ -50,7 +51,7 @@ function Hub({ navigation, state, act }) {
     pc.points > 0 && { key: "points", icon: "trending-up", title: `${pc.points} skill point${pc.points === 1 ? "" : "s"} to spend`, text: "My player → Skills", go: ["Squad", { tab: "skills" }] },
     waiting > 0 && { key: "perks", icon: "ribbon", title: `${waiting} perk${waiting === 1 ? "" : "s"} to choose`, text: "My player → Perks", go: ["Squad", { tab: "perks" }] },
     offers > 0 && { key: "offers", icon: "document-text", title: `${offers} contract offer${offers === 1 ? "" : "s"} on the table`, text: "Career → Contract", go: ["Transfers", { tab: "contract" }] },
-    (pc.sponsorOffers || []).length > 0 && { key: "sponsors", icon: "megaphone", title: `${pc.sponsorOffers.map((x) => x.name).join(" and ")} want${pc.sponsorOffers.length === 1 ? "s" : ""} an answer`, text: "Life → Sponsors", go: ["Club", { tab: "sponsors" }] },
+    (pc.sponsorOffers || []).length > 0 && { key: "sponsors", icon: "megaphone", title: `${pc.sponsorOffers.map((x) => x.name).join(" and ")} want${pc.sponsorOffers.length === 1 ? "s" : ""} an answer`, text: "Life → Deals", go: ["Club", { tab: "sponsors" }] },
   ].filter(Boolean);
   const energy = Math.round(me?.fitness ?? 100), today = todayOf(state), aim = useMemo(() => aimState(state), [state.pc, state.teams, state.currentWeek]); // eslint-disable-line react-hooks/exhaustive-deps
   const arch = ARCHETYPE[pc.archetype], drillsLeft = Math.max(0, drillsAWeek(pc) - week.drills), actsLeft = Math.max(0, ACTS_A_WEEK - week.acts);
@@ -182,7 +183,7 @@ function nextUp(state) {
   return { match: m, title: m.isFriendly ? "Friendly" : m.isCup ? `${m.competition || "Cup"}${m.round ? ` · ${m.round}` : ""}` : state.leagueData?.leagueName || "League", opp, where: isNeutral(m) ? "Neutral ground" : String(m.homeTeam) === String(state.playerTeam) ? "Home" : "Away", day: heroDay(state, m), big: isBigMatch(state, m) };
 }
 function NextMatch({ next, navigation }) {
-  const [label, color, icon] = SLOT_STYLE[next.day.slot];
+  const { state } = useGame(), [label, color, icon] = next.day.rested ? ["Rested", "#F59E0B", "bed"] : SLOT_STYLE[next.day.slot], ask = next.match && managerAsks(state, next.match);
   return (
     <TouchableOpacity testID="pc-next" style={[P.card, { borderColor: theme.alpha(color, 0.7) }]} activeOpacity={0.85} onPress={() => navigation.navigate("MatchDay", next.nation ? { nation: true } : { matchId: next.match.id })}>
       <Text style={P.dim} numberOfLines={1}>{next.title}{next.big ? " · Big match" : ""}</Text>
@@ -197,6 +198,12 @@ function NextMatch({ next, navigation }) {
           <Text style={[P.dim, { textAlign: "right" }]} numberOfLines={2}>{next.day.why}</Text>
         </View>
       </View>
+      {ask ? (
+        <View style={[P.across, { marginTop: 9 }]} testID="pc-next-talk">
+          <Ionicons name="chatbubbles" size={14} color={theme.colors.gold} />
+          <Text style={[P.p, { flex: 1, fontWeight: "800", color: theme.colors.textPrimary }]}>{ask.title} about this one</Text>
+        </View>
+      ) : null}
     </TouchableOpacity>
   );
 }

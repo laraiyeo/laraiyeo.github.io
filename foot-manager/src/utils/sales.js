@@ -45,6 +45,7 @@ import { aiTransferWindow } from "./aiTransfers";
 import { seeded } from "./sim";
 import { hashStr } from "./fictional";
 import { diff } from "./difficulty";
+import { feeFreshness } from "./lastFee";
 import { clubRating, homeLeague, loanListing, loanActions, isLastKeeper } from "./loans";
 
 export const saleActions = {
@@ -122,9 +123,10 @@ const wantsOut = (state, id) => (state?.dynamics?.requests || []).some((x) => st
 /**
  * What he's worth on the market: his transfer value, or — when that lags
  * (a young player's database value) — about what his OVR, age, position and
- * potential say (customSquad.playerValue).
+ * potential say (customSquad.playerValue). A player who has just been sold is
+ * worth that fee, and it takes most of a season to wear off (lastFee.js).
  */
-export function saleWorth(player) {
+export function saleWorth(player, state) {
   if (!player) return 0;
   let profile = 0;
   try {
@@ -133,7 +135,8 @@ export function saleWorth(player) {
   } catch (e) {
     profile = 0;
   }
-  return Math.max(player.value || 0, Math.round(profile * 0.9));
+  const usual = Math.max(player.value || 0, Math.round(profile * 0.9));
+  return Math.round(usual - (usual - (player.value || 0)) * feeFreshness(player, state));
 }
 
 /** The live sale listing (or a loan club's approach) for a player, if any. */
@@ -154,9 +157,9 @@ export function canListForSale(state, player) {
 }
 
 /** Terms with every field filled in and in range. */
-export function normalizeSaleTerms(terms, player) {
+export function normalizeSaleTerms(terms, player, state) {
   const t = terms || {};
-  const price = Math.max(10000, Math.round(Number(t.price) || saleWorth(player) || 100000));
+  const price = Math.max(10000, Math.round(Number(t.price) || saleWorth(player, state) || 100000));
   return {
     price,
     sellOn: SELL_ON_TERMS.some((x) => x.id === t.sellOn) ? t.sellOn : 0,
@@ -219,8 +222,8 @@ export function saleSuitors(state, player, where = "any") {
 
 /** For the listing form: how many clubs could afford him at this price, and how likely offers are. */
 export function saleTermsOutlook(state, player, terms) {
-  const t = normalizeSaleTerms(terms, player);
-  const worth = saleWorth(player);
+  const t = normalizeSaleTerms(terms, player, state);
+  const worth = saleWorth(player, state);
   const all = saleSuitors(state, player, t.where);
   const clubs = all.filter((x) => x.maxPay >= t.price * 0.7).length;
   const ratio = worth ? t.price / worth : 1;
@@ -251,14 +254,20 @@ export const saleOfferWhere = (o) => [o?.flag ? `${o.flag} ${o.leagueName || ""}
  * up to the asking price; a sell-on clause takes a little off.
  */
 export function makeSaleOffer(state, player, x, terms, rng = Math.random) {
-  const t = normalizeSaleTerms(terms, player);
-  const worth = saleWorth(player);
+  const t = normalizeSaleTerms(terms, player, state);
+  const worth = saleWorth(player, state);
   const level = clamp(1 + (x.rating - (player.overall || 50)) * 0.02, 0.85, 1.2);
   const keen = clamp(0.82 + (x.fit || 0) * 0.01 + rng() * 0.3, 0.75, 1.2);
   const clubMax = Math.min(worth * level * keen * (1 - t.sellOn * 0.6), x.maxPay);
   if (clubMax < t.price * 0.7) return null;
   const amount = diff(state, "bid") * (clubMax >= t.price ? (rng() < 0.4 ? t.price : t.price * (0.85 + rng() * 0.15)) : clubMax * (0.94 + rng() * 0.06));
-  return offerFrom(state, player, x, Math.min(t.price, roundFee(amount)), t.sellOn);
+  return offerFrom(state, player, x, Math.min(t.price, roundFee(amount), dealCap(player, state, worth)), t.sellOn);
+}
+
+/** Nobody pays more for a player than he has just cost: the most a club bids, freed again over the season after his last transfer. */
+function dealCap(player, state, worth) {
+  const f = feeFreshness(player, state);
+  return f > 0 ? Math.max(10000, Math.floor((worth * (1 + (1 - f) * 0.45)) / 1e4) * 1e4) : Infinity;
 }
 
 /** An offer's record: the club, where it plays, the fee (and the sell-on clause it accepts). */
@@ -316,7 +325,7 @@ export function saleReducer(state, action) {
 function listForSale(state, playerId, rawTerms) {
   const p = playerMine(state, playerId);
   if (!canListForSale(state, p).ok) return state;
-  const terms = normalizeSaleTerms(rawTerms, p);
+  const terms = normalizeSaleTerms(rawTerms, p, state);
   const prev = saleListing(state, p.id); // a loan club's approach: its offer stays on the table
   const hit = wantsOut(state, p.id) ? -5 : SALE_LISTED_MORALE;
   const listing = {
@@ -738,11 +747,11 @@ export function loanClubApproaches(state, returned, rng = Math.random) {
     const lg = leagueClub ? homeLeague(state) : { key: team.leagueKey || null, name: team.leagueName || "", country: team.country || "", flag: team.flag || "" };
     const x = { team: leagueClub || { id: str(team.id), name: wt.name || team.name, teamColor: wt.color || team.teamColor || "", teamLogoUrl: wt.logo || team.teamLogoUrl || "" }, fit: (p.overall || 50) - rating, rating, abroad: !leagueClub, league: lg, maxPay: leagueClub ? Math.max(0, (leagueClub.budget || 0) * 0.6) : maxFeeFor(rating) * 1.3 };
     // They bid about what he's worth (they know him well), if they can afford it
-    const worth = saleWorth(p);
+    const worth = saleWorth(p, state);
     const level = clamp(1 + (rating - (p.overall || 50)) * 0.02, 0.85, 1.2);
     const bid = Math.min(worth * level * (0.9 + rng() * 0.2), x.maxPay);
     if (bid < worth * 0.6) continue;
-    const offer = offerFrom(state, p, x, roundFee(bid), 0);
+    const offer = offerFrom(state, p, x, Math.min(roundFee(bid), dealCap(p, state, worth)), 0);
     fresh.push({ playerId: p.id, playerName: p.name, position: p.position, overall: p.overall, kind: "approach", listedSeason: state.currentSeason, listedWeek: state.currentWeek, weeks: APPROACH_WEEKS, ticks: 0, terms: null, offers: [{ ...offer, approach: true }], passed: [], moraleLost: 0, active: true, status: "listed" });
     mails.push(
       mailItem(

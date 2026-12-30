@@ -14,15 +14,15 @@ export const LADDER_ATTEMPTS = 5;
 export const LADDER_REPEAT_SHARE = 0.25;
 export const LADDER_MINUTES = 10;
 
-/** Rungs: opponent strength vs the division's typical rating, base coins, first-clear pack. */
+/** Rungs: opponent strength vs the division's typical rating, base bux, first-clear pack. */
 export const LADDER_RUNGS = [
-  { rung: 1, offset: 0, coins: 250, pack: null },
-  { rung: 2, offset: 2, coins: 400, pack: null },
-  { rung: 3, offset: 4, coins: 650, pack: null },
-  { rung: 4, offset: 6, coins: 1000, pack: null },
-  { rung: 5, offset: 8, coins: 1500, pack: "silver" },
-  { rung: 6, offset: 11, coins: 2250, pack: null },
-  { rung: 7, offset: 14, coins: 3500, pack: "gold" },
+  { rung: 1, offset: 0, bux: 250, pack: null },
+  { rung: 2, offset: 2, bux: 400, pack: null },
+  { rung: 3, offset: 4, bux: 650, pack: null },
+  { rung: 4, offset: 6, bux: 1000, pack: null },
+  { rung: 5, offset: 8, bux: 1500, pack: "silver" },
+  { rung: 6, offset: 11, bux: 2250, pack: null },
+  { rung: 7, offset: 14, bux: 3500, pack: "gold" },
 ];
 export const LADDER_TOP = LADDER_RUNGS.length;
 
@@ -34,10 +34,10 @@ export const ladderDivisionMult = (division = 10) => 1 + (10 - Math.max(0, Math.
 /** Reward for winning `rung` when `best` is today's highest rung reached so far. */
 export function ladderReward(rung, best = 0, division = 10) {
   const def = LADDER_RUNGS[rung - 1];
-  if (!def) return { coins: 0, pack: null, repeat: false };
-  const full = round50(def.coins * ladderDivisionMult(division));
-  if (rung <= best) return { coins: Math.max(50, round50(full * LADDER_REPEAT_SHARE)), pack: null, repeat: true };
-  return { coins: full, pack: def.pack, repeat: false };
+  if (!def) return { bux: 0, pack: null, repeat: false };
+  const full = round50(def.bux * ladderDivisionMult(division));
+  if (rung <= best) return { bux: Math.max(50, round50(full * LADDER_REPEAT_SHARE)), pack: null, repeat: true };
+  return { bux: full, pack: def.pack, repeat: false };
 }
 
 /** Opponent trio rating for a rung. */
@@ -46,7 +46,7 @@ export function ladderOpponentRating(division, rung) {
   return Math.max(48, Math.min(95, divisionInfo(division).ovr + def.offset));
 }
 
-const emptyTotals = () => ({ runs: 0, wins: 0, losses: 0, clears: 0, coins: 0, bestStreak: 0 });
+const emptyTotals = () => ({ runs: 0, wins: 0, losses: 0, clears: 0, bux: 0, bestStreak: 0 });
 const idleRun = () => ({ active: false, streak: 0 });
 
 /**
@@ -256,19 +256,19 @@ export function ladderReducer(state, action) {
       const rung = run.streak + 1;
       if (rung > LADDER_TOP) return state;
       const win = action.gf > action.ga;
-      let coins = state.coins;
+      let bux = state.bux;
       let unopened = state.unopened;
       let reward = null;
       let best = L.best;
       let earned = L.earned;
       if (win) {
         reward = ladderReward(rung, best, state.division);
-        coins += reward.coins;
-        earned += reward.coins;
+        bux += reward.bux;
+        earned += reward.bux;
         if (reward.pack) unopened = [...unopened, reward.pack];
         best = Math.max(best, rung);
         totals.wins++;
-        totals.coins += reward.coins;
+        totals.bux += reward.bux;
         totals.bestStreak = Math.max(totals.bestStreak, rung);
         if (rung >= LADDER_TOP) {
           totals.clears++;
@@ -291,9 +291,9 @@ export function ladderReducer(state, action) {
         runOver: !run.active,
         at: action.at || Date.now(),
       };
-      const logEntry = { rung, win, gf: action.gf, ga: action.ga, opponent: action.opponent?.name || "", coins: reward?.coins || 0, pack: reward?.pack || null, repeat: !!reward?.repeat, at: last.at };
+      const logEntry = { rung, win, gf: action.gf, ga: action.ga, opponent: action.opponent?.name || "", bux: reward?.bux || 0, pack: reward?.pack || null, repeat: !!reward?.repeat, at: last.at };
       const ladder = { day, used, best, earned, run, totals, last, lastTrio: trio, log: [logEntry, ...L.log].slice(0, 20) };
-      const next = { ...state, coins, unopened, ladder };
+      const next = { ...state, bux, unopened, ladder };
       return myPlayerAfterLadder(next, { trio, goals: action.goals });
     }
     case "LADDER_END": {

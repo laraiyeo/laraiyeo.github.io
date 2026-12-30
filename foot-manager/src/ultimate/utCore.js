@@ -81,25 +81,6 @@ export function fitFontSize(text, width, { max = 40, min = 6, spacingEm = 0 } = 
 }
 
 /**
- * Club crest initials for the walkout: first letter of each significant word,
- * never more than `max` (default 3) characters — "Manchester City" → "MC",
- * "Real Sociedad de Fútbol" → "RSF", "Borussia Mönchengladbach Club FC" → "BMC".
- */
-export function clubInitials(name, max = 3) {
-  const words = String(name || "")
-    .split(/[\s\-–/]+/)
-    .filter((w) => w.length > 2 || /^[A-Z]/.test(w));
-  const letters = words.map((w) => (w.match(/[\p{L}\p{N}]/u) || [""])[0]).join("");
-  return letters.slice(0, Math.max(1, max)).toUpperCase() || "FC";
-}
-
-/**
- * Font size for text on one line inside a circle of `diameter`: the line's
- * height eats into the chord, so it gets ~80% of the diameter at most.
- */
-export const crestFontSize = (text, diameter, max = 34) => fitFontSize(text, diameter * 0.78, { max, min: 10, spacingEm: 0.03 });
-
-/**
  * "ULTIMATE TEAM" on a card back of `width` px: stacked on two lines so no
  * word is ever broken, sized to the inner frame (86% of the card inside its
  * border, minus the frame border). Backs too small for that to be legible show "UT" instead.
@@ -171,6 +152,13 @@ export function makeCard(row, opts = {}) {
 export function fictionalizeCard(c) {
   if (!c || c.realName !== undefined) return c;
   return { ...c, realName: c.name || "", realClub: c.club || "", name: fakePlayerName(c.name || "", c.nat), club: fakeTeamName(c.club || "") || "", face: "" };
+}
+
+/** Unlicensed view: the made-up club name the careers use, which follows the club's colours. */
+export function lookAlikeCard(c, color) {
+  if (!c?.realClub || !color) return c;
+  const club = fakeTeamName(c.realClub, color) || c.club;
+  return club === c.club ? c : { ...c, club };
 }
 
 /** Licensed view of a card: the real names stored alongside the look-alikes. */
@@ -351,10 +339,31 @@ export function combineResult(pool, cards, seed = Date.now()) {
   return makeCard(row, { rare: rares * 2 > list.length, untradeable: list.some((c) => c.untradeable) });
 }
 
+/**
+ * What a rating is worth on the market is what the player came with. Training
+ * and evolutions make him better, but a buyer only gives back this share of
+ * what was spent on them: raising a player to sell him never pays.
+ */
+export const GROWTH_SHARE = 0.5;
+const levelCost = (c, level) => {
+  const mult = c.special ? 3 : c.tier === "gold" ? 2 : c.tier === "silver" ? 1.2 : 0.7;
+  return Math.round((400 * (level + 1) * mult) / 50) * 50;
+};
+/** Bux put into a card: its training levels, and its evolutions (utModes.evolveCard keeps those on the card). */
+export function growthSpent(c) {
+  let sum = c?.evoSpent || 0;
+  for (let l = 0; l < (c?.level || 0); l++) sum += levelCost(c, l);
+  return sum;
+}
+
 /** Price on the (offline) transfer market. */
 export function marketPrice(c) {
   if (!c) return 0;
-  const o = cardRating(c);
+  const full = priceAt(c, cardRating(c));
+  if (!c.level && !c.evoOvr) return full;
+  return Math.min(full, Math.round((priceAt(c, (c.ovr || 0) - (c.evoOvr || 0)) + growthSpent(c) * GROWTH_SHARE) / 50) * 50);
+}
+function priceAt(c, o) {
   let p = 200 * Math.pow(1.24, o - 60);
   if (c.rare) p *= 1.25;
   if (c.special) p *= 2.2;
@@ -362,10 +371,7 @@ export function marketPrice(c) {
   return Math.max(150, Math.round(p / 50) * 50);
 }
 
-export function upgradeCost(c) {
-  const mult = c.special ? 3 : c.tier === "gold" ? 2 : c.tier === "silver" ? 1.2 : 0.7;
-  return Math.round((400 * (c.level + 1) * mult) / 50) * 50;
-}
+export const upgradeCost = (c) => levelCost(c, c.level || 0);
 
 // ── Pool ─────────────────────────────────────────────────────────────────────
 export function indexPool(rows) {
@@ -379,14 +385,15 @@ export function indexPool(rows) {
 }
 
 // ── Packs ────────────────────────────────────────────────────────────────────
+// Bought with coins; every pack holds six players.
 // `ink`: text colour on the light banners (white otherwise)
 export const PACKS = [
-  { id: "bronze", name: "Bronze Pack", ink: "#1E0F04", price: 750, items: 6, tiers: { bronze: 1 }, rare: 1, color: ["#D9A066", "#6E3E14"], desc: "6 bronze players, 1 rare" },
-  { id: "silver", name: "Silver Pack", ink: "#141A21", price: 2500, items: 6, tiers: { silver: 1 }, rare: 1, color: ["#E3E8EE", "#7F8B99"], desc: "6 silver players, 1 rare" },
-  { id: "gold", name: "Gold Pack", ink: "#241A02", price: 7500, items: 6, tiers: { gold: 0.85, silver: 0.15 }, rare: 1, color: ["#F4DC8C", "#A97A12"], desc: "6 players, mostly gold" },
-  { id: "premium_gold", name: "Premium Gold", ink: "#241A02", price: 15000, items: 9, tiers: { gold: 1 }, rare: 3, inform: 0.04, color: ["#FFE27A", "#8C6510"], desc: "9 gold players, 3 rare" },
-  { id: "rare_players", name: "Rare Players", price: 32000, items: 9, tiers: { gold: 1 }, rare: 9, guarantee: 82, inform: 0.07, color: ["#2B2B2B", "#C9A227"], desc: "9 rare golds, one 82+" },
-  { id: "mega", name: "Mega Pack", price: 60000, items: 15, tiers: { gold: 1 }, rare: 8, guarantee: 84, guarantees: 2, inform: 0.1, color: ["#6B2BD9", "#1C0B45"], desc: "15 players, two 84+" },
+  { id: "bronze", name: "Bronze Pack", ink: "#1E0F04", price: 375, items: 6, tiers: { bronze: 1 }, rare: 1, color: ["#D9A066", "#6E3E14"], desc: "6 bronze players, 1 rare" },
+  { id: "silver", name: "Silver Pack", ink: "#141A21", price: 1250, items: 6, tiers: { silver: 1 }, rare: 1, color: ["#E3E8EE", "#7F8B99"], desc: "6 silver players, 1 rare" },
+  { id: "gold", name: "Gold Pack", ink: "#241A02", price: 3750, items: 6, tiers: { gold: 0.85, silver: 0.15 }, rare: 1, color: ["#F4DC8C", "#A97A12"], desc: "6 players, mostly gold" },
+  { id: "premium_gold", name: "Premium Gold", ink: "#241A02", price: 7500, items: 6, tiers: { gold: 1 }, rare: 3, inform: 0.04, color: ["#FFE27A", "#8C6510"], desc: "6 gold players, 3 rare" },
+  { id: "rare_players", name: "Rare Players", price: 16000, items: 6, tiers: { gold: 1 }, rare: 6, guarantee: 82, inform: 0.07, color: ["#2B2B2B", "#C9A227"], desc: "6 rare golds, one 82+" },
+  { id: "mega", name: "Mega Pack", price: 30000, items: 6, tiers: { gold: 1 }, rare: 6, guarantee: 84, guarantees: 2, inform: 0.1, color: ["#6B2BD9", "#1C0B45"], desc: "6 rare golds, two 84+" },
 ];
 export const PACK_BY_ID = Object.fromEntries(PACKS.map((p) => [p.id, p]));
 export const FREE_PACK_ID = "gold";
@@ -796,9 +803,9 @@ export const USER_TEAM = "me";
 export const CLUB_NAMES = [
   "Rivals FC", "Iron Wolves", "Neon City", "Royal Harbour", "Atlético Norte", "Dynamo Volt", "Sporting Lux", "Red Comets",
   "Blue Lagoon", "Olympic Stars", "Real Aurora", "Inter Nova", "Northside United", "Crimson Athletic", "Silver Falcons", "Union Saint-Lys",
-  "Thunder Bay", "Racing Solaris", "FC Polaris", "Vanguard Town", "Emerald Rovers", "Golden Lions", "Kingsport Albion", "Ajax Meridian",
-  "Steel City", "Phoenix Rangers", "Coastal Wanderers", "Borussia Kraft", "Deportivo Sol", "Celtic Mist", "Lokomotiv Pulse", "Hafen 04",
-  "Sporting Orion", "Valley Forge", "Black Eagles", "Granite FC", "Riverside Athletic", "Atlas Club", "Juventus Vela", "Galaxy Rovers",
+  "Thunder Bay", "Racing Solaris", "FC Polaris", "Vanguard Town", "Emerald Rovers", "Golden Lions", "Kingsport Albion", "Meridian FC",
+  "Steel City", "Phoenix Rangers", "Coastal Wanderers", "Rheinland 09", "Deportivo Sol", "Misty Isle", "Lokomotiv Pulse", "Hafen 04",
+  "Sporting Orion", "Valley Forge", "Black Eagles", "Granite FC", "Riverside Athletic", "Atlas Club", "Vela Calcio", "Galaxy Rovers",
   "Monarchs FC", "Titan Town", "Highland Harriers", "Olimpia Bravo", "Real Montaña", "Spartak Zenith", "Eastwood Rangers", "Harbour City",
 ];
 const CLUB_COLORS = ["#E63946", "#457B9D", "#2A9D8F", "#F4A261", "#8338EC", "#06D6A0", "#FF006E", "#3A86FF", "#FB5607", "#8AC926", "#FFBE0B", "#E5E5E5", "#9B5DE5", "#00BBF9", "#F15BB5", "#C1121F"];
@@ -949,7 +956,7 @@ export function seasonOutcome(pos, division) {
   return { outcome: "held", newDivision: division };
 }
 
-/** Coins + pack for finishing in `pos`: 1st earns 2× the division reward, 12th 0.4×. */
+/** Bux + pack for finishing in `pos`: 1st earns 2× the division reward, 12th 0.4×. */
 export function seasonReward(pos, division) {
   const info = divisionInfo(division);
   const mult = 0.4 + ((LEAGUE_SIZE - pos) / (LEAGUE_SIZE - 1)) * 1.6;
@@ -1057,7 +1064,7 @@ export const SBCS = [
   { id: "silver_upgrade", name: "Silver Upgrade", desc: "Exchange 11 silver players", req: { count: 11, tier: "silver" }, reward: { pack: "gold" }, repeatable: true },
   { id: "first_xi", name: "First XI", desc: "Squad rating 65+", req: { count: 11, minRating: 65 }, reward: { pack: "premium_gold" } },
   { id: "league_pride", name: "League Pride", desc: "5+ players from one league · rating 72+", req: { count: 11, minRating: 72, sameLeague: 5 }, reward: { pack: "premium_gold" }, repeatable: true },
-  { id: "nation_builder", name: "Nation Builder", desc: "4+ players from one nation · rating 74+", req: { count: 11, minRating: 74, sameNation: 4 }, reward: { coins: 20000 }, repeatable: true },
+  { id: "nation_builder", name: "Nation Builder", desc: "4+ players from one nation · rating 74+", req: { count: 11, minRating: 74, sameNation: 4 }, reward: { bux: 20000 }, repeatable: true },
   { id: "marquee", name: "Marquee Matchups", desc: "Rating 77+ · 3 rare players", req: { count: 11, minRating: 77, rares: 3 }, reward: { pack: "rare_players" }, repeatable: true },
   { id: "elite_eleven", name: "Elite Eleven", desc: "Rating 82+", req: { count: 11, minRating: 82 }, reward: { pack: "mega" }, repeatable: true },
 ];
@@ -1067,7 +1074,7 @@ export function checkSbc(sbc, cards) {
   const list = cards.filter(Boolean);
   const res = [];
   res.push({ label: `${req.count} players`, ok: list.length === req.count, value: `${list.length}/${req.count}` });
-  if (req.tier) res.push({ label: `All ${req.tier}`, ok: list.length > 0 && list.every((c) => c.tier === req.tier && !c.special), value: `${list.filter((c) => c.tier === req.tier).length}` });
+  if (req.tier) res.push({ label: `All ${req.tier}`, ok: list.length > 0 && list.every((c) => c.tier === req.tier), value: `${list.filter((c) => c.tier === req.tier).length}` });
   if (req.minRating) {
     const r = squadRating(list);
     res.push({ label: `Squad rating ${req.minRating}+`, ok: list.length === req.count && r >= req.minRating, value: `${r}` });
@@ -1083,43 +1090,61 @@ export function checkSbc(sbc, cards) {
 }
 
 /**
- * Cheapest valid submission from the club, never touching protected cards
- * (the starting XI and bench). Greedy: start from the cheapest cards that
- * satisfy group constraints, then upgrade the weakest pick until the rating
- * and rare requirements are met.
+ * Cheapest valid submission from the club, whatever the card type (plain,
+ * rare or special), never touching protected cards (the starting XI and
+ * bench). A league or nation requirement is tried with every league or nation
+ * the club has enough players of. Each try starts from the cheapest cards and
+ * swaps the weakest for better ones until the challenge is met; cards that turn
+ * out not to be needed are then swapped back for cheaper ones. When nothing
+ * meets it, the closest try comes back (checkSbc tells what's missing).
  */
 export function autoFillSbc(sbc, cards, protectedIds = new Set()) {
   const req = sbc.req;
-  let pool = Object.values(cards).filter((c) => !protectedIds.has(c.uid) && !c.special);
-  if (req.tier) pool = pool.filter((c) => c.tier === req.tier);
-  pool.sort((a, b) => cardRating(a) - cardRating(b));
-  let core = [];
-  if (req.sameLeague || req.sameNation) {
-    const key = req.sameLeague ? "leagueId" : "nat";
-    const need = req.sameLeague || req.sameNation;
-    const groups = pool.reduce((m, c) => ((m[c[key]] = m[c[key]] || []).push(c), m), {});
-    const best = Object.values(groups).sort((a, b) => b.length - a.length)[0] || [];
-    core = [...best].sort((a, b) => cardRating(b) - cardRating(a)).slice(0, need);
-  }
-  const rest = pool.filter((c) => !core.includes(c));
-  let pick = [...core, ...rest.slice(0, req.count - core.length)];
-  let spare = rest.slice(req.count - core.length);
-  let guard = 0;
-  while (!checkSbc(sbc, pick).ok && spare.length && guard++ < 300) {
-    const needRare = req.rares && pick.filter((c) => c.rare).length < req.rares;
-    let idx = needRare ? spare.findIndex((c) => c.rare) : spare.length - 1;
-    if (idx < 0) idx = spare.length - 1;
-    const cand = spare.splice(idx, 1)[0];
-    let weakest = -1;
-    pick.forEach((c, i) => {
-      if (i < core.length) return;
-      if (needRare && c.rare) return;
-      if (weakest < 0 || cardRating(c) < cardRating(pick[weakest])) weakest = i;
-    });
-    if (weakest < 0) break;
-    pick[weakest] = cand;
-  }
-  return pick;
+  const rank = (c) => (c.special ? 2 : c.rare ? 1 : 0);
+  const cheaper = (a, b) => cardRating(a) - cardRating(b) || rank(a) - rank(b) || (a.level || 0) - (b.level || 0);
+  const pool = Object.values(cards).filter((c) => c && !protectedIds.has(c.uid) && (!req.tier || c.tier === req.tier)).sort(cheaper);
+  const key = req.sameLeague ? "leagueId" : req.sameNation ? "nat" : null, need = req.sameLeague || req.sameNation || 0;
+  const groups = {};
+  if (key) pool.forEach((c) => (groups[c[key]] = groups[c[key]] || []).push(c));
+  const isRare = (c) => c.rare || c.special;
+  const attempt = (group) => {
+    const inGroup = (c) => !!group && c[key] === group[0][key];
+    const pick = group ? group.slice(0, need) : [];
+    const spare = pool.filter((c) => !pick.includes(c));
+    pick.push(...spare.splice(0, Math.max(0, req.count - pick.length)));
+    const ok = () => checkSbc(sbc, pick).ok;
+    // Swap the weakest that may go for the best that may come in
+    for (let guard = 0; guard < 300 && spare.length && !ok(); guard++) {
+      const lackRare = req.rares && pick.filter(isRare).length < req.rares, tight = pick.filter(inGroup).length <= need;
+      let swap = null;
+      for (const out of [...pick].sort(cheaper)) {
+        if (lackRare && isRare(out)) continue;
+        const fits = (c) => (!lackRare || isRare(c)) && (!group || !tight || !inGroup(out) || inGroup(c)) && (lackRare || cardRating(c) > cardRating(out));
+        const at = lackRare ? spare.findIndex(fits) : spare.findLastIndex ? spare.findLastIndex(fits) : spare.length - 1 - [...spare].reverse().findIndex(fits);
+        if (at >= 0 && at < spare.length) { swap = [out, at]; break; }
+      }
+      if (!swap) break;
+      const [out, at] = swap, into = spare[at];
+      pick[pick.indexOf(out)] = into;
+      spare[at] = out;
+      spare.sort(cheaper);
+    }
+    if (ok())
+      for (const c of [...pick].sort((a, b) => cheaper(b, a))) {
+        const i = pick.indexOf(c);
+        for (const s of spare) {
+          if (cheaper(s, c) >= 0) break;
+          pick[i] = s;
+          if (ok()) { spare[spare.indexOf(s)] = c; spare.sort(cheaper); break; }
+          pick[i] = c;
+        }
+      }
+    return { pick, ok: ok(), met: checkSbc(sbc, pick).checks.filter((x) => x.ok).length, cost: pick.reduce((t, c) => t + marketPrice(c), 0) };
+  };
+  const wide = Object.values(groups).filter((g) => g.length >= need).sort((a, b) => b.length - a.length);
+  const largest = Object.values(groups).sort((a, b) => b.length - a.length)[0];
+  const tries = (key ? (wide.length ? wide.slice(0, 12) : largest ? [largest] : [null]) : [null]).map(attempt);
+  return tries.sort((a, b) => b.ok - a.ok || (a.ok ? a.cost - b.cost : b.met - a.met || b.pick.length - a.pick.length))[0].pick;
 }
 
 // ── Daily objectives ────────────────────────────────────────────────────────
@@ -1188,7 +1213,7 @@ export function cardGridLayout(width, minW = 72, gap = 8) {
 
 // ── Selling: quick sell vs the transfer list ─────────────────────────────────
 // Quick sell: instant, any card (untradeables too), but only a small fixed value.
-// Transfer list: far more coins, but the card is locked in a limited slot until
+// Transfer list: far more bux, but the card is locked in a limited slot until
 // a buyer turns up (checked after every match played), the higher the asking
 // price the longer that takes, unsold cards come back after a few matches and
 // the market keeps a 5% tax.
@@ -1206,12 +1231,12 @@ const hashStr = (s) => String(s || "").split("").reduce((h, ch) => (Math.imul(h,
 /** Asking price for a listing option (rounded like real prices). */
 export function listingPrice(card, mult = 1) {
   const raw = marketPrice(card) * mult;
-  // Cheap cards round to 10 coins so Quick / Fair / Premium stay different prices
+  // Cheap cards round to 10 bux so Quick / Fair / Premium stay different prices
   const step = raw < 2000 ? 10 : 50;
   return Math.max(120, Math.round(raw / step) * step);
 }
 
-/** Coins actually received once a listing sells (after the 5% market tax). */
+/** Bux actually received once a listing sells (after the 5% market tax). */
 export const marketNet = (price) => Math.round((price || 0) * (1 - MARKET_TAX));
 
 /**
@@ -1269,13 +1294,13 @@ export function expectedSellMatches(card, price) {
  * Run the transfer list after a match. `matches` is the total matches played
  * (after this one); outcomes are deterministic per card + match so a replayed
  * reducer never gives a different result.
- * @returns { list, sold: [{card, price, net}], expired: [card], coins }
+ * @returns { list, sold: [{card, price, net}], expired: [card], bux }
  */
 export function processTransferList(list, matches) {
   const keep = [];
   const sold = [];
   const expired = [];
-  let coins = 0;
+  let bux = 0;
   for (const l of list || []) {
     if (!l?.card) continue;
     const played = matches - (l.listedAt ?? matches);
@@ -1287,16 +1312,16 @@ export function processTransferList(list, matches) {
     r();
     if (r() < listingSellChance(l.card, l.price)) {
       const net = marketNet(l.price);
-      coins += net;
+      bux += net;
       sold.push({ card: l.card, price: l.price, net });
     } else if (played >= LISTING_MATCHES) expired.push(l.card);
     else keep.push(l);
   }
-  return { list: keep, sold, expired, coins };
+  return { list: keep, sold, expired, bux };
 }
 
 // ── Match rewards ────────────────────────────────────────────────────────────
-/** Coins for a Rivals match, itemised: result share of the division fee, goals, clean sheet. */
+/** Bux for a Rivals match, itemised: result share of the division fee, goals, clean sheet. */
 export function matchRewardBreakdown(division, gf, ga) {
   const base = 400 + (10 - division) * 110;
   const share = gf > ga ? 1 : gf === ga ? 0.5 : 0.25;

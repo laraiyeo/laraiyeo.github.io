@@ -2,7 +2,7 @@ import { StyleSheet } from "react-native";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles, theme } from "../styles/theme";
 
-export const fmtCoins = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K` : `${n}`);
+export const fmtBux = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K` : `${n}`);
 export const WIN = "#22C55E";
 export const LOSS = "#F0526B";
 
@@ -25,7 +25,7 @@ export const ms = trackStyles({
   endBtn: { paddingHorizontal: 16, paddingVertical: 13, justifyContent: "center", borderRadius: 12, backgroundColor: theme.colors.roseSoft },
   endText: { fontSize: 13, fontWeight: "900", color: theme.colors.rose },
   off: { opacity: 0.45 },
-  gold: { fontSize: 12.5, fontWeight: "900", color: theme.colors.gold },
+  bux: { fontSize: 12.5, fontWeight: "900", color: theme.colors.success },
   packTag: { flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 999, backgroundColor: theme.colors.goldSoft },
   packTagText: { fontSize: 9, fontWeight: "800", color: theme.colors.gold },
   dot: { width: 10, height: 10, borderRadius: 5 },

@@ -1824,7 +1824,7 @@ export function MailTypeContext({ mail, state, nav, dispatch }) {
   // A draw mail without a payload view (e.g. a spec fed in by another competition)
   if (mail.draw) return <DrawMailBlock mail={mail} state={state} dispatch={dispatch} nav={nav} />;
   const extra = (() => {
-    if (mail.type === "sponsor") return <SponsorContext state={state} nav={nav} />;
+    if (mail.type === "sponsor") return state.pc ? null : <SponsorContext state={state} nav={nav} />;
     if (mail.type === "staff") {
       // A club after one of your staff (old saves: no payload): their profile, not the whole staff list
       const poach = mail.data?.kind === "staffPoach" ? mail.data : poachDataFromMail(mail, state);

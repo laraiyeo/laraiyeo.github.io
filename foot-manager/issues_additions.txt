@@ -1,8 +1,5 @@
-What you need to do
-The steps are in the set-up guide (foot-manager/store/games/README.md). Icons and texts are ready.
-
-Apple: add the entries in App Store Connect, by hand or with the upload script (foot-manager/scripts/appStoreGameCenter.js). I tested the script only against a stand-in server, not Apple. Then make a new build, which may ask you to sign in to Apple again.
-Google:
-Create a Play Games project and put its number in googleProjectId in app.json (foot-manager/app.json). Play Games stays off until then.
-Add the Android credential, import the achievements zip and add the 8 leaderboards by hand.
-Test it, publish it and make a new build. 
+- For player career, just like with fc, have a mini map to the left of the screen that shows where everyone on the pitch is
+- If you're captain, you can command players on your team to do things. If you're in possession of the ball, tap on a player once to make them run to the goal (arrow under their feet will show they're going to goal). Tap again to have them stay where they are, tap again to make them run away from goal. If you're not in possession, it will be the same logic, except instead of running to/from goal, it'll be the ball.
+- For deals in the mail for player career, it's showing my the deals for my main game career instead of my current player career deals
+- For negotiations, when I click put it on them, for the values between the -/+ buttons, it should show the original value under the current one
+- In offers section, above the window closed, it should say how many weeks until next window

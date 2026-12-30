@@ -252,7 +252,7 @@ function LoanTermsForm({ state, player, onCancel, onList }) {
 
 // ── Sale terms: asking price, sell-on clause, where, weeks on the market (sales.js) ──
 function SaleTermsForm({ state, player, onCancel, onList }) {
-  const worth = saleWorth(player);
+  const worth = saleWorth(player, state);
   const [price, setPrice] = useState(() => String(Math.round(worth / 100000) / 10));
   const [terms, setTerms] = useState({ sellOn: 0, where: "any", weeks: 3 });
   const set = (k, v) => setTerms((t) => ({ ...t, [k]: v }));
@@ -1020,7 +1020,7 @@ export default function TeamManagementScreen({ navigation, route }) {
       </TouchableOpacity>
       <Text style={styles.modalTitle}>{sellListing.kind === "approach" ? "An offer to keep him" : sellListing.kind === "request" ? "He wants to leave" : sellOffers.length ? "Transfer offers" : "On the transfer list"}</Text>
       <Text style={styles.modalSubtitle}>
-        {sellPlayer.name} • {sellPlayer.position} • {sellPlayer.overall} OVR • worth about {money(saleWorth(sellPlayer))} • {sellWeeksText}
+        {sellPlayer.name} • {sellPlayer.position} • {sellPlayer.overall} OVR • worth about {money(saleWorth(sellPlayer, state))} • {sellWeeksText}
       </Text>
       {sellListing.kind === "request" ? (
         <Text style={[styles.offerTerms, { marginBottom: 8 }]} testID="sale-sheet-request">

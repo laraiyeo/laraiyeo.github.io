@@ -47,8 +47,21 @@ export function isBigMatch(state, match) {
 export const CLUB_SHAPES = { ST: ["4-3-3", "4-4-2", "4-2-3-1"], CF: ["4-4-2"], LW: ["4-3-3"], RW: ["4-3-3"], LM: ["4-4-2", "4-5-1"], RM: ["4-4-2", "4-5-1"], CAM: ["4-2-3-1"], CM: ["4-3-3", "4-4-2"], CDM: ["4-2-3-1", "4-3-3"], CB: ["4-4-2", "4-3-3", "4-2-3-1"], LB: ["4-3-3", "4-4-2"], RB: ["4-3-3", "4-4-2"], GK: ["4-3-3", "4-4-2", "4-2-3-1"] };
 
 const ROLE_LIFT = { star: 5, key: 2.5, squad: 0, prospect: 0.5 };
-/** What the manager makes of his place: { slot, minute, gap, rival, why } */
+/** What the manager makes of his place, and what the two of them have agreed for today: { slot, minute, off, gap, rival, why } */
 export function heroDay(state, match) {
+  const plan = state.pc.plan;
+  return planned(sheetDay(state, match), plan?.kind && match && sameId(plan.matchId, match.id) ? plan.kind : null, match);
+}
+/** A day as agreed (playercareer/pcTalk.js). off: the minute he comes off; 46 is half-time. */
+function planned(day, kind, match) {
+  if (!kind || day.slot === "out") return day;
+  const min = Math.round(roll(match.id, "agreed") * 6);
+  if (kind === "rest") return { ...day, slot: "out", rested: true, agreed: kind, why: "Rested, as agreed" };
+  if (kind === "second") return { ...day, slot: "bench", minute: 46, agreed: kind, why: "Second half only, as agreed" };
+  if (kind === "first") return { ...day, slot: "start", off: 46, agreed: kind, why: "First half only, as agreed" };
+  return day.slot === "start" ? { ...day, off: 58 + min, agreed: kind, why: "Limited minutes, as agreed" } : { ...day, minute: 68 + min, agreed: kind, why: "The last 20 minutes, as agreed" };
+}
+function sheetDay(state, match) {
   const pc = state.pc, team = myClub(state), me = myPlayer(state);
   if (!team || !me || !match) return { slot: "out", why: "No match", gap: -99 };
   if (me.injured > 0) return { slot: "out", injured: true, why: `Injured: ${me.injured} match${me.injured === 1 ? "" : "es"} to go`, gap: -99 };
@@ -194,7 +207,7 @@ export function createHeroMatch(state, match, opts = {}) {
   const mine = m[side], started = mine.onPitch.some((p) => p.id === pc.heroId);
   if (started || mine.bench.some((p) => p.id === pc.heroId)) m.heroId = pc.heroId;
   m.hero = {
-    id: pc.heroId, side, kind, day, name: pc.short, big, started, on: false, onAt: null, offAt: null, planned: day.slot === "bench" ? day.minute : null, stats: HERO_STATS(), points: 0, chance: null, queue: [], history: [],
+    id: pc.heroId, side, kind, day, name: pc.short, big, started, on: false, onAt: null, offAt: null, planned: day.slot === "bench" ? day.minute : null, leaves: day.slot === "start" ? day.off ?? null : null, stats: HERO_STATS(), points: 0, chance: null, queue: [], history: [],
     rng: mkRng(seed ^ 0x5bd1e995), last: -5, perks: activePerks(pc), attrs: matchAttrs(state, { big, home: !opts.teams && side === "home" }), risk: hurtRisk(pc), duties: { pens: false, fks: false, corners: false }, help: diff(state, "aim"), rivals: difficultyId(state) === "easy" ? 0.88 : difficultyId(state) === "hard" ? 1.1 : difficultyId(state) === "extreme" ? 1.2 : 1,
     rate: (0.82 + diff(state, "chance") * 0.18) * diff(state, "chance") ** 0.5, trait: pc.traits, form: form(pc), overall: overallOf(pc), aims: opts.noAims ? [] : pickAims(state, match), background: (roll(match.id, pc.heroId, "day") - 0.5) * 0.7,
   };
@@ -371,7 +384,10 @@ export function stepHero(m) {
   if (h.on && before != null && h.perks.includes("engine")) mine.fitness[h.id] += (before - mine.fitness[h.id]) * 0.25;
   const live = m.period === "1H" || m.period === "2H" || m.period === "ET1" || m.period === "ET2";
   if (!live) return m;
-  if (!h.on && h.offAt == null && h.planned != null && m.minute >= h.planned) sendOn(m);
+  // (46 is the first minute after the break, not the first one of stoppage time)
+  const due = (at) => at != null && m.minute >= at && (at < 46 || m.period !== "1H");
+  if (!h.on && h.offAt == null && due(h.planned)) sendOn(m);
+  if (h.on && due(h.leaves)) takeOff(m);
   leads(m);
   if (h.on && !h.queue.length) {
     maybeOff(m);
@@ -421,6 +437,14 @@ function sendOn(m) {
   if (s.subsUsed >= s.maxSubs) s.maxSubs++; // (the manager kept one for him)
   if (out && makeSubstitution(m, h.side, out.id, h.id, "tactical")) comesOn(m, m.minute);
   h.planned = null;
+}
+/** Off, as agreed before the match. */
+function takeOff(m) {
+  const h = m.hero, s = m[h.side], me = s.onPitch.find((x) => x.id === h.id), repl = s.bench.filter((b) => b.position === me?.position).sort((a, b) => b.overall - a.overall)[0] || (h.kind !== "GK" && s.bench.find((b) => b.position !== "GK"));
+  h.leaves = null;
+  if (!repl) return; // (nobody to take his place: he stays on)
+  if (s.subsUsed >= s.maxSubs) s.maxSubs++;
+  if (makeSubstitution(m, h.side, h.id, repl.id, "tactical")) goesOff(m);
 }
 function maybeOff(m) {
   const h = m.hero, s = m[h.side], min = m.minute, e = s.fitness[h.id] ?? 100;
@@ -504,7 +528,7 @@ export function arcadeFor(m, chance = m.hero.chance, o = {}) {
   const h = m.hero, s = m[h.side], t = m[other(h.side)];
   return createArcade({
     kind: chance.kind, us: { players: s.onPitch, formation: s.formation }, them: { players: t.onPitch, formation: t.formation }, heroId: h.id, hero: h.attrs, perks: h.perks, energy: s.fitness[h.id] ?? 80,
-    help: h.help, rivals: h.rivals, dir: o.dir || ((h.side === "home") === (m.period === "1H" || m.period === "ET1") ? 1 : -1), usKey: h.side, loc: chance.loc, shootout: !!o.shootout, takerId: o.takerId ?? chance.takerId, big: !!chance.big, seed: (o.seed ?? Math.floor(h.rng() * 4e9)) >>> 0, conditions: m.conditions,
+    help: h.help, rivals: h.rivals, dir: o.dir || ((h.side === "home") === (m.period === "1H" || m.period === "ET1") ? 1 : -1), usKey: h.side, loc: chance.loc, shootout: !!o.shootout, takerId: o.takerId ?? chance.takerId, captain: sameId(s.captain, h.id), big: !!chance.big, seed: (o.seed ?? Math.floor(h.rng() * 4e9)) >>> 0, conditions: m.conditions,
   });
 }
 
@@ -606,11 +630,13 @@ function settle(m, A) {
       m.stats.xg[i] += ch.kind === "penalty" ? 0.76 : 0.35;
       if (scorer.id === h.id) {
         st.goals++;
-        st.onTarget++;
-        if (!as.shots) st.shots++;
+        if (how !== "walked") {
+          st.onTarget++;
+          if (!as.shots) st.shots++;
+        }
         if (how === "penalty") st.pens++;
         add(m, st.goals === 1 ? 1.15 : 0.85);
-        const lines = how === "penalty" ? [`GOAL! ${me.name} sends ${gk?.name} the wrong way from the spot!`] : how === "free_kick" ? [`GOAL! ${me.name} bends the free kick in! ${gk?.name} never moved!`] : how === "header" ? [`GOAL! ${me.name} climbs highest and heads it home!`] : (r.D || 0) > 21 ? [`GOAL! ${me.name} from ${Math.round(r.D)} metres! What a strike!`] : [`GOAL! ${me.name} finishes past ${gk?.name}!`, `GOAL! ${me.name} makes no mistake!`, `GOAL! It had to be ${me.name}!`];
+        const lines = how === "penalty" ? [`GOAL! ${me.name} sends ${gk?.name} the wrong way from the spot!`] : how === "free_kick" ? [`GOAL! ${me.name} bends the free kick in! ${gk?.name} never moved!`] : how === "header" ? [`GOAL! ${me.name} climbs highest and heads it home!`] : how === "walked" ? [`GOAL! ${me.name} goes round everybody and walks it into the net!`, `GOAL! ${me.name} doesn't even need a shot: he carries it over the line!`] : (r.D || 0) > 21 ? [`GOAL! ${me.name} from ${Math.round(r.D)} metres! What a strike!`] : [`GOAL! ${me.name} finishes past ${gk?.name}!`, `GOAL! ${me.name} makes no mistake!`, `GOAL! It had to be ${me.name}!`];
         return out("goal", st.goals === 3 ? "HAT-TRICK!" : "GOAL!", lines[Math.floor(h.rng() * lines.length)], "goal");
       }
       if (assister?.id === h.id) {
@@ -833,7 +859,7 @@ export function finishHero(m) {
   const motm = played && rating >= 7.6 && rating >= Math.max(0, ...Object.values(rivals));
   return {
     result: buildMatchResult(m),
-    hero: { matchId: m.matchId, slot: h.day.slot, why: h.day.why, started: h.started, played, minutes, rating, stats: { ...h.stats, against: Math.min(them, behind) }, aims, us, them, won, drew: us === them && !won, motm, big: h.big, side: h.side, energy: Math.round(m[h.side].fitness[h.id] ?? 100), hurt: !!h.hurt, history: h.history, opponent: m[other(h.side)].name, opponentId: m[other(h.side)].teamId },
+    hero: { matchId: m.matchId, slot: h.day.slot, why: h.day.why, rested: !!h.day.rested, started: h.started, played, minutes, rating, stats: { ...h.stats, against: Math.min(them, behind) }, aims, us, them, won, drew: us === them && !won, motm, big: h.big, side: h.side, energy: Math.round(m[h.side].fitness[h.id] ?? 100), hurt: !!h.hurt, history: h.history, opponent: m[other(h.side)].name, opponentId: m[other(h.side)].teamId },
   };
 }
 

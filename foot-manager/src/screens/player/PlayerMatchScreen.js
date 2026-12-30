@@ -33,6 +33,7 @@ import { nationTeams, nationTie } from "../../playercareer/pcNation";
 import { MATCH_AIMS } from "../../playercareer/pcData";
 import { count, form, money, myPlayer } from "../../playercareer/pcCore";
 import { PC } from "../../playercareer/pcReducer";
+import { asksFor, managerAsks, planFor } from "../../playercareer/pcTalk";
 
 export default function PlayerMatchScreen({ route, navigation }) {
   const { state, dispatch } = useGame();
@@ -72,7 +73,7 @@ export default function PlayerMatchScreen({ route, navigation }) {
 
   const kickOff = (quick) => {
     if (engine.current || !game) return;
-    engine.current = createHeroMatch(state, game.match, nation ? { teams: { home: game.home, away: game.away }, side: game.side, day: game.day, conditions: null, big: game.big, noAims: true } : { day: game.day, conditions: game.conditions });
+    engine.current = createHeroMatch(state, game.match, nation ? { teams: { home: game.home, away: game.away }, side: game.side, day: game.day, conditions: null, big: game.big, noAims: true } : { day: heroDay(state, game.match), conditions: game.conditions });
     if (quick) {
       simHero(engine.current);
       finish();
@@ -110,7 +111,7 @@ export default function PlayerMatchScreen({ route, navigation }) {
 
   // ── Before ──
   if (stage === "pre") {
-    const d = game.day, me = myPlayer(state), slot = SLOT[d.slot], duties = d.slot === "out" ? {} : dutiesOf(state), badge = game.conditions ? weatherBadge(game.conditions) : null;
+    const d = nation ? game.day : heroDay(state, game.match), me = myPlayer(state), slot = d.rested ? { label: "Rested", color: "#F59E0B" } : SLOT[d.slot], duties = d.slot === "out" ? {} : dutiesOf(state), badge = game.conditions ? weatherBadge(game.conditions) : null;
     const news = (
       <View style={{ gap: 12 }}>
         <View style={[P.card, { borderColor: theme.alpha(slot.color, 0.6) }]} testID="pm-day">
@@ -119,7 +120,7 @@ export default function PlayerMatchScreen({ route, navigation }) {
             <View style={{ flex: 1 }}>
               <Text style={[st.slot, { color: slot.color }]}>{slot.label}</Text>
               <Text style={P.p}>{d.why}</Text>
-              {d.slot === "bench" ? <Text style={P.dim}>{d.minute ? "Stay warm: he likes to change things after the break." : "He may not need a change today."}</Text> : null}
+              {d.slot === "bench" ? <Text style={P.dim}>{d.agreed === "second" ? "You come on at half-time." : d.agreed ? `You come on after about ${d.minute} minutes.` : d.minute ? "Stay warm: he likes to change things after the break." : "He may not need a change today."}</Text> : d.off ? <Text style={P.dim}>{d.off <= 46 ? "You come off at half-time." : `You come off after about ${d.off} minutes.`}</Text> : null}
             </View>
           </View>
           {d.rival && d.slot !== "out" ? <Text style={[P.dim, { marginTop: 6 }]}>{d.slot === "start" ? "Next in line for your place" : "Ahead of you today"}: {d.rival.name} ({d.rival.overall})</Text> : null}
@@ -130,6 +131,7 @@ export default function PlayerMatchScreen({ route, navigation }) {
           <Gauge icon="pulse" label="Form" value={(form(pc) - 4) * 18} text={form(pc).toFixed(1)} />
           <Gauge icon="person" label="Manager" value={pc.manager} />
         </View>
+        {nation ? null : <Talk state={state} match={game.match} onSay={(payload) => dispatch({ type: PC.TALK, payload: { matchId: game.match.id, ...payload } })} />}
       </View>
     );
     const plan = (
@@ -175,6 +177,37 @@ export default function PlayerMatchScreen({ route, navigation }) {
 
   // ── During ──
   return <HeroLive engine={m} state={state} game={game} setting={setting} size={size} insets={insets} headerEdge={headerEdge} nation={!!nation} pc={pc} finish={finish} onPost={onPost} />;
+}
+
+/** A word with the manager about today: what he wants, what you can ask for, and what was said. */
+function Talk({ state, match, onSay }) {
+  const [open, setOpen] = useState(false), plan = planFor(state, match), ask = managerAsks(state, match), asks = asksFor(state, match);
+  if (plan)
+    return (
+      <View style={P.card} testID="pm-talk-said">
+        <Text style={P.h}>The manager says</Text>
+        <Text style={[P.p, { marginTop: 4 }]}>{plan.text}</Text>
+        {plan.kind && plan.by === "me" ? <Btn small testID="pm-talk-back" label="I'll play after all" icon="arrow-undo" kind="quiet" onPress={() => onSay({ back: true })} style={{ marginTop: 8 }} /> : null}
+      </View>
+    );
+  if (ask)
+    return (
+      <View style={[P.card, { borderColor: theme.colors.gold }]} testID="pm-talk-asks">
+        <Text style={P.h}>{ask.title}</Text>
+        <Text style={[P.p, { marginTop: 4 }]}>{ask.text}</Text>
+        <View style={{ flexDirection: "row", gap: 8, marginTop: 10 }}>
+          <Btn small testID="pm-talk-no" label="I want to play" kind="quiet" onPress={() => onSay({ yes: false })} style={{ flex: 1 }} />
+          <Btn small testID="pm-talk-yes" label="Agreed" onPress={() => onSay({ yes: true })} style={{ flex: 1 }} />
+        </View>
+      </View>
+    );
+  if (!asks.length) return null;
+  return (
+    <View style={P.card}>
+      <Row testID="pm-talk" icon="chatbubbles" title="Speak to the manager" text="Sit out, or play only part of it" chevron={!open} onPress={() => setOpen(!open)} />
+      {open ? asks.map((a) => <Row key={a.id} testID={`pm-talk-${a.id}`} icon={a.icon} title={a.label} text={a.text} chevron onPress={() => onSay({ kind: a.id })} />) : null}
+    </View>
+  );
 }
 
 const SLOT = { start: { label: "Starting", color: "#22C55E" }, bench: { label: "On the bench", color: "#F59E0B" }, out: { label: "Not in the squad", color: "#F0526B" } };

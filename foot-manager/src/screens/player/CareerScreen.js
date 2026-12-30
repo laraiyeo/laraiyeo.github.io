@@ -17,6 +17,7 @@ import { Btn, PcHeader, pcStyles as P, PcTabs, rateColor, Row } from "../../comp
 import { ACHIEVEMENTS, AGENT, AGENTS, clausePack, figuresFor, figureWord, isFor, PATHS, TIER_STYLE } from "../../playercareer/pcData";
 import { careerTotals, form, kindOf, money, myClub, overallOf, seasonLine } from "../../playercareer/pcCore";
 import { ROLES, windowOpen } from "../../playercareer/pcAgent";
+import { windows } from "../../playercareer/pcAim";
 import { requestBlock, TERM } from "../../playercareer/pcContract";
 import { spanOf, spellsOf } from "../../playercareer/pcSpells";
 import { seasonXp } from "../../playercareer/pcXp";
@@ -87,7 +88,7 @@ function Contract({ state, dispatch, act, navigation }) {
     </Section>
   );
   const offers = (
-    <Section icon="mail-open" title={pc.mustSign ? "Out of contract: pick your next club" : "Offers"} right={open ? "Window open" : "Window closed"} testID="pc-offers">
+    <Section icon="mail-open" title={pc.mustSign ? "Out of contract: pick your next club" : "Offers"} right={open ? "Window open" : `${weeksWord(windows(state)[0].weeks)} until the next window\nWindow closed`} testID="pc-offers">
       {!(pc.offers || []).length ? <Text style={P.p}>{open ? "Nothing on the table this week. Play well and the phone rings." : "Clubs can only move for you while the transfer window is open."}</Text> : null}
       {(pc.offers || []).map((o) => <Offer key={o.id} o={o} state={state} act={act} move={move} />)}
     </Section>
@@ -98,6 +99,7 @@ function Contract({ state, dispatch, act, navigation }) {
   const first = (pc.offers || []).length > 0;
   return split ? <View style={{ flexDirection: "row", gap: 12 }}><View style={{ flex: 1, gap: 12 }}>{deal}{offers}{clauses}</View><View style={{ flex: 1, gap: 12 }}>{renew}{agent}{aim}</View></View> : first ? <>{deal}{offers}{renew}{clauses}{agent}{aim}</> : <>{deal}{renew}{clauses}{offers}{agent}{aim}</>;
 }
+const weeksWord = (n) => `${n} week${n === 1 ? "" : "s"}`;
 const KIND = { transfer: "Transfer", loan: "Loan", renew: "New deal", free: "Free transfer" };
 export function Offer({ o, state, act, move }) {
   const [talk, setTalk] = useState(false), pc = state.pc, small = clauseLine(o);
@@ -129,7 +131,7 @@ export function Offer({ o, state, act, move }) {
         <>
           <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
             {pc.mustSign ? null : <Btn testID={`refuse-${o.teamId}`} small kind="quiet" label="No thanks" style={{ flex: 1 }} onPress={() => act(PC.REFUSE, { id: o.id })} />}
-            {o.kind === "loan" ? null : <Btn testID={`talk-${o.teamId}`} small kind="quiet" label={talk ? "Close" : "Negotiate"} icon="chatbubbles" style={{ flex: 1 }} onPress={() => setTalk(!talk)} />}
+            {o.kind === "loan" ? null : <Btn testID={`talk-${o.teamId}`} small kind="quiet" label={talk ? "Close" : "Negotiate"} style={{ flex: 1 }} onPress={() => setTalk(!talk)} />}
             <Btn testID={`sign-${o.teamId}`} small label={move.busy === o.id ? "Signing…" : "Sign"} icon="create" style={{ flex: 1 }} disabled={!!move.busy} onPress={sign} />
           </View>
           {talk && o.kind !== "loan" ? <Talks state={state} o={o} act={(id, terms) => act(PC.HAGGLE, { id, terms })} /> : null}

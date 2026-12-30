@@ -24,10 +24,9 @@ import { carTitle, PLACE } from "../../playercareer/lifeData";
 import { baysOf } from "../../playercareer/lifeTown";
 import { carsOf, cosyOf, cosyWord, styleOf, styleWord, wearing } from "../../playercareer/lifeState";
 import { People, EnergyPill } from "../../components/play/PcCards";
-import { wantState } from "../../playercareer/pcPeople";
+import { RunningDeals, SponsorOffers } from "../../components/play/PcDeals";
 import { careerTotals, count, mainTrait, money, myPlayer } from "../../playercareer/pcCore";
 import { ACTS_A_WEEK, comforts, homeOf, weekOf } from "../../playercareer/pcLife";
-import { MAX_SPONSORS } from "../../playercareer/pcAgent";
 import { PC } from "../../playercareer/pcReducer";
 import { Post } from "./HubScreen";
 
@@ -163,7 +162,7 @@ function Shop({ pc, act, first }) {
 }
 
 function Sponsors({ pc, act, totals }) {
-  const i = pc.income, full = pc.sponsors.length >= MAX_SPONSORS;
+  const i = pc.income;
   return (
     <>
       <Section icon="cash" title="Money in" right={money(pc.cash)}>
@@ -171,35 +170,8 @@ function Sponsors({ pc, act, totals }) {
           <StatTile value={money(i?.wage ?? pc.contract?.wage)} label="Wage a week" /><StatTile value={money((pc.sponsors || []).reduce((a, x) => a + x.pay, 0))} label="Sponsors a week" /><StatTile value={money(i?.agent || 0)} label="Agent's cut" /><StatTile value={money(pc.earned || 0)} label="Career" />
         </View>
       </Section>
-      {(pc.sponsorOffers || []).length ? (
-        <Section icon="megaphone" title="Offers" testID="sponsor-offers">
-          {full ? <Text style={P.p}>You already have {MAX_SPONSORS} deals. One has to run out first.</Text> : null}
-          {pc.sponsorOffers.map((o) => (
-            <View key={o.id}>
-              <Row icon={o.icon} title={o.name} text={`${money(o.pay)} a week for ${o.weeks} weeks${o.boots ? ", and your own signature boot" : ""}`} />
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <Btn testID={`sp-no-${o.id}`} small kind="quiet" label="Not for me" style={{ flex: 1 }} onPress={() => act(PC.SPONSOR, { id: o.id, yes: false })} />
-                <Btn testID={`sp-yes-${o.id}`} small label="Sign" style={{ flex: 1 }} disabled={full} onPress={() => act(PC.SPONSOR, { id: o.id, yes: true })} />
-              </View>
-            </View>
-          ))}
-        </Section>
-      ) : null}
-      <Section icon="ribbon" title="Running deals" right={`${pc.sponsors.length} / ${MAX_SPONSORS}`}>
-        {pc.sponsors.length ? pc.sponsors.map((x) => {
-          const w = wantState(x, totals);
-          return (
-            <Row key={x.id} icon={x.icon} title={x.name} text={`${x.weeks} week${x.weeks === 1 ? "" : "s"} to go`} right={money(x.pay)}>
-              {w ? (
-                <View style={{ marginTop: 4 }}>
-                  <Text style={P.dim}>{w.paid ? `Bonus paid: ${w.text}` : `${money(w.pay)} extra for ${w.text}: ${count(w.v)} so far`}</Text>
-                  <View style={{ flexDirection: "row", height: 4, marginTop: 3 }}><Meter value={w.share} height={4} color={w.paid ? theme.colors.success : theme.colors.accent} /></View>
-                </View>
-              ) : null}
-            </Row>
-          );
-        }) : <Text style={P.p}>No deals yet. More followers bring bigger names, and a better agent brings better money.</Text>}
-      </Section>
+      <SponsorOffers pc={pc} act={act} />
+      <RunningDeals pc={pc} totals={totals} />
     </>
   );
 }

@@ -11,6 +11,7 @@ import { ARCHETYPE, PATHS, ROLE_KIND } from "./pcData";
 import {
   addFans, addXp, applyHero, attrCap, autoSpend, careerTotals, clamp, countLine, createHero, form, growthOf, hasPerk, isKeeper, kindOf, mended, money, myClub, myPlayer, overallOf, pcMail, pickPerk, post, raiseAttr, roll, seasonLine, shiftTraits, undoSpend,
 } from "./pcCore";
+import { answerManager, askManager, takeBack } from "./pcTalk";
 import { CLUB_SHAPES, createHeroMatch, finishHero, heroDay, isBigMatch, simHero } from "./pcMatch";
 import { answerEvent, boots, buy, checkAchievements, closeGoals, comforts, doActivity, doDrill, gainXp, matchFans, moveHome, rollEvent, sell, setBigCheck, setGoals, withMe } from "./pcLife";
 import { lifeAct } from "./lifeActs";
@@ -36,7 +37,7 @@ import { clubCaptain } from "../engine/matchEvents";
 export const PC = {
   DRILL: "PC_DRILL", ACTIVITY: "PC_ACTIVITY", SPEND: "PC_SPEND", AUTO_SPEND: "PC_AUTO_SPEND", UNSPEND: "PC_UNSPEND", PERK: "PC_PERK", BUY: "PC_BUY", SELL: "PC_SELL", HOME: "PC_HOME", BOOTS: "PC_BOOTS", SPONSOR: "PC_SPONSOR", AGENT: "PC_AGENT",
   REFUSE: "PC_REFUSE", HAGGLE: "PC_HAGGLE", SIGN: "PC_SIGN", REQUEST: "PC_REQUEST", AIM: "PC_AIM", EVENT: "PC_EVENT", PRESS: "PC_PRESS", NATION: "PC_NATION_RESULT", NATION_SKIP: "PC_NATION_SKIP", RETURN: "PC_RETURN", RETIRE: "PC_RETIRE", POSITION: "PC_POSITION", NUMBER: "PC_NUMBER",
-  CHALLENGE: "PC_CHALLENGE", TREAT: "PC_TREAT", SEEN: "PC_SEEN", LOOK: "PC_LOOK", LIFE: "PC_LIFE", WEAR: "PC_WEAR", DEV: "PC_DEV",
+  CHALLENGE: "PC_CHALLENGE", TREAT: "PC_TREAT", SEEN: "PC_SEEN", LOOK: "PC_LOOK", LIFE: "PC_LIFE", WEAR: "PC_WEAR", DEV: "PC_DEV", TALK: "PC_TALK",
 };
 export const isPcAction = (t) => typeof t === "string" && t.startsWith("PC_");
 
@@ -46,7 +47,9 @@ const nextMatch = (state) => (state.matches || []).filter((m) => !m.played && (s
 setBigCheck((state) => { const m = nextMatch(state); return !!m && isBigMatch(state, m); });
 
 // ── The club looks after itself ──────────────────────────────────────────────
-const KEPT_MAIL = new Set(["cup", "award", "totw", "sponsor", "loan"]);
+const KEPT_MAIL = new Set(["cup", "award", "totw", "loan"]);
+/** The club's own sponsors: the board's letters, not his. (Saves from before still have some.) */
+const clubDeal = (m) => !m.pc && m.type === "sponsor";
 function keepHouse(prev, state) {
   let s = state;
   const pc = s.pc, club = s.teams?.find((t) => t.id === s.playerTeam);
@@ -61,9 +64,9 @@ function keepHouse(prev, state) {
   if (s.tournamentEntry) patch.tournamentEntry = null;
   if (s.tournament) patch.tournament = null; // (a Club World Cup is played out with the others)
   // The manager's letters: only what a player would read stays
-  if (s.mailbox !== prev?.mailbox) {
+  if (s.mailbox !== prev?.mailbox || (s.mailbox || []).some(clubDeal)) {
     const old = new Set((prev?.pc ? prev.mailbox || [] : []).map((m) => m.id));
-    const box = (s.mailbox || []).filter((m) => m.pc || old.has(m.id) || (!/badges? earned/i.test(m.subject || "") && KEPT_MAIL.has(m.type) && !m.requiresReply && !/loan/i.test(m.type) && !m.choices)).map((m) => (m.pc || !(m.requiresReply || m.choices) ? m : { ...m, requiresReply: false, choices: undefined }));
+    const box = (s.mailbox || []).filter((m) => m.pc || (old.has(m.id) && !clubDeal(m)) || (!/badges? earned/i.test(m.subject || "") && KEPT_MAIL.has(m.type) && !m.requiresReply && !/loan/i.test(m.type) && !m.choices)).map((m) => (m.pc || !(m.requiresReply || m.choices) ? m : { ...m, requiresReply: false, choices: undefined }));
     if (box.length !== s.mailbox.length) patch.mailbox = box;
   }
   // Coins: what the club bought or built is not his doing (trophies are)
@@ -126,7 +129,7 @@ export function afterMatch(state, h, { comp = "League", nation = false, opponent
   if (!h.played) {
     // Watching teaches a little, and waiting quietly is noticed
     const r = gainXp(s, h.why?.startsWith("Injured") ? 4 : 12, { src: "m" });
-    s = setPc(r.state, { log: [line, ...pc.log].slice(0, 80), manager: clamp(pc.manager + (h.why?.startsWith("Injured") || h.why?.startsWith("Suspended") ? 0 : 0.6), 0, 100), edge: 0 });
+    s = setPc(r.state, { log: [line, ...pc.log].slice(0, 80), manager: clamp(pc.manager + (h.rested || h.why?.startsWith("Injured") || h.why?.startsWith("Suspended") ? 0 : 0.6), 0, 100), edge: 0 });
     return setPc(promisesAfter(s, h).state, { last: { ...h, xp: r.gained, fans: 0, bonus: 0, manager: 0, comp, nation } });
   }
   const aimXp = done.reduce((a, x) => a + x.xp, 0), xp = 24 + h.minutes * 0.4 + Math.max(0, (h.rating - 6) * 24) + st.goals * 24 + st.assists * 18 + st.saves * 5 + st.won * 4 + (h.motm ? 40 : 0) + (h.won ? 8 : 0) + aimXp * 0.7;
@@ -533,6 +536,12 @@ function own(state, type, p, inner) {
       return answerEvent(state, p.i);
     case PC.PRESS:
       return answerPress(state, p);
+    case PC.TALK: {
+      // A word with the manager about today: ask for something, answer him, or take it back
+      const match = (state.matches || []).find((m) => same(m.id, p.matchId));
+      if (!match || match.played) return state;
+      return p.kind ? askManager(state, match, p.kind) : p.back ? takeBack(state, match) : answerManager(state, match, !!p.yes);
+    }
     case PC.NATION: {
       const tie = nationTie(state);
       if (!tie || p.result?.matchId !== tie.match.id) return state;

@@ -250,6 +250,11 @@ export async function getTeamBrandingRows() {
   );
 }
 
+/** Every club's logo and colour for the Ultimate Team cards (the newest database, as their card pool). */
+export async function getClubLooks() {
+  return await queryAll("SELECT team_id, team_logo_url, team_color FROM teams", [], LATEST_EDITION);
+}
+
 export async function closeDatabase() {
   for (const ed of Object.keys(handles)) {
     handles[ed].close();

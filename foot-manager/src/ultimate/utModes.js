@@ -35,19 +35,19 @@ function shuffle(list, r) {
 // ── Knockout Cup ─────────────────────────────────────────────────────────────
 export const CUP_ME = "me";
 export const CUP_ROUNDS = [
-  { name: "Round of 16", short: "R16", coins: 500, offset: -2 },
-  { name: "Quarter-final", short: "QF", coins: 800, offset: 1 },
-  { name: "Semi-final", short: "SF", coins: 1300, offset: 3 },
-  { name: "Final", short: "Final", coins: 3000, offset: 5 },
+  { name: "Round of 16", short: "R16", bux: 500, offset: -2 },
+  { name: "Quarter-final", short: "QF", bux: 800, offset: 1 },
+  { name: "Semi-final", short: "SF", bux: 1300, offset: 3 },
+  { name: "Final", short: "Final", bux: 3000, offset: 5 },
 ];
 export const CUP_ENTRY = 2500;
 export const CUP_NAME = "Ultimate Cup";
 
-/** Coins (and the final's pack) for winning a round. */
+/** Bux (and the final's pack) for winning a round. */
 export function cupReward(round, division = 10) {
   const def = CUP_ROUNDS[round];
-  if (!def) return { coins: 0, pack: null };
-  return { coins: round50(def.coins * ladderDivisionMult(division)), pack: round === CUP_ROUNDS.length - 1 ? (division <= 3 ? "rare_players" : division <= 6 ? "premium_gold" : "gold") : null };
+  if (!def) return { bux: 0, pack: null };
+  return { bux: round50(def.bux * ladderDivisionMult(division)), pack: round === CUP_ROUNDS.length - 1 ? (division <= 3 ? "rare_players" : division <= 6 ? "premium_gold" : "gold") : null };
 }
 
 /** Today's free entry is still there / what the next one costs. */
@@ -124,11 +124,11 @@ export const DRAFT_ROUNDS = [77, 81, 84, 87];
 export const BUDGET_ROUNDS = [72, 76, 79, 82];
 export const draftRounds = (run) => (run && !run.budget ? DRAFT_ROUNDS : BUDGET_ROUNDS);
 export const DRAFT_REWARDS = [
-  { coins: 1500, pack: null },
-  { coins: 3000, pack: "silver" },
-  { coins: 5000, pack: "gold" },
-  { coins: 8000, pack: "premium_gold" },
-  { coins: 12000, pack: "rare_players" },
+  { bux: 1500, pack: null },
+  { bux: 3000, pack: "silver" },
+  { bux: 5000, pack: "gold" },
+  { bux: 8000, pack: "premium_gold" },
+  { bux: 12000, pack: "rare_players" },
 ];
 export const draftEntry = (state, day) => ({ free: state?.draft?.day !== day, cost: state?.draft?.day !== day ? 0 : DRAFT_COST });
 
@@ -196,7 +196,7 @@ export const pensStatus = (state, day) => {
 /** A win pays more the longer the run of wins; every fifth adds a pack. */
 export function pensReward(streak, division = 10) {
   const n = Math.max(1, streak);
-  return { coins: round50((PENS_BASE + 150 * Math.min(5, n - 1)) * ladderDivisionMult(division)), pack: n % 5 === 0 ? "gold" : null };
+  return { bux: round50((PENS_BASE + 150 * Math.min(5, n - 1)) * ladderDivisionMult(division)), pack: n % 5 === 0 ? "gold" : null };
 }
 
 /** Best of five, then sudden death. mine / theirs: [true | false]; → "me" | "opp" | null. */
@@ -248,6 +248,8 @@ export function evolveCard(card, evo) {
     ...card, ovr, tier: tierOf(ovr), pac: up("pac"), sho: up("sho"), pas: up("pas"), dri: up("dri"), def: up("def"), phy: up("phy"),
     gk: card.gk ? card.gk.map(([k, v]) => [k, Math.min(99, v + (evo.stats.gk || 0))]) : card.gk,
     evos: [...(card.evos || []), evo.id],
+    // (what he gained and what it cost: the market pays for the player he was, utCore.marketPrice)
+    evoOvr: (card.evoOvr || 0) + ovr - card.ovr, evoSpent: (card.evoSpent || 0) + evo.cost,
   };
 }
 
@@ -273,11 +275,11 @@ export function evoAfterMatch(state, { gf = 0, ga = 0, won = gf > ga, goals = []
 export const TRACK_LEVELS = 30;
 export const TRACK_XP = 250;
 export const monthKey = (d = new Date()) => `${d.getFullYear()}-${d.getMonth() + 1}`;
-/** What each level gives: coins, with a pack every third and a big one every tenth. */
+/** What each level gives: bux, with a pack every third and a big one every tenth. */
 export function trackReward(level) {
-  if (level % 10 === 0) return { coins: 0, pack: { 10: "premium_gold", 20: "rare_players", 30: "mega" }[level] || "gold" };
-  if (level % 3 === 0) return { coins: 0, pack: level < 10 ? "silver" : level < 20 ? "gold" : "premium_gold" };
-  return { coins: 400 + level * 50, pack: null };
+  if (level % 10 === 0) return { bux: 0, pack: { 10: "premium_gold", 20: "rare_players", 30: "mega" }[level] || "gold" };
+  if (level % 3 === 0) return { bux: 0, pack: level < 10 ? "silver" : level < 20 ? "gold" : "premium_gold" };
+  return { bux: 400 + level * 50, pack: null };
 }
 /** { month, xp, level, into, claimed: [levels], ready: [levels] } for this month. */
 export function trackStatus(state, month = monthKey()) {
@@ -306,7 +308,7 @@ export function addXp(state, xp, month = monthKey()) {
 }
 
 // ── Reducer ──────────────────────────────────────────────────────────────────
-const pay = (state, reward) => ({ ...state, coins: state.coins + (reward?.coins || 0), unopened: reward?.pack ? [...state.unopened, reward.pack] : state.unopened });
+const pay = (state, reward) => ({ ...state, bux: state.bux + (reward?.bux || 0), unopened: reward?.pack ? [...state.unopened, reward.pack] : state.unopened });
 const bump = (state, type, n = 1) => (state.daily && n ? { ...state, daily: { ...state.daily, list: state.daily.list.map((o) => (o.type === type && !o.claimed ? { ...o, progress: Math.min(o.target, o.progress + n) } : o)) } } : state);
 
 export function modesReducer(state, action) {
@@ -315,8 +317,8 @@ export function modesReducer(state, action) {
     case "CUP_START": {
       if (cupNext(state.cup?.run)) return state;
       const { cost } = cupEntry(state, action.day);
-      if (state.coins < cost) return state;
-      return { ...state, coins: state.coins - cost, cup: { ...state.cup, day: action.day, played: (state.cup?.played || 0) + 1, run: makeCup(state.division, action.seed) } };
+      if (state.bux < cost) return state;
+      return { ...state, bux: state.bux - cost, cup: { ...state.cup, day: action.day, played: (state.cup?.played || 0) + 1, run: makeCup(state.division, action.seed) } };
     }
     case "CUP_RESULT": {
       const run = state.cup?.run, tie = cupNext(run);
@@ -335,8 +337,8 @@ export function modesReducer(state, action) {
       const old = state.draft?.run;
       if (old && !old.over) return state;
       const { cost } = draftEntry(state, action.day);
-      if (state.coins < cost) return state;
-      return { ...state, coins: state.coins - cost, draft: { ...state.draft, day: action.day, played: (state.draft?.played || 0) + 1, run: { seed: action.seed >>> 0, budget: DRAFT_BUDGET, formation: null, step: 0, picks: {}, bench: {}, wins: 0, over: false } } };
+      if (state.bux < cost) return state;
+      return { ...state, bux: state.bux - cost, draft: { ...state.draft, day: action.day, played: (state.draft?.played || 0) + 1, run: { seed: action.seed >>> 0, budget: DRAFT_BUDGET, formation: null, step: 0, picks: {}, bench: {}, wins: 0, over: false } } };
     }
     case "DRAFT_FORMATION": {
       const run = state.draft?.run;
@@ -396,8 +398,8 @@ export function modesReducer(state, action) {
     }
     case "EVO_START": {
       const evo = EVO_BY_ID[action.id], card = state.cards[action.uid];
-      if (evoProblem(state, evo, card) || state.coins < evo.cost) return state;
-      return { ...state, coins: state.coins - evo.cost, evo: { ...state.evo, active: [...(state.evo?.active || []).filter((a) => state.cards[a.uid]), { id: evo.id, uid: card.uid, progress: {}, at: action.at || Date.now() }] } };
+      if (evoProblem(state, evo, card) || state.bux < evo.cost) return state;
+      return { ...state, bux: state.bux - evo.cost, evo: { ...state.evo, active: [...(state.evo?.active || []).filter((a) => state.cards[a.uid]), { id: evo.id, uid: card.uid, progress: {}, at: action.at || Date.now() }] } };
     }
     case "EVO_CLAIM": {
       const a = (state.evo?.active || []).find((x) => x.uid === action.uid), card = a && state.cards[a.uid];

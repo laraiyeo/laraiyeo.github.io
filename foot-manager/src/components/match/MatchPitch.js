@@ -490,10 +490,10 @@ export const nextCamera = (c) => {
 const SKIPS = { walkout: "Skip to kick-off", goal: "Skip", trophy: "Skip" };
 
 const MatchPitch = forwardRef(function MatchPitch(
-  { width: fullW, height: fullH, win = null, star = null, track = "player", look, homeColor, awayColor, homeKit = null, awayKit = null, paused, speed = 1, camera = "wide", onGoalShown, onCue = null, active = true, standNames = null, conditions = null, minute = 0, clubName = "", score = null, gone = null, mate = null, onStage = null },
+  { width: fullW, height: fullH, win = null, noteLeft = 8, star = null, track = "player", look, homeColor, awayColor, homeKit = null, awayKit = null, paused, speed = 1, camera = "wide", onGoalShown, onCue = null, active = true, standNames = null, conditions = null, minute = 0, clubName = "", score = null, gone = null, mate = null, onStage = null },
   ref,
 ) {
-  // win: the picture is only part of the box it's in (screens/player/PlayerMatchScreen); star: whose head the star is over; track: what the camera goes with ("player": him, "ball")
+  // win: the picture is only part of the box it's in (screens/player/PlayerMatchScreen); noteLeft: where the small caption starts (beside the map there); star: whose head the star is over; track: what the camera goes with ("player": him, "ball")
   const width = win ? win.width : fullW, height = win ? win.height : fullH;
   const top = camera === "top";
   const [flat, setFlat] = useState(() => !world3DReady()); // no 3D here (or it gave up)
@@ -870,7 +870,7 @@ const MatchPitch = forwardRef(function MatchPitch(
       ) : null}
 
       {ov.caption ? (
-        <View pointerEvents="none" style={styles.caption}>
+        <View pointerEvents="none" style={[styles.caption, { left: noteLeft }]}>
           <Text style={styles.captionText}>{ov.caption}</Text>
         </View>
       ) : null}

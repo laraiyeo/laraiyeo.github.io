@@ -587,14 +587,6 @@ const TransferMarket = ({ navigation, route }) => {
         });
       }
     }
-    // Build map of most recent transfer fee per player
-    const transferFeeMap = new Map();
-    for (const t of state.transferHistory || []) {
-      // A loan fee says nothing about what a player is worth
-      if (t.playerId && t.amount && !t.loan) {
-        transferFeeMap.set(t.playerId, t.amount);
-      }
-    }
     // The rest of the world's deals (worldMarket.js): a player sold or loaned
     // between other leagues' clubs is listed at his club now, crest and all
     const worldNow = setWorldContext(state).moved || new Map();
@@ -654,14 +646,16 @@ const TransferMarket = ({ navigation, route }) => {
           // career: a league player has aged, developed and been revalued
           // since, so the market shows (and prices) the live player
           const lv = teamData?.live;
-          if (lv && (lv.overall !== mp.overall || lv.age !== mp.age || lv.potential !== mp.potential || lv.value !== mp.value || lv.position !== mp.position)) {
+          if (lv && (lv.overall !== mp.overall || lv.age !== mp.age || lv.potential !== mp.potential || lv.value !== mp.value || lv.lastFee !== mp.lastFee || lv.position !== mp.position)) {
             changed = true;
             mp = {
               ...mp,
               overall: lv.overall,
               potential: lv.potential ?? mp.potential,
               age: lv.age,
+              // (what he was last sold for, when he was: lastFee.js)
               value: lv.value ?? mp.value,
+              lastFee: lv.lastFee,
               wage: lv.wage ?? mp.wage,
               contract: lv.contract ?? mp.contract,
               position: lv.position || mp.position,
@@ -687,16 +681,7 @@ const TransferMarket = ({ navigation, route }) => {
               teamName: teamData.teamName,
               teamColor: teamData.teamColor,
               teamLogoUrl: teamData.teamLogoUrl,
-              // Update value from transfer fee if available
-              ...(transferFeeMap.has(mp.id)
-                ? { value: transferFeeMap.get(mp.id) }
-                : {}),
             };
-          }
-          // Update value from transfer fee even if team didn't change
-          if (transferFeeMap.has(mp.id) && transferFeeMap.get(mp.id) !== mp.value) {
-            changed = true;
-            return { ...mp, value: transferFeeMap.get(mp.id) };
           }
           return mp;
         })

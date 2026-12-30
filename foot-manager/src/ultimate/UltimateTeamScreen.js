@@ -11,8 +11,10 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { theme } from "../styles/theme";
 import { useUT } from "./UTContext";
+import { STARTER_BUX } from "./utReducer";
 import UTCard from "./UTCard";
 import Coin from "./Coin";
+import Bux, { BUX_GREEN } from "./Bux";
 import ClubIdentity from "./ClubIdentity";
 import CrestBadge from "../components/crest/CrestBadge";
 import { utColor, utCrest } from "./utIdentity";
@@ -120,7 +122,7 @@ function LastMatchCard({ ut }) {
       )}
       <View style={styles.lmFoot}>
         <View style={styles.lmChip}>
-          <Coin size={11} />
+          <Bux size={11} />
           <Text style={styles.lmChipText}>+{(r.reward || 0).toLocaleString()}</Text>
         </View>
         {r.breakdown && (
@@ -376,6 +378,7 @@ const TABS = [
   { id: "modes", label: "Modes", icon: "trophy" },
 ];
 
+const fmtPurse = (n) => (n >= 1e6 ? `${Math.floor(n / 1e4) / 100}M` : (n || 0).toLocaleString());
 const fmt = (n) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}K` : `${n}`);
 
 export default function UltimateTeamScreen({ navigation }) {
@@ -411,7 +414,10 @@ export default function UltimateTeamScreen({ navigation }) {
     if (!pool) return;
     if (blockedByCapacity("No room for a pack")) return;
     if (cost && ut.coins < cost) {
-      Alert.alert("Not enough coins", `This pack costs ${cost.toLocaleString()} coins.`);
+      Alert.alert("Not enough coins", `This pack costs ${cost.toLocaleString()} coins and you have ${ut.coins.toLocaleString()}.`, [
+        { text: "Not now", style: "cancel" },
+        { text: "Get coins", onPress: () => navigation.navigate("Coins") },
+      ]);
       return;
     }
     if (cost) dispatch({ type: "SPEND", amount: cost });
@@ -456,10 +462,16 @@ export default function UltimateTeamScreen({ navigation }) {
       </View>
       {inlineTabs}
       {ut?.created && (
-        <TouchableOpacity style={styles.coins} testID="ut-coins" onPress={() => navigation.navigate("Coins")} hitSlop={8} accessibilityLabel="Coins and store">
-          <Coin size={14} />
-          <Text asWritten style={[styles.coinsText, { color: PANEL_GOLD }]}>{ut.coins.toLocaleString()}</Text>
-        </TouchableOpacity>
+        <View style={[styles.purse, compact && styles.purseCompact]}>
+          <TouchableOpacity style={styles.coins} testID="ut-bux" onPress={() => Alert.alert(`${ut.bux.toLocaleString()} bux`, "Bux are your Ultimate Team club's money. You win them in matches, objectives and challenges and get them for the players you sell. Training, evolutions, the market and extra entries cost bux. Packs are bought with coins.")} hitSlop={{ top: 6, bottom: 2 }} accessibilityLabel={`${ut.bux} bux`}>
+            <Bux size={13} />
+            <Text asWritten style={[styles.coinsText, { color: BUX_GREEN }]}>{fmtPurse(ut.bux)}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.coins} testID="ut-coins" onPress={() => navigation.navigate("Coins")} hitSlop={{ top: 2, bottom: 6 }} accessibilityLabel={`${ut.coins} coins, open the store`}>
+            <Coin size={13} />
+            <Text asWritten style={[styles.coinsText, { color: PANEL_GOLD }]}>{fmtPurse(ut.coins)}</Text>
+          </TouchableOpacity>
+        </View>
       )}
     </LinearGradient>
   );
@@ -472,7 +484,7 @@ export default function UltimateTeamScreen({ navigation }) {
           <Ionicons name="albums" size={64} color={theme.colors.gold} style={{ marginTop: 20 }} />
           <Text style={styles.introTitle}>Your Ultimate Team</Text>
           <Text style={styles.introText}>
-            Open packs of real players from every league, build a squad with chemistry, complete Squad Building Challenges and climb Division Rivals from Division 10 to Elite. It has its own club and squad, and shares its coins with your careers. Play it any time.
+            Open packs of players from every league, build a squad with chemistry, complete Squad Building Challenges and climb Division Rivals from Division 10 to Elite. It has its own club, squad and money: bux, won on the pitch and on the market. Packs are bought with coins. Play it any time.
           </Text>
           <TextInput
             testID="ut-club-name"
@@ -493,7 +505,7 @@ export default function UltimateTeamScreen({ navigation }) {
               setBusy(false);
             }}
           >
-            <Text style={styles.bigBtnText}>{busy ? "Creating…" : "Start with 20,000 coins + starter squad"}</Text>
+            <Text style={styles.bigBtnText}>{busy ? "Creating…" : `Start with ${STARTER_BUX.toLocaleString()} bux, a squad and a pack`}</Text>
           </TouchableOpacity>
         </ScrollView>
       </View>
@@ -582,7 +594,7 @@ export default function UltimateTeamScreen({ navigation }) {
                     {OUTCOME_LABEL[ut.seasonEnd.outcome] || "Season over"} — finished {ut.seasonEnd.position ? ordinal(ut.seasonEnd.position) : "?"} in {divisionLabel(ut.seasonEnd.division)} · {ut.seasonEnd.pts} pts
                   </Text>
                   <Text style={styles.dim}>
-                    Rewards: {ut.seasonEnd.bonus.toLocaleString()} coins + {PACK_BY_ID[ut.seasonEnd.pack]?.name}. Now in {divisionLabel(ut.seasonEnd.newDivision)}.
+                    Rewards: {ut.seasonEnd.bonus.toLocaleString()} bux + {PACK_BY_ID[ut.seasonEnd.pack]?.name}. Now in {divisionLabel(ut.seasonEnd.newDivision)}.
                   </Text>
                   {ut.seasonEnd.careerPaid ? (
                     <Text style={[styles.dim, { color: theme.colors.gold }]} testID="ut-career-bonus">
@@ -691,7 +703,7 @@ export default function UltimateTeamScreen({ navigation }) {
             <TouchableOpacity
               style={[styles.card, { marginTop: 16 }]}
               onPress={() =>
-                Alert.alert("Reset Ultimate Team?", "Your club and cards will be deleted. Coins you bought or earned in your career stay; coins won in Ultimate Team go. Your career is not affected.", [
+                Alert.alert("Reset Ultimate Team?", "Your club, its cards and its bux will be deleted. Your coins stay. Your career is not affected.", [
                   { text: "Cancel", style: "cancel" },
                   { text: "Reset", style: "destructive", onPress: () => dispatch({ type: "RESET" }) },
                 ])
@@ -823,7 +835,9 @@ const styles = trackStyles({
   titleCompact: { fontSize: 17 },
   tabsInline: { flex: 1, backgroundColor: "transparent", borderBottomWidth: 0 },
   tabCompact: { paddingVertical: 4 },
-  coins: { flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: "rgba(0,0,0,0.35)" },
+  purse: { gap: 4, alignItems: "stretch" },
+  purseCompact: { flexDirection: "row" },
+  coins: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 5, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 999, backgroundColor: "rgba(0,0,0,0.35)" },
   coinsText: { fontSize: 13, fontWeight: "900", color: theme.colors.gold },
   tabs: { flexDirection: "row", backgroundColor: theme.colors.secondary, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.colors.cardBorder },
   tab: { flex: 1, alignItems: "center", gap: 2, paddingVertical: 8, borderBottomWidth: 2, borderBottomColor: "transparent" },

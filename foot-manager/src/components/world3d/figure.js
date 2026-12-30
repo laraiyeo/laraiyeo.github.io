@@ -285,6 +285,26 @@ export const POSES = {
     ]);
     return side > 0 ? p : mirror(p);
   },
+  /** Headlong, at a man's feet or out to a loose ball: hands first and flat on the grass, then round the ball (held 0..1) or up on his elbows. */
+  plunge: (t, held = 0) => {
+    const z = zero(), reach = 2.75;
+    const curl = { ...z, y: -0.70, lean: 1.36, spine: 0.5, head: 0.1, la: [1.35, -0.1], ra: [1.35, -0.1], lf: 1.35, rf: 1.35, lt: [0.95, 0.12], ls: 1.3, rt: [0.7, 0.12], rs: 1.15 };
+    const push = { ...z, y: -0.74, lean: 1.36, spine: -0.14, head: -0.5, la: [1.55, 0.3], ra: [1.55, 0.3], lf: 0.8, rf: 0.8, lt: [0.2, 0.14], ls: 0.5, rt: [-0.05, 0.14], rs: 0.25 };
+    const flat = { ...z, y: -0.79, lean: 1.5, spine: -0.08, head: -0.5, la: [reach, 0.1], ra: [reach, 0.1], lf: 0.12, rf: 0.12, lt: [0.04, 0.12], ls: 0.35, rt: [-0.1, 0.12], rs: 0.2, lb: 0.6, rb: 0.7 };
+    return through(t, [
+      [0, { ...z, y: -0.16, lean: 0.1, spine: 0.42, head: -0.3, la: [0.8, 0.3], ra: [0.8, 0.3], lf: 0.8, rf: 0.8, lt: [0.75, 0.16], rt: [0.6, 0.16], ls: 0.95, rs: 0.9 }],
+      [0.09, { ...z, y: -0.32, lean: 0.55, spine: 0.4, head: -0.45, la: [1.5, 0.25], ra: [1.5, 0.25], lf: 0.5, rf: 0.5, lt: [0.9, 0.14], rt: [0.2, 0.12], ls: 1.1, rs: 0.6, rb: 0.5 }],
+      [0.2, { ...z, y: -0.42, lean: 1.2, spine: 0.05, head: -0.55, la: [reach - 0.2, 0.12], ra: [reach - 0.2, 0.12], lf: 0.1, rf: 0.1, lt: [0.2, 0.12], rt: [-0.2, 0.12], ls: 0.4, rs: 0.15, lb: 0.6, rb: 0.8 }],
+      [0.36, flat],
+      [0.8, mixP(flat, curl, held * 0.8)],
+      [1.3, mixP(push, curl, held)],
+    ]);
+  },
+  /** Straight up with both arms, `hop` metres off the ground, t seconds after he bent his knees. */
+  leap: (t, hop) => {
+    const up = Math.min(1, Math.max(0, t / 0.16)), load = Math.max(0, 1 - t / 0.13) + Math.max(0, Math.min(1, (t - 0.68) / 0.08));
+    return { ...zero(), y: hop - 0.2 * load, spine: 0.22 * load - 0.06 * up, head: -0.45 * up, la: [lerp(1.0, 3.0, up), 0.1], ra: [lerp(1.0, 3.0, up), 0.1], lf: lerp(0.9, 0.12, up), rf: lerp(0.9, 0.12, up), lt: [0.5 * load + 0.42 * up * (1 - load), 0.08], ls: 0.8 * load + 0.75 * up * (1 - load), rt: [0.5 * load, 0.08], rs: 0.8 * load + 0.2, lb: 0.5 * up, rb: 0.6 * up };
+  },
   catch: (t) => ({ ...zero(), y: 0.12 * Math.sin(t * Math.PI), spine: 0.12, la: [1.75, -0.16], ra: [1.75, -0.16], lf: 0.55, rf: 0.55, lt: [0.15, 0.08], rt: [0.1, 0.08], ls: 0.3, rs: 0.25 }),
   celebrate: (t, s) => {
     const k = s % 4, b = Math.abs(Math.sin(t * 6 + s));

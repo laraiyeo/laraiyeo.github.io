@@ -7,7 +7,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { theme } from "../styles/theme";
 import UTCard from "./UTCard";
-import Coin from "./Coin";
+import Bux, { BUX_GREEN } from "./Bux";
 import { useUT } from "./UTContext";
 import { getFormationSlots } from "../utils/formations";
 import {
@@ -67,6 +67,17 @@ function useCardGrid(minW = 72, gap = 8) {
   }, []);
   const { cols, cardW } = cardGridLayout(w, minW, gap);
   return { onLayout, cols, cardW, gap, ready: w > 0 };
+}
+
+/** How many cards of a long grid to draw: the first screenful at once, the rest straight after, so the tab opens at a tap. */
+function useFill(total, first = 20, step = 20) {
+  const [n, setN] = useState(first);
+  useEffect(() => {
+    if (n >= total) return undefined;
+    const t = setTimeout(() => setN((x) => x + step), 30);
+    return () => clearTimeout(t);
+  }, [n, total, step]);
+  return n;
 }
 
 const Y_MIN = 6;
@@ -304,7 +315,7 @@ export function ClubTab() {
   };
   const sellPile = () => {
     const value = pile.reduce((s, c) => s + quickSellValue(c), 0);
-    Alert.alert("Quick sell unassigned", `Quick sell all ${pile.length} unassigned card${pile.length > 1 ? "s" : ""} for ${value.toLocaleString()} coins?`, [
+    Alert.alert("Quick sell unassigned", `Quick sell all ${pile.length} unassigned card${pile.length > 1 ? "s" : ""} for ${value.toLocaleString()} bux?`, [
       { text: "Cancel", style: "cancel" },
       {
         text: "Sell all",
@@ -315,6 +326,7 @@ export function ClubTab() {
       },
     ]);
   };
+  const fill = useFill(list.length);
   const [listing, setListing] = useState(null); // selected LIST_OPTIONS key while the list panel is open
   const transferList = ut.transferList || [];
   const slotsFull = transferList.length >= TRANSFER_SLOTS;
@@ -326,7 +338,7 @@ export function ClubTab() {
       return;
     }
     const value = quickSellValue(card);
-    Alert.alert("Quick sell", `Quick sell ${card.name} for ${value.toLocaleString()} coins right now? The card is gone for good.`, [
+    Alert.alert("Quick sell", `Quick sell ${card.name} for ${value.toLocaleString()} bux right now? The card is gone for good.`, [
       { text: "Cancel", style: "cancel" },
       {
         text: "Sell",
@@ -492,12 +504,13 @@ export function ClubTab() {
               style={[styles.action, card.level >= MAX_LEVEL && { opacity: 0.4 }]}
               disabled={card.level >= MAX_LEVEL}
               onPress={() => {
-                if (ut.coins < upgradeCost(card)) Alert.alert("Not enough coins", `Training costs ${upgradeCost(card).toLocaleString()} coins.`);
+                if (ut.bux < upgradeCost(card)) Alert.alert("Not enough bux", `Training costs ${upgradeCost(card).toLocaleString()} bux.`);
                 else dispatch({ type: "UPGRADE", uid: card.uid });
               }}
             >
               <Ionicons name="barbell" size={13} color={theme.colors.accent} />
               <Text style={styles.actionText}>{card.level >= MAX_LEVEL ? "Max level" : `Train +1 · ${fmt(upgradeCost(card))}`}</Text>
+              {card.level >= MAX_LEVEL ? null : <Bux size={12} />}
             </TouchableOpacity>
             )}
             {dup && (
@@ -513,12 +526,13 @@ export function ClubTab() {
             <TouchableOpacity testID="ut-quicksell" style={styles.action} onPress={quickSell}>
               <Ionicons name="cash" size={13} color={theme.colors.rose} />
               <Text style={styles.actionText}>Quick sell · {fmt(quickSellValue(card))}</Text>
-              <Text style={styles.actionHint}>instant</Text>
+              <Bux size={12} />
             </TouchableOpacity>
             {!card.untradeable ? (
               <TouchableOpacity testID="ut-list" style={[styles.action, listing && styles.actionOn, slotsFull && { opacity: 0.5 }]} onPress={openList}>
                 <Ionicons name="pricetag" size={13} color={theme.colors.sky} />
                 <Text style={styles.actionText}>List on market · ~{fmt(marketNet(listingPrice(card, 1)))}</Text>
+                <Bux size={12} />
                 <Text style={styles.actionHint}>{transferList.length}/{TRANSFER_SLOTS}</Text>
               </TouchableOpacity>
             ) : (
@@ -558,7 +572,7 @@ export function ClubTab() {
       )}
       {card && (
         <Text style={styles.sellExplain} testID="ut-sell-explain">
-          Quick sell pays a small fixed value instantly and works on any card. Listing on the market pays far more, but a buyer is only found after matches you play (cheaper asking prices sell faster), the market keeps {Math.round(MARKET_TAX * 100)}% tax, the card leaves your club while listed and it comes back if unsold after {LISTING_MATCHES} matches. {TRANSFER_SLOTS} transfer list slots.
+          Quick sell pays a small fixed value instantly and works on any card. Listing on the market pays far more (for a trained or evolved player: what he was worth before, plus half of what you spent on him), but a buyer is only found after matches you play (cheaper asking prices sell faster), the market keeps {Math.round(MARKET_TAX * 100)}% tax, the card leaves your club while listed and it comes back if unsold after {LISTING_MATCHES} matches. {TRANSFER_SLOTS} transfer list slots.
         </Text>
       )}
       {transferList.length > 0 && (
@@ -568,7 +582,7 @@ export function ClubTab() {
       )}
       <View style={[styles.grid, { gap: grid.gap }]} onLayout={grid.onLayout} testID="ut-club-grid">
         {grid.ready &&
-          list.map((c) => (
+          list.slice(0, fill).map((c) => (
             <TouchableOpacity
               key={c.uid}
               testID="ut-club-card"
@@ -599,6 +613,8 @@ export function SbcTab() {
   const { ut, dispatch } = useUT();
   const [open, setOpen] = useState(null);
   const [picked, setPicked] = useState([]);
+  const fill = useFill(Object.keys(ut.cards).length);
+  const [short, setShort] = useState(false); // auto-select found no squad that meets it
   // My Player never goes into an SBC
   const protectedIds = new Set([...ut.squad.xi, ...ut.squad.bench, ut.myPlayer?.uid].filter(Boolean));
   const sbc = open ? SBCS.find((s) => s.id === open) : null;
@@ -612,7 +628,7 @@ export function SbcTab() {
         SBCS.map((s) => {
           const done = ut.sbcDone[s.id] || 0;
           const locked = !s.repeatable && done > 0;
-          const rw = s.reward.pack ? PACK_BY_ID[s.reward.pack].name : `${fmt(s.reward.coins)} coins`;
+          const rw = s.reward.pack ? PACK_BY_ID[s.reward.pack].name : `${fmt(s.reward.bux)} bux`;
           return (
             <TouchableOpacity
               key={s.id}
@@ -622,6 +638,7 @@ export function SbcTab() {
               onPress={() => {
                 setOpen(s.id);
                 setPicked([]);
+                setShort(false);
               }}
             >
               <View style={styles.sbcIcon}>
@@ -654,9 +671,13 @@ export function SbcTab() {
             ))}
           </View>
           <View style={{ flexDirection: "row", gap: 8, marginVertical: 8 }}>
-            <TouchableOpacity testID="sbc-autofill" style={[styles.action, { flex: 1 }]} onPress={() => setPicked(autoFillSbc(sbc, ut.cards, protectedIds).map((c) => c.uid))}>
+            <TouchableOpacity testID="sbc-autofill" style={[styles.action, { flex: 1 }]} onPress={() => {
+              const found = autoFillSbc(sbc, ut.cards, protectedIds);
+              setPicked(found.map((c) => c.uid));
+              setShort(!checkSbc(sbc, found).ok);
+            }}>
               <Ionicons name="flash" size={13} color={theme.colors.accent} />
-              <Text style={styles.actionText}>Auto-fill cheapest</Text>
+              <Text style={styles.actionText}>Auto-select cheapest</Text>
             </TouchableOpacity>
             <TouchableOpacity
               testID="sbc-submit"
@@ -679,6 +700,7 @@ export function SbcTab() {
               <Text style={styles.primarySmallText}>Submit</Text>
             </TouchableOpacity>
           </View>
+          {short && !check.ok ? <Text style={[styles.dimTight, { color: theme.colors.gold }]} testID="sbc-short">The players outside your starting XI and bench can't meet this challenge yet. This is the closest they get.</Text> : null}
           <Text style={styles.section}>In the challenge · {pickedCards.length}/{sbc.req.count}</Text>
           <View style={[styles.grid, { gap: grid.gap }]} onLayout={grid.onLayout} testID="sbc-picked-grid">
             {grid.ready &&
@@ -687,7 +709,7 @@ export function SbcTab() {
                   <UTCard card={c} size="xs" width={grid.cardW} />
                 </TouchableOpacity>
               ))}
-            {!pickedCards.length && <Text style={styles.dimTight}>Tap players below to add them, or use Auto-fill.</Text>}
+            {!pickedCards.length && <Text style={styles.dimTight}>Tap players below to add them, or use Auto-select.</Text>}
           </View>
           <Text style={styles.section}>Add from club</Text>
           <View style={[styles.grid, { gap: grid.gap }]} testID="sbc-club-grid">
@@ -695,7 +717,7 @@ export function SbcTab() {
               Object.values(ut.cards)
                 .filter((c) => !protectedIds.has(c.uid) && !picked.includes(c.uid) && (!sbc.req.tier || c.tier === sbc.req.tier))
                 .sort((a, b) => cardRating(a) - cardRating(b))
-                .slice(0, 40)
+                .slice(0, fill)
                 .map((c) => (
                   <TouchableOpacity key={c.uid} style={{ width: grid.cardW }} disabled={picked.length >= sbc.req.count} onPress={() => setPicked([...picked, c.uid])}>
                     <UTCard card={c} size="xs" width={grid.cardW} dim={picked.length >= sbc.req.count} />
@@ -801,7 +823,7 @@ export function MarketTab({ onGoClub } = {}) {
       ]);
       return;
     }
-    if (ut.coins < l.price) Alert.alert("Not enough coins", `${l.card.name} costs ${l.price.toLocaleString()} coins.`);
+    if (ut.bux < l.price) Alert.alert("Not enough bux", `${l.card.name} costs ${l.price.toLocaleString()} bux.`);
     else {
       dispatch({ type: "MARKET_BUY", index: i });
       setSelIdx(null);
@@ -818,9 +840,9 @@ export function MarketTab({ onGoClub } = {}) {
         </View>
         <TouchableOpacity
           testID="market-refresh"
-          style={[styles.action, styles.refreshBtn, !info.free && ut.coins < info.cost && { opacity: 0.5 }]}
+          style={[styles.action, styles.refreshBtn, !info.free && ut.bux < info.cost && { opacity: 0.5 }]}
           onPress={() => {
-            if (!info.free && ut.coins < info.cost) Alert.alert("Not enough coins", `A refresh costs ${info.cost.toLocaleString()} coins.`);
+            if (!info.free && ut.bux < info.cost) Alert.alert("Not enough bux", `A refresh costs ${info.cost.toLocaleString()} bux.`);
             else refreshMarket();
           }}
         >
@@ -844,8 +866,8 @@ export function MarketTab({ onGoClub } = {}) {
               <TouchableOpacity testID="market-card" onPress={() => setSelIdx(i)}>
                 <UTCard card={l.card} size="sm" width={grid.cardW} />
               </TouchableOpacity>
-              <TouchableOpacity testID="market-buy" style={[styles.buyBtn, (ut.coins < l.price || blocked) && { opacity: 0.4 }]} onPress={() => buy(i)}>
-                <Coin size={10} />
+              <TouchableOpacity testID="market-buy" style={[styles.buyBtn, (ut.bux < l.price || blocked) && { opacity: 0.4 }]} onPress={() => buy(i)}>
+                <Bux size={10} />
                 <Text style={styles.buyText}>{fmt(l.price)}</Text>
               </TouchableOpacity>
             </View>
@@ -865,8 +887,8 @@ export function MarketTab({ onGoClub } = {}) {
                   <Text style={styles.dimTight}>
                     {sel.card.rare ? "Rare · " : ""}Quick sell {fmt(quickSellValue(sel.card))}
                   </Text>
-                  <TouchableOpacity testID="market-detail-buy" style={[styles.buyBig, (ut.coins < sel.price || blocked) && { opacity: 0.45 }]} onPress={() => buy(selIdx)}>
-                    <Coin size={14} />
+                  <TouchableOpacity testID="market-detail-buy" style={[styles.buyBig, (ut.bux < sel.price || blocked) && { opacity: 0.45 }]} onPress={() => buy(selIdx)}>
+                    <Bux size={14} />
                     <Text style={styles.buyBigText}>Buy · {sel.price.toLocaleString()}</Text>
                   </TouchableOpacity>
                 </View>
@@ -905,7 +927,7 @@ const styles = trackStyles({
   modalBack: { flex: 1, alignItems: "center", justifyContent: "center", padding: 16, backgroundColor: "rgba(0,0,0,0.7)" },
   modalCard: { width: "100%", maxWidth: 460, padding: 14, borderRadius: 16, backgroundColor: theme.colors.cardBackground, borderWidth: 1, borderColor: theme.colors.cardBorder },
   modalClose: { position: "absolute", top: 8, right: 8, zIndex: 2, padding: 6 },
-  buyBig: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 11, borderRadius: 10, backgroundColor: theme.colors.gold, marginTop: 6 },
+  buyBig: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 11, borderRadius: 10, backgroundColor: BUX_GREEN, marginTop: 6 },
   buyBigText: { fontSize: 13, fontWeight: "900", color: "#111111" },
   picker: { marginTop: 10, padding: 10, borderRadius: 12, backgroundColor: theme.colors.cardBackground, borderWidth: 1, borderColor: theme.colors.accent },
   pickerHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
@@ -926,7 +948,7 @@ const styles = trackStyles({
   listOpt: { flex: 1, alignItems: "center", paddingVertical: 8, paddingHorizontal: 4, borderRadius: 10, backgroundColor: theme.colors.surfaceSecondary, borderWidth: 1, borderColor: "transparent" },
   listOptOn: { borderColor: theme.colors.accent, backgroundColor: theme.colors.accentSoft },
   listOptLabel: { fontSize: 10, fontWeight: "900", letterSpacing: 0.6, color: theme.colors.textSecondary, textTransform: "uppercase" },
-  listOptPrice: { fontSize: 15, fontWeight: "900", color: theme.colors.gold, marginTop: 2 },
+  listOptPrice: { fontSize: 15, fontWeight: "900", color: theme.colors.success, marginTop: 2 },
   listOptMeta: { fontSize: 9.5, color: theme.colors.textTertiary, marginTop: 1, textAlign: "center" },
   sellExplain: { fontSize: 10.5, lineHeight: 15, color: theme.colors.textTertiary, marginBottom: 10, marginTop: -2 },
   tlBox: { padding: 12, marginBottom: 4, borderRadius: 14, backgroundColor: theme.colors.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.colors.cardBorder, gap: 8 },
@@ -943,7 +965,7 @@ const styles = trackStyles({
   checkVal: { fontSize: 12, fontWeight: "900", color: theme.colors.textSecondary },
   marketHead: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 10 },
   refreshBtn: { flexShrink: 0 },
-  buyBtn: { flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: theme.colors.gold },
+  buyBtn: { flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999, backgroundColor: BUX_GREEN },
   buyText: { fontSize: 11, fontWeight: "900", color: "#111111" },
   capRow: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 8 },
   capLabel: { fontSize: 11, fontWeight: "800", letterSpacing: 1, color: theme.colors.textTertiary },

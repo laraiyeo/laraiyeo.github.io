@@ -1056,8 +1056,11 @@ function resolveOpenPlay(m, side) {
 export function scoreGoal(m, side, scorer, assister, how) {
   const idx = idxOf(side);
   m.score[side]++;
-  m.stats.shots[idx]++;
-  m.stats.shotsOnTarget[idx]++;
+  // (walked over the line with the ball at his feet: a goal, and never a shot)
+  if (how !== "walked") {
+    m.stats.shots[idx]++;
+    m.stats.shotsOnTarget[idx]++;
+  }
   pushEvent(m, side, "goal", {
     player: scorer?.name,
     playerId: scorer?.id,

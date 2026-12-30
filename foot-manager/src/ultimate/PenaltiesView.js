@@ -84,7 +84,7 @@ function Shootout({ game, st, onDone, onClose, onAgain, result }) {
             <View style={[ms.card, s.endCard]} testID="pens-result">
               <Text style={[ms.title, { textAlign: "center", fontSize: 20, color: result.win ? WIN : LOSS }]}>{result.win ? `You win ${result.gf}–${result.ga}!` : `Beaten ${result.gf}–${result.ga}`}</Text>
               <Text style={[ms.dim, { textAlign: "center" }]}>
-                {result.win ? `+${result.reward.coins.toLocaleString()} coins${result.reward.pack ? ` + ${PACK_BY_ID[result.reward.pack].name}` : ""}` : "The run of wins starts again."}
+                {result.win ? `+${result.reward.bux.toLocaleString()} bux${result.reward.pack ? ` + ${PACK_BY_ID[result.reward.pack].name}` : ""}` : "The run of wins starts again."}
               </Text>
               <View style={[ms.row, { marginTop: 8 }]}>
                 <TouchableOpacity testID="pens-close" style={ms.endBtn} onPress={onClose}>
@@ -147,7 +147,7 @@ export default function PenaltiesView() {
       <View style={[ms.row, { marginTop: 10 }]}>
         <TouchableOpacity testID="pens-start" style={[ms.playBtn, (!st.left || !pool) && ms.off]} disabled={!st.left || !pool} onPress={start}>
           <Ionicons name="football" size={16} color="#FFFFFF" />
-          <Text style={ms.playText}>{st.left ? `Step up · win ${reward.coins.toLocaleString()} coins${reward.pack ? ` + ${PACK_BY_ID[reward.pack].name}` : ""}` : "Come back tomorrow"}</Text>
+          <Text style={ms.playText}>{st.left ? `Step up · win ${reward.bux.toLocaleString()} bux${reward.pack ? ` + ${PACK_BY_ID[reward.pack].name}` : ""}` : "Come back tomorrow"}</Text>
         </TouchableOpacity>
       </View>
       <Text style={ms.section}>How it works</Text>

@@ -9,9 +9,53 @@
  * ball weighs up shooting, every pass and carrying it on.
  */
 import { shapeTarget } from "./choreographer";
-import { clamp, crossTo, crossing, dist, dive, end, GOAL_V, go, gauss, hyp, keeper, keeperFirst, L, lane, leadOf, lerp, meet, moveDive, note, offsideLine, passTo, pressure, shootAt, steer, takeBall, W, xgAt } from "./arcadeCore";
+import { clamp, crossTo, crossing, dist, dive, end, GOAL_V, go, gauss, hyp, keeper, keeperFirst, L, lane, leadOf, lerp, meet, moveDive, note, offsideLine, passTo, plunge, pressure, shootAt, steer, takeBall, W, xgAt } from "./arcadeCore";
 
 const sideWay = (p) => (p.side === "us" ? 1 : -1);
+
+// ── The captain's orders ─────────────────────────────────────────────────────
+/** What a tap on a team-mate says, one after the other; after the last he's on his own again. */
+const ORDERS = ["go", "stay", "back"];
+const SAID = { us: { go: "At their goal", stay: "Stay there", back: "Drop back" }, them: { go: "To the ball", stay: "Stay there", back: "Off the ball" } };
+/** Whose ball it is, as far as orders go: a side has it until somebody of the other one has it at his feet. */
+export const ballOf = (A) => A.had || (A.def.side === "keeper" ? "them" : "us");
+/** Those who listen: his own men, not the keeper, and only to a captain (A.captain). */
+export const listens = (A, p) => !!A.captain && !A.drill && !A.so && !A.result && !!p && p.side === "us" && !p.hero && !p.gk;
+/** The captain points at one of his men: the next order. Returns it: "go" (at their goal; without the ball, to it) | "stay" | "back" (away from it) | null (as he likes). */
+export function order(A, id) {
+  const p = A.byId[id];
+  if (!listens(A, p)) return undefined;
+  p.order = ORDERS[p.order ? ORDERS.indexOf(p.order) + 1 : 0] || null;
+  p.told = { n: (p.told?.n || 0) + 1, text: p.order ? SAID[ballOf(A)][p.order] : "On your own" };
+  p.job = p.run = null;
+  p.tu = p.tv = null;
+  return p.order;
+}
+/** Which way an order sends him, on the pitch ({ u, v } of length 1), or null when he stays. */
+export function orderWay(A, p) {
+  if (!p.order || p.order === "stay") return null;
+  const b = A.ball, k = p.order === "go" ? 1 : -1, [u, v] = ballOf(A) === "us" ? (k > 0 ? [L - p.u, GOAL_V - p.v] : [1, 0]) : [b.u - p.u, b.v - p.v], d = hyp(u, v) || 1;
+  return { u: (u / d) * k, v: (v / d) * k };
+}
+/** One step of doing as he was told. */
+function obey(A, p, own, dt) {
+  const b = A.ball;
+  if (p.order === "stay") return go(p, 0, 0, dt);
+  if (ballOf(A) === "us") {
+    if (p.order === "back") return steer(p, Math.max(7, p.u - 14), p.v, dt, p.max * 0.9);
+    // At their goal, each in his own lane; level with the last man until the ball is played, then after it
+    const tu = own ? Math.min(L - 4, offsideLine(A, "us") - 0.5) : L - 4;
+    return steer(p, tu, GOAL_V + clamp((p.v - GOAL_V) * 0.4, -9, 9), dt, p.max * 0.97);
+  }
+  if (p.order === "go") {
+    if (own && own.side !== p.side) return close(A, p, own, dt, true);
+    const m = b.drop && b.z > 0.5 ? b.drop : meet(A, p);
+    return steer(p, m.u, m.v, dt, p.max);
+  }
+  const du = p.u - b.u, dv = p.v - b.v, d = hyp(du, dv) || 1;
+  if (d > 32) return go(p, 0, 0, dt);
+  return steer(p, clamp(p.u + (du / d) * 12, 4, L - 4), clamp(p.v + (dv / d) * 12, 3, W - 3), dt, p.max * 0.9);
+}
 
 // ── The plan, looked at again a few times a second ───────────────────────────
 /** Who goes to the ball, who marks whom, who runs where. Kept until something clearly better turns up. */
@@ -20,8 +64,14 @@ export function think(A, dt) {
   if (A.mull > 0) return;
   A.mull = 0.13;
   const b = A.ball, own = b.owner && A.byId[b.owner], poss = own ? own.side : b.last ? A.byId[b.last].side : "us";
+  if (own) {
+    // (it's another game when the ball changes sides: what the captain said was about the last one)
+    if (A.had && A.had !== own.side) A.ps.forEach((p) => p.order && (p.order = null));
+    A.had = own.side;
+  }
   for (const side of ["us", "them"]) {
-    const men = A.ps.filter((p) => p.side === side && !p.gk && !p.hero && p.stun <= 0 && p.down <= 0);
+    A.ps.forEach((p) => p.order && p.side === side && (p.job = null));
+    const men = A.ps.filter((p) => p.side === side && !p.gk && !p.hero && !p.order && p.stun <= 0 && p.down <= 0);
     men.forEach((p) => (p.job = null));
     if (!own || own.side !== side) {
       // To the ball (whoever went last time keeps going unless somebody is clearly nearer)
@@ -124,8 +174,13 @@ export function cpu(A, p, dt) {
   }
   if (p.gk) return keep(A, p, dt);
   if (p.lunge) return stab(A, p, dt);
-  if (own === p) return onBall(A, p, dt);
-  const j = p.job;
+  if (own === p) {
+    p.order = null; // (he has the ball: now it's up to him)
+    return onBall(A, p, dt);
+  }
+  // Told what to do, he does that; a ball that's his or rolls past him he still takes
+  if (p.order && !(!own && (b.target === p.id || b.shot == null && meet(A, p).t < 0.45))) return obey(A, p, own, dt);
+  const j = p.order ? { type: "fetch" } : p.job;
   if (!own && (b.target === p.id || j?.type === "fetch")) {
     // (a pass along the ground takes them a moment to read)
     const reading = p.side === "them" && !b.cross && b.last && A.byId[b.last].side === "us" && A.passer && A.t - A.passer.t < (0.32 + p.seed * 0.2) / A.rivals;
@@ -274,7 +329,8 @@ export function onBall(A, p, dt) {
       const g = keeper(A, ours ? "them" : "us"), away = g ? -Math.sign(g.v - (p.v + (GOAL_V - p.v) * 0.8)) || (r() < 0.5 ? 1 : -1) : 1;
       // (from out there at the hero's goal he puts everything into it)
       if (hero?.gk && !ours && D > 17.5) return shootAt(A, p, { v: (r() < 0.72 ? away : -away) * (2.3 + r() * 1.3), z: 0.25 + r() * 1.8 }, { power: 0.8 + r() * 0.35, sigma: (1.5 - q) * 0.9 * (1 + press * 0.4), curl: (r() - 0.5) * 9 });
-      return shootAt(A, p, { v: (r() < 0.78 ? away : -away) * (1.3 + r() * 1.7), z: 0.2 + r() * 1.35 }, { power: 0.42 + r() * 0.42, sigma: (1.5 - q) * 0.95 * Math.pow(Math.max(7, D) / 14, 0.8) * (1 + press * 0.4) });
+      // (his own men get more of the ball than theirs, now that a pass finds them: they need more chances for a goal)
+      return shootAt(A, p, { v: (r() < (ours ? 0.66 : 0.78) ? away : -away) * (1.3 + r() * 1.7), z: 0.2 + r() * 1.35 }, { power: 0.42 + r() * 0.42, sigma: (1.5 - q) * (ours ? 1.7 : 0.95) * Math.pow(Math.max(7, D) / 14, 0.8) * (1 + press * 0.4) });
     };
     if (ours) {
       // The hero in the clear is found; a shot has to be worth more than the pass that's on
@@ -360,16 +416,19 @@ export function keep(A, p, dt) {
   if (own && own.side !== p.side && d < 24) {
     const covered = A.ps.some((q) => q.side === p.side && !q.gk && q.stun <= 0 && Math.abs(line - q.u) < Math.abs(line - own.u) - 0.5 && Math.abs(q.v - own.v) < 5);
     if (!covered) (out = clamp(d * 0.32, 1.8, 6)), (sp = 4.6);
-    // Down at his feet: he has to get to the ball
-    if (dist(p, b) < 1.5 && p.think <= 0) {
-      p.think = 0.8;
-      if (A.rng() < (own.hero && A.skill > 0 ? 0.2 : 0.7)) {
-        dive(A, p, b.v + own.vv * 0.12, 0.2, { speed: 4.6 });
-        p.dive.feet = true;
+    // Nobody between them and the man is close: he comes all the way out at him (the better ones from further off)
+    const near = dist(p, b), nerve = 4 + p.seed * 2.4 + clamp((p.a.ovr - 70) / 14, -1, 1.6);
+    p.out = !A.so && Math.abs(line - b.u) < 14.5 && Math.abs(b.v - GOAL_V) < 15 && (near < 2.7 || (!covered && near < (p.out ? nerve + 3 : nerve)));
+    if (p.out) {
+      // Down at his feet as soon as the ball is within a dive: he has to get to it
+      if (near < 2.35 && p.think <= 0) {
+        p.think = 0.6;
+        if (A.rng() < (own.hero && A.skill > 0 ? 0.25 : 0.8)) return void plunge(A, p, b.u + own.vu * 0.16, b.v + own.vv * 0.16, { speed: 4.6 + p.a.ovr / 100 });
       }
-      return undefined;
+      p.tu = p.tv = null;
+      return steer(p, b.u + own.vu * 0.2 + s * 0.6, b.v + own.vv * 0.2, dt, p.max * 0.82);
     }
-  }
+  } else p.out = false;
   const du = b.u - line, dv = b.v - GOAL_V, dd = hyp(du, dv) || 1, tu = line + (du / dd) * out, tv = GOAL_V + (dv / dd) * out;
   if (A.kind === "penalty" && !A.kicked) return steer(p, line, GOAL_V + Math.sin(A.t * 2.1) * 0.35, dt, 1.2);
   const k = p.tu == null ? 1 : 1 - Math.exp(-dt * 9);
@@ -400,7 +459,7 @@ export function after(A, p, dt) {
 }
 
 // ── Somebody to play it for you ──────────────────────────────────────────────
-/** The pass worth playing: into space for a man on the move, or to feet; null while nothing is on. */
+/** The pass worth playing, to a man's feet; null while nothing is on. */
 function openMan(A, p, now) {
   let best = null;
   const line = offsideLine(A, "us");
@@ -408,15 +467,12 @@ function openMan(A, p, now) {
     if (q.side !== "us" || q === p || q.gk || q.u - line > 0.4) continue;
     const d = dist(p, q);
     if (d < 5 || d > 32) continue;
-    for (const through of [false, true]) {
-      if (through && (q.vu < 2 || q.u < 45)) continue;
-      const t = leadOf(A, p, q, { through });
-      if (t.u > L - 3 || (through && keeperFirst(A, q, t.u, t.v, t.T))) continue;
-      const open = lane(A, p, t.u, t.v, "us"), near = A.ps.reduce((m, o) => (o.side === "them" ? Math.min(m, hyp(o.u - t.u, o.v - t.v)) : m), 9);
-      if (open < (now ? 0.35 : 0.6)) continue;
-      const k = open + near * 0.1 + (t.u - p.u) * 0.035 - Math.abs(t.v - GOAL_V) * 0.008 + (through ? 0.25 : 0);
-      if (k > (now ? 0.6 : 1.1) && (!best || k > best.k)) best = { q, through, k, u: t.u, v: t.v };
-    }
+    const t = leadOf(A, p, q);
+    if (t.u > L - 3) continue;
+    const open = lane(A, p, t.u, t.v, "us"), near = A.ps.reduce((m, o) => (o.side === "them" ? Math.min(m, hyp(o.u - t.u, o.v - t.v)) : m), 9);
+    if (open < (now ? 0.35 : 0.6)) continue;
+    const k = open + near * 0.1 + (t.u - p.u) * 0.035 - Math.abs(t.v - GOAL_V) * 0.008;
+    if (k > (now ? 0.6 : 1.1) && (!best || k > best.k)) best = { q, k };
   }
   return best;
 }
@@ -451,7 +507,7 @@ export function botInput(A) {
       if (Math.abs(need) > 0.6) return { x: 0, y: 0, press: [{ type: "dive", y: clamp(need / 3, -1, 1), z: clamp(s.z / 2.3 + gauss(r) * 0.12, 0, 1), power: 0.9 }] };
       return { x: 0, y: clamp(need, -1, 1), press };
     }
-    if (own && own.side === "them" && dist(p, b) < 2.1 && r() < 0.12) return { x: 0, y: 0, press: [{ type: "dive", y: clamp((b.v - p.v) / 3, -1, 1), z: 0, power: 0.8 }] };
+    if (own && own.side === "them" && dist(p, b) < 2.4 && r() < 0.12) return { x: 0, y: 0, press: [{ type: "dive", fwd: true, du: b.u - p.u, dv: b.v - p.v, y: 0, z: 0, power: 0.8 }] };
     // One he can get to before anybody heads it
     if (b.cross && b.drop && hyp(b.drop.u, b.drop.v - GOAL_V) < 7.5 && dist(p, b.drop) - 1 < p.max * 0.72 * Math.max(0, b.drop.t - A.t - 0.1)) return { x: clamp((b.drop.u - p.u) * 1.6, -1, 1), y: clamp((b.drop.v - p.v) * 1.6, -1, 1), press };
     if (A.kind === "keeperFk" && !A.kicked) return { x: 0, y: 0, press }; // (on his side of the wall)
@@ -464,11 +520,11 @@ export function botInput(A) {
     const good = Math.abs(p.v - GOAL_V) < 5 + D * 0.45;
     if (p.have > 0.2 && good && (D < 13 || (g && dist(g, p) < 7.5) || (A.kind === "create" ? D < 19 && p.have > 1.6 : D < 23 && (pr > 0.35 || p.have > 1.2)))) return { x: 0.5, y: 0, press: [kickAt(b, L, goalSpot(p), 0.55, 0, r() * 0.35 - 0.2)] };
     const m2 = A.kind === "wing" && p.u > 90 && crossMan(A, p);
-    if (m2) return { x: 0.5, y: 0, press: [kickAt(b, m2.u + 1, m2.v, 0.6, 0, 0.5)] };
+    if (m2) return { x: 0.5, y: 0, press: [{ ...kickAt(b, m2.u, m2.v, 0.6), chip: true }] };
     if (pr > 0.7 && A.skillCool <= 0 && r() < 0.35) press.push({ type: "skill" });
     else if ((pr > 0.6 && r() < 0.12) || (A.kind === "create" && p.have > 0.35 && r() < 0.25)) {
       const m = openMan(A, p, p.have > 2.2 || pr > 0.8);
-      if (m) return { x: 0.5, y: 0, press: [kickAt(b, m.u, m.v, clamp((hyp(m.u - p.u, m.v - p.v) - 5) / 40, 0.12, 0.9), 0, 0)] };
+      if (m) return { x: 0.5, y: 0, press: [kickAt(b, m.q.u, m.q.v, clamp((dist(p, m.q) - 5) / 40, 0.12, 0.9))] };
     }
     const dv = clamp((GOAL_V - p.v) * 0.05, -0.7, 0.7) * (A.kind === "wing" && p.u < 90 ? 0.1 : 1) + dodge(A, p) * 0.6;
     return { x: 1, y: dv, press };

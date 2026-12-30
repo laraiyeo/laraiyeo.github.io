@@ -8,7 +8,7 @@ import { useUT } from "./UTContext";
 import { todayKey, PACK_BY_ID, divisionLabel, teamStrength } from "./utCore";
 import { utColor } from "./utIdentity";
 import { CUP_ROUNDS, CUP_NAME, CUP_ME, cupEntry, cupNext, cupReward, cupTeam } from "./utModes";
-import { ms, fmtCoins } from "./modeStyles";
+import { ms, fmtBux } from "./modeStyles";
 
 /** One tie of the draw: two lines, the winner in bold. */
 function Tie({ run, tie, clubName, color }) {
@@ -40,8 +40,8 @@ export default function CupView({ navigation }) {
   const enter = () => {
     const go = () => dispatch({ type: "CUP_START", day, seed: (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0 });
     if (!entry.cost) return go();
-    if (ut.coins < entry.cost) return Alert.alert("Not enough coins", `Another entry today costs ${entry.cost.toLocaleString()} coins. There is a free one tomorrow.`);
-    Alert.alert("Enter again?", `Today's free entry is used. Another costs ${entry.cost.toLocaleString()} coins.`, [{ text: "Not now", style: "cancel" }, { text: "Enter", onPress: go }]);
+    if (ut.bux < entry.cost) return Alert.alert("Not enough bux", `Another entry today costs ${entry.cost.toLocaleString()} bux. There is a free one tomorrow.`);
+    Alert.alert("Enter again?", `Today's free entry is used. Another costs ${entry.cost.toLocaleString()} bux.`, [{ text: "Not now", style: "cancel" }, { text: "Enter", onPress: go }]);
   };
   return (
     <View testID="ut-cup">
@@ -76,7 +76,7 @@ export default function CupView({ navigation }) {
         ) : (
           <TouchableOpacity testID="cup-enter" style={ms.playBtn} onPress={enter}>
             <Ionicons name="enter" size={16} color="#FFFFFF" />
-            <Text style={ms.playText}>{entry.free ? "Enter the cup · free today" : `Enter again · ${entry.cost.toLocaleString()} coins`}</Text>
+            <Text style={ms.playText}>{entry.free ? "Enter the cup · free today" : `Enter again · ${entry.cost.toLocaleString()} bux`}</Text>
           </TouchableOpacity>
         )}
       </View>
@@ -91,7 +91,7 @@ export default function CupView({ navigation }) {
               <Ionicons name={done ? "checkmark-circle" : next?.round === i ? "ellipse" : "ellipse-outline"} size={15} color={done ? "#22C55E" : next?.round === i ? theme.colors.accent : theme.colors.textTertiary} />
               <Text style={[ms.text, { flex: 1 }]}>{r.name}</Text>
               {p.pack ? <View style={ms.packTag}><Ionicons name="albums" size={10} color={theme.colors.gold} /><Text style={ms.packTagText}>{PACK_BY_ID[p.pack].name}</Text></View> : null}
-              <Text style={ms.gold}>+{fmtCoins(p.coins)}</Text>
+              <Text style={ms.bux}>+{fmtBux(p.bux)}</Text>
             </View>
           );
         })}

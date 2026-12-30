@@ -11,7 +11,7 @@ import { getFormationSlots } from "../utils/formations";
 import { DRAFT_REWARDS, draftEntry, draftFormations, draftNext, draftOptions, draftOrder, draftRounds, draftXi } from "./utModes";
 import { DRAFT_BUDGET, DRAFT_PLACES, draftMoney, draftShapes, fmtPrice } from "./utDraft";
 import DraftBuilder, { DraftPitch, plain } from "./DraftBuilder";
-import { ms, fmtCoins } from "./modeStyles";
+import { ms, fmtBux } from "./modeStyles";
 
 const ROLE_NAME = { GK: "a goalkeeper", CB: "a centre-back", LB: "a left-back", RB: "a right-back", LWB: "a left wing-back", RWB: "a right wing-back", CDM: "a holding midfielder", CM: "a central midfielder", CAM: "an attacking midfielder", LM: "a left midfielder", RM: "a right midfielder", LW: "a left winger", RW: "a right winger", ST: "a striker", CF: "a forward" };
 
@@ -35,11 +35,11 @@ export default function DraftView({ navigation }) {
   const start = () => {
     const go = () => dispatch({ type: "DRAFT_START", day, seed: (Date.now() ^ Math.floor(Math.random() * 1e9)) >>> 0 });
     if (!entry.cost) return go();
-    if (ut.coins < entry.cost) return Alert.alert("Not enough coins", `Another draft today costs ${entry.cost.toLocaleString()} coins. There is a free one tomorrow.`);
-    Alert.alert("Draft again?", `Today's free draft is used. Another costs ${entry.cost.toLocaleString()} coins.`, [{ text: "Not now", style: "cancel" }, { text: "Draft", onPress: go }]);
+    if (ut.bux < entry.cost) return Alert.alert("Not enough bux", `Another draft today costs ${entry.cost.toLocaleString()} bux. There is a free one tomorrow.`);
+    Alert.alert("Draft again?", `Today's free draft is used. Another costs ${entry.cost.toLocaleString()} bux.`, [{ text: "Not now", style: "cancel" }, { text: "Draft", onPress: go }]);
   };
   const cashOut = () =>
-    Alert.alert("End this draft?", `You take what ${run.wins} ${run.wins === 1 ? "win is" : "wins are"} worth: ${DRAFT_REWARDS[run.wins].coins.toLocaleString()} coins${DRAFT_REWARDS[run.wins].pack ? ` + ${PACK_BY_ID[DRAFT_REWARDS[run.wins].pack].name}` : ""}.`, [
+    Alert.alert("End this draft?", `You take what ${run.wins} ${run.wins === 1 ? "win is" : "wins are"} worth: ${DRAFT_REWARDS[run.wins].bux.toLocaleString()} bux${DRAFT_REWARDS[run.wins].pack ? ` + ${PACK_BY_ID[DRAFT_REWARDS[run.wins].pack].name}` : ""}.`, [
       { text: "Keep playing", style: "cancel" },
       { text: "End it", style: "destructive", onPress: () => dispatch({ type: "DRAFT_END" }) },
     ]);
@@ -63,7 +63,7 @@ export default function DraftView({ navigation }) {
         <View style={[ms.card, { marginTop: 10 }]} testID="draft-over">
           <Text style={ms.title}>{run.wins >= rounds.length ? "Unbeaten: draft champions!" : `Draft over after ${run.wins} ${run.wins === 1 ? "win" : "wins"}`}</Text>
           <Text style={ms.dim}>
-            Paid: {DRAFT_REWARDS[run.wins].coins.toLocaleString()} coins{DRAFT_REWARDS[run.wins].pack ? ` + ${PACK_BY_ID[DRAFT_REWARDS[run.wins].pack].name}` : ""}.
+            Paid: {DRAFT_REWARDS[run.wins].bux.toLocaleString()} bux{DRAFT_REWARDS[run.wins].pack ? ` + ${PACK_BY_ID[DRAFT_REWARDS[run.wins].pack].name}` : ""}.
           </Text>
         </View>
       ) : null}
@@ -72,7 +72,7 @@ export default function DraftView({ navigation }) {
         <View style={[ms.row, { marginTop: 10 }]}>
           <TouchableOpacity testID="draft-start" style={[ms.playBtn, !pool && ms.off]} disabled={!pool} onPress={start}>
             <Ionicons name="shuffle" size={16} color="#FFFFFF" />
-            <Text style={ms.playText}>{entry.free ? "Start a draft · free today" : `Draft again · ${entry.cost.toLocaleString()} coins`}</Text>
+            <Text style={ms.playText}>{entry.free ? "Start a draft · free today" : `Draft again · ${entry.cost.toLocaleString()} bux`}</Text>
           </TouchableOpacity>
         </View>
       ) : !run.formation ? (
@@ -147,7 +147,7 @@ export default function DraftView({ navigation }) {
           <View key={i} style={[ms.row, { paddingVertical: 5 }, run && i === run.wins && { opacity: 1 }]} testID={`draft-reward-${i}`}>
             <Text style={[ms.text, { flex: 1 }, run && i === run.wins && { color: theme.colors.accent }]}>{i === 1 ? "1 win" : `${i} wins`}{i ? ` · the last against ~${rounds[i - 1]}` : ""}</Text>
             {r.pack ? <View style={ms.packTag}><Ionicons name="albums" size={10} color={theme.colors.gold} /><Text style={ms.packTagText}>{PACK_BY_ID[r.pack].name}</Text></View> : null}
-            <Text style={ms.gold}>+{fmtCoins(r.coins)}</Text>
+            <Text style={ms.bux}>+{fmtBux(r.bux)}</Text>
           </View>
         ))}
         <Text style={ms.dim}>Drafted players leave when the run ends. A run in progress waits for you, whatever the day.</Text>

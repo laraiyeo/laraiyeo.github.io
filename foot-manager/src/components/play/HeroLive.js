@@ -19,6 +19,7 @@ import { trackStyles, theme } from "../../styles/theme";
 import { TeamBadge } from "../UI";
 import MatchPitch, { CAMERA_LABEL, nextCamera } from "../match/MatchPitch";
 import FastForwardView from "../match/FastForwardView";
+import { LiveMap } from "./MiniMap";
 import ShootoutHud, { shootoutTally, teamCode } from "../match/ShootoutHud";
 import { MatchCommentary, MatchStats, MatchTabs, possessionOf, useWarmUp } from "../match/MatchPanels";
 import YouPanel from "../match/YouPanel";
@@ -112,6 +113,14 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
     });
   }, []);
   const onGoal = useCallback((side) => setDisplay((d) => ({ ...d, [side]: Math.min(d[side] + 1, eng.score[side]) })), [eng]);
+
+  /** Everybody on the pitch and the ball, as it's drawn just now (LiveMap). */
+  const mapLook = useCallback(() => {
+    const at = pitch.current?.getPositions(), b = pitch.current?.getBall();
+    if (!at || !b) return null;
+    const us = eng.hero.side, list = ["home", "away"].flatMap((k) => eng[k].onPitch.filter((p) => at[p.id]).map((p) => ({ us: k === us, x: at[p.id].x, y: at[p.id].y, hero: p.id === eng.hero.id })));
+    return { list, ball: b };
+  }, [eng]);
 
   // ── Where he's been ──
   const heroAt = useCallback(() => pitch.current?.getPositions()?.[eng.hero.id] || null, [eng]);
@@ -496,6 +505,7 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
   const up = coming || warmingUp(eng, display.minute || 0, display.period), place = on || trophy || h.stats.red ? null : h.day.slot === "bench" || h.offAt != null ? "bench" : "stands";
   const mate = useMemo(() => (place === "bench" ? { id: h.id, side: h.side, player: roster[h.id], up } : null), [place, up, roster]); // eslint-disable-line react-hooks/exhaustive-deps
   const choice = !ending && !trophy && !h.stats.red, him = onHim && choice;
+  const done = h.on && h.leaves != null && h.leaves <= 46; // (the first half was all of it)
   const status = on ? null : h.offAt != null ? (h.hurt ? "Off injured" : h.stats.red ? "Sent off" : `Taken off after ${h.offAt} minutes`) : h.day.slot === "bench" ? (up ? "Warming up" : "On the bench") : "Watching from the stands";
   const teamName = (t) => t?.shortName || t?.displayName || t?.name;
 
@@ -551,10 +561,13 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
     </>
   );
 
+  // The small map in the picture's bottom left corner; what the picture says itself goes beside it
+  // (no win: one of his moments has the whole screen)
+  const mapped = !!win && !ff && !pens && !warming && watching && !trophy, mapW = mapped ? Math.round(Math.min(win.width * 0.27, 132)) : 0, mapX = 8 + (land ? size.edge?.left || 0 : 0);
   return (
     <View style={{ flex: 1, backgroundColor: "#0A0A0A" }} testID="player-match">
       <MatchPitch
-        ref={pitch} width={W} height={H} win={win} star={replay ? null : pc.heroId} track={track} mate={mate}
+        ref={pitch} width={W} height={H} win={win} noteLeft={mapped ? mapX + mapW + 8 : mapX} star={replay ? null : pc.heroId} track={track} mate={mate}
         look={setting.look} homeColor={kits.home} awayColor={kits.away} homeKit={kits.homeKit} awayKit={kits.awayKit} clubName={game.home?.name}
         paused={paused || half} speed={moment ? 1 : rush ? 7 : speed} camera={moment ? moment.camera : him ? (place === "stands" ? "stands" : "eyes") : warming ? "wide" : camera} conditions={game.conditions} minute={display.minute || 0} score={screens} gone={gone}
         onGoalShown={onGoal} onCue={onCue} onStage={onStage} active={!ff}
@@ -567,6 +580,7 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
             {panel}
           </View>
           {choice && !ff ? <PitchStandsToggle value={onHim} onChange={(v) => setOnHim((kept.eyes = v))} other="Player" style={[{ position: "absolute", right: W - win.x - win.width + 8 }, pens ? { top: win.y + win.height - 38 } : { top: win.y + 8 }]} /> : null}
+          {mapped ? <LiveMap look={mapLook} us={kits[h.side]} them={kits[other(h.side)]} width={mapW} style={{ left: win.x + mapX, bottom: H - win.y - win.height + 8 }} /> : null}
           {ff ? (
             <View style={{ position: "absolute", left: win.x, top: win.y }} testID="pm-ff">
               <FastForwardView width={win.width} height={win.height} clock={clock} homeName={teamName(game.home)} awayName={teamName(game.away)} homeColor={kits.home} awayColor={kits.away} homeScore={display.home} awayScore={display.away} zone={ff.zone} possHome={poss} comment={ff.comment} paused={paused} />
@@ -604,7 +618,7 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
               <Text style={st.halfScore} asWritten>{teamName(game.home)} {display.home} - {display.away} {teamName(game.away)}</Text>
               <Text style={[P.p, { marginTop: 3, textAlign: "center" }]}>{halfWords(eng, rating)}</Text>
               {h.on ? <Gauge icon="flash" label="Energy left" value={energy} text={`${Math.round(energy)}%`} /> : null}
-              {(h.on ? PLANS : []).map((p) => (
+              {(h.on && !done ? PLANS : []).map((p) => (
                 <Row key={p.id} testID={`half-${p.id}`} icon={p.icon} title={p.label} text={p.text} chevron onPress={() => {
                   h.rate *= p.rate;
                   h.plan = p.id;
@@ -612,7 +626,7 @@ export default function HeroLive({ engine: eng, state, game, setting, size, inse
                   setHalf(false);
                 }} />
               ))}
-              {!h.on ? <Btn testID="half-go" label={eng.aet ? "Extra time" : "Second half"} icon="play" onPress={() => setHalf(false)} style={{ marginTop: 8 }} /> : null}
+              {!h.on || done ? <Btn testID="half-go" label={eng.aet ? "Extra time" : "Second half"} icon="play" onPress={() => setHalf(false)} style={{ marginTop: 8 }} /> : null}
             </ScrollView>
           </View>
         </View>
@@ -646,6 +660,8 @@ function Wipe({ wipe, name }) {
 
 function halfWords(m, rating) {
   const h = m.hero, d = m.score[h.side] - m.score[other(h.side)];
+  if (h.on && h.leaves != null && h.leaves <= 46) return "\"That's your day done, as we said. Good work. Shower, ice, home.\"";
+  if (!h.on && h.planned != null && h.planned <= 46) return "\"You're on. Forty-five minutes: use them.\"";
   if (!h.on) return d < 0 ? "\"Get stripped. We'll need you.\"" : "\"Stay ready. You'll get your minutes.\"";
   if (rating >= 7.6) return d < 0 ? "\"You're the only one playing. Drag them with you.\"" : "\"Whatever you had for breakfast, have it again next week.\"";
   if (rating < 6) return "\"Head up. Next ball, simple. Then the one after that.\"";

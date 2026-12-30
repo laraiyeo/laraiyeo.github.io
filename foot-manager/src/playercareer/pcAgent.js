@@ -164,7 +164,7 @@ export function sponsorsWeek(state) {
     const c = SPONSORS.filter((x) => pc.followers >= x.need && !live.some((l) => l.id === x.id || (x.boots && l.boots) || (l.type === x.type && x.type !== "local")) && !offers.some((o) => o.id === x.id)).sort((a, b) => b.need - a.need), sp = c[Math.floor(Math.pow(roll(key, "w"), 1.6) * c.length)];
     if (sp) {
       offers = [{ id: sp.id, name: sp.name, icon: sp.icon, type: sp.type, boots: !!sp.boots, pay: sponsorPay(state, sp), weeks: sp.weeks, until: stamp(state) + 4 }, ...offers];
-      s = pcMail(s, { id: `pc_sp_${key}_${sp.id}`, subject: `${sp.name} want your face`, body: `${sp.name} offer ${money(offers[0].pay)} a week for ${sp.weeks} weeks.${sp.boots ? " A boot deal: your own signature boot comes with it." : ""} Answer them under Life → Sponsors.`, type: "sponsor" });
+      s = pcMail(s, { id: `pc_sp_${key}_${sp.id}`, subject: `${sp.name} want your face`, body: `${sp.name} offer ${money(offers[0].pay)} a week for ${sp.weeks} weeks.${sp.boots ? " A boot deal: your own signature boot comes with it." : ""} Answer them here or under Life → Deals.`, type: "sponsor" });
     }
   }
   return setPc(s, { sponsors: live, sponsorOffers: offers });

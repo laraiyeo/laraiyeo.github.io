@@ -50,7 +50,7 @@ export const LEGAL = { terms: "https://sportsheart.ca/legal.html#terms", privacy
 /** Settings → Enter a code: gives Pro on this device, and pays the coins once. */
 export const BONUS_CODE = { code: "SportsHeart", coins: 50000 };
 
-/** Coin packs: the store product, and the coins it pays. */
+/** Coin packs: the store product, and the coins it pays. The main way to get coins: careers pay a few (utils/coinRewards.js). */
 export const COIN_PACKS = [
   { id: "coins_10000", coins: 10000, name: "Pouch of coins" },
   { id: "coins_30000", coins: 30000, name: "Bag of coins", tag: "+20% value" },

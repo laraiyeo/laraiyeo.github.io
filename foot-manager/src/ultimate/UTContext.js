@@ -1,8 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { AppState } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { getCardPool, getTeamBrandingRows } from "../utils/database";
-import { indexPool, starterCards, todayKey, makeMarket, cardRating, marketRefreshInfo, mapUTCards, fictionalizeCard, realNameCard, careerPrizeAmount, divisionLabel, ordinal } from "./utCore";
+import { getCardPool, getClubLooks } from "../utils/database";
+import { indexPool, starterCards, todayKey, makeMarket, cardRating, marketRefreshInfo, mapUTCards, fictionalizeCard, realNameCard, lookAlikeCard, careerPrizeAmount, divisionLabel, ordinal } from "./utCore";
 import { reducer } from "./utReducer";
 import { useGame } from "../context/GameContext";
 import { gameActions } from "../utils/gameState";
@@ -12,8 +12,8 @@ import { onCoinPurchase } from "../services/purchases";
 import { adoptUnlocks, setUnlockWallet } from "../utils/unlocks";
 import { weeklyCredit } from "../utils/proCoins";
 import { usePro } from "../utils/proStatus";
-import { rememberLicence, useLicence } from "../utils/licenceDevice";
-import { setCardLogos } from "./UTCard";
+import { rememberLicence, useLicence, useRealNamesOff } from "../utils/licenceDevice";
+import { setCardLooks } from "./UTCard";
 
 export { reducer };
 
@@ -21,8 +21,8 @@ const KEY = "fm_ultimate_team_v1";
 const UTContext = createContext(null);
 
 let poolCache = null;
-// Real club crests (team_id → logo url) for licensed careers, loaded once
-let logoCache = null;
+// Every club's crest and colour (team_id → { logo, color }), loaded once
+let looksCache = null;
 
 export function UTProvider({ children }) {
   const [state, dispatch] = useReducer(reducer, null);
@@ -98,7 +98,7 @@ export function UTProvider({ children }) {
   const refreshMarket = useCallback((opts) => {
     const first = opts?.first === true;
     if (!poolCache || !state) return false;
-    if (!first && state.coins < marketRefreshInfo(state).cost) return false;
+    if (!first && state.bux < marketRefreshInfo(state).cost) return false;
     const strength = Object.values(state.cards).map(cardRating).sort((a, b) => b - a).slice(0, 11);
     const around = Math.round(strength.reduce((a, b) => a + b, 0) / Math.max(1, strength.length)) || 72;
     const seed = (Date.now() & 0xffffffff) >>> 0;
@@ -108,7 +108,7 @@ export function UTProvider({ children }) {
 
   // Cards carry look-alike names beside the real ones. The real ones show once
   // the licence code has been accepted on this device, with any career open or
-  // none, or while a career that uses them is.
+  // none, or while a career that uses them is, unless they're switched off in Settings.
   let game = null;
   try {
     game = useGame();
@@ -116,7 +116,8 @@ export function UTProvider({ children }) {
     game = null;
   }
   const licensed = useLicence(), careerReal = !!(game?.state?.initialized && game.state.realNames === true);
-  const realNames = licensed || careerReal;
+  const namesOff = useRealNamesOff();
+  const realNames = (licensed || careerReal) && !namesOff;
   // (a career licensed before devices kept the flag)
   useEffect(() => void (careerReal && rememberLicence()), [careerReal]);
 
@@ -220,31 +221,34 @@ export function UTProvider({ children }) {
     },
     [game],
   );
-  const shown = useMemo(() => (realNames && state ? mapUTCards(state, realNameCard) : state), [state, realNames]);
 
-  // Licensed careers see the real club crests too (walkouts)
-  const [logos, setLogos] = useState(logoCache);
+  // The clubs' crests: the real ones with the licence code, and a made-up one in
+  // the club's colours without it (or when a club has none). Asked for once the
+  // card pool is there, which means the database is open
+  const [looks, setLooks] = useState(looksCache);
   useEffect(() => {
-    if (!realNames || logoCache) return;
+    if (!pool || looksCache) return undefined;
     let live = true;
     (async () => {
       try {
-        const rows = (await getTeamBrandingRows()) || [];
-        logoCache = Object.fromEntries(rows.filter((r) => r?.team_logo_url).map((r) => [String(r.team_id), r.team_logo_url]));
-        if (live) setLogos(logoCache);
+        const rows = (await getClubLooks()) || [];
+        if (!rows.length) return; // (not kept: the next visit asks again)
+        looksCache = Object.fromEntries(rows.map((r) => [String(r.team_id), { logo: r.team_logo_url || null, color: r.team_color || null }]));
+        if (live) setLooks(looksCache);
       } catch (e) {
-        console.warn("UT logos failed", e);
+        console.warn("UT crests failed", e);
       }
     })();
     return () => {
       live = false;
     };
-  }, [realNames]);
+  }, [pool]);
   // (the little crest on the cards themselves)
-  useEffect(() => setCardLogos(realNames ? logos : null), [realNames, logos]);
-  const clubLogo = useCallback((clubId) => (realNames && logos && clubId != null ? logos[String(clubId)] || null : null), [realNames, logos]);
-  // Fresh cards (pack openings) in the names the manager sees everywhere else
-  const showCard = useCallback((c) => (realNames ? realNameCard(c) : c), [realNames]);
+  useEffect(() => setCardLooks(looks, realNames), [realNames, looks]);
+  const clubLogo = useCallback((clubId) => (realNames && clubId != null ? looks?.[String(clubId)]?.logo || null : null), [realNames, looks]);
+  // Cards in the names the manager sees everywhere else
+  const showCard = useCallback((c) => (realNames ? realNameCard(c) : lookAlikeCard(c, looks?.[String(c?.clubId)]?.color)), [realNames, looks]);
+  const shown = useMemo(() => (state && (realNames || looks) ? mapUTCards(state, showCard) : state), [state, realNames, looks, showCard]);
 
   const value = useMemo(
     () => ({ ut: shown?.created ? shown : null, coins, wallet: state?.wallet || null, weekly, weeklySeen, exchangeCoins, dispatch, loaded, pool, loadPool, createClub, refreshMarket, realNames, clubLogo, showCard }),

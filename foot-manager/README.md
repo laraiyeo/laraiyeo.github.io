@@ -220,14 +220,19 @@ as an AI club would; the player only decides about himself.
 - **Match** (`pcMatch.js`, `HeroLive.js`): the manager's match view and live engine, walk-out to final whistle, with a
   star over his head (`HeroStar`) and him in the middle of every camera. Pitch / Player changes to his own eyes
   (`MatchView.eyesShot`), on the pitch, the bench or in the stands. My next moment skips to the next one that is his. Commentary and Stats are
-  the manager's own (`match/MatchPanels.js`); the You tab is only about him (`match/YouPanel.js`). The manager picks him or not (`heroDay`), and moments come at a rate set by his
+  the manager's own (`match/MatchPanels.js`); the You tab is only about him (`match/YouPanel.js`). The manager picks him or not (`heroDay`); a word before the match, from either of them, can change that to a rest, limited minutes or one half (`pcTalk.js`, `pc.plan`). Moments come at a rate set by his
   overall, his team against theirs, role, form and energy (`chanceRate`, `CHANCE_PLAN`): about six for an 85 striker in an
   85 side against a 70. For defenders and keepers the matchup counts the other way round. A moment has to be played
 - **Moments on the pitch**: `engine/arcade.js` with `arcadeCore.js` (ball, contact, keepers) and `arcadeMinds.js` (what
   the other 21 do) is a small real-time football game in metres (15 kinds). `ArcadeStage` draws it with the 3D match
   view. `hands.js` is the control, all of it turned round like a slingshot: a ring on the grass round him (`world3d/groundMarks.js`) that shows the running
   left in him, outside it he runs away from the finger, back into it aims in slow motion with the line of the kick
-  drawn, a tap changes between shot and chip. Let go and the camera is down behind the ball (`MatchView.ballShot`,
+  drawn, a tap changes between shot and chip. A finger put down outside the ring moves nobody, and neither that, a tap nor
+  a pinch (`takeZoom`, kept by `playPrefs.js`) ends the slow motion. A captain (`A.captain`) taps team-mates to send them at goal or the ball, hold them or
+  bring them back (`arcadeMinds.js` `order`). A kick is a pass only when he aims right at a team-mate (`onLine`), as hard as he pulls; anything else is a shot (`intent`). Once a free kick is back in play (off the post, the keeper or the wall, or at a man's feet) the camera goes up as in open play (`run.open`); corners and penalties keep the camera they start on, behind the taker with the box or the goal in sight.
+  Keepers come out at a man on his own and dive at his feet (`plunge`), and run straight into one and he has the ball (`smother`); his own keeper
+  does the same with the finger pushed up the screen, and jumps with it straight back (`diveOf`). Carried over the line it's a goal but no shot (`how: "walked"`).
+  Lost while attacking, there are five seconds to win it back (`A.lost`, `BACK_IN`). `MiniMap.js` is the small map at the left, here and over the match being watched. Let go and the camera is down behind the ball (`MatchView.ballShot`,
   `BallView`): where it's touched is where it's struck. A loose ball comes to his feet (`magnetOf`), and an edge of
   the picture glows on the side a defender comes from (`closing`). Keyboard: WASD or arrows, Shift to sprint, hold
   space to aim, Q for the kind of kick, E for a trick. His moments start with the ball at his feet (`setUp`, `playOut`),
@@ -330,10 +335,20 @@ as an AI club would; the player only decides about himself.
   bonus into your career club's budget
 - Pack opening lays the cards out centred, with the action buttons clear of the
   bottom edge; the market refresh is free once every 3 matches, then costs
-  500 coins and rises by 500 per refresh (this is shown on screen)
+  500 bux and rises by 500 per refresh (this is shown on screen)
+- **Two currencies**: *bux* (`ut.bux`, `ultimate/Bux.js`) are the club's own money: matches, objectives, SBCs, modes,
+  season rewards and sales pay them; training, evolutions, the market and extra entries cost them. *Coins* only buy packs.
+  A club from before bux starts with 20,000 and keeps its coins. Every pack holds six players
+- A trained or evolved card sells for what the player was worth before, plus half of what was spent on him
+  (`utCore.marketPrice`), so raising players to sell them never pays
 - **Real names in walkouts**: with real names on, the walkout and the pack
   reveal show the real player names and club crests, like the Club tab. The licence belongs to the device
   (`utils/licenceDevice.js`): once the code is in, cards, walkouts and match line-ups use it with any career open, or none
+- **Real names on and off** (`utils/realNames.js`): Settings → Real Names & Logos switches the open career both ways in place
+  (`APPLY_REAL_NAMES` / `REMOVE_REAL_NAMES`, one walk over the save in `switchNames`), with the names inside mails and
+  commentary. Several players can share a look-alike name, so switching off keeps note of what it replaced
+  (`state.namesBack`). The device remembers the choice (`setRealNamesWanted`) for Ultimate Team and new careers, whose
+  first screen has the same switch
 - **Modes** (`src/ultimate/utModes.js`, tiles on Home and in the Modes tab):
   - *Ultimate Cup*: a sixteen-club knockout with your own squad
   - *Draft*: build a team and bench on a $100M budget (`utDraft.js`), then up to four matches
@@ -1016,8 +1031,8 @@ Players without a photo get a drawn face (`src/components/face/`, `GeneratedFace
 
 ### 🪙 Coins, Store & Ads
 
-- **Coins** are one balance for all careers and Ultimate Team. Careers earn them once per achievement
-  (`utils/coinRewards.js`): finishing 1st in the top division, cups, promotion, owning a 90+ player and more.
+- **Coins** are one balance for all careers and Ultimate Team. They are bought, or come weekly
+  with Pro; careers earn a few, once per achievement (`utils/coinRewards.js`): finishing 1st in the top division, cups, promotion, owning a 90+ player and more.
   **Club → Coins** (`screens/CoinsScreen.js`) lists the rewards and exchanges coins for transfer budget
 - **Ads** (`services/ads.js`): a full-screen ad after every 3 finished games, career and Ultimate Team together, never
   during a match. The **Remove ads** purchase turns them off

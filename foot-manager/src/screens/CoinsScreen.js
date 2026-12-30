@@ -192,7 +192,7 @@ function Rewards() {
         </>
       ) : null}
       <Text style={styles.head}>What earns coins</Text>
-      {dev ? <Text testID="coins-dev" style={styles.small}>This career has developer mode on, so nothing in it earns coins. Ultimate Team still does.</Text> : null}
+      {dev ? <Text testID="coins-dev" style={styles.small}>This career has developer mode on, so nothing in it earns coins.</Text> : null}
       <View style={styles.card} testID="coins-rewards">
         {REWARD_LIST.map((g, i) => {
           const on = open === g.group;
@@ -216,7 +216,7 @@ function Rewards() {
           );
         })}
       </View>
-      <Text style={styles.small}>Rewards are paid by themselves. You also earn coins in Ultimate Team, for matches, objectives and challenges.</Text>
+      <Text style={styles.small}>Rewards are paid by themselves, once each. Ultimate Team pays bux, its own money, and takes coins only for packs.</Text>
     </>
   );
 }
@@ -264,7 +264,7 @@ export default function CoinsScreen({ navigation }) {
         <Ionicons name="albums" size={20} color={theme.colors.accent} />
         <View style={styles.rowMain}>
           <Text style={styles.rowTitle}>Open packs</Text>
-          <Text style={styles.rowText}>Spend the same coins on packs and players</Text>
+          <Text style={styles.rowText}>Buy packs with your coins</Text>
         </View>
         <Ionicons name="chevron-forward" size={16} color={theme.colors.textTertiary} />
       </TouchableOpacity>

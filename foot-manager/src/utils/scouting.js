@@ -28,6 +28,7 @@ import { halfStars } from "./staffSystem";
 import { hashStr } from "./fictional";
 import { loanAsk } from "./loans";
 import { diff } from "./difficulty";
+import { feeFreshness } from "./lastFee";
 import { staffMember } from "./staffRelativity";
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -201,7 +202,9 @@ export const transferValue = (player) => Math.round((player?.value || 0) * (play
 
 export function valuationRange(player, state) {
   // (clubs ask for more, or less, by the career's difficulty: difficulty.js)
-  const value = Math.round(transferValue(player) * diff(state, "ask"));
+  // …and a club that has just paid for him wants its money back (lastFee.js)
+  const fresh = feeFreshness(player, state), ask = diff(state, "ask");
+  const value = Math.round(transferValue(player) * (ask + Math.max(0, 1 - ask) * fresh));
   const spread = feePct(readWidth(player, state));
   // Deterministic per player, so the range does not jump between renders
   const seedStr = String(player?.id || player?.name || "x");
@@ -213,7 +216,7 @@ export function valuationRange(player, state) {
   const lo = Math.max(0, Math.round(value * (1 - spread * (1 + skew))));
   const hi = Math.round(value * (1 + spread * (1 - skew)));
   const minFactor = 0.68 + sellerMood * 0.35;
-  const minAsk = Math.max(0, Math.round((value * minFactor) / 100000) * 100000);
+  const minAsk = Math.max(0, Math[fresh > 0 ? "ceil" : "round"]((value * (minFactor + Math.max(0, 1 - minFactor) * fresh)) / 100000) * 100000);
   return { lo, hi, mid: (lo + hi) / 2, minAsk, exact: spread === 0, pct: spread, sellerMood };
 }
 

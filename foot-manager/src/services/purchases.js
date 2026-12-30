@@ -17,7 +17,7 @@
 import { useEffect, useState } from "react";
 import { Platform, NativeModules } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { isLicenceRemembered, onLicence, rememberLicence } from "../utils/licenceDevice";
+import { isLicenceRemembered, onLicence, rememberLicence, setRealNamesWanted } from "../utils/licenceDevice";
 import { setPro } from "../utils/proStatus";
 import { track } from "./analytics";
 import { isRealDataCode } from "../utils/fictional";
@@ -115,7 +115,10 @@ export async function redeemCode(text) {
   store.code = known = true;
   // The same word is the licence code: real names and crests on this device too (utils/fictional.js)
   const names = isRealDataCode(text);
-  if (names) rememberLicence();
+  if (names) {
+    rememberLicence();
+    setRealNamesWanted(true);
+  }
   settle();
   handOver([{ id: `code:${plain(BONUS_CODE.code)}`, coins: BONUS_CODE.coins }]);
   await persist();

@@ -95,7 +95,7 @@ export function PillTabs({ tabs, active, onChange, style }) {
       {tabs.map((t) => {
         const on = t.key === active;
         return (
-          <TouchableOpacity key={t.key} style={[s.tab, on && s.tabOn]} onPress={() => onChange(t.key)} testID={`tab-${t.key}`}>
+          <TouchableOpacity key={t.key} style={[s.tab, t.badge && s.tabWide, on && s.tabOn]} onPress={() => onChange(t.key)} testID={`tab-${t.key}`}>
             {t.icon ? <Ionicons name={t.icon} size={12} color={on ? C.accent : C.textSecondary} /> : null}
             <Text style={[s.tabText, on && s.tabTextOn]} numberOfLines={1}>{t.label}</Text>
             {t.badge ? (
@@ -188,7 +188,7 @@ const s = trackStyles({
   section: { padding: 12, borderRadius: 14, backgroundColor: C.cardBackground, borderWidth: StyleSheet.hairlineWidth, borderColor: C.cardBorder },
   sectionHead: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 8 },
   sectionTitle: { flex: 1, fontSize: 12.5, fontWeight: "900", color: C.textPrimary },
-  sectionNote: { fontSize: 10.5, fontWeight: "700", color: C.textTertiary },
+  sectionNote: { textAlign: "right", fontSize: 10.5, fontWeight: "700", color: C.textTertiary },
   link: { fontSize: 11, fontWeight: "800", color: C.accent },
   tile: { width: "23%", flexGrow: 1, alignItems: "center", paddingVertical: 8, paddingHorizontal: 4, borderRadius: 10, backgroundColor: C.surfaceSecondary },
   tileValue: { fontSize: 15, fontWeight: "900", color: C.textPrimary },
@@ -199,6 +199,7 @@ const s = trackStyles({
   tabBar: { flexDirection: "row", gap: 6, paddingHorizontal: 16, paddingTop: 10 },
   tab: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingVertical: 8, borderRadius: 999, backgroundColor: C.surfaceSecondary, borderWidth: StyleSheet.hairlineWidth, borderColor: C.cardBorder },
   tabOn: { backgroundColor: C.accentSoft, borderColor: C.accent },
+  tabWide: { flexGrow: 1.45 },
   tabText: { fontSize: 11, fontWeight: "700", color: C.textSecondary },
   tabTextOn: { color: C.accent },
   tabBadge: { minWidth: 15, height: 15, paddingHorizontal: 3, borderRadius: 8, backgroundColor: C.rose, alignItems: "center", justifyContent: "center" },

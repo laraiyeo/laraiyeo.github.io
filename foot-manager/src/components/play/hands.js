@@ -5,7 +5,8 @@
  * Everything is turned round, like a slingshot: he goes, kicks and dives away
  * from the finger.
  *
- *   outside the ring   he runs the other way, quicker the further out it is
+ *   out of the ring    he runs the other way, quicker the further out it is. It has to be dragged
+ *                      out of it: a finger put down outside moves nobody
  *   back into the ring time slows down and he sets himself: the kick goes from
  *                      the finger through the middle, softer the closer to it.
  *                      Right in the middle, or out of the ring again: never mind
@@ -13,14 +14,21 @@
  *   let go             the view from behind the ball: touch it where he should strike it
  *   a tap              a shot or a chip, by turns; without the ball a shout for it
  *   two quick taps     a trick with the ball
+ *   a tap on a man     the captain tells him what to do (engine/arcadeMinds.js order)
+ *   two fingers        nearer or further away (H.zoom)
+ *
+ * None of the last four, nor a finger held outside the ring, ends the slow motion of
+ * a player who has pulled up: only running, aiming at something or a kick does.
  *
  * Without the ball the same pull is a tackle (near the edge of the ring a
- * slide), and for a keeper a dive. At a dead ball the pull can start anywhere.
+ * slide), and for a keeper a dive: across, away from the finger; with the finger
+ * pushed up the screen headlong out in front of him, straight back a jump. At a dead ball the pull can start anywhere.
  *
  * Everything is in points on the screen. `c`, what the stage last saw:
  *   { cx, cy  the middle of the ring · toPitch(dx, dy) → { x, y } the way on the pitch (engine/arcade.js frame)
  *     rim(dx, dy)  how far from the middle its edge is that way: it lies on the grass, so it's wider than it's tall
- *     job     "ball" | "tackle" | "dive" | "call" | "dead" }
+ *     job     "ball" | "tackle" | "dive" | "call" | "dead"
+ *     mateAt(x, y)  the id of the man of his there, if he's one to give orders to }
  */
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const hyp = Math.hypot;
@@ -34,8 +42,8 @@ const DEAD = new Set(["freekick", "penalty", "corner"]);
 export const isDead = (kind) => DEAD.has(kind);
 export const isKeeperKind = (kind) => String(kind).startsWith("keeper");
 export const isDefending = (kind) => kind === "defend" || kind === "press";
-/** The camera a chance is filmed with; `view` is the player's choice for open play, `drill` the one a drill needs. */
-export const cameraFor = (kind, view = "play", drill = null) => (drill ? drill : isDead(kind) ? "dead" : isKeeperKind(kind) ? "keeper" : view === "behind" ? "behind" : "play");
+/** The camera a chance is filmed with; `view` is the player's choice for open play, `drill` the one a drill needs; `open`: a dead ball that has been taken and is in play. */
+export const cameraFor = (kind, view = "play", drill = null, open = false) => (drill ? drill : isDead(kind) && !open ? "dead" : isKeeperKind(kind) ? "keeper" : view === "behind" ? "behind" : "play");
 
 /** The ring on a w × h screen. */
 export const ringSize = (w, h) => clamp(Math.min(w, h) * 0.26, 78, 132);
@@ -50,12 +58,20 @@ const from = (H, c, x, y) => {
   const dx = x - c.cx, dy = y - c.cy, d = hyp(dx, dy);
   return { d, over: d - rimOf(H, c, dx, dy) };
 };
-export const createHands = (R) => ({ R, mode: "idle", key: null, x: 0, y: 0, x0: 0, y0: 0, t0: 0, from: null, run: { x: 0, y: 0 }, chip: false, tapped: -1e9, second: null, look: null, press: [], keys: new Set(), keyPull: null, rest: false, was: false });
+export const createHands = (R) => ({ R, mode: "idle", key: null, x: 0, y: 0, x0: 0, y0: 0, t0: 0, from: null, run: { x: 0, y: 0 }, chip: false, tapped: -1e9, second: null, look: null, press: [], keys: new Set(), keyPull: null, rest: false, was: false, pinch: null, zoom: 1 });
 
 export function clearHands(H) {
-  Object.assign(H, { mode: "idle", key: null, from: null, second: null, look: null, press: [], run: { x: 0, y: 0 }, tapped: -1e9, keyPull: null, rest: false, was: false });
+  Object.assign(H, { mode: "idle", key: null, from: null, second: null, look: null, press: [], run: { x: 0, y: 0 }, tapped: -1e9, keyPull: null, rest: false, was: false, pinch: null, zoom: 1 });
   H.keys.clear();
 }
+/** How much nearer (> 1) or further away two fingers have asked for since the last time. */
+export function takeZoom(H) {
+  const z = H.zoom;
+  H.zoom = 1;
+  return z;
+}
+/** With a finger down that hasn't asked for anything yet: he goes on standing there, and time stays slow. */
+const WAITING = new Set(["touch", "off", "spent"]);
 /** Shot to chip and back. */
 export const switchKick = (H) => (H.chip = !H.chip);
 /** Back from the ball to the game, nothing kicked. */
@@ -75,15 +91,18 @@ export function handDown(H, key, x, y, t, c, box) {
     return;
   }
   if (H.key != null) {
-    if (!H.second) H.second = { key, x, y, t };
+    if (H.second) return;
+    H.second = { key, x, y, t, x0: x, y0: y, mate: c.mateAt?.(x, y) ?? null };
+    // Two fingers, and the first one hasn't done anything yet: nearer or further away
+    if (WAITING.has(H.mode) || (H.mode === "pull" && !moved(H))) H.pinch = { d: Math.max(20, hyp(H.x - x, H.y - y)), on: false };
     return;
   }
-  Object.assign(H, { key, x, y, x0: x, y0: y, t0: t, from: null, was: H.rest, rest: false });
+  Object.assign(H, { key, x, y, x0: x, y0: y, t0: t, from: null, was: H.rest, rest: false, mate: c.mateAt?.(x, y) ?? null });
   const out = from(H, c, x, y).over > 0;
   if (c.job === "dead") {
     H.mode = "pull";
     if (out) H.from = { x, y };
-  } else H.mode = out ? "run" : "touch";
+  } else H.mode = out ? "off" : "touch";
 }
 const spotOf = (x, y, box) => {
   const dx = (x - box.x) / box.r, dy = (y - box.y) / box.r, d = hyp(dx, dy), k = d > 0.94 ? 0.94 / d : 1;
@@ -96,12 +115,24 @@ export function handMove(H, key, x, y, c, box) {
     if (H.look.key === key && box) H.look.spot = spotOf(x, y, box);
     return;
   }
+  if (H.pinch && (key === H.key || key === H.second?.key)) {
+    const o = key === H.key ? H : H.second;
+    o.x = x;
+    o.y = y;
+    const d = Math.max(20, hyp(H.x - H.second.x, H.y - H.second.y));
+    if (!H.pinch.on && Math.abs(d - H.pinch.d) < 10) return;
+    if (H.pinch.on) H.zoom *= d / H.pinch.d;
+    else H.mode = "spent";
+    H.pinch.on = true;
+    H.pinch.d = d;
+    return;
+  }
   if (key !== H.key) return;
   H.x = x;
   H.y = y;
-  if (c.job === "dead") return;
+  if (c.job === "dead" || H.mode === "spent") return;
   const over = from(H, c, x, y).over;
-  if (H.mode === "run" && over < -H.R * 0.02) H.mode = "pull";
+  if ((H.mode === "run" || H.mode === "off") && over < -H.R * 0.02) H.mode = "pull";
   else if ((H.mode === "touch" || H.mode === "pull") && over > H.R * 0.06) H.mode = "run";
 }
 
@@ -112,25 +143,32 @@ export function handUp(H, key, t, c) {
     return;
   }
   if (H.second?.key === key) {
-    // (another finger while the first one aims)
-    if (t - H.second.t < TAP_MS) tap(H, t, c);
+    // (another finger while the first one aims or runs)
+    const s = H.second;
     H.second = null;
+    if (!H.pinch?.on && t - s.t < TAP_MS && hyp(s.x - s.x0, s.y - s.y0) <= STILL) tap(H, t, c, s.mate);
+    H.pinch = null;
     return;
   }
   if (key !== H.key) return;
+  const wait = WAITING.has(H.mode), pinched = !!H.pinch?.on || H.mode === "spent";
   H.key = null;
+  H.second = H.pinch = null;
   H.rest = true;
-  if (t - H.t0 < TAP_MS && !moved(H)) {
+  if (pinched) H.rest = H.was;
+  else if (t - H.t0 < TAP_MS && !moved(H)) {
     H.rest = H.was; // (a tap changes nothing about that)
-    tap(H, t, c);
-  } else if (H.mode === "pull" || (H.mode === "touch" && moved(H))) {
+    tap(H, t, c, H.mate);
+  } else if (wait && !(H.mode === "touch" && moved(H))) H.rest = H.was; // (held somewhere, and nothing asked for)
+  else if (H.mode === "pull" || (H.mode === "touch" && moved(H))) {
     const p = pullOf(H, c);
     if (p.on) letGo(H, p, t, c);
   }
   if (!H.look) H.mode = "idle";
 }
-/** With the ball, or a kick to take: the other sort of kick, and twice a trick. Without it, a shout. */
-function tap(H, t, c, side = 0) {
+/** On one of his men: an order. Else, with the ball or a kick to take: the other sort of kick, and twice a trick. Without it, a shout. */
+function tap(H, t, c, mate = null, side = 0) {
+  if (mate != null) return void H.press.push({ type: "order", id: mate });
   if (c.job !== "ball" && c.job !== "dead") return void H.press.push({ type: "call" });
   switchKick(H);
   if (c.job === "ball" && t - H.tapped < TWICE_MS) {
@@ -151,6 +189,12 @@ export const pointed = (p, c) => {
   return { du: q.x, dv: q.y };
 };
 
+/** What a keeper's pull is: "jump" (the finger straight back) | "forward" (pushed up the screen) | "side". On the keys it's the arrow itself. */
+export function diveOf(H, p) {
+  const back = H.keyPull ? p.dy : -p.dy; // (1: the finger is right below the ring)
+  return back > 0.92 ? "jump" : back < -0.62 ? "forward" : "side";
+}
+
 function letGo(H, p, t, c) {
   const way = pointed(p, c);
   H.rest = false; // (he has done something: it goes on)
@@ -160,13 +204,18 @@ function letGo(H, p, t, c) {
   } else if (c.job === "tackle") H.press.push({ type: "lunge", ...way, power: p.power });
   else if (c.job === "dive") {
     // Across is across; up the screen is up in the goal
-    const right = c.toPitch(1, 0).y >= 0 ? 1 : -1, hard = 0.35 + p.power * 0.65;
+    const right = c.toPitch(1, 0).y >= 0 ? 1 : -1, hard = 0.35 + p.power * 0.65, sort = diveOf(H, p);
+    if (sort === "jump") return void H.press.push({ type: "dive", jump: true, y: 0, z: 1, power: p.power });
+    if (sort === "forward") {
+      const q = c.toPitch(p.dx, -Math.abs(p.dy));
+      return void H.press.push({ type: "dive", fwd: true, du: q.x, dv: q.y, y: 0, z: 0, power: p.power });
+    }
     H.press.push({ type: "dive", y: clamp(p.dx * right * hard * 1.15, -1, 1), z: clamp(0.12 - p.dy * hard * 1.05, 0, 1), power: p.power });
   } else H.press.push({ type: "call" });
 }
 function strikeNow(H) {
   const l = H.look, s = l.spot || { sx: 0, sy: 0 };
-  H.press.push({ type: "kick", du: l.du, dv: l.dv, power: l.power, sx: s.sx, sy: s.sy, chip: H.chip });
+  H.press.push({ type: "kick", du: l.du, dv: l.dv, power: l.power, sx: s.sx, sy: s.sy, chip: H.chip, to: l.to });
   neverMind(H);
   H.rest = false;
 }
@@ -193,7 +242,7 @@ export function readHands(H, t, c) {
     if (c.job === "ball" || c.job === "dead") strikeNow(H);
     else neverMind(H);
   }
-  const out = { x: 0, y: 0, press: H.press, aiming: false, striking: !!H.look, resting: H.rest && H.key == null && !H.look && !H.keyPull && !wayOf(H) };
+  const out = { x: 0, y: 0, press: H.press, aiming: false, striking: !!H.look, resting: (H.key == null ? H.rest : H.was && WAITING.has(H.mode)) && !H.look && !H.keyPull && !wayOf(H) };
   H.press = [];
   // (held still in the ring he sets himself; one that's on its way out of it doesn't)
   if (H.mode === "touch" && t - H.t0 > TAP_MS + 60) H.mode = "pull";

@@ -52,7 +52,7 @@ import { activeEdition, setActiveEdition, editionOf } from "./edition";
 import { switchLeague } from "./foreignJob";
 import { withWorldMarket, worldRatingUpdates, compactWorldMoves } from "./worldMarket";
 import { fictionalizeTeamRow, fictionalizeTeamRows, fictionalizePlayerRow, hashStr, isRealDataCode } from "./fictional";
-import { applyRealNames } from "./realNames";
+import { applyRealNames, removeRealNames } from "./realNames";
 import { getSeasonLength, pendingReplies } from "./weekFlow";
 import { scheduleFriendly, cancelFriendly, finalizeFriendly, isFriendlyResult, settleFriendlies } from "./friendlies";
 import { ensureSchedule } from "./schedule";
@@ -749,6 +749,8 @@ export const gameActions = {
   CANCEL_FRIENDLY: "CANCEL_FRIENDLY",
   // Licence code entered in Settings: this save switches to real names (realNames.js)
   APPLY_REAL_NAMES: "APPLY_REAL_NAMES",
+  // Switched off in Settings: back to look-alike names and generated crests
+  REMOVE_REAL_NAMES: "REMOVE_REAL_NAMES",
   // A new deal for one of the manager's players (contracts.js): { playerId, years?, wage? }
   RENEW_CONTRACT: "RENEW_CONTRACT",
   SET_ASSISTANT_CONTRACTS: "SET_ASSISTANT_CONTRACTS",
@@ -2605,6 +2607,9 @@ const coreReducer = (state, action) => {
     case gameActions.APPLY_REAL_NAMES:
       if (!state.playerTeam || !isRealDataCode(action.payload?.code)) return state;
       return applyRealNames(state, action.payload);
+    // … and off again (no code needed)
+    case gameActions.REMOVE_REAL_NAMES:
+      return state.playerTeam && action.payload?.teams?.length ? removeRealNames(state, action.payload) : state;
 
     case gameActions.INIT_WORLD: {
       // Saves from before the multi-league world: build it around the current league
@@ -3779,6 +3784,12 @@ function worldRecordHooks(prev, next, action) {
     s = require("./knownPlayers").noteKnownLeavers(prev, s, action);
   } catch (e) {
     console.warn("Known players failed:", e);
+  }
+  try {
+    // Whoever has just been sold is worth his fee, wherever he is now (lastFee.js)
+    s = require("./lastFee").feeHooks(prev, s, action);
+  } catch (e) {
+    console.warn("Transfer values failed:", e);
   }
   try {
     const WT = require("./worldTrophies");

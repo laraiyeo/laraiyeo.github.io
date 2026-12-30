@@ -1,9 +1,9 @@
-import React, { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { View, Text, Image, StyleSheet, Animated, PanResponder, Easing, Platform } from "react-native";
+import React, { memo, useMemo, useRef, useSyncExternalStore } from "react";
+import { View, Text, StyleSheet, Animated, PanResponder, Easing, Platform } from "react-native";
 // Follows dark / light mode (Settings → Appearance)
 import { trackStyles } from "../styles/theme";
 import { LinearGradient } from "expo-linear-gradient";
-import { PlayerFace } from "../components/UI";
+import { PlayerFace, TeamBadge } from "../components/UI";
 import { RARITY_STYLE, styleKey, cardRating } from "./utCore";
 import { lastName } from "../utils/playerName";
 
@@ -17,22 +17,32 @@ const SIZES = {
   lg: { w: 156, h: 216, ovr: 34, name: 15, face: 72, stats: true },
 };
 
-// Real club crests, once the licence code is in (UTContext): team id → address, or null
-let logos = null;
-const onLogos = new Set();
-export function setCardLogos(map) {
-  if (map === logos) return;
-  logos = map;
-  onLogos.forEach((fn) => fn());
+// Every club's look (UTContext): { looks: { team id → { logo, color } }, real }.
+// The real crest shows only with the licence code; without it, while it loads or
+// when there is none, the club has the made-up one drawn from its name and colour
+let now = { looks: null, real: false };
+const watchers = new Set();
+export function setCardLooks(looks, real) {
+  if (looks === now.looks && !!real === now.real) return;
+  now = { looks, real: !!real };
+  watchers.forEach((fn) => fn());
 }
-const watchLogos = (fn) => {
-  onLogos.add(fn);
-  return () => onLogos.delete(fn);
+const watchLooks = (fn) => {
+  watchers.add(fn);
+  return () => watchers.delete(fn);
 };
-function CardCrest({ clubId, size }) {
-  const uri = useSyncExternalStore(watchLogos, () => logos?.[String(clubId)] || null, () => null), [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [uri]);
-  return uri && !failed ? <Image testID="card-crest" source={{ uri }} style={{ width: size, height: size, marginTop: size * 0.12 }} resizeMode="contain" onError={() => setFailed(true)} /> : null;
+/** { logo, color } of a card's club, as it may be shown now. */
+export function useClubLook(clubId) {
+  const { looks, real } = useSyncExternalStore(watchLooks, () => now, () => now), look = looks?.[String(clubId)];
+  return { logo: (real && look?.logo) || null, color: look?.color || null };
+}
+export function CardCrest({ card, size, style, testID = "card-crest" }) {
+  const { logo, color } = useClubLook(card.clubId);
+  return (
+    <View testID={testID} style={style}>
+      <TeamBadge teamName={card.club} teamColor={color} logoUrl={logo} size={size} />
+    </View>
+  );
 }
 
 const NAT_ABBR = (n) => (n || "").slice(0, 3).toUpperCase();
@@ -54,7 +64,7 @@ function UTCard({ card, size = "sm", width, chem, dim, selected, testID }) {
     if (S.w >= 64) S.stats = true;
     else S.face = Math.round(S.face * 1.3);
   }
-  const small = !base.stats;
+  const small = !base.stats, big = size === "lg";
   const st = RARITY_STYLE[styleKey(card)] || RARITY_STYLE.gold;
   const ovr = cardRating(card);
   const surname = lastName(card.name);
@@ -101,11 +111,15 @@ function UTCard({ card, size = "sm", width, chem, dim, selected, testID }) {
             <Text asWritten style={[styles.ovr, { fontSize: S.ovr, color: st.text }]}>{ovr}</Text>
             <Text asWritten style={[styles.pos, { fontSize: S.ovr * 0.42, color: st.text }]}>{pos}</Text>
             {!small && <Text asWritten style={[styles.nat, { fontSize: S.ovr * 0.34, color: st.text }]}>{NAT_ABBR(card.nat)}</Text>}
-            {!small && card.clubId ? <CardCrest clubId={card.clubId} size={Math.round(S.ovr * 0.72)} /> : null}
+            {card.club && big ? <CardCrest card={card} size={Math.round(S.ovr * 0.86)} style={{ marginTop: 1 }} /> : null}
             {small && card.level > 0 ? <Text asWritten style={[styles.level, { fontSize: S.ovr * 0.34, color: st.text }]}>{"★".repeat(card.level)}</Text> : null}
           </View>
           <View style={{ flex: 1, alignItems: "center", justifyContent: "center", marginLeft: S.w * 0.05, marginTop: S.h * 0.03 }}>
-            <PlayerFace name={card.name} faceUrl={null} playerId={card.pid} size={S.face} />
+            <View>
+              <PlayerFace name={card.name} faceUrl={null} playerId={card.pid} size={S.face} />
+              {/* On the smaller cards the crest sits on the corner of the face: under the rating it would push the name off the card */}
+              {card.club && !big && S.w >= 44 ? <CardCrest card={card} size={Math.round(S.face * 0.44)} style={{ position: "absolute", right: -S.face * 0.1, bottom: -S.face * 0.08 }} /> : null}
+            </View>
           </View>
         </View>
         <Text asWritten style={[styles.name, { fontSize: S.name, color: st.text }]} numberOfLines={1}>{surname}</Text>

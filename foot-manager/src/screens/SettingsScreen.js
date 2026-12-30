@@ -29,7 +29,7 @@ import { DrawSettingsCard } from "../components/draw/DrawInvite";
 import { gameActions } from "../utils/gameState";
 import { isRealDataCode, REAL_DATA_CODE } from "../utils/fictional";
 import { collectRealNameIds, usesRealNames } from "../utils/realNames";
-import { rememberLicence, useLicence } from "../utils/licenceDevice";
+import { rememberLicence, setRealNamesWanted, useLicence, useRealNamesOff } from "../utils/licenceDevice";
 import { fundsColor } from "../utils/money";
 import { THEME_MODES } from "../utils/themeMode";
 import { useTheme } from "../context/ThemeContext";
@@ -206,77 +206,84 @@ function AppearanceSettings() {
   );
 }
 
+/**
+ * Real names & logos, on or off. The licence code opens the switch; from then
+ * on it goes both ways without the code. It changes the open career (all of
+ * it: utils/realNames.js) and what new careers and Ultimate Team use.
+ */
 function RealNamesSettings({ state, dispatch }) {
-  const isReal = usesRealNames(state);
+  const career = !!state.playerTeam;
+  const remembered = useLicence();
+  const namesOff = useRealNamesOff();
+  const isReal = career ? usesRealNames(state) : remembered && !namesOff;
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const remembered = useLicence();
 
-  const unlock = async (useRemembered = false) => {
+  const change = async (on, entered = REAL_DATA_CODE) => {
     if (busy) return;
-    const entered = useRemembered ? REAL_DATA_CODE : code;
-    if (!isRealDataCode(entered)) {
-      setError(code.trim() ? "That code isn't valid. Check it and try again." : "Enter the licence code first.");
-      return;
-    }
     setError("");
     setBusy(true);
     try {
-      // (loaded on demand: the database module pulls in expo-sqlite)
-      const { getAllTeams, getPlayerNamesByIds } = require("../utils/database");
-      const { playerIds } = collectRealNameIds(state);
-      const [teams, players] = await Promise.all([getAllTeams(), getPlayerNamesByIds(playerIds)]);
-      if (!teams?.length) throw new Error("no club data");
-      dispatch({ type: gameActions.APPLY_REAL_NAMES, payload: { code: entered, teams, players: players || [] } });
+      if (career && on !== usesRealNames(state)) {
+        // (loaded on demand: the database module pulls in expo-sqlite)
+        const { getAllTeams, getPlayerNamesByIds } = require("../utils/database");
+        const { playerIds } = collectRealNameIds(state);
+        const [teams, players] = await Promise.all([getAllTeams(), getPlayerNamesByIds(playerIds)]);
+        if (!teams?.length) throw new Error("no club data");
+        const rows = { teams, players: players || [] };
+        dispatch(on ? { type: gameActions.APPLY_REAL_NAMES, payload: { code: entered, ...rows } } : { type: gameActions.REMOVE_REAL_NAMES, payload: rows });
+      }
+      // (a career with real names has had the code: it isn't asked for again)
       await rememberLicence();
-      if (!useRemembered) await redeemCode(entered); // (the same code: Pro and its coins too)
-      setCode("");
+      await setRealNamesWanted(on);
     } catch (e) {
       setError("Couldn't read the club database. Please try again.");
+      setBusy(false);
+      return;
     }
     setBusy(false);
   };
+  const unlock = async () => {
+    if (!isRealDataCode(code)) return setError(code.trim() ? "That code isn't valid. Check it and try again." : "Enter the licence code first.");
+    await change(true, code);
+    await redeemCode(code); // (the same code: Pro and its coins too)
+    return setCode("");
+  };
 
-  if (isReal) {
-    return (
-      <View style={styles.settingRow} testID="settings-realnames">
-        <View style={styles.iconCircle}>
-          <Ionicons name="lock-open" size={20} color={theme.colors.accent} />
-        </View>
-        <View style={styles.settingText}>
-          <Text style={styles.settingTitle}>Real names & logos</Text>
-          <Text style={styles.settingSubtitle}>This save already uses real names, real logos and real competition names.</Text>
-        </View>
-      </View>
-    );
-  }
+  const open = isReal || remembered;
   return (
     <View style={styles.card} testID="settings-realnames">
       <View style={styles.mailHead}>
         <View style={styles.iconCircle}>
-          <Ionicons name="key" size={20} color={theme.colors.accent} />
+          <Ionicons name={open ? "shield-checkmark-outline" : "key"} size={20} color={theme.colors.accent} />
         </View>
         <View style={styles.settingText}>
           <Text style={styles.settingTitle}>Real names & logos</Text>
           <Text style={styles.settingSubtitle}>
-            This save uses look-alike names and generated crests. Enter the licence code to switch it to real clubs, players, logos and
-            competitions. Your progress is kept.
+            {busy
+              ? "Changing names..."
+              : isReal
+                ? "On: real clubs, players, logos and competitions."
+                : open
+                  ? "Off: look-alike names and generated crests."
+                  : "This save uses look-alike names and generated crests. Enter the licence code for real clubs, players, logos and competitions."}
           </Text>
         </View>
+        {!open ? null : busy ? (
+          <ActivityIndicator size="small" color={theme.colors.accent} />
+        ) : (
+          <Switch
+            testID="settings-realnames-switch"
+            accessibilityLabel="Real names and logos"
+            value={isReal}
+            onValueChange={(v) => change(v)}
+            trackColor={{ false: theme.colors.surfaceTertiary, true: theme.colors.accent }}
+            thumbColor="#fff"
+          />
+        )}
       </View>
-      {remembered ? (
-        <TouchableOpacity
-          style={[styles.unlockBtn, { marginTop: 12 }, busy && { opacity: 0.6 }]}
-          onPress={() => unlock(true)}
-          activeOpacity={0.8}
-          disabled={busy}
-          testID="settings-realnames-apply"
-        >
-          {busy ? <ActivityIndicator size="small" color="#FFFFFF" /> : <Ionicons name="lock-open" size={16} color="#FFFFFF" />}
-          <Text style={styles.unlockText}>{busy ? "Converting..." : "Use real names (licence accepted on this device)"}</Text>
-        </TouchableOpacity>
-      ) : (
+      {open ? null : (
         <View style={styles.codeRow}>
           <TextInput
             testID="settings-realnames-code"
@@ -284,8 +291,8 @@ function RealNamesSettings({ state, dispatch }) {
             placeholder="Licence code"
             placeholderTextColor={theme.colors.textTertiary}
             value={code}
-            onChangeText={(t) => {
-              setCode(t);
+            onChangeText={(v) => {
+              setCode(v);
               if (error) setError("");
             }}
             autoCapitalize="characters"
@@ -311,9 +318,10 @@ function RealNamesSettings({ state, dispatch }) {
           {error}
         </Text>
       ) : null}
-      <Text style={styles.mailNoteText}>
-        Your own custom club, anything you renamed in Club Look and youth/regen players keep their names. Mail already
-        received isn't rewritten.
+      <Text style={[styles.mailNoteText, { marginTop: 10 }]}>
+        {career
+          ? "Changes this career, Ultimate Team and the careers you start from now on. Your progress is kept. Your own custom club, anything you renamed in Club Look and youth players keep their names."
+          : "Changes Ultimate Team and the careers you start from now on. A saved career has its own switch: open it and come back here."}
       </Text>
     </View>
   );
@@ -476,6 +484,7 @@ const SettingsScreen = ({ navigation }) => {
   const [leaving, setLeaving] = useState(false);
 
   const playerTeam = state.teams.find((t) => t.id === state.playerTeam);
+  const licensed = useLicence();
 
   // Save, close the career and show the home menu with the save slots
   const handleHomeMenu = async () => {
@@ -729,8 +738,8 @@ const SettingsScreen = ({ navigation }) => {
         </>
         ) : null}
 
-        {/* Licence: real names & logos for this save */}
-        {state.playerTeam ? (
+        {/* Real names & logos: this career, Ultimate Team and new careers */}
+        {state.playerTeam || licensed ? (
           <>
             <View style={styles.sectionBubble}>
               <Text style={styles.sectionBubbleText}>Real Names & Logos</Text>

@@ -7,7 +7,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useUT } from "./UTContext";
 import { PACK_BY_ID } from "./utCore";
 import { TRACK_LEVELS, TRACK_XP, trackReward, trackStatus } from "./utModes";
-import { ms, fmtCoins } from "./modeStyles";
+import { ms, fmtBux } from "./modeStyles";
 
 const EARN = [["Rivals match", "100, +50 for a win, +10 a goal"], ["Cup tie", "100, +75 for a win"], ["Draft match", "90, +60 for a win"], ["Evolution finished", "100"], ["SBC", "80"], ["Daily objective claimed", "60"], ["Shootout", "25, 60 for a win"], ["Ladder game", "15, 40 for a win"]];
 
@@ -51,7 +51,7 @@ export default function TrackView() {
             <TouchableOpacity key={l} testID={`track-${l}`} disabled={!ready} onPress={() => dispatch({ type: "TRACK_CLAIM", level: l })} style={[s.cell, ready && { borderColor: theme.colors.gold, borderWidth: 1.5 }, got && { opacity: 0.55 }]}>
               <Text style={s.level}>{l}</Text>
               <Ionicons name={got ? "checkmark-circle" : r.pack ? "albums" : "ellipse"} size={r.pack || got ? 18 : 14} color={got ? "#22C55E" : theme.colors.gold} />
-              <Text style={s.what} numberOfLines={2}>{r.pack ? PACK_BY_ID[r.pack].name : `${fmtCoins(r.coins)} coins`}</Text>
+              <Text style={s.what} numberOfLines={2}>{r.pack ? PACK_BY_ID[r.pack].name : `${fmtBux(r.bux)} bux`}</Text>
             </TouchableOpacity>
           );
         })}

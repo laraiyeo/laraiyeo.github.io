@@ -26,7 +26,7 @@ const ASIDE = 30; // metres: for one picture, under the sweep, everybody is put 
 
 /** What it says under the replay of a goal. */
 export function replayWords(clip, minute) {
-  const name = clip.cast?.roster?.[clip.by]?.name || "Goal", from = clip.how === "penalty" ? "Penalty" : clip.how === "header" ? "Header" : clip.how === "free_kick" ? `Free kick from ${clip.metres} m` : clip.metres > 1 ? `From ${clip.metres} m` : null;
+  const name = clip.cast?.roster?.[clip.by]?.name || "Goal", from = clip.how === "penalty" ? "Penalty" : clip.how === "header" ? "Header" : clip.how === "walked" ? "Walked it in" : clip.how === "free_kick" ? `Free kick from ${clip.metres} m` : clip.metres > 1 ? `From ${clip.metres} m` : null;
   return { name, text: [minute != null ? `${minute}'` : null, from, clip.kmh > 30 ? `${clip.kmh} km/h` : null].filter(Boolean).join(" · ") };
 }
 

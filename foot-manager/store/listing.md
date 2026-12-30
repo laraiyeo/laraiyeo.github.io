@@ -63,7 +63,7 @@ A WHOLE FOOTBALL WORLD
 BUILD YOUR ULTIMATE TEAM
 • Open packs, collect cards and build a squad with real chemistry
 • Climb ten divisions, draft a side, play 3v3 or go straight to penalties
-• Every pack shows its odds before you open it, and coins are earned by playing
+• Every pack shows its odds before you open it, and playing wins you more of them
 
 YOUR GAME, YOUR WAY
 • Play offline, with no account to create

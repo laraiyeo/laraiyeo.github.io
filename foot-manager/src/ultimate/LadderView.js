@@ -97,7 +97,7 @@ function LadderMatchModal({ match, clubName, onClose }) {
               </Text>
               {win ? (
                 <Text style={styles.resultText}>
-                  +{match.reward.coins.toLocaleString()} coins{match.reward.pack ? ` + ${PACK_BY_ID[match.reward.pack]?.name}` : ""}
+                  +{match.reward.bux.toLocaleString()} bux{match.reward.pack ? ` + ${PACK_BY_ID[match.reward.pack]?.name}` : ""}
                   {match.reward.repeat ? ` (already reached today: ${Math.round(LADDER_REPEAT_SHARE * 100)}%)` : ""}
                   {match.cleared ? " · run complete" : ` · streak ${match.rung}`}
                 </Text>
@@ -218,7 +218,7 @@ export default function LadderView() {
                     <Text style={styles.packTagText}>{PACK_BY_ID[reward.pack]?.name}</Text>
                   </View>
                 ) : null}
-                <Text style={[styles.rungCoins, reward.repeat && { color: theme.colors.textTertiary }]}>+{fmt(reward.coins)}</Text>
+                <Text style={[styles.rungBux, reward.repeat && { color: theme.colors.textTertiary }]}>+{fmt(reward.bux)}</Text>
               </View>
             </View>
           );
@@ -312,13 +312,13 @@ export default function LadderView() {
                 <Text style={styles.logText} numberOfLines={1}>
                   Rung {l.rung} · {l.gf}–{l.ga} vs {l.opponent}
                 </Text>
-                <Text style={[styles.logText, { marginLeft: "auto", color: l.coins ? theme.colors.gold : theme.colors.textTertiary }]}>
-                  {l.coins ? `+${fmt(l.coins)}${l.repeat ? " (25%)" : ""}${l.pack ? " + pack" : ""}` : "streak lost"}
+                <Text style={[styles.logText, { marginLeft: "auto", color: l.bux ? theme.colors.success : theme.colors.textTertiary }]}>
+                  {l.bux ? `+${fmt(l.bux)}${l.repeat ? " (25%)" : ""}${l.pack ? " + pack" : ""}` : "streak lost"}
                 </Text>
               </View>
             ))}
             <Text style={styles.dim}>
-              All time: {st.totals.runs} runs · {st.totals.wins}W {st.totals.losses}L · best streak {st.totals.bestStreak} · {st.totals.clears} clears · {fmt(st.totals.coins)} coins won
+              All time: {st.totals.runs} runs · {st.totals.wins}W {st.totals.losses}L · best streak {st.totals.bestStreak} · {st.totals.clears} clears · {fmt(st.totals.bux)} bux won
             </Text>
           </View>
         </>
@@ -347,7 +347,7 @@ const styles = trackStyles({
   rungBadge: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: theme.colors.cardBorder, alignItems: "center", justifyContent: "center" },
   rungNum: { fontSize: 11, fontWeight: "900", color: theme.colors.textPrimary },
   rungOpp: { fontSize: 12, fontWeight: "700", color: theme.colors.textPrimary },
-  rungCoins: { fontSize: 12.5, fontWeight: "900", color: theme.colors.gold, minWidth: 44, textAlign: "right" },
+  rungBux: { fontSize: 12.5, fontWeight: "900", color: theme.colors.success, minWidth: 44, textAlign: "right" },
   repeatTag: { fontSize: 8.5, fontWeight: "900", color: theme.colors.textTertiary, letterSpacing: 0.6 },
   packTag: { flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 999, backgroundColor: theme.colors.goldSoft },
   packTagText: { fontSize: 9, fontWeight: "800", color: theme.colors.gold },

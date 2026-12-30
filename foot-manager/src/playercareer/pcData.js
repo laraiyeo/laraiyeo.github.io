@@ -404,7 +404,7 @@ export const ACHIEVEMENTS = [
 ].map(([id, name, text, tier, have, who]) => ({ id, name, text, tier, have, who }));
 /** Is there anything in it for this position? */
 export const isFor = (who, kind) => !who || who === kind || (who === "field" && kind !== "GK") || (who === "back" && ["GK", "CB", "FB", "CDM"].includes(kind));
-export const TIER_STYLE = { bronze: { color: "#C98A4B", xp: 60, coins: 100 }, silver: { color: "#B8C2CF", xp: 140, coins: 250 }, gold: { color: "#FFC94A", xp: 300, coins: 600 }, legend: { color: "#E83E8C", xp: 700, coins: 1500 } };
+export const TIER_STYLE = { bronze: { color: "#C98A4B", xp: 60, coins: 50 }, silver: { color: "#B8C2CF", xp: 140, coins: 100 }, gold: { color: "#FFC94A", xp: 300, coins: 250 }, legend: { color: "#E83E8C", xp: 700, coins: 600 } };
 
 /** After the last match. */
 export const PATHS = [

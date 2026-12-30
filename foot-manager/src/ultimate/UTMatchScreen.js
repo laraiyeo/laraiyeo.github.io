@@ -7,7 +7,7 @@ import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from "react-nati
 import { trackStyles } from "../styles/theme";
 import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
-import Coin from "./Coin";
+import Bux, { BUX_GREEN } from "./Bux";
 import GeneratedCrest from "../components/GeneratedCrest";
 import CrestBadge from "../components/crest/CrestBadge";
 import { changeKit, utColor, utCrest } from "./utIdentity";
@@ -183,8 +183,8 @@ export default function UTMatchScreen({ navigation, route }) {
       const through = pk ? pk.me > pk.opp : gf > ga;
       // A cup round pays when it's won, a draft when the run ends
       const wins = event === "draft" ? fixture.index + (through ? 1 : 0) : 0;
-      const prize = event === "cup" ? (through ? cupReward(fixture.index, division) : { coins: 0, pack: null }) : event === "draft" ? (!through || fixture.final ? DRAFT_REWARDS[wins] : { coins: 0, pack: null }) : null;
-      const breakdown = prize ? { event, base: 0, result: prize.coins, goals: 0, cleanSheet: 0, total: prize.coins, pack: prize.pack } : matchRewardBreakdown(division, gf, ga);
+      const prize = event === "cup" ? (through ? cupReward(fixture.index, division) : { bux: 0, pack: null }) : event === "draft" ? (!through || fixture.final ? DRAFT_REWARDS[wins] : { bux: 0, pack: null }) : null;
+      const breakdown = prize ? { event, base: 0, result: prize.bux, goals: 0, cleanSheet: 0, total: prize.bux, pack: prize.pack } : matchRewardBreakdown(division, gf, ga);
       const reward = breakdown.total;
       const result = buildMatchResult(eng);
       const goals = eng.events
@@ -352,10 +352,10 @@ export default function UTMatchScreen({ navigation, route }) {
           </View>
           <Text style={styles.dim}>
             {event === "cup"
-              ? `Win: ${cupReward(fixture.index, division).coins.toLocaleString()} coins${fixture.final ? `, a ${PACK_BY_ID[cupReward(fixture.index, division).pack]?.name} and the trophy` : " and a place in the next round"}.`
+              ? `Win: ${cupReward(fixture.index, division).bux.toLocaleString()} bux${fixture.final ? `, a ${PACK_BY_ID[cupReward(fixture.index, division).pack]?.name} and the trophy` : " and a place in the next round"}.`
               : event === "draft"
-              ? `${fixture.index} ${fixture.index === 1 ? "win" : "wins"} so far. Win this and the run is worth ${DRAFT_REWARDS[fixture.index + 1].coins.toLocaleString()} coins + ${PACK_BY_ID[DRAFT_REWARDS[fixture.index + 1].pack]?.name}.`
-              : `Win: up to ${matchReward(division, 2, 0).toLocaleString()} coins · chemistry boosts your team on the pitch.`}
+              ? `${fixture.index} ${fixture.index === 1 ? "win" : "wins"} so far. Win this and the run is worth ${DRAFT_REWARDS[fixture.index + 1].bux.toLocaleString()} bux + ${PACK_BY_ID[DRAFT_REWARDS[fixture.index + 1].pack]?.name}.`
+              : `Win: up to ${matchReward(division, 2, 0).toLocaleString()} bux · chemistry boosts your team on the pitch.`}
           </Text>
         </ScrollView>
       </View>
@@ -461,7 +461,7 @@ export default function UTMatchScreen({ navigation, route }) {
   const oppColor = changeKit(myColor, opp.color); // what they wore
   const lr = (!event && ut.lastResult) || {};
   const sales = lr.sales;
-  const salesCoins = (sales?.sold || []).reduce((s, x) => s + (x.net || 0), 0);
+  const salesBux = (sales?.sold || []).reduce((s, x) => s + (x.net || 0), 0);
   const posBefore = final.before.position;
   const posAfter = lr.position || myPos || 0;
   const moved = posBefore && posAfter ? posBefore - posAfter : 0;
@@ -477,7 +477,7 @@ export default function UTMatchScreen({ navigation, route }) {
     .filter(Boolean);
   const form = (ut.form?.length ? ut.form : [...seasonForm(ut.league)].reverse()).slice(0, 6);
   const seasonBonus = seasonDone ? ut.seasonEnd.bonus || 0 : 0;
-  const totalCoins = final.reward + salesCoins + seasonBonus;
+  const totalBux = final.reward + salesBux + seasonBonus;
   const resColor = won ? RES_COLOR.w : drew ? RES_COLOR.d : RES_COLOR.l;
   return (
     <View style={styles.container}>
@@ -518,8 +518,8 @@ export default function UTMatchScreen({ navigation, route }) {
             </View>
           )}
           <View style={styles.reward}>
-            <Coin size={14} />
-            <Text asWritten style={[styles.rewardText, { color: PANEL_GOLD }]}>+{totalCoins.toLocaleString()} coins</Text>
+            <Bux size={14} />
+            <Text asWritten style={[styles.rewardText, { color: BUX_GREEN }]}>+{totalBux.toLocaleString()} bux</Text>
           </View>
         </LinearGradient>
 
@@ -622,7 +622,7 @@ export default function UTMatchScreen({ navigation, route }) {
           )}
           <View style={[styles.rewardRow, styles.rewardTotal]}>
             <Text style={[styles.rewardLabel, { fontWeight: "900", color: theme.colors.textPrimary }]}>Total</Text>
-            <Text style={[styles.rewardVal, { fontSize: 15 }]}>+{totalCoins.toLocaleString()}</Text>
+            <Text style={[styles.rewardVal, { fontSize: 15 }]}>+{totalBux.toLocaleString()}</Text>
           </View>
         </View>
         )}

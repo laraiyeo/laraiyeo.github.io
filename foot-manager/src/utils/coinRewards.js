@@ -1,8 +1,9 @@
 /**
  * coinRewards.js — coins for what the manager achieves in the career.
  *
- * Coins are the one currency of the whole app: the Ultimate Team club spends
- * them on packs, and they can be exchanged for transfer budget (exchangeOffer).
+ * Coins are the app's own balance: they buy Ultimate Team packs, open countries
+ * and can be exchanged for transfer budget. Most come from the store or Pro; a
+ * career adds a few for what it wins. (Ultimate Team itself pays bux, utReducer.js.)
  *
  * The career keeps a book of what it has earned:
  *   state.coinBook = {
@@ -31,43 +32,43 @@ const str = (v) => (v == null ? "" : String(v));
 export const STAR_OVR = 90;
 export const GRADUATE_OVR = 80;
 export const WIN_MARKS = [
-  { wins: 1, coins: 500 },
-  { wins: 25, coins: 1500 },
-  { wins: 50, coins: 2500 },
-  { wins: 100, coins: 5000 },
-  { wins: 250, coins: 10000 },
-  { wins: 500, coins: 20000 },
+  { wins: 1, coins: 250 },
+  { wins: 25, coins: 500 },
+  { wins: 50, coins: 1000 },
+  { wins: 100, coins: 2000 },
+  { wins: 250, coins: 4000 },
+  { wins: 500, coins: 8000 },
 ];
 export const CAPACITY_MARKS = [
-  { seats: 20000, coins: 1500 },
-  { seats: 40000, coins: 3000 },
-  { seats: 60000, coins: 6000 },
-  { seats: 80000, coins: 10000 },
+  { seats: 20000, coins: 500 },
+  { seats: 40000, coins: 1000 },
+  { seats: 60000, coins: 2000 },
+  { seats: 80000, coins: 4000 },
 ];
 const COINS = {
-  topTitle: 15000,
-  lowerTitle: 6000,
-  promotion: 4000,
-  cup: 7500,
-  leagueCup: 4000,
-  superCup: 2000,
-  champions: 20000,
-  europa: 10000,
-  conference: 7500,
-  continental: 12000,
-  euroSuperCup: 3000,
-  world: 20000,
-  nations: 12000,
-  starGrown: 10000,
-  starSigned: 5000,
-  graduate: 4000,
-  unbeaten: 12000,
-  hundred: 8000,
-  treble: 10000,
-  streak: 3000,
-  goldenBall: 8000,
-  goldenBoot: 4000,
-  totw: 500,
+  topTitle: 6000,
+  lowerTitle: 2500,
+  promotion: 1500,
+  cup: 3000,
+  leagueCup: 1500,
+  superCup: 750,
+  champions: 8000,
+  europa: 4000,
+  conference: 3000,
+  continental: 5000,
+  euroSuperCup: 1000,
+  world: 8000,
+  nations: 5000,
+  starGrown: 3000,
+  starSigned: 1000,
+  graduate: 1500,
+  unbeaten: 5000,
+  hundred: 3000,
+  treble: 4000,
+  streak: 1000,
+  goldenBall: 3000,
+  goldenBoot: 1500,
+  totw: 100,
 };
 export const STREAK_WINS = 10;
 export const TOTW_PLAYERS = 3;

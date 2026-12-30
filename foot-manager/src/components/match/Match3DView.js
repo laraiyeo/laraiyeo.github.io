@@ -29,7 +29,8 @@ function useView(box, fail, fn, deps) {
  * camera: "wide" | "broadcast" | "goal" | "free" (drag to turn, pinch to
  * zoom) | "stands" (your seat, with arrows to change it), and for a chance you
  * play yourself "play" | "behind" | "keeper" | "dead" (MatchView.playShot).
- * "eyes": through your own player's (star).
+ * "eyes": through your own player's (star). Two fingers (or the wheel) bring any
+ * of them nearer when it's your own player's match (star).
  *
  * win: { x, y, width, height } — the picture fills only that part of the
  * canvas (the canvas stays, so it can go from a strip to the whole screen
@@ -112,6 +113,7 @@ const Match3DView = forwardRef(function Match3DView({ width, height, look, clubN
         view.e.finer = pacer.current.finer;
         view.heroId = box.current.star;
         view.track = box.current.track;
+        view.near = box.current.star != null ? box.current.near || 1 : 1;
         view.cast.mate = box.current.mate;
         if (q) {
           const w = Math.min(W, Math.round(q.width * k)), h = Math.min(H, Math.round(q.height * k));
@@ -146,15 +148,19 @@ const Match3DView = forwardRef(function Match3DView({ width, height, look, clubN
   box.current.track = track;
   box.current.mate = mate;
 
-  // The free camera
+  // The free camera; and with your own player in the match, two fingers on any of them
+  const zooms = () => box.current.star != null && !!box.current.view;
+  const nearer = (k) => (box.current.near = clamp((box.current.near || 1) * k, 0.55, 3));
   const pan = useMemo(() => {
     let last = null, gap = 0;
     const apart = (t) => Math.hypot(t[0].pageX - t[1].pageX, t[0].pageY - t[1].pageY) || 1;
-    const mine = () => live.current.camera === "free";
+    const mine = (e) => live.current.camera === "free" || (zooms() && (e?.nativeEvent?.touches?.length || 0) >= 2);
     return PanResponder.create({
       onStartShouldSetPanResponder: mine,
       onMoveShouldSetPanResponder: mine,
       onPanResponderTerminationRequest: () => false,
+      onStartShouldSetPanResponderCapture: (e) => live.current.camera !== "free" && mine(e),
+      onMoveShouldSetPanResponderCapture: (e) => live.current.camera !== "free" && mine(e),
       onPanResponderGrant: (e) => {
         last = [e.nativeEvent.pageX, e.nativeEvent.pageY];
         gap = 0;
@@ -164,9 +170,10 @@ const Match3DView = forwardRef(function Match3DView({ width, height, look, clubN
         if (!q || !last) return;
         if (t.length >= 2) {
           const d = apart(t);
-          if (gap) q.dist = clamp((q.dist * gap) / d, 9, 190);
+          if (gap && live.current.camera !== "free") nearer(d / gap);
+          else if (gap) q.dist = clamp((q.dist * gap) / d, 9, 190);
           gap = d;
-        } else if (!gap) {
+        } else if (!gap && live.current.camera === "free") {
           q.az -= (x - last[0]) * 0.007;
           q.el = clamp(q.el + (y - last[1]) * 0.005, 0.03, 1.35);
         }
@@ -181,8 +188,9 @@ const Match3DView = forwardRef(function Match3DView({ width, height, look, clubN
     if (!el?.addEventListener) return undefined;
     const wheel = (ev) => {
       const q = box.current.view?.free;
-      if (!q || live.current.camera !== "free") return;
+      if (!q || (live.current.camera !== "free" && !zooms())) return;
       ev.preventDefault();
+      if (live.current.camera !== "free") return void nearer(ev.deltaY < 0 ? 1.1 : 1 / 1.1);
       q.dist = clamp(q.dist * (ev.deltaY < 0 ? 0.9 : 1.11), 9, 190);
     };
     el.addEventListener("wheel", wheel, { passive: false });
