@@ -5,4 +5,4 @@ Apple: add the entries in App Store Connect, by hand or with the upload script (
 Google:
 Create a Play Games project and put its number in googleProjectId in app.json (foot-manager/app.json). Play Games stays off until then.
 Add the Android credential, import the achievements zip and add the 8 leaderboards by hand.
-Test it, publish it and make a new build.
+Test it, publish it and make a new build. 

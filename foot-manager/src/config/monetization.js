@@ -28,7 +28,7 @@ export const ADS = {
 };
 
 export const REVENUECAT = {
-  apiKey: { ios: "appl_rZnJTIcyDPXTutfEmOhwcUeqHXn", android: "" },
+  apiKey: { ios: "appl_rZnJTIcyDPXTutfEmOhwcUeqHXn", android: "goog_FpNHMwNJztnlfEbmhLeahGxoutW" },
   /** The entitlement that switches ads off. */
   noAdsEntitlement: "no_ads",
   /** The entitlement of the Pro subscription. */
@@ -42,7 +42,7 @@ export const NO_ADS_PRODUCT = "remove_ads";
  * country and nation. The price shown is always the store's own; `price` is
  * only the label for when the store can't be reached.
  */
-export const PRO = { product: "pro_monthly", price: "$9.99", weeklyCoins: 50000 };
+export const PRO = { product: "sfm_pro_monthly", price: "$9.99", weeklyCoins: 50000 };
 
 /** Terms and privacy policy (the stores want both beside a subscription). */
 export const LEGAL = { terms: "https://sportsheart.ca/legal.html#terms", privacy: "https://sportsheart.ca/legal.html#privacy" };
@@ -74,4 +74,4 @@ export const COIN_PACKS = [
  *  4. Admin → Data collection: leave Google signals and ads personalisation off.
  * Both are plain text in the app, so an over-the-air update is enough.
  */
-export const ANALYTICS = { measurementId: "", apiSecret: "" };
+export const ANALYTICS = { measurementId: "G-T78SWK957M", apiSecret: "_UkFEINSQC-ajhkVCcO7Qw" };

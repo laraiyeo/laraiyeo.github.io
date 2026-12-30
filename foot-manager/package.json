@@ -19,6 +19,7 @@
     "@react-navigation/native": "^6.1.7",
     "@react-navigation/stack": "^6.3.17",
     "babel-preset-expo": "~55.0.8",
+    "dotenv": "^18.0.10",
     "expo": "^55.0.32",
     "expo-asset": "~55.0.17",
     "expo-constants": "~55.0.17",

@@ -18,6 +18,7 @@
  * store/games/LIST.md first. Run scripts/gameServicesFiles.js before it.
  */
 const fs = require("fs"), path = require("path"), crypto = require("crypto");
+require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
 const { load } = require("./gameServicesFiles");
 
 const root = path.join(__dirname, ".."), HOST = "https://api.appstoreconnect.apple.com", LOCALE = "en-US";
@@ -35,7 +36,7 @@ const KINDS = [
   },
   {
     what: "leaderboard", type: "gameCenterLeaderboard", list: LEADERBOARDS, folder: "leaderboards",
-    attributes: (l) => ({ referenceName: l.name, vendorIdentifier: l.id, defaultFormatter: "INTEGER", submissionType: "BEST_SCORE", scoreSortType: "DESC", scoreRangeStart: 0, scoreRangeEnd: l.max }),
+    attributes: (l) => ({ referenceName: l.name, vendorIdentifier: l.id, defaultFormatter: "INTEGER", submissionType: "BEST_SCORE", scoreSortType: "DESC", scoreRangeStart: "0", scoreRangeEnd: String(l.max) }),
     texts: (l) => ({ name: l.name, formatterSuffix: ` ${l.unit[1]}`, formatterSuffixSingular: ` ${l.unit[0]}` }),
   },
 ];

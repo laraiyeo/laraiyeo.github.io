@@ -17,6 +17,9 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.sportsheart.footballmanager.app",
+      "entitlements": {
+        "com.apple.developer.game-center": true
+      },
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
       }
@@ -44,7 +47,7 @@
       [
         "./plugins/withGameServices",
         {
-          "googleProjectId": ""
+          "googleProjectId": "442903965271"
         }
       ],
       [

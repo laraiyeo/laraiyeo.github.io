@@ -19,6 +19,12 @@
     }
   },
   "submit": {
-    "production": {}
+    "production": {
+      "ios": {
+        "appleId": "laraiyetand3@gmail.com",
+        "ascAppId": "6851867974",
+        "appleTeamId": "QN6DJ39GCZ"
+      }
+    }
   }
 }
